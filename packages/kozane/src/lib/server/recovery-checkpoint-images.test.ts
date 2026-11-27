@@ -483,7 +483,7 @@ it.each(["reservation", "verification"])(
       expect(read).not.toHaveBeenCalled();
     } else {
       expect((await inspect()).record).toMatchObject({ state: "pending", verifiedAt: null });
-      expect(read).toHaveBeenCalledTimes(5);
+      expect(read).toHaveBeenCalledTimes(10);
     }
     expect((await retainRegisteredRecoveryCheckpointImages(options())).state).toBe("retained");
   },
@@ -549,9 +549,9 @@ it("commits saved-manifest protection before the first image read and rechecks b
     other.close();
   }
   const before = (await inspect()).record;
-  expect(reader).toHaveBeenCalledTimes(5);
-  expect((await retainRegisteredRecoveryCheckpointImages(savedOptions())).changed).toBe(false);
   expect(reader).toHaveBeenCalledTimes(10);
+  expect((await retainRegisteredRecoveryCheckpointImages(savedOptions())).changed).toBe(false);
+  expect(reader).toHaveBeenCalledTimes(15);
   expect((await inspect()).record).toEqual(before);
 });
 
@@ -806,7 +806,7 @@ it.each(["reservation", "verification"])(
       expect(read).not.toHaveBeenCalled();
     } else {
       expect((await inspect()).record).toMatchObject({ state: "pending", verifiedAt: null });
-      expect(read).toHaveBeenCalledTimes(5);
+      expect(read).toHaveBeenCalledTimes(10);
     }
     expect((await retainRegisteredRecoveryCheckpointImages(savedOptions())).state).toBe("retained");
   },

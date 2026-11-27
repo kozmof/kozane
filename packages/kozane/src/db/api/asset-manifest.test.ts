@@ -193,7 +193,7 @@ it("keeps pending, retained and released local owners through shared replacement
   expect(await db.select().from(localAssetManifestTable)).toEqual(before);
 });
 
-it.each(["", " ", "\0", "x".repeat(1001)])(
+it.each(["", " ", "\0", "x".repeat(1001), "\ud800", "\udfff"])(
   "refuses invalid release reasons %# without releasing protection",
   async (reason) => {
     const db = await createTestDB();

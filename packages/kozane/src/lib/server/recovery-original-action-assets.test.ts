@@ -1018,7 +1018,7 @@ it.each(["reservation", "verification"])(
       expect(read).not.toHaveBeenCalled();
     } else {
       expect((await inspect()).record).toMatchObject({ state: "pending", verifiedAt: null });
-      expect(read).toHaveBeenCalledTimes(uploads.length);
+      expect(read).toHaveBeenCalledTimes(2 * uploads.length);
     }
     expect(await catalogs()).toEqual(before);
     expect((await retain()).state).toBe("retained");

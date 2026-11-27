@@ -11,6 +11,11 @@ SHA-256 hashes. Reservations also check all upload and manifest identity records
 Released owners and completed or abandoned uploads still prevent different bytes
 from using the same image name. An owner ID cannot be reused after release.
 
+Reservation, retention and release verify the complete persisted owner row after
+database triggers run. The owner, original manifest, state, timestamps and release
+decision must match the intended receipt. A changed or missing receipt refuses
+publication and rolls back dependent writes in the same transaction.
+
 ## Reserve before reading or installing files
 
 `reserveAssetManifest` in `db/api/asset-manifest.ts` commits a pending owner under
@@ -29,6 +34,10 @@ marks the owner retained. It accepts live files or the readable image archive.
 Unsafe paths, symlinks, missing files and changed bytes refuse verification while
 preserving the pending pin. A corrupt live file cannot be hidden by a valid archive
 copy. Verification does not move archived files back or change file contents.
+Owner metadata must remain unchanged throughout byte verification. First retention
+checks the bytes again after publishing the retained state, then verifies the
+final owner receipt after the last read. Refused publication preserves the earlier
+reservation. Changed disk bytes remain available for review.
 
 Use `retainImageManifestInTx` when a dependent database record must commit with
 verification. The caller owns that transaction. Failure rolls back publication
@@ -42,7 +51,7 @@ prior verification of protected bytes in that same transaction.
 files, the original manifest or prior verification time. Repeating the same
 decision is idempotent. Another reason cannot replace it. Owners do not expire
 automatically. Release and verification use the same writer lock as installation
-and cleanup.
+and cleanup. Release reasons must contain valid Unicode.
 
 Cleanup combines live card references, unfinished upload pins and all pending or
 retained manifest owners. Releasing one owner leaves other owners' protection
@@ -69,6 +78,10 @@ Native and WASM tests cover reservation, release, collision checks, migration
 rollback and shared restoration. Node tests cover archived verification,
 publication failure, cross-connection locking and cleanup after the final live
 reference disappears.
+Receipt tests change owner identities, manifests, states, timestamps and decisions
+through triggers. Native and Node WASM checks verify rollback of dependent writes
+and audit rows. Host tests change owner metadata during byte reads and change live
+or archived bytes after retention publication.
 
 The capture prototype now uses these APIs through an optional host publication
 hook. Tests commit baseline and effect-set owners with captured history, verify

@@ -4,6 +4,11 @@ import { mergeAssetManifests, parseAssetManifest, type AssetManifest } from "@ko
 import { withTx, withReadTx, type DB, type Tx, type ReadTx } from "../database.js";
 import { localAssetManifestTable, localImageUploadTable } from "../schema.js";
 import { lockImageAssetWork } from "./image-upload.js";
+import {
+  assetManifestIdentity,
+  readAssetManifestReceipt,
+  type AssetManifestRecord,
+} from "./asset-manifest-state.js";
 
 type Row = typeof localAssetManifestTable.$inferSelect;
 export type AssetManifestOwner = Readonly<{ kind: Row["ownerKind"]; id: string }>;
@@ -76,16 +81,18 @@ export async function reserveAssetManifestInTx(tx: Tx, input: AssetManifestOwner
       throw new Error("Owner already has a different asset manifest");
     return { record: existing, manifest, changed: false };
   }
-  const [record] = await tx
-    .insert(localAssetManifestTable)
-    .values({
-      ownerKind: key.kind,
-      ownerId: key.id,
-      manifest: JSON.stringify(manifest),
-      state: "pending",
-      createdAt: new Date(Math.floor(Date.now() / 1000) * 1000),
-    })
-    .returning();
+  const expected: AssetManifestRecord = {
+    ownerKind: key.kind,
+    ownerId: key.id,
+    manifest: JSON.stringify(manifest),
+    state: "pending",
+    createdAt: new Date(Math.floor(Date.now() / 1000) * 1000),
+    verifiedAt: null,
+    releasedAt: null,
+    releaseReason: null,
+  };
+  await tx.insert(localAssetManifestTable).values(expected);
+  const record = await readAssetManifestReceipt(tx, expected);
   return { record, manifest, changed: true };
 }
 
@@ -104,6 +111,14 @@ function safeDates(record: Row) {
     throw new Error("Asset manifest timestamps cannot be represented safely");
 }
 
+function releaseReason(input: string) {
+  if (typeof input !== "string") throw new Error("Release reason must be a string");
+  const reason = input.trim();
+  if (!reason || reason.length > 1000 || reason.includes("\0") || !reason.isWellFormed())
+    throw new Error("Release reason must contain 1–1000 well-formed characters without NUL");
+  return reason;
+}
+
 /** Trusted host finalization. Verify protected local bytes in this transaction before calling. */
 export async function confirmVerifiedAssetManifestInTx(
   tx: Tx,
@@ -118,19 +133,18 @@ export async function confirmVerifiedAssetManifestInTx(
     throw new Error("Asset manifest changed during verification");
   if (current.record.state === "released") throw new Error("Asset manifest was released");
   if (current.record.state === "retained") return { ...current, changed: false };
-  const [record] = await tx
+  const expectedRecord: AssetManifestRecord = {
+    ...current.record,
+    state: "retained",
+    verifiedAt: new Date(Math.floor(Date.now() / 1000) * 1000),
+  };
+  const [changed] = await tx
     .update(localAssetManifestTable)
-    .set({ state: "retained", verifiedAt: new Date() })
-    .where(
-      and(
-        where(key),
-        eq(localAssetManifestTable.state, "pending"),
-        eq(localAssetManifestTable.manifest, expected),
-        eq(localAssetManifestTable.createdAt, current.record.createdAt),
-      ),
-    )
-    .returning();
-  if (!record) throw new Error("Asset manifest changed or is missing");
+    .set({ state: expectedRecord.state, verifiedAt: expectedRecord.verifiedAt })
+    .where(assetManifestIdentity(current.record))
+    .returning({ ownerId: localAssetManifestTable.ownerId });
+  if (!changed) throw new Error("Asset manifest changed or is missing");
+  const record = await readAssetManifestReceipt(tx, expectedRecord);
   return { record, manifest: current.manifest, changed: true };
 }
 
@@ -140,9 +154,7 @@ export async function releaseAssetManifestInTx(
   inputReason: string,
 ) {
   const key = owner(input);
-  const reason = inputReason.trim();
-  if (!reason || reason.length > 1000 || reason.includes("\0"))
-    throw new Error("Release reason must contain 1–1000 characters without NUL");
+  const reason = releaseReason(inputReason);
   await lockImageAssetWork(tx);
   const current = await readAssetManifest(tx, key);
   safeDates(current.record);
@@ -151,19 +163,19 @@ export async function releaseAssetManifestInTx(
       throw new Error("Asset manifest was released with another reason");
     return { ...current, changed: false };
   }
-  const [record] = await tx
+  const expected: AssetManifestRecord = {
+    ...current.record,
+    state: "released",
+    releasedAt: new Date(Math.floor(Date.now() / 1000) * 1000),
+    releaseReason: reason,
+  };
+  const [changed] = await tx
     .update(localAssetManifestTable)
-    .set({ state: "released", releasedAt: new Date(), releaseReason: reason })
-    .where(
-      and(
-        where(key),
-        eq(localAssetManifestTable.state, current.record.state),
-        eq(localAssetManifestTable.manifest, current.record.manifest),
-        eq(localAssetManifestTable.createdAt, current.record.createdAt),
-      ),
-    )
-    .returning();
-  if (!record) throw new Error("Asset manifest changed or is missing");
+    .set({ state: expected.state, releasedAt: expected.releasedAt, releaseReason: reason })
+    .where(assetManifestIdentity(current.record))
+    .returning({ ownerId: localAssetManifestTable.ownerId });
+  if (!changed) throw new Error("Asset manifest changed or is missing");
+  const record = await readAssetManifestReceipt(tx, expected);
   return { record, manifest: current.manifest, changed: true };
 }
 

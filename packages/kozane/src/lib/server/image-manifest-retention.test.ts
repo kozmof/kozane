@@ -30,6 +30,7 @@ import {
 import { abandonImageUpload } from "./image-upload-recovery.js";
 import { retainImageManifest, retainImageManifestInTx } from "./image-manifest-retention.js";
 import * as evidence from "./image-upload-evidence.js";
+import * as manifestRecords from "../../db/api/asset-manifest.js";
 vi.mock("node:crypto", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:crypto")>();
   return { ...original, randomUUID: vi.fn(original.randomUUID) };
@@ -288,4 +289,75 @@ it("does not release an owner on another connection while verification holds the
     await verifying.catch(() => undefined);
     connection.close();
   }
+});
+
+it.each([false, true])(
+  "refuses owner changes during byte verification (already retained=%s)",
+  async (retained) => {
+    const f = await uploaded(false);
+    await reserveAssetManifest(db, owner, f.manifest);
+    if (retained) await retainImageManifest(db, root, owner);
+    const before = (await inspectAssetManifest(db, owner)).record;
+    const inspect = evidence.inspectRetainedImage;
+    await expect(
+      withTx(db, async (tx) => {
+        vi.spyOn(evidence, "inspectRetainedImage").mockImplementationOnce(async (...args) => {
+          await tx.run(sql`UPDATE local_asset_manifest SET created_at=created_at+1`);
+          return inspect(...args);
+        });
+        await retainImageManifestInTx(tx, root, owner);
+      }),
+    ).rejects.toThrow("changed");
+    expect((await inspectAssetManifest(db, owner)).record).toEqual(before);
+    expect(await fs.readFile(f.file, "utf8")).toBe(source);
+  },
+);
+
+it.each(["live", "archived"])(
+  "preserves pending protection when %s bytes change after retention publication",
+  async (location) => {
+    const f = await uploaded(false);
+    let path = f.file;
+    if (location === "archived") {
+      await fs.mkdir(join(imageDirectory(root), ".retained"));
+      path = join(imageDirectory(root), ".retained", f.upload.filename);
+      await fs.rename(f.file, path);
+    }
+    const pending = await reserveAssetManifest(db, owner, f.manifest);
+    const confirm = manifestRecords.confirmVerifiedAssetManifestInTx;
+    vi.spyOn(manifestRecords, "confirmVerifiedAssetManifestInTx").mockImplementationOnce(
+      async (...args) => {
+        const result = await confirm(...args);
+        await fs.writeFile(path, "Later bytes");
+        return result;
+      },
+    );
+    await expect(retainImageManifest(db, root, owner)).rejects.toThrow("Required image");
+    expect((await inspectAssetManifest(db, owner)).record).toEqual(pending.record);
+    expect(await fs.readFile(path, "utf8")).toBe("Later bytes");
+  },
+);
+
+it.each([
+  "created_at=created_at+1",
+  "created_at=9007199254740993",
+  'manifest=\'{"version":1,"entries":[]}\'',
+  "state='released',released_at=1,release_reason='Changed protection'",
+])("refuses changed final protection after the last byte callback (%s)", async (mutation) => {
+  const f = await uploaded(false);
+  const pending = await reserveAssetManifest(db, owner, f.manifest);
+  const inspect = evidence.inspectRetainedImage;
+  let reads = 0;
+  await expect(
+    withTx(db, async (tx) => {
+      vi.spyOn(evidence, "inspectRetainedImage").mockImplementation(async (...args) => {
+        if (++reads === 2) await tx.run(sql.raw(`UPDATE local_asset_manifest SET ${mutation}`));
+        return inspect(...args);
+      });
+      await retainImageManifestInTx(tx, root, owner);
+    }),
+  ).rejects.toThrow("changed");
+  expect(reads).toBe(2);
+  expect((await inspectAssetManifest(db, owner)).record).toEqual(pending.record);
+  expect(await fs.readFile(f.file, "utf8")).toBe(source);
 });

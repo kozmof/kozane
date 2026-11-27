@@ -377,7 +377,8 @@ it.each(["reservation", "verification"])(
       expect(read).not.toHaveBeenCalled();
     } else {
       expect((await inspect()).record).toMatchObject({ state: "pending", verifiedAt: null });
-      expect(read).toHaveBeenCalledTimes(4);
+      // Both sides of retention publication verify all four protected images.
+      expect(read).toHaveBeenCalledTimes(8);
     }
     expect(await fs.readFile(published())).toEqual(before);
     expect([0, 1, 2, 3].every((index) => existsSync(file(index)))).toBe(true);

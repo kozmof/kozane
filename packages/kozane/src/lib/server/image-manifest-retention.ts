@@ -2,6 +2,7 @@
 import type { AssetManifest } from "@kozane/core";
 import { withTx, type DB, type Tx } from "../../db/database.js";
 import { lockImageAssetWork } from "../../db/api/image-upload.js";
+import { readAssetManifestReceipt } from "../../db/api/asset-manifest-state.js";
 import {
   assertImageAssetIdentityInTx,
   confirmVerifiedAssetManifestInTx,
@@ -17,7 +18,11 @@ export async function retainImageManifestInTx(tx: Tx, root: string, input: Asset
   const current = await readAssetManifest(tx, key);
   if (current.record.state === "released") throw new Error("Asset manifest was released");
   await verifyImageBytes(tx, root, current.manifest);
-  return confirmVerifiedAssetManifestInTx(tx, key, current.record.manifest);
+  await readAssetManifestReceipt(tx, current.record);
+  const result = await confirmVerifiedAssetManifestInTx(tx, key, current.record.manifest);
+  if (result.changed) await verifyImageBytes(tx, root, current.manifest);
+  const record = await readAssetManifestReceipt(tx, result.record);
+  return { ...result, record };
 }
 
 export function retainImageManifest(db: DB, root: string, input: AssetManifestOwner) {
@@ -55,8 +60,6 @@ export async function verifyRetainedImageManifestInTx(
   )
     throw new Error("Asset manifest timestamps cannot be represented safely");
   await verifyImageBytes(tx, root, current.manifest);
-  const after = await readAssetManifest(tx, key);
-  if (JSON.stringify(after.record) !== JSON.stringify(current.record))
-    throw new Error("Retained image owner changed during verification");
+  await readAssetManifestReceipt(tx, current.record);
   return { ...current, changed: false };
 }
