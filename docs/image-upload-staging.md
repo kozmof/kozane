@@ -166,6 +166,13 @@ archives and committed deletion requests can finish without reinstalling bytes.
 Competing processes refuse cleanup while upload or card writers remain paused.
 These tests keep the operating system running and do not simulate a power loss.
 
+Prototype action tests also stop workers after the handler, retained-owner
+publication and staging release, and immediately before and after commit. Fresh
+processes reconstruct captured history and verify retained bytes. Intermediate,
+deleted and invocation-only images remain protected after the last card disappears
+and staging protection is released. Interrupted database actions can run again
+using the existing files. File identities and modification times remain unchanged.
+
 `image uploads --all` includes completed and abandoned records. Startup and
 `doctor` report at most five unfinished filenames and their published and
 temporary file observations. They never confirm, abandon or retry upload work.

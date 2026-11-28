@@ -153,6 +153,9 @@ try {
   } else if (operation === "recover") {
     const [upload] = await db.select().from(schema.localImageUploadTable);
     await recoverImageUpload(db, root, upload.filename, true);
+  } else if (operation.startsWith("capture-")) {
+    const { runImageActionCrash } = await import("./image-action-crash.js");
+    await runImageActionCrash(db, root, operation, boundary);
   } else throw new Error(`Unknown image crash operation ${operation}`);
   if (stop) throw new Error(`Image operation never reached ${stop}`);
 } finally {

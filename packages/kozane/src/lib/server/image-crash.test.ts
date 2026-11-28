@@ -104,6 +104,119 @@ async function contents(path: string) {
   });
 }
 
+async function identity(path: string) {
+  const stat = await fs.lstat(path, { bigint: true });
+  return [stat.dev, stat.ino, stat.mtimeNs];
+}
+
+async function capturedState() {
+  client = createClient({ url: `file:${join(root, "db.sqlite")}` });
+  try {
+    const rows = async (table: string) =>
+      (await client.execute(`SELECT * FROM ${table} ORDER BY 1,2`)).rows.map((row) => ({ ...row }));
+    return {
+      owners: await rows("local_asset_manifest"),
+      runs: await rows("capture_run"),
+      executions: await rows("capture_execution"),
+      effects: await rows("capture_effect"),
+      selection: await rows("capture_selection"),
+      context: await rows("capture_context"),
+      baseline: await rows("capture_baseline"),
+      epoch: await rows("capture_epoch"),
+    };
+  } finally {
+    client.close();
+  }
+}
+
+it.each([
+  "action-body-complete",
+  "action-owner-retained",
+  "action-staging-released",
+  "action-before-commit",
+  "action-committed",
+])(
+  "preserves captured image history after process death at %s",
+  async (stop) => {
+    await run("capture-setup");
+    const initial = await snapshot();
+    const initialHistory = await capturedState();
+    expect(initial.uploads).toHaveLength(3);
+    const files = new Map<string, string>();
+    const identities = new Map<string, bigint[]>();
+    const queue = join(images(), ".pending-delete");
+    await fs.mkdir(queue, { recursive: true });
+    for (const upload of initial.uploads) {
+      const name = String(upload.filename);
+      files.set(name, (await contents(join(images(), name)))!);
+      identities.set(name, await identity(join(images(), name)));
+      await fs.writeFile(join(queue, name), "");
+    }
+    await run(
+      "capture-action",
+      stop,
+      stop === "action-committed" ? undefined : () => run("contending-cleanup"),
+    );
+    const before = await snapshot();
+    const history = await capturedState();
+    const committed = stop === "action-committed";
+    expect(before.cards).toHaveLength(committed ? 0 : 1);
+    expect(before.uploads.filter((row) => row.state === "completed")).toHaveLength(
+      committed ? 2 : 1,
+    );
+    if (!committed) expect(history).toEqual(initialHistory);
+    else {
+      expect(
+        before.uploads.every((row) => row.state === "completed" || row.state === "abandoned"),
+      ).toBe(true);
+      expect(history.runs).toHaveLength(1);
+      expect(history.runs[0]).toMatchObject({ id: "crash-action", complete: 1 });
+      expect(history.executions).toHaveLength(1);
+      const invocation = JSON.parse(String(history.runs[0].invocation));
+      expect(invocation.input.cardId).toBe(initial.cards[0].id);
+      expect(JSON.parse(String(history.executions[0].input))).toEqual(invocation.input);
+      expect(history.selection).toHaveLength(1);
+      expect(history.effects.some((row) => row.tbl === "card" && row.op === "U")).toBe(true);
+      expect(history.effects.some((row) => row.tbl === "card" && row.op === "D")).toBe(true);
+      expect(history.owners.find((row) => row.owner_id === "crash-action-staging")).toMatchObject({
+        state: "released",
+      });
+      const retained = history.owners.find((row) => row.owner_id === "crash-action")!;
+      expect(retained.state).toBe("retained");
+      const expected = [...files.keys()].map((name) => ".kozane/assets/images/" + name).sort();
+      expect(
+        JSON.parse(String(retained.manifest)).entries.map((entry: { name: string }) => entry.name),
+      ).toEqual(expected);
+      expect(JSON.parse(String(history.runs[0].asset_manifest))).toEqual(
+        JSON.parse(String(retained.manifest)),
+      );
+    }
+    await run("capture-verify");
+    await run("maintenance");
+    expect(await snapshot()).toEqual(before);
+    expect(await capturedState()).toEqual(history);
+    for (const [name, bytes] of files) {
+      expect(await contents(join(images(), name))).toBe(bytes);
+      expect(await identity(join(images(), name))).toEqual(identities.get(name));
+      expect(await contents(join(queue, name))).toBe("");
+    }
+    if (!committed) {
+      await run("capture-action");
+      expect((await snapshot()).cards).toEqual([]);
+      expect(
+        (await capturedState()).owners.find((row) => row.owner_id === "crash-action-staging"),
+      ).toMatchObject({ state: "released" });
+      await run("capture-verify");
+      await run("maintenance");
+      for (const [name, bytes] of files) {
+        expect(await contents(join(images(), name))).toBe(bytes);
+        expect(await identity(join(images(), name))).toEqual(identities.get(name));
+      }
+    }
+  },
+  60000,
+);
+
 it.each([
   ["reservation-committed", "pending", false, false],
   ["before-file", "pending", false, false],

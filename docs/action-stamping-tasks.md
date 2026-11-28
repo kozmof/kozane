@@ -231,6 +231,15 @@ Fresh processes reopen the database and run cleanup without losing pending pins
 or committed references. Competing processes refuse cleanup while upload or card
 writers remain paused. Production action-commit crash verification remains pending.
 
+Native prototype tests now terminate captured actions after the handler, retained
+owner publication and staging release, and immediately before and after commit.
+History, row effects, upload completion and ownership roll back together before
+commit. Committed history reopens without replaying the handler and retains every
+required image after live references and staging protection disappear. Tests cover
+an invocation-only abandoned upload, competing cleanup, exact persisted records
+and unchanged file identities. Production action routing and its crash matrix
+remain pending.
+
 Migration 0026 adds a durable local manifest ledger. Pending and retained owners
 protect registered baseline, effect-set, pending-work, transfer and recovery images
 from cleanup. The host verifies live or archived bytes under the image writer lock
@@ -1118,6 +1127,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Archive unused regular images through synced exclusive hard links. Preserve conflicting archive entries, resume matching interrupted links and refuse symlinked managed directories without changing outside bytes.
 - [x] Sync deletion requests before card commits and acknowledge only the original empty regular request after removal sync checks. Preserve requests after failed commits, unsafe entries, interrupted publication and request replacement.
 - [x] Terminate native image workers at reservation, temporary creation and writes, file and directory syncs, publication, card completion, archive and deletion-request boundaries. Verify database integrity and exact retained evidence after reopening, preserve queued deletion requests behind pending pins and live references, refuse cleanup from competing processes while writers remain paused, and resume cleanup or explicit recovery in fresh processes.
+- [x] Terminate native prototype actions at handler completion, retained-owner publication, staging release and both sides of commit. Verify atomic history and protection rollback, recorded invocations and effects, retained bytes after all live references disappear, competing cleanup refusal and unchanged files across restart and database retry.
 - [ ] Verify cleanup races and crashes before file creation, after installation and after action commit.
 - [ ] Enable mandatory guards and ship version one only after phases 1–5 and their verification pass.
 

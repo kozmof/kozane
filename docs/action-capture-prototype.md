@@ -19,6 +19,7 @@ pnpm exec vitest run --config vitest.source.config.ts --maxWorkers=1 \
   packages/kozane/src/lib/server/action-epoch-restart.test.ts \
   packages/kozane/src/lib/server/action-epoch-image-retention.test.ts \
   packages/kozane/src/lib/server/action-initialization.test.ts \
+  packages/kozane/src/lib/server/image-crash.test.ts \
   packages/kozane/src/services/action-projection.test.ts \
   packages/kozane/src/services/action-restoration-plan.test.ts
 ```
