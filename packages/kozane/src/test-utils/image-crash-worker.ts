@@ -156,6 +156,9 @@ try {
   } else if (operation.startsWith("capture-")) {
     const { runImageActionCrash } = await import("./image-action-crash.js");
     await runImageActionCrash(db, root, operation, boundary);
+  } else if (operation.startsWith("initial-")) {
+    const { runImageInitializationCrash } = await import("./image-initialization-crash.js");
+    await runImageInitializationCrash(db, root, operation, boundary);
   } else throw new Error(`Unknown image crash operation ${operation}`);
   if (stop) throw new Error(`Image operation never reached ${stop}`);
 } finally {

@@ -920,6 +920,16 @@ Native file tests verify snapshots during competing preparation and activation,
 and inspection with missing image files. Production integration remains pending.
 See [staged initialization inspection](prototype-capture-initialization.md#inspect-staged-initialization).
 
+Native subprocess tests now interrupt initial capture on both sides of staging,
+repair, candidate reservation, candidate publication and activation commits.
+They also terminate during the first validation image read after reservation.
+Fresh connections verify durable schema and rows, integrity, persistent write
+guards and cleanup serialization. Resuming the original identity preserves exact
+timestamps, local metadata, image bytes and queued deletion requests. Completed
+retries preserve repair progress and retained ownership. Production initialization
+and browser verification remain pending. See
+[initialization boundary verification](prototype-capture-initialization.md#verify-the-boundaries).
+
 ## Version one
 
 Complete phases 1–5 before shipping stamping and restoration. Keep guards opt-in
@@ -1006,6 +1016,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Recheck initial staging authority during candidate reads and locked reservation and publication. Verify final descriptor, progress, retained ownership and context after metadata writes, and refuse concurrent cancellation or changed publication metadata while preserving earlier protection and evidence.
 - [x] Verify first epoch activation after all metadata writes and initial staging completion. Require exact tagged epoch, baseline and archive rows, an empty selection, unchanged retained history and candidate ownership, and verify rollback and restart without repeating committed repair.
 - [x] Inspect matching staged initialization through one read snapshot without writes, repair, image reads or validation database allocation. Report durable phases and ownership, refuse inconsistent state, preserve completed edits and releases, and verify competing publication and activation on native files.
+- [x] Terminate native initial-capture workers before and after staging, repair, candidate reservation, candidate publication and activation commits, plus validation image reads. Verify durable schema and rows, write guards, cleanup contention, exact timestamps and metadata, and resume the same initialization through completed retries with retained images and deletion evidence.
 - [ ] Reconstruct the target projection from the baseline and selected complete effect sets in materialization order. Check every full before image.
 - [x] Expose pure shared reconstruction from a complete baseline and selected effect records. Require separately trusted IDs, order and expected counts, reject truncation and ordinal gaps, and compare full tagged before images without SQL coercion. Verify captured cascades on native and Node WASM adapters.
 - [x] Bind canonical shared row-history payloads to checkpoint identities, selected IDs, counts, UTF-8 byte lengths and SHA-256 hashes. Verify separately retained descriptors before SQL allocation and preserve exact intermediate effects, TEXT cells and caller-owned inputs while hashing.

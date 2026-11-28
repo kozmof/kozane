@@ -207,6 +207,19 @@ metadata, unchanged connection flags, temporary schema refusal and read-completi
 failures. Native file tests keep observations consistent while another connection
 prepares or activates, and inspect missing images without touching their bytes.
 
+`lib/server/image-crash.test.ts` kills native subprocesses on both sides of the
+staging, repair, candidate reservation, candidate publication and activation
+commits. It also interrupts the first validation image read after reservation.
+Each worker acknowledges its boundary before termination. Fresh connections
+compare committed schema and rows, check database integrity and verify persistent
+write guards. Competing cleanup must refuse a paused writer's lock.
+
+The tests resume the original request through activation and retry completed
+steps. They check repair progress, pending and retained candidate ownership,
+atomic staging-pin release, exact timestamps beyond JavaScript's safe integer
+range and unchanged local metadata. Cleanup and restarts preserve image bytes,
+file identity and queued deletion evidence.
+
 Browser runtime verification and production initialization integration remain
 pending. The existing fixture installer remains an immediate setup helper for
 other tests. The staged initialization functions establish the restartable
