@@ -36,7 +36,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same thirteen suite files from
+All three commands use the same fourteen suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion and manifest protection.
 WASM and browser runs also check worker queue and read-snapshot behavior.
@@ -259,6 +259,20 @@ New actions append to the restored selection while retaining unselected origin
 history. Validation errors, installation SQL errors and read-back mismatches
 leave rows, selection and markers unchanged. Ordinary unstamped writes remain
 refused after success and rollback.
+
+Restoration binds all captured history, schema and migration records before
+reading image bytes. It rechecks that binding after taking the writer lock.
+Local edits committed during image reads remain current. Validation callbacks
+must leave the live source unchanged before replacement starts.
+
+Final checks run after selection installation and marker cleanup. They compare
+rows with the owned target, require exact selection positions and preserve all
+retained history, capture sequence values, guards and migration records.
+All fourteen portable local tables and three destination authority tables remain
+unchanged. Local receipts compare SQL storage classes, raw bytes and REAL bits
+without decoding observations, including unsafe integers, invalid TEXT bytes,
+blobs and non-finite values. Trigger changes during deletion, loading, selection
+or cleanup roll back the replacement and permit a clean retry.
 
 This method exists only in test fixtures. It replaces shared taskspace identity
 while preserving local metadata for present and absent taskspaces. Restored rows

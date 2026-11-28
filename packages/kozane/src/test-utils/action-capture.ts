@@ -32,6 +32,10 @@ import type {
 } from "../../../core/src/actions/execution.js";
 
 import { capturedTables, captureApplicationRows } from "./action-tables.js";
+import {
+  localTableNames,
+  recoveryDestinationTableNames,
+} from "../../../core/src/actions/local-tables.js";
 export { capturedTables, captureApplicationRows } from "./action-tables.js";
 import { validateApplicationProjection, installationStatement } from "./action-validation.js";
 import { createRestorationPlan } from "../../../core/src/actions/restoration-plan.js";
@@ -55,8 +59,21 @@ export type CaptureAssetPublisher = (
     | { readonly kind: "effect-set"; readonly id: string; readonly manifest: AssetManifest },
 ) => Promise<void>;
 
-/** Keep host ownership publication from changing captured state through callbacks or triggers. */
-async function publicationReceipt(tx: Tx) {
+/** Read tagged receipt rows without converting SQL integers through driver numbers. */
+async function capturedTableRows(tx: Tx | ReadTx, name: string) {
+  const columns = (await tx.values(sql.raw(`PRAGMA main.table_info(${quote(name)})`))).map(
+    (column) => String(column[1]),
+  );
+  if (!columns.length) throw Error(`Missing capture receipt table: ${name}`);
+  return (await tx.values(sql.raw(`SELECT ${captureRowSql(columns)} FROM main.${quote(name)}`)))
+    .map((value) => JSON.stringify(decodeCapturedRow(String(value[0]))))
+    .sort();
+}
+async function captureStateReceipt(
+  tx: Tx | ReadTx,
+  excluded: readonly string[] = [],
+  includeRows = true,
+) {
   const schema = await tx.values(
     sql`SELECT 'main',type,name,tbl_name,sql FROM main.sqlite_schema
         UNION ALL SELECT 'temp',type,name,tbl_name,sql FROM sqlite_temp_schema
@@ -68,14 +85,7 @@ async function publicationReceipt(tx: Tx) {
   const history: Record<string, string[]> = {};
   for (const row of tables) {
     const name = String(row[0]);
-    const columns = (await tx.values(sql.raw(`PRAGMA main.table_info(${quote(name)})`))).map(
-      (column) => String(column[1]),
-    );
-    history[name] = (
-      await tx.values(sql.raw(`SELECT ${captureRowSql(columns)} FROM main.${quote(name)}`))
-    )
-      .map((value) => JSON.stringify(decodeCapturedRow(String(value[0]))))
-      .sort();
+    if (!excluded.includes(name)) history[name] = await capturedTableRows(tx, name);
   }
   const sequence = await tx.values(
     sql.raw(
@@ -86,8 +96,41 @@ async function publicationReceipt(tx: Tx) {
     schema: schema.map((row) => Array.from(row)),
     history,
     sequence: sequence.map((row) => decodeCapturedRow(String(row[0]))),
-    rows: await captureApplicationRows(tx),
+    migrations: await capturedTableRows(tx, "__drizzle_migrations"),
+    rows: includeRows ? await captureApplicationRows(tx) : undefined,
   });
+}
+/** Preserve local values opaquely, including unsupported TEXT bytes and non-finite observations. */
+async function localRestorationReceipt(tx: Tx) {
+  const result: Record<string, string[]> = {};
+  const bits = new DataView(new ArrayBuffer(8));
+  for (const name of [...localTableNames, ...recoveryDestinationTableNames]) {
+    const columns = (await tx.values(sql.raw(`PRAGMA main.table_info(${quote(name)})`))).map(
+      (row) => quote(String(row[1])),
+    );
+    if (!columns.length) throw Error(`Missing local restoration table: ${name}`);
+    const values = await tx.values(
+      sql.raw(
+        `SELECT json_array(${columns.flatMap((column) => [`typeof(${column})`, `hex(${column})`]).join(",")}),${columns.map((column) => `CASE WHEN typeof(${column})='real' THEN ${column} ELSE NULL END`).join(",")} FROM main.${quote(name)}`,
+      ),
+    );
+    result[name] = values
+      .map((row) => {
+        const fields = Array.from(row);
+        if (fields.length !== columns.length + 1 || typeof fields[0] !== "string")
+          throw Error("Unreadable local restoration receipt");
+        return JSON.stringify(
+          fields.map((value, index) => {
+            if (index === 0 || value === null) return value;
+            if (typeof value !== "number") throw Error("Unreadable local REAL observation");
+            bits.setFloat64(0, value);
+            return bits.getBigUint64(0).toString(16).padStart(16, "0");
+          }),
+        );
+      })
+      .sort();
+  }
+  return JSON.stringify(result);
 }
 async function publishCaptureAssets(
   tx: Tx,
@@ -95,10 +138,10 @@ async function publishCaptureAssets(
   publication: Parameters<CaptureAssetPublisher>[1],
 ) {
   if (!publisher) return;
-  const receipt = await publicationReceipt(tx);
+  const receipt = await captureStateReceipt(tx);
   await publisher(tx, publication);
   await verifyActionConnection((statement) => tx.values(sql.raw(statement)));
-  if ((await publicationReceipt(tx)) !== receipt)
+  if ((await captureStateReceipt(tx)) !== receipt)
     throw Error("Capture state changed during asset publication");
 }
 function attachment(value: unknown, required: readonly string[]) {
@@ -491,7 +534,10 @@ export async function openCapturePrototype(
       },
     ) => {
       const selected = [...runIds];
-      const prepared = await withReadTx(db, (tx) => reconstruct(tx, selected));
+      const prepared = await withReadTx(db, async (tx) => ({
+        ...(await reconstruct(tx, selected)),
+        receipt: await captureStateReceipt(tx, [], false),
+      }));
       // Host reads and transfers belong outside SQLite transactions. Staging pins remain a separate gate.
       await verifyAssetManifest(
         prepared.assets,
@@ -508,10 +554,26 @@ export async function openCapturePrototype(
         if (!empty(await marker(tx)))
           throw new Error("Restoration requires an empty record marker");
         const current = await reconstruct(tx, selected);
-        if (current.stamp !== prepared.stamp)
+        if (
+          current.stamp !== prepared.stamp ||
+          (await captureStateReceipt(tx, [], false)) !== prepared.receipt
+        )
           throw new Error("Capture history changed while staging restoration assets");
         const { projection } = current;
+        const source = await captureStateReceipt(tx);
+        const local = await localRestorationReceipt(tx);
+        const protectedState = await captureStateReceipt(
+          tx,
+          ["capture_context", "capture_selection"],
+          false,
+        );
         await validateApplicationProjection(createDatabase, projection);
+        if (
+          (await captureStateReceipt(tx)) !== source ||
+          (await localRestorationReceipt(tx)) !== local
+        )
+          throw Error("Capture state changed during restoration validation");
+        await verifyActionConnection((query) => tx.values(sql.raw(query)));
         await tx.run(sql`UPDATE capture_context SET mode='restore' WHERE singleton=1`);
         for (const name of plan.deleteOrder) await tx.run(sql.raw(`DELETE FROM ${quote(name)}`));
         for (const { name } of plan.loadOrder)
@@ -525,6 +587,28 @@ export async function openCapturePrototype(
         await verify(tx);
         await tx.run(sql`UPDATE capture_context SET mode='record' WHERE singleton=1`);
         if (!empty(await marker(tx))) throw new Error("Restoration marker cleanup failed");
+        const loaded = await captureApplicationRows(tx);
+        for (const table of capturedTables)
+          projection.verifyInstalledRows(
+            table.name,
+            loaded.filter((row) => row.table === table.name).map((row) => row.row),
+          );
+        const expectedSelection = selected
+          .map((id, index) =>
+            JSON.stringify({ position: ["integer", String(index)], run_id: ["text", id] }),
+          )
+          .sort();
+        if (
+          JSON.stringify(await capturedTableRows(tx, "capture_selection")) !==
+          JSON.stringify(expectedSelection)
+        )
+          throw Error("Restoration selection changed during installation");
+        if (
+          (await captureStateReceipt(tx, ["capture_context", "capture_selection"], false)) !==
+            protectedState ||
+          (await localRestorationReceipt(tx)) !== local
+        )
+          throw Error("Restoration changed protected history or local metadata");
         await verifyActionConnection((query) => tx.values(sql.raw(query)));
       });
     },

@@ -93,6 +93,16 @@ Node WASM tests cover continued recording, failed validation, partial installati
 and read-back rollback. Production restoration still requires epoch and local
 metadata integration.
 
+Prototype restoration now binds complete captured history across image staging
+and refuses validation callbacks that change live state. After marker cleanup,
+it rechecks exact target rows and selection positions while preserving history,
+schema, guards, migration records and capture sequence values. Opaque receipts
+preserve all portable local tables and destination authorities without decoding
+timestamps or observations. Native and Node WASM tests cover trigger changes
+during deletion, loading, selection and cleanup, retained unselected history,
+clean retries and local edits committed during image reads. Production
+restoration and browser verification remain pending.
+
 Taskspace records now expose transaction-bound database creation, label edits,
 location updates and deletion. Label edits preserve local observations, and
 location updates preserve both shared timestamps. CLI scans use the location
@@ -1018,6 +1028,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Prototype isolated application projection validation with constraints, trigger invariants and exact read-back on libsql and Node WASM.
 - [x] Prototype atomic populated-row replacement and selected-history bookkeeping with active guards, suppressed mutation triggers and rollback checks on libsql and Node WASM.
 - [x] Verify populated migration, hidden retained taskspace attachments and shared restoration without remote attachment installation on libsql and Node WASM.
+- [x] Recheck prototype restoration after marker cleanup against owned target rows and exact selection positions. Bind complete history across image staging, refuse validation-side changes, preserve all portable local rows and destination authority opaquely, and verify trigger rollback, clean retries and concurrent local observations on native and Node WASM.
 - [ ] Add workspace and epoch identities, schema and encoding versions, baseline hashes and restoration selections.
 - [ ] Implement restartable initial baseline capture for populated and seeded databases with application writes blocked until activation.
 - [x] Prototype initial baseline staging with atomic guard installation, persistent write blocking and pending image protection. Validate candidates separately and atomically activate the first epoch with staging completion. Verify initialization and failure boundaries on native and Node WASM adapters, plus native restart and cleanup contention.
