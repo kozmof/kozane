@@ -4,7 +4,7 @@ import { withTx } from "../database.js";
 import { createTestDB } from "../../test-utils/db.js";
 import { createNamespace } from "./namespace.js";
 import { cardTable, layerTable, partitionTable, localImageUploadTable } from "../schema.js";
-import { completeImageUploadsInTx } from "./image-upload.js";
+import { completeImageUploadsInTx, pinnedImageNames, abandonedImageNames } from "./image-upload.js";
 
 let db: Awaited<ReturnType<typeof createTestDB>>;
 const first = "00000000-0000-4000-8000-000000000001.svg";
@@ -50,6 +50,8 @@ async function timestamps() {
 it.each([
   "9007199254740993",
   "-9007199254740995",
+  "9223372036854775807",
+  "-9223372036854775808",
   "1.0000000000000002",
   "CAST(x'610062' AS TEXT)",
   "x'80ff00'",
@@ -92,24 +94,101 @@ it("verifies every receipt after the entire completion batch", async () => {
   expect(await db.select().from(localImageUploadTable)).toEqual(before);
 });
 
-it.each(["created_at", "installed_at"])(
-  "refuses changed %s REAL bits even when SQLite text formatting stays the same",
-  async (field) => {
-    await db.run(
-      sql.raw(
-        `UPDATE local_image_upload SET ${field}=1.0000000000000002 WHERE filename='${first}'`,
-      ),
-    );
-    const before = await timestamps();
-    await db.run(
-      sql.raw(`CREATE TRIGGER rewrite_real AFTER UPDATE ON local_image_upload
-  WHEN OLD.state='installed' AND NEW.state='completed'
-  BEGIN UPDATE local_image_upload SET ${field}=1.0000000000000004 WHERE filename=NEW.filename; END`),
-    );
-    await expect(complete()).rejects.toThrow("completion");
-    expect(await timestamps()).toEqual(before);
+it.each([
+  "9223372036854775807",
+  "-9223372036854775808",
+  "1.0000000000000002",
+  "CAST(x'610062' AS TEXT)",
+  "x'80ff00'",
+  "CAST('1e999' AS REAL)",
+])("enumerates active and abandoned names without decoding timestamps %s", async (value) => {
+  const abandoned = "00000000-0000-4000-8000-000000000004.svg";
+  await db.run(sql`INSERT INTO local_image_upload(filename,byte_length,sha256,state,created_at,
+    abandoned_at,abandon_reason,error) VALUES(${abandoned},3,${"b".repeat(64)},'abandoned',1,2,'Reviewed','Original error')`);
+  await db.run(
+    sql.raw(`UPDATE local_image_upload SET created_at=${value},
+    installed_at=CASE WHEN installed_at IS NOT NULL THEN ${value} ELSE NULL END,
+    abandoned_at=CASE WHEN abandoned_at IS NOT NULL THEN ${value} ELSE NULL END`),
+  );
+  expect(await withTx(db, pinnedImageNames)).toEqual(new Set([first, second, pending]));
+  expect(await withTx(db, abandonedImageNames)).toEqual(new Set([abandoned]));
+  const before = await timestamps();
+  await complete();
+  expect(await timestamps()).toEqual(before);
+  expect(await withTx(db, pinnedImageNames)).toEqual(new Set([second, pending]));
+  expect(await withTx(db, abandonedImageNames)).toEqual(new Set([abandoned]));
+});
+
+it.each(["statement", "commit"])(
+  "rolls back a new card reference and upload completion after %s failure",
+  async (failure) => {
+    await db.delete(cardTable);
+    const before = await db.select().from(localImageUploadTable);
+    if (failure === "commit") {
+      await db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
+      await db.run(
+        sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+      );
+    }
+    let observed: string | undefined;
+    await expect(
+      withTx(db, async (tx) => {
+        await tx.insert(cardTable).values({
+          id: "new-reference",
+          layerId,
+          partitionId,
+          content: "kozane-image:/api/images/" + first,
+        });
+        await completeImageUploadsInTx(tx);
+        observed = (
+          await tx
+            .select({ state: localImageUploadTable.state })
+            .from(localImageUploadTable)
+            .where(eq(localImageUploadTable.filename, first))
+        )[0]?.state;
+        if (failure === "commit") await tx.run(sql`INSERT INTO deferred_child VALUES('missing')`);
+        else throw new Error("Reference publication failed");
+      }),
+    ).rejects.toThrow();
+    expect(observed).toBe("completed");
+    expect(await db.select().from(cardTable)).toEqual([]);
+    expect(await db.select().from(localImageUploadTable)).toEqual(before);
+    expect(await withTx(db, pinnedImageNames)).toEqual(new Set([first, second, pending]));
   },
 );
+
+it.each(["delete", "replace"])(
+  "refuses completion after a trigger changes the live card reference (%s)",
+  async (change) => {
+    const before = await db.select().from(localImageUploadTable);
+    const cards = await db.select().from(cardTable);
+    await db.run(
+      sql.raw(`CREATE TRIGGER change_reference AFTER UPDATE ON local_image_upload
+      WHEN OLD.state='installed' AND NEW.state='completed' BEGIN ${
+        change === "delete"
+          ? "DELETE FROM card WHERE id='first'"
+          : `UPDATE card SET content='kozane-image:/api/images/${second}' WHERE id='first'`
+      }; END`),
+    );
+    await expect(complete()).rejects.toThrow("completion");
+    expect(await db.select().from(cardTable)).toEqual(cards);
+    expect(await db.select().from(localImageUploadTable)).toEqual(before);
+  },
+);
+
+it.each(["created_at", "installed_at"])("refuses changed %s REAL timestamp bits", async (field) => {
+  await db.run(
+    sql.raw(`UPDATE local_image_upload SET ${field}=1.0000000000000002 WHERE filename='${first}'`),
+  );
+  const before = await timestamps();
+  await db.run(
+    sql.raw(`CREATE TRIGGER rewrite_real AFTER UPDATE ON local_image_upload
+  WHEN OLD.state='installed' AND NEW.state='completed'
+  BEGIN UPDATE local_image_upload SET ${field}=1.0000000000000004 WHERE filename=NEW.filename; END`),
+  );
+  await expect(complete()).rejects.toThrow("completion");
+  expect(await timestamps()).toEqual(before);
+});
 
 it("preserves a large imported pending pin set while completing a linked image", async () => {
   await db.run(

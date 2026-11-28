@@ -15,6 +15,10 @@ export const captureSuites = Object.freeze([
   "packages/kozane/src/db/api/action-epochs.test.ts",
   "packages/kozane/src/db/api/action-initialization.test.ts",
   "packages/kozane/src/db/api/recovery-checkpoint-capture.test.ts",
+  "packages/kozane/src/db/api/image-upload.test.ts",
+  "packages/kozane/src/db/api/image-upload-completion.test.ts",
+  "packages/kozane/src/db/api/asset-manifest.test.ts",
+  "packages/kozane/src/db/api/asset-manifest-publication.test.ts",
 ]);
 export function actionCapturePlan(adapter, environment = process.env) {
   if (!["native", "wasm", "browser"].includes(adapter))

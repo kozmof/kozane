@@ -39,6 +39,12 @@ Creation and installation timestamps retain their SQL storage class and value,
 including integers outside JavaScript's safe range, exact REAL values, text and
 blobs. Completion changes no timestamp values on unrelated pins.
 
+Database completion and pin-name queries run on native SQLite and Node WASM.
+The [fixed capture gate](action-capture-prototype.md#run-the-checks) requires upload
+migration, completion and manifest protection tests on every adapter. Completion
+tests cover both signed 64-bit timestamp limits, reference and pin rollback,
+changed references after triggers and imported pin sets larger than one query batch.
+
 Completed records retain metadata while live card references protect the bytes.
 Pending and installed records pin files even when no card refers to them. The
 collector and queued deletion worker acquire the same writer lock before reading

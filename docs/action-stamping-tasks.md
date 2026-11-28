@@ -198,6 +198,13 @@ doctor inspect unfinished records without retrying work. Production history
 manifests and transfer pins remain pending. See
 [local image upload staging](image-upload-staging.md).
 
+Upload completion and active or abandoned pin-name queries now work on native and
+Node WASM adapters. Positional query reads preserve exact SQL metadata and clock
+values across driver row formats. Tests cover reference and pin rollback, changed
+references after triggers and both signed 64-bit timestamp limits. Every fixed
+capture gate now requires the upload migration, completion and manifest protection
+suites. Browser runtime verification remains pending.
+
 Image cleanup now preserves archive collisions and refuses symlinked managed
 directories. It archives regular files through synced exclusive hard links and
 can finish an interrupted link without replacing retained bytes. Deletion
@@ -920,6 +927,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 ### 2. Prove capture and restoration on every adapter
 
 - [x] Add fixed native, WASM and browser capture gate commands with complete suite-report checks. Require WASM checks during workspace verification and browser checks in CI and full local release preparation without treating skipped suites as runtime verification.
+- [x] Require upload migration, upload completion and manifest receipt and protection suites in every fixed adapter gate. Keep the complete suite inventory and refusal of skipped, missing or focused tests.
 - [ ] Prototype persistent `BEFORE` capture with an unconstrained row projection on every supported adapter.
 - [x] Implement the tagged row-value codec for baseline rows, primary keys and full effect images.
 - [x] Integrate test-only capture across all application tables with real service actions, execution attribution and full projection read-back on libsql and Node WASM.
@@ -1076,6 +1084,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Reserve image names with durable staging pins before files become visible, then write and verify their bytes.
 - [ ] Commit image references, manifests and staging completion together. Preserve staging pins after rollback.
 - [x] Complete installed upload pins with application card create and update transactions. Preserve immutable metadata and pin protection after statement or commit failures.
+- [x] Complete upload pins and enumerate active and abandoned filenames through portable native and WASM queries. Preserve exact SQL timestamps and reference rollback, verify changed references after triggers and keep large imported pin sets protected.
 - [ ] Serialize file installation, staging transitions and cleanup decisions so protection transfers without a gap.
 - [x] Serialize local upload installation, card-reference pin transfer and cleanup with the database writer lock. Preserve pending files and deletion requests during contention and rollback.
 - [ ] Protect assets needed by live rows, uploads, staged transfers, pending work, retained history and recovery records.

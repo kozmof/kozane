@@ -12,7 +12,14 @@ import {
 
 test("all adapters retain the complete capture, restoration, asset and epoch gate", () => {
   assert.ok(Object.isFrozen(captureSuites));
-  assert.equal(new Set(captureSuites).size, 8);
+  assert.equal(new Set(captureSuites).size, 12);
+  for (const file of [
+    "image-upload",
+    "image-upload-completion",
+    "asset-manifest",
+    "asset-manifest-publication",
+  ])
+    assert.ok(captureSuites.includes(`packages/kozane/src/db/api/${file}.test.ts`));
   for (const suite of captureSuites) assert.ok(existsSync(suite), `Missing capture suite ${suite}`);
   for (const adapter of ["native", "wasm", "browser"]) {
     const { args } = actionCapturePlan(adapter, {});
