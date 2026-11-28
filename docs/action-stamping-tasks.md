@@ -272,6 +272,15 @@ tests verify atomic owner publication and staging preservation after publication
 and commit failures. This remains a prototype integration rather than production
 action routing.
 
+Baseline and action publication now recheck captured state after the ownership
+callback. Tagged receipts preserve history, execution metadata, selection,
+epochs, migration state, guards, shared rows and sequence values. Schema and
+connection checks refuse temporary shadows and disabled flags. Native and Node
+WASM tests cover callback and ledger-trigger changes, earlier retained runs,
+unsafe integers, adjacent REAL values and storage classes. The fixed capture
+gate requires this publication suite on every adapter. Production routing and
+browser verification remain pending.
+
 An internal local recovery snapshot now captures all fourteen portable local tables and the
 shared baseline and effect-set selection in one adapter read transaction. It
 preserves tagged SQLite values and absent taskspace metadata, requires complete
@@ -1130,6 +1139,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Copy complete published-bundle image requirements into a staged destination under explicit complete or shared-only identities. Commit protection before file creation, publish exact immutable bytes without overwrites, reuse verified finals and archives, preserve interruption evidence and pending pins after failures, and serialize final retention with cleanup.
 - [x] Retain all eight bundle payloads and their index in staged complete or shared-only destinations after image installation. Reopen without source catalogs or files, verify trusted descriptors and exact SQL states, preserve interrupted evidence and recheck file identities and destination protection without installing production history or activating writes.
 - [x] Connect prototype baseline and effect-set publication to local manifest ownership. Verify protected files, atomic staging handoff and upload completion, cleanup contention and retained images after history is deselected.
+- [x] Recheck capture receipts after prototype baseline and action ownership publication. Preserve exact history, execution metadata, schema, guards, epochs, migration state, sequence and shared rows. Verify callback and ledger-trigger rollback, earlier retained history and connection flags on native and Node WASM, and require the suite in every capture gate.
 - [x] Connect prototype epoch candidates to durable baseline image owners. Reserve protection before image reads, retain it with candidate publication, require exact retained protection at activation and preserve earlier owners and pins after failed validation or commits. Verify restart, cleanup contention and protection after the last live reference disappears.
 - [x] Recover verified published uploads or explicitly abandon reviewed pins without repeating filesystem work. Preserve intent, errors and decisions, and keep live references protected during cleanup.
 - [x] Verify image upload recovery and abandonment receipts and card-reference presence after database triggers. Preserve exact intended metadata and decision evidence, recheck recovered bytes and temporary-file absence, and retain prior pins and newer disk state after refused publication.

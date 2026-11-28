@@ -36,11 +36,12 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same twelve suite files from
+All three commands use the same thirteen suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
-asset history, epochs, upload completion and manifest protection. WASM and browser runs also
-check worker queue and read-snapshot behavior. The runner selects the adapter
-explicitly, bounds workers and refuses extra filters or focused tests. It checks
+asset history and publication, epochs, upload completion and manifest protection.
+WASM and browser runs also check worker queue and read-snapshot behavior.
+The runner selects the adapter explicitly, bounds workers and refuses extra
+filters or focused tests. It checks
 the test report for every required file and rejects failed, skipped, empty or
 missing suites. These commands do not build packages.
 
@@ -182,6 +183,14 @@ Verification, statement and deferred commit failures preserve staging protection
 without publishing partial ownership. Application upload completion also rolls
 back with a failed captured action. Cleanup from another connection cannot pass
 the writer boundary during publication.
+
+Publication also checks a receipt after the host callback finishes. The receipt
+requires unchanged capture history, execution metadata, selection, epochs,
+migration progress, guards, shared rows and the capture sequence. Tagged reads
+preserve exact integers, REAL bits and storage classes. Schema checks include
+temporary objects so a callback cannot leave shadow tables behind. Both connection
+flags must remain enabled. Callback or ledger-trigger changes roll back the
+baseline or action together with ownership transfer and staging release.
 
 Images referenced only by invocations or intermediate row images remain protected
 after the final card is deleted. Restoring an earlier selection preserves owners

@@ -54,6 +54,53 @@ export type CaptureAssetPublisher = (
     | { readonly kind: "baseline"; readonly manifest: AssetManifest }
     | { readonly kind: "effect-set"; readonly id: string; readonly manifest: AssetManifest },
 ) => Promise<void>;
+
+/** Keep host ownership publication from changing captured state through callbacks or triggers. */
+async function publicationReceipt(tx: Tx) {
+  const schema = await tx.values(
+    sql`SELECT 'main',type,name,tbl_name,sql FROM main.sqlite_schema
+        UNION ALL SELECT 'temp',type,name,tbl_name,sql FROM sqlite_temp_schema
+        ORDER BY 1,2,3`,
+  );
+  const tables = await tx.values(
+    sql`SELECT name FROM main.sqlite_schema WHERE type='table' AND name GLOB 'capture_*' ORDER BY name`,
+  );
+  const history: Record<string, string[]> = {};
+  for (const row of tables) {
+    const name = String(row[0]);
+    const columns = (await tx.values(sql.raw(`PRAGMA main.table_info(${quote(name)})`))).map(
+      (column) => String(column[1]),
+    );
+    history[name] = (
+      await tx.values(sql.raw(`SELECT ${captureRowSql(columns)} FROM main.${quote(name)}`))
+    )
+      .map((value) => JSON.stringify(decodeCapturedRow(String(value[0]))))
+      .sort();
+  }
+  const sequence = await tx.values(
+    sql.raw(
+      `SELECT ${captureRowSql(["name", "seq"])} FROM main.sqlite_sequence WHERE name='capture_run'`,
+    ),
+  );
+  return JSON.stringify({
+    schema: schema.map((row) => Array.from(row)),
+    history,
+    sequence: sequence.map((row) => decodeCapturedRow(String(row[0]))),
+    rows: await captureApplicationRows(tx),
+  });
+}
+async function publishCaptureAssets(
+  tx: Tx,
+  publisher: CaptureAssetPublisher | undefined,
+  publication: Parameters<CaptureAssetPublisher>[1],
+) {
+  if (!publisher) return;
+  const receipt = await publicationReceipt(tx);
+  await publisher(tx, publication);
+  await verifyActionConnection((statement) => tx.values(sql.raw(statement)));
+  if ((await publicationReceipt(tx)) !== receipt)
+    throw Error("Capture state changed during asset publication");
+}
 function attachment(value: unknown, required: readonly string[]) {
   const parsed = parseAssetManifest(value);
   const selected = selectAssetManifest(parsed, required);
@@ -254,7 +301,7 @@ export async function installCapturePrototypeInTx(
     }
   }
   await rememberCaptureGuards(tx);
-  await publishAssets?.(tx, { kind: "baseline", manifest: assets });
+  await publishCaptureAssets(tx, publishAssets, { kind: "baseline", manifest: assets });
 }
 
 /** Reopen persisted test history without reinstalling capture guards or allocating a baseline. */
@@ -419,7 +466,11 @@ export async function openCapturePrototype(
           sql`INSERT INTO capture_selection(position,run_id) SELECT coalesce(max(position)+1,0),${runId} FROM capture_selection`,
         );
         await verify(tx);
-        await publishAssets?.(tx, { kind: "effect-set", id: runId, manifest: assets });
+        await publishCaptureAssets(tx, publishAssets, {
+          kind: "effect-set",
+          id: runId,
+          manifest: assets,
+        });
       },
     };
   }
