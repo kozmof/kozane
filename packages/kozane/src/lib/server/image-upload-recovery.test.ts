@@ -484,7 +484,7 @@ it.each([false, true])(
   },
 );
 
-it.each(["", "   ", "\0", "x".repeat(1001)])(
+it.each(["", "   ", "\0", "x".repeat(1001), "\ud800", "\udfff"])(
   "refuses invalid abandonment reasons %#",
   async (reason) => {
     const pending = await interrupted();

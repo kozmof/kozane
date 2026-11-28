@@ -17,6 +17,11 @@ installation triggers finish, it verifies the final receipt, published bytes,
 safe image directories and absence of a temporary file. Changed publication
 retains the pending pin and current disk state without repeating installation.
 
+Reservation, installation and error recording also preserve every manifest owner
+and every other upload. Each transaction compares the current protection records
+before and after its work. Refused publication rolls back triggered changes.
+Separate decisions committed between phases remain intact.
+
 The file is synced before publication. Directory entries are synced where Node
 supports directory fsync. Windows skips directory fsync. Filesystem callbacks run
 once and are never retried automatically.
@@ -107,6 +112,10 @@ and retained evidence. A changed receipt or reference rolls back database change
 and preserves the earlier pin. Changed disk bytes, temporary files and symlinks
 remain available for review without repeating installation.
 
+Recovery checks other owners and uploads across its byte reads and confirmation.
+A matching installed retry rechecks its original upload record, card-reference
+presence and other protection before acknowledging success.
+
 Review blocked or unused uploads before abandoning their pin.
 
 ```sh
@@ -119,6 +128,8 @@ and installation time and records a separate decision time and reason. Repeating
 the same decision makes no changes. Another reason cannot replace it. Completed
 records cannot be abandoned. Failed statements or commits retain the prior state
 and pin. The shared writer lock prevents release during an active installation.
+Reasons must contain valid Unicode. Abandonment also preserves every manifest
+owner and every other upload record.
 
 Abandonment verifies the final decision and retained metadata after database
 triggers finish. Card-reference presence must still match the inspected state.

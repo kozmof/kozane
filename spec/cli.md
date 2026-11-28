@@ -808,7 +808,7 @@ Preview release of a reviewed image upload pin. The default is read-only.
 
 | Option | Description |
 | --- | --- |
-| `--reason <reason>` | Required reason of 1–1000 characters without NUL, trimmed before recording |
+| `--reason <reason>` | Required reason of 1–1000 characters without NUL, trimmed before recording. Malformed Unicode is refused |
 | `--apply` | Release only this upload pin and retain its evidence and decision |
 
 Applying records an abandonment time and reason while preserving intent, errors and

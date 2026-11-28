@@ -212,6 +212,14 @@ records roll back with dependent card writes. Native and Node WASM checks cover
 opaque timestamps across all protection states and selected batches larger than
 one thousand uploads.
 
+Reservation, installation, error recording, recovery and abandonment now preserve
+all protection outside their own upload. Recovery binds these checks across byte
+reads and rechecks matching installed retries before acknowledging success.
+Separate owner decisions committed after installation rollback remain intact when
+error recording begins. Native host tests verify refused publication, retained
+disk evidence and opaque unrelated timestamps. Abandonment reasons reject
+malformed Unicode before recording a decision.
+
 Image cleanup now preserves archive collisions and refuses symlinked managed
 directories. It archives regular files through synced exclusive hard links and
 can finish an interrupted link without replacing retained bytes. Deletion
@@ -1106,6 +1114,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Recover verified published uploads or explicitly abandon reviewed pins without repeating filesystem work. Preserve intent, errors and decisions, and keep live references protected during cleanup.
 - [x] Verify image upload recovery and abandonment receipts and card-reference presence after database triggers. Preserve exact intended metadata and decision evidence, recheck recovered bytes and temporary-file absence, and retain prior pins and newer disk state after refused publication.
 - [x] Verify upload reservation, installation, error recording and card-reference completion after database triggers. Preserve separately committed errors, verify the whole completion batch and other unfinished pins, retain exact SQL timestamps and refuse changed disk publication without repeating installation.
+- [x] Preserve all other owners and uploads through reservation, installation, error recording, recovery and abandonment. Bind recovery checks across byte reads and matching installed retries, keep separately committed owner decisions intact between phases and preserve original pins and disk evidence after refusal.
 - [x] Archive unused regular images through synced exclusive hard links. Preserve conflicting archive entries, resume matching interrupted links and refuse symlinked managed directories without changing outside bytes.
 - [x] Sync deletion requests before card commits and acknowledge only the original empty regular request after removal sync checks. Preserve requests after failed commits, unsafe entries, interrupted publication and request replacement.
 - [x] Terminate native image workers at reservation, temporary creation and writes, file and directory syncs, publication, card completion, archive and deletion-request boundaries. Verify database integrity and exact retained evidence after reopening, preserve queued deletion requests behind pending pins and live references, refuse cleanup from competing processes while writers remain paused, and resume cleanup or explicit recovery in fresh processes.

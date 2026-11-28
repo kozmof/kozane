@@ -8,6 +8,10 @@ import { localImageUploadTable } from "../../db/schema.js";
 import { lockImageAssetWork } from "../../db/api/image-upload.js";
 import { assertImageAssetIdentityInTx } from "../../db/api/asset-manifest.js";
 import {
+  readImageProtectionStateInTx,
+  assertImageProtectionStateInTx,
+} from "../../db/api/image-protection-state.js";
+import {
   imageUploadIdentity,
   readImageUploadReceipt,
   type ImageUploadRecord,
@@ -114,8 +118,10 @@ export async function installImageUpload(
         { name: `.kozane/assets/images/${filename}`, byteLength: record.byteLength, sha256 },
       ],
     });
+    const protection = await readImageProtectionStateInTx(tx, null, [filename]);
     await tx.insert(localImageUploadTable).values(record);
     await readImageUploadReceipt(tx, record);
+    await assertImageProtectionStateInTx(tx, null, protection, [filename]);
   });
   let attempted = false;
   let diskComplete = false;
@@ -123,6 +129,7 @@ export async function installImageUpload(
     await withTx(db, async (tx) => {
       await lockImageAssetWork(tx);
       await readImageUploadReceipt(tx, record);
+      const protection = await readImageProtectionStateInTx(tx, null, [filename]);
       attempted = true;
       const dir = await imageAssetDirectory(root);
       const temporary = join(dir, `.upload-${filename}`);
@@ -168,6 +175,7 @@ export async function installImageUpload(
       if (temporaryExists)
         throw new Error("Image upload temporary file remains after installation");
       await readImageUploadReceipt(tx, expected);
+      await assertImageProtectionStateInTx(tx, null, protection, [filename]);
     });
   } catch (cause) {
     if (attempted && !diskComplete) {
@@ -175,6 +183,7 @@ export async function installImageUpload(
         const message = String(cause);
         await withTx(db, async (tx) => {
           await lockImageAssetWork(tx);
+          const protection = await readImageProtectionStateInTx(tx, null, [filename]);
           const [recorded] = await tx
             .update(localImageUploadTable)
             .set({ error: message })
@@ -182,6 +191,7 @@ export async function installImageUpload(
             .returning({ filename: localImageUploadTable.filename });
           if (!recorded) throw new Error("Image upload error could not be retained", { cause });
           await readImageUploadReceipt(tx, { ...record, error: message });
+          await assertImageProtectionStateInTx(tx, null, protection, [filename]);
         });
       } catch (recordError) {
         throw new AggregateError(

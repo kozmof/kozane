@@ -3,6 +3,10 @@ import { count, eq, inArray } from "drizzle-orm";
 import { withReadTx, withTx, type DB, type ReadTx, type Tx } from "../../db/database.js";
 import { cardTable, localImageUploadTable } from "../../db/schema.js";
 import { lockImageAssetWork } from "../../db/api/image-upload.js";
+import {
+  readImageProtectionStateInTx,
+  assertImageProtectionStateInTx,
+} from "../../db/api/image-protection-state.js";
 import { inspectImageUpload, validImageUploadFilename } from "./image-upload-evidence.js";
 import {
   imageUploadIdentity as identity,
@@ -76,10 +80,19 @@ export async function recoverImageUpload(db: DB, root: string, name: string, app
   if (!apply) return withReadTx(db, (tx) => inspect(tx, root, name));
   return withTx(db, async (tx) => {
     await lockImageAssetWork(tx);
+    const protection = await readImageProtectionStateInTx(tx, null, [name]);
     const current = await inspect(tx, root, name);
     if (current.status === "blocked")
       throw new Error(`Image upload cannot be recovered: ${current.reason}`);
-    if (current.status !== "confirmable") return current;
+    if (current.status !== "confirmable") {
+      if (current.status === "already-installed") {
+        await receipt(tx, current.upload);
+        if ((await referenced(tx, name)) !== current.linked)
+          throw new Error("Image upload references changed during recovery");
+      }
+      await assertImageProtectionStateInTx(tx, null, protection, [name]);
+      return current;
+    }
     const now = new Date();
     const expected: Upload = {
       ...current.upload,
@@ -105,6 +118,7 @@ export async function recoverImageUpload(db: DB, root: string, name: string, app
     if ((await referenced(tx, name)) !== current.linked)
       throw new Error("Image upload references changed during recovery");
     const upload = await receipt(tx, expected);
+    await assertImageProtectionStateInTx(tx, null, protection, [name]);
     return { ...current, upload, evidence, status: "confirmed" as const };
   });
 }
@@ -113,8 +127,8 @@ export async function abandonImageUpload(db: DB, name: string, inputReason: stri
   filename(name);
   if (typeof inputReason !== "string") throw new Error("Abandonment reason is required");
   const reason = inputReason.trim();
-  if (!reason || reason.length > 1000 || reason.includes("\0"))
-    throw new Error("Abandonment reason must contain 1–1000 characters without NUL");
+  if (!reason || reason.length > 1000 || reason.includes("\0") || !reason.isWellFormed())
+    throw new Error("Abandonment reason must contain 1–1000 well-formed characters without NUL");
   const inspect = async (tx: ReadTx | Tx) => {
     const upload = await get(tx, name);
     if (!safeDates(upload)) throw new Error("Upload timestamps cannot be represented safely");
@@ -129,6 +143,7 @@ export async function abandonImageUpload(db: DB, name: string, inputReason: stri
     await lockImageAssetWork(tx);
     const current = await inspect(tx);
     if (current.upload.state === "abandoned") return current;
+    const protection = await readImageProtectionStateInTx(tx, null, [name]);
     const expected: Upload = {
       ...current.upload,
       state: "abandoned",
@@ -148,6 +163,7 @@ export async function abandonImageUpload(db: DB, name: string, inputReason: stri
     if ((await referenced(tx, name)) !== current.linked)
       throw new Error("Image upload references changed during abandonment");
     const upload = await receipt(tx, expected);
+    await assertImageProtectionStateInTx(tx, null, protection, [name]);
     return { ...current, upload, changed: true };
   });
 }
