@@ -35,6 +35,11 @@ still have a card reference and other unfinished pins must stay unchanged. A new
 referenced installation introduced by a trigger also refuses completion. Failed
 verification rolls back the card write and pin changes together.
 
+Completion also preserves every manifest owner and every upload outside the
+selected batch, including completed and abandoned records. Trigger-side additions,
+removals or changes to those records refuse completion and roll back dependent
+card writes. Only the declared batch may change.
+
 Creation and installation timestamps retain their SQL storage class and value,
 including integers outside JavaScript's safe range, exact REAL values, text and
 blobs. Completion changes no timestamp values on unrelated pins.

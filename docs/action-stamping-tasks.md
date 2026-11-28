@@ -205,6 +205,13 @@ references after triggers and both signed 64-bit timestamp limits. Every fixed
 capture gate now requires the upload migration, completion and manifest protection
 suites. Browser runtime verification remains pending.
 
+Upload completion now confines protection changes to its declared batch. Every
+manifest owner and every other upload must retain its exact SQL state, including
+completed history and abandonment decisions. Completion-trigger changes to those
+records roll back with dependent card writes. Native and Node WASM checks cover
+opaque timestamps across all protection states and selected batches larger than
+one thousand uploads.
+
 Image cleanup now preserves archive collisions and refuses symlinked managed
 directories. It archives regular files through synced exclusive hard links and
 can finish an interrupted link without replacing retained bytes. Deletion
@@ -1085,6 +1092,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [ ] Commit image references, manifests and staging completion together. Preserve staging pins after rollback.
 - [x] Complete installed upload pins with application card create and update transactions. Preserve immutable metadata and pin protection after statement or commit failures.
 - [x] Complete upload pins and enumerate active and abandoned filenames through portable native and WASM queries. Preserve exact SQL timestamps and reference rollback, verify changed references after triggers and keep large imported pin sets protected.
+- [x] Confine completion to its declared upload batch and preserve every manifest owner and every unselected upload, including completed history and abandonment evidence. Refuse trigger-side additions, removals or metadata changes, preserve exact SQL values across all protection states and verify large completion batches and dependent card rollback on native and Node WASM adapters.
 - [ ] Serialize file installation, staging transitions and cleanup decisions so protection transfers without a gap.
 - [x] Serialize local upload installation, card-reference pin transfer and cleanup with the database writer lock. Preserve pending files and deletion requests during contention and rollback.
 - [ ] Protect assets needed by live rows, uploads, staged transfers, pending work, retained history and recovery records.

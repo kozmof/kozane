@@ -13,8 +13,16 @@ type ProtectionRow = {
 };
 export type ImageProtectionState = readonly ProtectionRow[];
 
-/** Caller holds the writer lock. Keep other owners and every upload opaque and exact. */
-export async function readImageProtectionStateInTx(tx: Tx, except: AssetManifestOwner) {
+/** Caller holds the writer lock. Only explicitly declared publication targets may change. */
+export async function readImageProtectionStateInTx(
+  tx: Tx,
+  except: AssetManifestOwner | null,
+  exceptUploads: readonly string[] = [],
+) {
+  const manifests = except ? sql`NOT(owner_kind=${except.kind} AND owner_id=${except.id})` : sql`1`;
+  const uploads = exceptUploads.length
+    ? sql`filename NOT IN (SELECT value FROM json_each(${JSON.stringify(exceptUploads)}))`
+    : sql`1`;
   const rows = await tx.values(sql`SELECT 'manifest' AS kind,
     json_array(typeof(owner_kind),hex(owner_kind),typeof(owner_id),hex(owner_id)) AS identity,
     json_array(typeof(owner_kind),hex(owner_kind),typeof(owner_id),hex(owner_id),
@@ -25,7 +33,7 @@ export async function readImageProtectionStateInTx(tx: Tx, except: AssetManifest
     CASE WHEN typeof(verified_at)='real' THEN verified_at ELSE NULL END AS real2,
     CASE WHEN typeof(released_at)='real' THEN released_at ELSE NULL END AS real3,
     NULL AS real4
-    FROM local_asset_manifest WHERE NOT(owner_kind=${except.kind} AND owner_id=${except.id})
+    FROM local_asset_manifest WHERE ${manifests}
     UNION ALL
     SELECT 'upload' AS kind,json_array(typeof(filename),hex(filename)) AS identity,
     json_array(typeof(filename),hex(filename),typeof(byte_length),hex(byte_length),
@@ -37,7 +45,7 @@ export async function readImageProtectionStateInTx(tx: Tx, except: AssetManifest
     CASE WHEN typeof(installed_at)='real' THEN installed_at ELSE NULL END AS real2,
     CASE WHEN typeof(completed_at)='real' THEN completed_at ELSE NULL END AS real3,
     CASE WHEN typeof(abandoned_at)='real' THEN abandoned_at ELSE NULL END AS real4
-    FROM local_image_upload ORDER BY kind,identity`);
+    FROM local_image_upload WHERE ${uploads} ORDER BY kind,identity`);
   return rows.map((row): ProtectionRow => {
     // Raw .all() rows differ between the native and WASM adapters. The values
     // interface preserves positions, including native array-like result rows.
@@ -64,10 +72,11 @@ export async function readImageProtectionStateInTx(tx: Tx, except: AssetManifest
 /** Compare REAL values separately because SQLite's text rendering can round distinct values alike. */
 export async function assertImageProtectionStateInTx(
   tx: Tx,
-  except: AssetManifestOwner,
+  except: AssetManifestOwner | null,
   expected: ImageProtectionState,
+  exceptUploads: readonly string[] = [],
 ) {
-  const actual = await readImageProtectionStateInTx(tx, except);
+  const actual = await readImageProtectionStateInTx(tx, except, exceptUploads);
   const fields: (keyof ProtectionRow)[] = [
     "kind",
     "identity",
@@ -83,5 +92,5 @@ export async function assertImageProtectionStateInTx(
       fields.some((field) => !Object.is(actual[index][field], row[field])),
     )
   )
-    throw new Error("Image protection changed during manifest publication");
+    throw new Error("Image protection changed during publication");
 }

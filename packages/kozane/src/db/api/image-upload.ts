@@ -2,6 +2,10 @@
 import { eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { Tx } from "../database.js";
 import { localImageUploadTable } from "../schema.js";
+import {
+  readImageProtectionStateInTx,
+  assertImageProtectionStateInTx,
+} from "./image-protection-state.js";
 
 export async function lockImageAssetWork(tx: Tx): Promise<void> {
   // Acquire SQLite's writer lock before inspecting references or local pins, even on deferred adapters.
@@ -83,11 +87,12 @@ export async function completeImageUploadsInTx(tx: Tx): Promise<void> {
   const before = await pinSnapshots(tx, sql`state IN ('pending','installed')`);
   const candidates = before.filter((row) => row.state === "installed" && row.linked === 1);
   if (!candidates.length) return;
+  const names = candidates.map((row) => row.filename);
+  const protection = await readImageProtectionStateInTx(tx, null, names);
   const clock = await tx.values(sql`SELECT CAST(strftime('%s','now') AS INTEGER)`);
   const now = clock[0]?.[0];
   if (typeof now !== "number" || !Number.isSafeInteger(now))
     throw new Error("Image upload completion clock is unreadable");
-  const names = candidates.map((row) => row.filename);
   await tx.run(sql`UPDATE local_image_upload SET state='completed',completed_at=${now}
     WHERE state='installed' AND ${namedPins(names)}
     AND EXISTS(SELECT 1 FROM card WHERE card.content='kozane-image:/api/images/' || local_image_upload.filename)`);
@@ -118,6 +123,7 @@ export async function completeImageUploadsInTx(tx: Tx): Promise<void> {
   const remaining = await tx.values(sql`SELECT filename FROM local_image_upload
     WHERE state='installed' AND EXISTS(SELECT 1 FROM card WHERE card.content='kozane-image:/api/images/' || local_image_upload.filename) LIMIT 1`);
   if (remaining.length) throw new Error("Image upload completion selection changed");
+  await assertImageProtectionStateInTx(tx, null, protection, names);
 }
 
 export async function pinnedImageNames(tx: Tx): Promise<Set<string>> {
