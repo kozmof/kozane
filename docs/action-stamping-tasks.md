@@ -225,6 +225,13 @@ bytes after publication and verifies the final receipt after the last read. Nati
 and Node WASM tests cover database receipt changes, and host tests preserve
 reservations and newer disk bytes after refused publication.
 
+Manifest publication also preserves every other owner and upload record. Changes
+made by triggers or during host byte reads refuse publication and roll back the
+dependent transaction. Comparisons keep unrelated SQL values opaque, including
+unsafe integer timestamps, adjacent REAL values, text and blobs. Native and Node
+WASM checks cover all owner and upload states, plus changes to other protection
+records during reservation, retention and release.
+
 The capture prototype now publishes local baseline and effect-set ownership in
 the same transaction as captured history. Node integration tests verify actual
 files before transferring staging protection. Intermediate, deleted and
@@ -1074,6 +1081,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [ ] Protect assets needed by live rows, uploads, staged transfers, pending work, retained history and recovery records.
 - [x] Add durable local manifest reservations, protected byte verification and explicit owner release. Make cleanup honor every registered owner and preserve local protection through shared restoration.
 - [x] Verify complete manifest reservation, retention and release receipts after database triggers on native and Node WASM adapters. Bind owner metadata across host byte verification, recheck bytes after retention publication and verify the final receipt after the last read. Roll back dependent writes while preserving prior protection.
+- [x] Refuse manifest publication when triggers or host byte reads change other owners or upload records. Preserve exact unrelated SQL values across every owner and upload state, including unsafe integer timestamps, adjacent REAL values, text and blobs. Verify rollback on native and Node WASM adapters and keep explicit multi-owner transfers within one transaction.
 - [x] Copy complete published-bundle image requirements into a staged destination under explicit complete or shared-only identities. Commit protection before file creation, publish exact immutable bytes without overwrites, reuse verified finals and archives, preserve interruption evidence and pending pins after failures, and serialize final retention with cleanup.
 - [x] Retain all eight bundle payloads and their index in staged complete or shared-only destinations after image installation. Reopen without source catalogs or files, verify trusted descriptors and exact SQL states, preserve interrupted evidence and recheck file identities and destination protection without installing production history or activating writes.
 - [x] Connect prototype baseline and effect-set publication to local manifest ownership. Verify protected files, atomic staging handoff and upload completion, cleanup contention and retained images after history is deselected.

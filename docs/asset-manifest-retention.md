@@ -16,6 +16,11 @@ database triggers run. The owner, original manifest, state, timestamps and relea
 decision must match the intended receipt. A changed or missing receipt refuses
 publication and rolls back dependent writes in the same transaction.
 
+Each transition also requires every other manifest owner and every upload record
+to remain unchanged. Trigger-side additions, removals, releases or metadata edits
+refuse publication. Comparisons preserve SQLite storage classes and exact values,
+including large integer timestamps, adjacent REAL values, text and blobs.
+
 ## Reserve before reading or installing files
 
 `reserveAssetManifest` in `db/api/asset-manifest.ts` commits a pending owner under
@@ -38,6 +43,9 @@ Owner metadata must remain unchanged throughout byte verification. First retenti
 checks the bytes again after publishing the retained state, then verifies the
 final owner receipt after the last read. Refused publication preserves the earlier
 reservation. Changed disk bytes remain available for review.
+The host also checks other owners and uploads across the complete byte-reading
+operation. This applies to first retention, matching retries and retained-owner
+verification.
 
 Use `retainImageManifestInTx` when a dependent database record must commit with
 verification. The caller owns that transaction. Failure rolls back publication
@@ -63,6 +71,8 @@ cleanup before filesystem changes.
 Workflow transitions can reserve a new owner and release an old one in the same
 transaction through the `InTx` helpers. A failed transaction preserves the old
 owner and removes the uncommitted new reservation. These APIs do not run cleanup.
+Each helper confines its ledger changes to the requested owner. Perform each part
+of an intentional transfer through a separate helper call in the same transaction.
 
 ## Recovery and current scope
 
@@ -82,6 +92,9 @@ Receipt tests change owner identities, manifests, states, timestamps and decisio
 through triggers. Native and Node WASM checks verify rollback of dependent writes
 and audit rows. Host tests change owner metadata during byte reads and change live
 or archived bytes after retention publication.
+Protection checks cover other-owner and upload changes through triggers and host
+byte reads. Native and Node WASM tests keep unrelated timestamps exact in every
+owner and upload state, including values outside JavaScript's safe integer range.
 
 The capture prototype now uses these APIs through an optional host publication
 hook. Tests commit baseline and effect-set owners with captured history, verify

@@ -28,7 +28,11 @@ import {
   readImage,
 } from "./image-assets.js";
 import { abandonImageUpload } from "./image-upload-recovery.js";
-import { retainImageManifest, retainImageManifestInTx } from "./image-manifest-retention.js";
+import {
+  retainImageManifest,
+  retainImageManifestInTx,
+  verifyRetainedImageManifestInTx,
+} from "./image-manifest-retention.js";
 import * as evidence from "./image-upload-evidence.js";
 import * as manifestRecords from "../../db/api/asset-manifest.js";
 vi.mock("node:crypto", async (importOriginal) => {
@@ -359,5 +363,42 @@ it.each([
   ).rejects.toThrow("changed");
   expect(reads).toBe(2);
   expect((await inspectAssetManifest(db, owner)).record).toEqual(pending.record);
+  expect(await fs.readFile(f.file, "utf8")).toBe(source);
+});
+
+it.each(
+  ["pending-read", "published-read", "retained-read", "retained-check"].flatMap((phase) =>
+    ["owner", "upload"].map((kind) => ({ phase, kind })),
+  ),
+)("preserves other protections across $phase after a changed $kind", async ({ phase, kind }) => {
+  const f = await uploaded(false);
+  const other = { kind: "recovery" as const, id: "independent-owner" };
+  await reserveAssetManifest(db, owner, f.manifest);
+  await reserveAssetManifest(db, other, f.manifest);
+  if (phase.startsWith("retained")) await retainImageManifest(db, root, owner);
+  const state = async () => ({
+    owners: await db.select().from(localAssetManifestTable),
+    uploads: await db.select().from(localImageUploadTable),
+  });
+  const before = await state();
+  const inspect = evidence.inspectRetainedImage;
+  let reads = 0;
+  await expect(
+    withTx(db, async (tx) => {
+      vi.spyOn(evidence, "inspectRetainedImage").mockImplementation(async (...args) => {
+        if (++reads === (phase === "published-read" ? 2 : 1)) {
+          if (kind === "owner")
+            await tx.run(sql`UPDATE local_asset_manifest SET state='released',released_at=1,
+            release_reason='Changed protection' WHERE owner_id=${other.id}`);
+          else await tx.run(sql`UPDATE local_image_upload SET state='completed',completed_at=1`);
+        }
+        return inspect(...args);
+      });
+      if (phase === "retained-check") await verifyRetainedImageManifestInTx(tx, root, owner);
+      else await retainImageManifestInTx(tx, root, owner);
+    }),
+  ).rejects.toThrow("Image protection changed");
+  expect(reads).toBeGreaterThan(0);
+  expect(await state()).toEqual(before);
   expect(await fs.readFile(f.file, "utf8")).toBe(source);
 });

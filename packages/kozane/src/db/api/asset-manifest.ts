@@ -9,6 +9,10 @@ import {
   readAssetManifestReceipt,
   type AssetManifestRecord,
 } from "./asset-manifest-state.js";
+import {
+  readImageProtectionStateInTx,
+  assertImageProtectionStateInTx,
+} from "./image-protection-state.js";
 
 type Row = typeof localAssetManifestTable.$inferSelect;
 export type AssetManifestOwner = Readonly<{ kind: Row["ownerKind"]; id: string }>;
@@ -91,8 +95,10 @@ export async function reserveAssetManifestInTx(tx: Tx, input: AssetManifestOwner
     releasedAt: null,
     releaseReason: null,
   };
+  const protection = await readImageProtectionStateInTx(tx, key);
   await tx.insert(localAssetManifestTable).values(expected);
   const record = await readAssetManifestReceipt(tx, expected);
+  await assertImageProtectionStateInTx(tx, key, protection);
   return { record, manifest, changed: true };
 }
 
@@ -133,6 +139,7 @@ export async function confirmVerifiedAssetManifestInTx(
     throw new Error("Asset manifest changed during verification");
   if (current.record.state === "released") throw new Error("Asset manifest was released");
   if (current.record.state === "retained") return { ...current, changed: false };
+  const protection = await readImageProtectionStateInTx(tx, key);
   const expectedRecord: AssetManifestRecord = {
     ...current.record,
     state: "retained",
@@ -145,6 +152,7 @@ export async function confirmVerifiedAssetManifestInTx(
     .returning({ ownerId: localAssetManifestTable.ownerId });
   if (!changed) throw new Error("Asset manifest changed or is missing");
   const record = await readAssetManifestReceipt(tx, expectedRecord);
+  await assertImageProtectionStateInTx(tx, key, protection);
   return { record, manifest: current.manifest, changed: true };
 }
 
@@ -163,6 +171,7 @@ export async function releaseAssetManifestInTx(
       throw new Error("Asset manifest was released with another reason");
     return { ...current, changed: false };
   }
+  const protection = await readImageProtectionStateInTx(tx, key);
   const expected: AssetManifestRecord = {
     ...current.record,
     state: "released",
@@ -176,6 +185,7 @@ export async function releaseAssetManifestInTx(
     .returning({ ownerId: localAssetManifestTable.ownerId });
   if (!changed) throw new Error("Asset manifest changed or is missing");
   const record = await readAssetManifestReceipt(tx, expected);
+  await assertImageProtectionStateInTx(tx, key, protection);
   return { record, manifest: current.manifest, changed: true };
 }
 
