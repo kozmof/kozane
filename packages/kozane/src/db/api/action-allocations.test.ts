@@ -114,6 +114,45 @@ async function cardRows(db: DB | Tx) {
   return db.select().from(schema.cardTable).orderBy(schema.cardTable.id);
 }
 
+it.each(["entityId", "childId", "clock"] as const)(
+  "rolls back caught reentrant %s allocation and permits a fresh root retry",
+  async (type) => {
+    const caught = vi.fn();
+    let resolve: () => string | number;
+    const source = vi.fn(() => {
+      if (source.mock.calls.length === 1) resolve();
+      return type === "clock" ? 123 : "allocated";
+    });
+    const provider = createActionBindings({
+      mode: "record",
+      allocateId: () => source() as string,
+      now: () => source() as number,
+    });
+    const f = await fixture(async (_input, { context: execution, bindings }) => {
+      await execution.db
+        .update(schema.cardTable)
+        .set({ content: "pending edit" })
+        .where(eq(schema.cardTable.id, "first"));
+      resolve = () => bindings[type]("same-path");
+      try {
+        resolve();
+      } catch (cause) {
+        caught(cause);
+      }
+    });
+    const before = await cardRows(f.db);
+    await expect(f.run({}, undefined, provider)).rejects.toThrow("Allocation already in progress");
+    expect(caught).toHaveBeenCalledWith(expect.any(ActionBindingError));
+    expect(source).toHaveBeenCalledOnce();
+    expect(provider.snapshot()).toEqual({});
+    expect(await cardRows(f.db)).toEqual(before);
+    expect(await f.db.all(sql`SELECT * FROM allocation_log`)).toEqual([]);
+    await expect(f.run()).resolves.toBeDefined();
+    expect((await cardRows(f.db)).find((row) => row.id === "first")?.content).toBe("pending edit");
+    expect(await f.db.all(sql`SELECT * FROM allocation_log`)).toHaveLength(1);
+  },
+);
+
 it("refuses replay getters before entering a handler or changing rows", async () => {
   const handler = vi.fn(async () => {});
   const f = await fixture(handler);

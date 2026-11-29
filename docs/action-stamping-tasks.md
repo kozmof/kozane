@@ -915,6 +915,13 @@ Native and Node WASM tests verify early malformed-replay refusal and rollback
 after caught limit errors. Production integration remains pending. See
 [binding transport checks](action-execution-scopes.md#invocations-and-allocations).
 
+Binding providers now refuse reentrant allocation of a path while its source is
+running, including calls through a different allocation role. This preserves the
+same value during recording and replay. Failed sources release pending paths,
+and other paths remain available. Native and Node WASM tests cover rollback after
+caught reentrant errors and a fresh root retry. See
+[allocation source callbacks](action-execution-scopes.md#invocations-and-allocations).
+
 Action scopes now claim one binding provider per admitted root attempt before
 opening its boundary. This prevents later roots from reusing cached IDs and
 clocks. Failed handlers, completion hooks and commits keep their providers
@@ -996,6 +1003,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Retain each binding provider's initial mode and allocation callbacks. Verify caller mutation cannot enable replay allocations or replace recorded ID and clock sources, including across awaited service SQL on native and Node WASM adapters.
 - [x] Apply recovery identity rules when registering kinds, entering roots and allocating entity or child IDs. Verify rejected values cannot commit writes or enter binding maps, and accepted boundary values remain exact through replay and recovery parsing.
 - [x] Require plain replay binding maps and closed data entries without getters or serialization hooks. Enforce recovery's node and string budgets while recording and replaying, preserve earlier maps on failure and verify caught limit errors roll back on native and Node WASM adapters.
+- [x] Refuse reentrant allocation of an unfinished binding path across entity, child and clock roles. Preserve recorded values for replay, release paths after source failures and verify caught errors roll back earlier writes before a fresh root retry on native and Node WASM adapters.
 - [x] Claim one binding provider per root attempt after preflight and before opening its boundary. Refuse sequential and concurrent reuse, retain ownership after rollback and failed commit, and verify fresh recording and replay retries on native and Node WASM adapters.
 - [ ] Persist `contract_ver` from the first execution and dispatch the whole group through its compatible registry.
 - [ ] Refuse unbound replay allocations without changing the binding map. Preserve original invocations when replay resolves child arguments differently.

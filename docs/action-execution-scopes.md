@@ -229,6 +229,13 @@ replace the sources used for recorded IDs and clock readings. Replay also copies
 its original binding map. An unbound replay allocation fails the root even when
 the handler catches the error after earlier writes.
 
+While an allocation source runs, its path cannot be resolved again through any
+allocation role. Reentrant calls fail before invoking another source or retaining
+a value, so recording cannot return two values for one path. The pending path is
+released even if the source throws. Sources may resolve other paths, and existing
+bindings remain available. A reentrant error through the handler's provider
+latches root failure even when the handler catches it.
+
 Each root attempt requires a fresh binding provider. The scope claims it after
 contract, identity and eligibility checks pass, before opening the root boundary.
 Reusing it for another root fails before handlers or persistence hooks, including

@@ -20,6 +20,66 @@ function recording() {
 }
 
 describe("action allocation bindings", () => {
+  it.each(
+    ["entityId", "childId", "clock"].flatMap((outer) =>
+      ["entityId", "childId", "clock"].map((inner) => [outer, inner] as const),
+    ) as readonly (readonly ["entityId" | "childId" | "clock", "entityId" | "childId" | "clock"])[],
+  )("refuses reentrant %s allocation through %s at the same path", (outer, inner) => {
+    const nested = vi.fn();
+    const source = vi.fn(() => {
+      if (source.mock.calls.length === 1) {
+        try {
+          record[inner]("pending");
+        } catch (cause) {
+          nested(cause);
+        }
+      }
+      return source.mock.calls.length;
+    });
+    const record = createActionBindings({
+      mode: "record",
+      allocateId: () => `id-${source()}`,
+      now: source,
+    });
+    const result = record[outer]("pending");
+    expect(nested).toHaveBeenCalledWith(expect.any(ActionBindingError));
+    expect(source).toHaveBeenCalledOnce();
+    const snapshot = record.snapshot();
+    expect(Object.keys(snapshot)).toEqual(["pending"]);
+    expect(record[outer]("pending")).toBe(result);
+    expect(createActionBindings({ mode: "replay", bindings: snapshot })[outer]("pending")).toBe(
+      result,
+    );
+  });
+
+  it("releases an unfinished path after its source throws and preserves earlier allocations", () => {
+    const failure = new Error("allocation source failed");
+    const allocateId = vi
+      .fn()
+      .mockReturnValueOnce("earlier")
+      .mockImplementationOnce(() => {
+        throw failure;
+      })
+      .mockReturnValue("retry");
+    const record = createActionBindings({ mode: "record", allocateId, now: () => 123 });
+    record.entityId("earlier");
+    expect(() => record.entityId("pending")).toThrow(failure);
+    expect(record.snapshot()).toEqual({ earlier: { type: "entity-id", value: "earlier" } });
+    expect(record.entityId("pending")).toBe("retry");
+  });
+
+  it("allows a source to resolve another path and retains both values for replay", () => {
+    const record = createActionBindings({
+      mode: "record",
+      allocateId: () => `id-${record.clock("clock")}`,
+      now: () => 123,
+    });
+    expect(record.entityId("id")).toBe("id-123");
+    const replay = createActionBindings({ mode: "replay", bindings: record.snapshot() });
+    expect(replay.clock("clock")).toBe(123);
+    expect(replay.entityId("id")).toBe("id-123");
+  });
+
   it.each(["map", "type", "value"] as const)(
     "refuses accessor-based replay %s fields without invoking them",
     (field) => {

@@ -62,6 +62,7 @@ export function createActionBindings(
       ? Object.freeze({ mode: options.mode, allocateId: options.allocateId, now: options.now })
       : Object.freeze({ mode: options.mode, bindings: options.bindings });
   const bindings = new Map<string, ActionBinding>();
+  const allocating = new Set<string>();
   let stringUnits = 0;
   function checkCapacity(path: string, type: ActionBinding["type"], valueUnits = 0) {
     // The JSON map owns one node and each binding owns an object and two scalar nodes.
@@ -104,13 +105,19 @@ export function createActionBindings(
       return existing.value;
     }
     if (source.mode === "replay") throw new ActionBindingError(path, "Unbound replay allocation");
+    if (allocating.has(path)) throw new ActionBindingError(path, "Allocation already in progress");
     checkCapacity(path, type);
-    const binding = (
-      type === "clock" ? { type, value: source.now() } : { type, value: source.allocateId() }
-    ) as ActionBinding;
-    if (!validBinding(binding)) throw new ActionBindingError(path, "Invalid allocation");
-    retain(path, binding);
-    return binding.value;
+    allocating.add(path);
+    try {
+      const binding = (
+        type === "clock" ? { type, value: source.now() } : { type, value: source.allocateId() }
+      ) as ActionBinding;
+      if (!validBinding(binding)) throw new ActionBindingError(path, "Invalid allocation");
+      retain(path, binding);
+      return binding.value;
+    } finally {
+      allocating.delete(path);
+    }
   }
   return Object.freeze({
     mode: source.mode,
