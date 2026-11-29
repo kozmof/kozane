@@ -1046,6 +1046,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Implement `system.compose` with read helpers, a registered dispatcher and a serialized ordered list of direct children. The implementation is opt-in; caller migration remains pending.
 - [ ] Migrate composition callers that use direct SQL or need replayed control flow to dispatcher calls or named handlers.
 - [x] Enforce handler ownership, sequential child calls and refusal of parent SQL while a child is active in opted-in execution scopes.
+- [x] Reserve child admission before caller-controlled input copying, path reads and ID allocation. Recheck scoped allocation ownership after source callbacks, roll back caught reentrant failures and verify fresh retries on native and Node WASM adapters. Require these checks in every capture gate while preserving provider-side allocations at other paths.
 - [x] Add a root failure latch that survives caught child errors and SQL savepoints, and check it before transaction commit.
 - [x] Integrate fresh execution scopes with root replay savepoints and check the latch before savepoint release in opt-in replay transactions.
 - [x] Wait for outstanding children and service work to settle before rollback and discard each failed root's execution scope.

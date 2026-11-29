@@ -149,6 +149,11 @@ allocate values or execute SQL while its child owns the frame. Queries built
 before the child started are checked again when executed. Child entry is also
 refused while parent SQL remains outstanding.
 
+Child admission reserves the parent's frame before copying input, reading the
+child path or calling the ID source. Reentrant child dispatch, guarded SQL and
+scoped allocations fail during admission. A caught failure still rolls back the
+root before a child handler or completion hook can run.
+
 The guarded handle supports query builders, relational reads and
 transaction-bound resource services. It hides raw transaction internals and
 nested transaction callbacks. Handles retained after their frame closes cannot
@@ -235,6 +240,11 @@ a value, so recording cannot return two values for one path. The pending path is
 released even if the source throws. Sources may resolve other paths, and existing
 bindings remain available. A reentrant error through the handler's provider
 latches root failure even when the handler catches it.
+
+Scoped entity and clock allocations recheck frame ownership after their source
+returns. A source that starts a child cannot return an allocation to the
+suspended parent. Allocations through the provider at other paths remain
+available.
 
 Each root attempt requires a fresh binding provider. The scope claims it after
 contract, identity and eligibility checks pass, before opening the root boundary.

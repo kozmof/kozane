@@ -57,6 +57,7 @@ interface Frame {
   readonly pending: Set<Promise<void>>;
   readonly sql: Set<Promise<void>>;
   open: boolean;
+  preparing: boolean;
   child: Promise<void> | null;
 }
 const usedBindingProviders = new WeakSet<ActionBindings>();
@@ -129,7 +130,7 @@ export async function runActionGroupAtBoundary<Inputs extends object, C>(
     };
     const assertOwner = (frame: Frame) => {
       if (failed) throw firstFailure;
-      if (!frame.open || current !== frame || frame.child)
+      if (!frame.open || current !== frame || frame.child || frame.preparing)
         throw fail(new ActionExecutionError("Action handler does not own the execution frame"));
     };
     const observe = <T>(promise: Promise<T>, pending: Set<Promise<void>>) => {
@@ -255,6 +256,7 @@ export async function runActionGroupAtBoundary<Inputs extends object, C>(
             path,
           );
           const value = bindings[type](scoped);
+          assertOwner(frame);
           frame.generated.set(
             scoped,
             Object.freeze(
@@ -285,21 +287,29 @@ export async function runActionGroupAtBoundary<Inputs extends object, C>(
       expectedId?: string,
     ): Promise<unknown> {
       let promise: Promise<unknown>;
+      let reserved = false;
       try {
         assertOwner(parent);
         if (parent.sql.size)
           throw new ActionExecutionError("Cannot enter a child while parent SQL is outstanding");
+        // Reserve admission before caller-controlled input copying or ID allocation can reenter.
+        parent.preparing = true;
+        reserved = true;
         registry.assertSyncable(kind);
         const prepared = freezeActionInput(prepareInput(input));
         if (!path.length) throw new ActionExecutionError("Child action requires a stable path");
         const stablePath = [...parent.path, actionBindingPath(kind, ...path)];
         const bindingPath = actionBindingPath(kind, ...parent.path, "child", ...path);
+        if (failed) throw firstFailure;
         const id = bindings.childId(bindingPath);
+        if (failed) throw firstFailure;
         parent.generated.set(bindingPath, Object.freeze({ type: "child-id", value: id }));
         if (expectedId !== undefined && id !== expectedId)
           throw new ActionExecutionError("Child action ID differs from recorded composition");
         if (ids.has(id)) throw new ActionExecutionError("Child action path or ID was used twice");
         ids.add(id);
+        parent.preparing = false;
+        reserved = false;
         promise = invoke(
           { id, kind, contractVersion: invocation.contractVersion, input: prepared },
           parent,
@@ -317,6 +327,8 @@ export async function runActionGroupAtBoundary<Inputs extends object, C>(
         parent.child = settled;
       } catch (cause) {
         promise = Promise.reject(fail(cause));
+      } finally {
+        if (reserved) parent.preparing = false;
       }
       // An unawaited rejected child must still be observed and drained by the root.
       void promise.catch(() => {});
@@ -336,6 +348,7 @@ export async function runActionGroupAtBoundary<Inputs extends object, C>(
         pending: new Set(),
         sql: new Set(),
         open: true,
+        preparing: false,
         child: null,
       };
       frames.push(frame);
