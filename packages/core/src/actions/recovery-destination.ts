@@ -16,10 +16,10 @@ export async function requireRecoveryDestinationSchema(tx: Tx | ReadTx) {
   if (!compareSchemaManifests(actual).matches)
     throw new LocalRecoveryError("Recovery installation requires the canonical destination schema");
   const history = await tx.values(
-    sql`SELECT hash,created_at FROM __drizzle_migrations ORDER BY created_at`,
+    sql`SELECT hash,typeof(created_at),CAST(created_at AS TEXT) FROM main.__drizzle_migrations ORDER BY created_at`,
   );
   validateMigrationHistory(
-    history.map((row) => ({ hash: row[0], created_at: row[1] })),
+    history.map((row) => ({ hash: row[0], created_at: row[1] === "integer" ? row[2] : null })),
     "complete",
   );
 }

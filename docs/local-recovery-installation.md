@@ -36,6 +36,13 @@ history. A seeded, populated or unsupported destination refuses installation.
 The source database cannot be used as the destination. Checks run again under
 the destination writer lock after source validation yields.
 
+Destination checks read migration timestamps as exact decimal text and require
+SQLite INTEGER storage. Unsafe integers and other storage classes produce a
+`MigrationHistoryError` before validation database allocation. Local, shared and
+shared-only staging use this check on first installation and matching retries.
+Refusal preserves destination rows and receipts. After correcting the history,
+retrying performs the original installation or acknowledges its existing receipt.
+
 Local rows and one immutable installation record commit together. The installer
 keeps constraints and connection checks active, verifies foreign keys and reads
 back exact storage classes and values. Receipt publication cannot change the

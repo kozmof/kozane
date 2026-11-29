@@ -14,6 +14,10 @@ import { captureApplicationRows, capturedTables } from "../../test-utils/action-
 import { runArchiveAssetFixture } from "../../test-utils/run-archive-assets.js";
 import { identity } from "../../test-utils/retained-recovery-assets.js";
 import { captureRecoveryDestinationRows } from "../../../../core/src/actions/recovery-destination.js";
+import {
+  malformedMigrationTimestamps,
+  recoveryDestinationEvidence,
+} from "../../test-utils/recovery-destination-evidence.js";
 beforeEach(async () => {
   if (!crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
 });
@@ -22,6 +26,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const factory = () => createTestDB();
+it.each(malformedMigrationTimestamps)(
+  "refuses malformed migration timestamps (%s, %s) without changing destination evidence",
+  async (phase, value) => {
+    const f = await fixture({ rich: false }),
+      create = vi.fn(factory);
+    if (phase === "matching retry") await f.install();
+    const latest = migrations.at(-1)!;
+    await f.destination.run(
+      sql`UPDATE main.__drizzle_migrations SET created_at=${sql.raw(value)} WHERE hash=${latest.hash}`,
+    );
+    const before = await recoveryDestinationEvidence(f.destination);
+    await expect(
+      recovery.checkSharedRecoveryInstallation(f.destination, f.checkpoint, identity),
+    ).rejects.toMatchObject({ name: "MigrationHistoryError", reason: "invalid" });
+    await expect(f.install(f.destination, create)).rejects.toMatchObject({
+      name: "MigrationHistoryError",
+      reason: "invalid",
+    });
+    expect(create).not.toHaveBeenCalled();
+    expect(await recoveryDestinationEvidence(f.destination)).toEqual(before);
+    await f.destination.run(
+      sql`UPDATE main.__drizzle_migrations SET created_at=${latest.when} WHERE hash=${latest.hash}`,
+    );
+    expect((await f.install()).changed).toBe(phase === "fresh");
+  },
+);
 const captureRows = (db: Awaited<ReturnType<typeof factory>>) =>
   captureApplicationRows(db as unknown as Parameters<typeof captureApplicationRows>[0]);
 async function richRows() {

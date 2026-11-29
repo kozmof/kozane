@@ -12,6 +12,10 @@ import { migrations, applyMigrations } from "@kozane/core/migrations";
 import * as recovery from "@kozane/core/recovery";
 import { runArchiveAssetFixture } from "../../test-utils/run-archive-assets.js";
 import { identity } from "../../test-utils/retained-recovery-assets.js";
+import {
+  malformedMigrationTimestamps,
+  recoveryDestinationEvidence,
+} from "../../test-utils/recovery-destination-evidence.js";
 
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
@@ -21,6 +25,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const factory = () => createTestDB();
+it.each(malformedMigrationTimestamps)(
+  "refuses malformed migration timestamps (%s, %s) without changing destination evidence",
+  async (phase, value) => {
+    const f = await fixture(true),
+      create = vi.fn(factory);
+    if (phase === "matching retry") await f.install();
+    const latest = migrations.at(-1)!;
+    await f.destination.run(
+      sql`UPDATE main.__drizzle_migrations SET created_at=${sql.raw(value)} WHERE hash=${latest.hash}`,
+    );
+    const before = await recoveryDestinationEvidence(f.destination);
+    await expect(
+      recovery.checkLocalRecoveryInstallation(f.destination, f.bundle.checkpoint, identity),
+    ).rejects.toMatchObject({ name: "MigrationHistoryError", reason: "invalid" });
+    await expect(f.install(f.destination, create)).rejects.toMatchObject({
+      name: "MigrationHistoryError",
+      reason: "invalid",
+    });
+    expect(create).not.toHaveBeenCalled();
+    expect(await recoveryDestinationEvidence(f.destination)).toEqual(before);
+    await f.destination.run(
+      sql`UPDATE main.__drizzle_migrations SET created_at=${latest.when} WHERE hash=${latest.hash}`,
+    );
+    expect((await f.install()).changed).toBe(phase === "fresh");
+  },
+);
 async function fixture(empty = false) {
   const source = await factory(),
     f = await runArchiveAssetFixture();
