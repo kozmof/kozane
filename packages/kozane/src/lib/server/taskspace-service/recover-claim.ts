@@ -146,6 +146,9 @@ export async function recoverLocalClaim(db: DB, root: string, operationId: strin
         )
         .get();
       if (!attachment) throw new Error("Directory claim attachment changed or is missing");
+      const finalObservation = inspectLocalClaim(operation, root);
+      if (finalObservation !== "matching-marker")
+        throw new Error(`Directory claim cannot be confirmed: ${finalObservation}`);
       return { operation: confirmed[0], status: "confirmed" as const, reason: null };
     }),
   );

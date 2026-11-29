@@ -92,6 +92,11 @@ metadata across the bounded read. The observer checks the opened descriptor and
 current path before reporting matching content. A file or parent replaced during
 the read refuses that result. See [file operation checks](local-file-operations.md).
 
+Claim and managed-directory marker observers apply the same stable-file checks
+and verify directory identities along the path after reading. Replaced markers,
+changed bytes and unsafe directory changes refuse matching evidence without
+altering files or journal rows.
+
 ## Use the core metadata reader
 
 Import these helpers and types from `@kozane/core/recovery`.

@@ -1,4 +1,4 @@
-import type { Stats } from "node:fs";
+import type { BigIntStats, Stats } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 
 /** True when `child` sits strictly underneath `parent`. Compares whole path segments. */
@@ -22,4 +22,16 @@ export function errorCode(e: unknown): string | undefined {
 /** True when two `lstat` results describe the same entry on disk. */
 export function sameEntry(a: Stats, b: Stats): boolean {
   return a.ino === b.ino && a.dev === b.dev;
+}
+
+/** Require the same regular file, size and exact modification metadata across a read. */
+export function sameFileState(a: BigIntStats, b: BigIntStats): boolean {
+  return (
+    b.isFile() &&
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mtimeNs === b.mtimeNs &&
+    a.ctimeNs === b.ctimeNs
+  );
 }

@@ -14,6 +14,7 @@ import {
 } from "../../../db/schema.js";
 import { TASKSPACE_MARKER_FILE } from "../../taskspace-marker.js";
 import { contentHash, localClaimIntent, pendingLocalClaims } from "../local-file-operations.js";
+import * as evidence from "../local-file-operations.js";
 import * as directories from "../taskspace-directory.js";
 import { createLocalClaimStartupCheck } from "../local-claim-startup.js";
 import { claimRecordedTaskspace } from "./claim.js";
@@ -56,6 +57,40 @@ afterEach(() => {
 const recover = (apply = false) => recoverLocalClaim(db, root, id, apply);
 const journal = () => db.select().from(localFileOperationTable);
 const taskspace = () => getTaskspace({ db, taskspaceId });
+
+it.each(["changed", "removed", "symlink"] as const)(
+  "refuses a marker %s during confirmation and preserves pending claim evidence",
+  async (change) => {
+    await db.update(localFileOperationTable).set({ error: "Retained interrupted claim" });
+    const pending = await journal(),
+      original = await taskspace();
+    const marker = join(root, "target", TASKSPACE_MARKER_FILE);
+    const bytes = readFileSync(marker);
+    const observe = evidence.inspectLocalClaim;
+    let reads = 0;
+    vi.spyOn(evidence, "inspectLocalClaim").mockImplementation((...args) => {
+      const result = observe(...args);
+      if (++reads === 1) {
+        if (change === "changed") writeFileSync(marker, "Newer marker");
+        else {
+          rmSync(marker);
+          if (change === "symlink") {
+            writeFileSync(join(root, "unrelated"), bytes);
+            symlinkSync(join(root, "unrelated"), marker);
+          }
+        }
+      }
+      return result;
+    });
+    await expect(recover(true)).rejects.toThrow("Directory claim cannot be confirmed");
+    expect(await journal()).toEqual(pending);
+    expect(await taskspace()).toEqual(original);
+    if (change === "changed") expect(readFileSync(marker, "utf8")).toBe("Newer marker");
+    rmSync(marker, { force: true });
+    writeFileSync(marker, bytes);
+    expect((await recover(true)).status).toBe("confirmed");
+  },
+);
 
 it("previews without mutations and atomically confirms only local state without replaying disk work", async () => {
   const original = await taskspace();

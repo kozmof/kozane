@@ -7,6 +7,7 @@ import {
   openSync,
   readSync,
   realpathSync,
+  type BigIntStats,
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { and, count, eq } from "drizzle-orm";
@@ -15,7 +16,7 @@ import { localFileOperationTable } from "../../db/schema.js";
 import { TASKSPACE_MARKER_FILE, TASKSPACE_MARKER_KIND } from "../taskspace-marker.js";
 import { taskspaceNameIssue } from "../constants.js";
 import { contentHash } from "./local-file-operations.js";
-import { errorCode, isStrictlyInside } from "./fs-paths.js";
+import { errorCode, isStrictlyInside, sameFileState } from "./fs-paths.js";
 import { taskspacePathIssue } from "./taskspace-path.js";
 import { taskspaceLayoutPaths } from "./taskspace-layout-paths.js";
 
@@ -37,20 +38,26 @@ export function directoryEvidence(root: string, storedPath: string, taskspaceId:
   )
     return { state: "unsafe-path" };
   let parent = base;
+  const directories = [{ path: base, stat: lstatSync(base, { bigint: true }) }];
   for (const part of relative(base, path).split(sep)) {
     parent = join(parent, part);
     try {
-      const stat = lstatSync(parent);
+      const stat = lstatSync(parent, { bigint: true });
       if (!stat.isDirectory() || stat.isSymbolicLink()) return { state: "unsafe-path" };
+      directories.push({ path: parent, stat });
     } catch (error) {
       if (errorCode(error) === "ENOENT") return { state: "absent" };
       throw error;
     }
   }
-  const directory = lstatSync(path, { bigint: true });
+  const directory = directories.at(-1)!.stat;
   const marker = join(path, TASKSPACE_MARKER_FILE);
   let fd: number;
+  let markerStat: BigIntStats;
   try {
+    markerStat = lstatSync(marker, { bigint: true });
+    if (!markerStat.isFile() || markerStat.isSymbolicLink() || markerStat.size > 65536)
+      return { state: "foreign-marker" };
     fd = openSync(
       marker,
       constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
@@ -60,8 +67,8 @@ export function directoryEvidence(root: string, storedPath: string, taskspaceId:
     throw error;
   }
   try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > 65536) return { state: "foreign-marker" };
+    const stat = fstatSync(fd, { bigint: true });
+    if (!sameFileState(markerStat, stat) || stat.size > 65536) return { state: "foreign-marker" };
     const bytes = Buffer.alloc(65537);
     let size = 0;
     while (size < bytes.length) {
@@ -70,6 +77,30 @@ export function directoryEvidence(root: string, storedPath: string, taskspaceId:
       size += read;
     }
     if (size > 65536) return { state: "foreign-marker" };
+    const after = fstatSync(fd, { bigint: true });
+    for (const prior of directories) {
+      const current = lstatSync(prior.path, { bigint: true });
+      if (
+        !current.isDirectory() ||
+        current.isSymbolicLink() ||
+        current.dev !== prior.stat.dev ||
+        current.ino !== prior.stat.ino
+      )
+        return { state: "unsafe-path" };
+    }
+    let currentMarker: BigIntStats;
+    try {
+      currentMarker = lstatSync(marker, { bigint: true });
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") return { state: "foreign-marker" };
+      throw error;
+    }
+    if (
+      BigInt(size) !== stat.size ||
+      !sameFileState(stat, after) ||
+      !sameFileState(after, currentMarker)
+    )
+      return { state: "foreign-marker" };
     const contents = bytes.subarray(0, size);
     let value: unknown;
     try {

@@ -91,6 +91,13 @@ workspace. Static prerendering skips this check. Inspection failures produce a
 diagnostic without blocking service. Startup never attaches directories or
 repeats filesystem callbacks.
 
+Claim and managed-directory marker reads verify the same regular file, size and
+nanosecond modification metadata before and after reading. They recheck directory
+identities along the path and refuse replacement or symlinks introduced during
+the read. Unrelated directory contents may change while the marker remains
+stable. Matching bytes remain a current observation rather than proof of which
+process created them.
+
 Inspect a claim with the full operation ID printed by `doctor`.
 
 ```sh
@@ -121,8 +128,8 @@ Confirmation commits the attachment, current local observation time and journal
 completion together. It preserves shared timestamps and changes no files.
 Statement and commit failures retain the pending operation and prior attachment.
 Confirmation matches the inspected claim identity, creation time and recorded
-error, then checks the final journal receipt, namespace and attachment after
-database triggers finish. Changed evidence rolls back local publication and
+error, then checks the final journal receipt, namespace, attachment and marker
+after database triggers finish. Changed evidence rolls back local publication and
 confirmation together. Eligibility reads leave shared timestamps and prior local
 observation timestamps opaque, including integers outside JavaScript's safe range.
 Repeating confirmation of an already confirmed operation makes no changes.

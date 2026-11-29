@@ -1,13 +1,5 @@
 /** Immutable local intent and read-only disk evidence for taskspace file mutations. */
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readSync,
-  type BigIntStats,
-} from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { and, count, eq } from "drizzle-orm";
@@ -18,7 +10,7 @@ import { entryNameIssue } from "../entry-name.js";
 import { contentHash } from "./local-file-operations.js";
 import { resolveTaskspaceEntry, TaskspaceFilesError } from "./taskspace-files.js";
 import { resolveTaskspacePath, storedLocation } from "./taskspace-path.js";
-import { errorCode } from "./fs-paths.js";
+import { errorCode, sameFileState } from "./fs-paths.js";
 
 import type { LocalFileOperationEvidence } from "../local-file-operation-evidence.js";
 
@@ -155,17 +147,6 @@ function entry(path: string) {
     if (errorCode(error) === "ENOENT") return null;
     throw error;
   }
-}
-
-function sameFileState(a: BigIntStats, b: BigIntStats) {
-  return (
-    b.isFile() &&
-    a.dev === b.dev &&
-    a.ino === b.ino &&
-    a.size === b.size &&
-    a.mtimeNs === b.mtimeNs &&
-    a.ctimeNs === b.ctimeNs
-  );
 }
 
 export function inspectTaskspaceFileOperation(
