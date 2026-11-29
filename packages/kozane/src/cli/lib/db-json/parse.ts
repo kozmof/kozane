@@ -20,14 +20,21 @@ function isJsonScalar(value: unknown): value is JsonScalar {
   );
 }
 
-export function parseDump(input: unknown): DbJsonDump {
+export function parseDump(
+  input: unknown,
+  { allowMissingCardTimestamps = false }: { allowMissingCardTimestamps?: boolean } = {},
+): DbJsonDump {
   if (typeof input !== "object" || input === null) {
     throw new Error("Import file must contain a JSON object");
   }
 
   const dump = input as Partial<DbJsonDump>;
   if (dump.kind !== EXPORT_KIND) throw new Error("Import file is not a Kozane database export");
-  if (typeof dump.version !== "number" || dump.version > EXPORT_VERSION) {
+  if (
+    typeof dump.version !== "number" ||
+    !Number.isSafeInteger(dump.version) ||
+    dump.version > EXPORT_VERSION
+  ) {
     throw new Error(`Unsupported Kozane database export version: ${String(dump.version)}`);
   }
   // Explain how to recover an older backup when its dump version cannot be imported.
@@ -78,6 +85,13 @@ export function parseDump(input: unknown): DbJsonDump {
           ? [...table.columns, "path", "path_kind", "last_seen_at"]
           : table.columns;
       for (const column of columns) {
+        if (
+          allowMissingCardTimestamps &&
+          table.name === "card" &&
+          (column === "created_at" || column === "updated_at") &&
+          !(column in row)
+        )
+          continue;
         const addedIn = added[column];
         if (!(column in row) && addedIn !== undefined && version < addedIn) {
           (row as JsonObject)[column] = null;

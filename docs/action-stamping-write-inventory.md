@@ -79,6 +79,12 @@ The opt-in version 3 service registry now installs `system.import` with
 pending. See
 [shared imports](action-execution-scopes.md#import-shared-rows-inside-an-action).
 
+`prepareSharedImportInput` now exposes owned shared-envelope preparation through
+the public core API. The CLI preparation bridge validates current and legacy
+dumps, projects shared columns and retains local rows separately. Omitted card
+timestamps remain unresolved for action bindings. These helpers prepare future
+routing without changing the live import command.
+
 Taskspace lifecycle and file methods are declared local-only while their current
 handlers still combine filesystem work and shared rows. Before activation, split
 lifecycle handlers into syncable shared changes and separate local operations.

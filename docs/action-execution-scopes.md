@@ -120,6 +120,21 @@ described below. Version 3 inherits the version 2 database handlers and requires
 the same five local recovery registrations. Versions 1 and 2 refuse imports as
 roots and serialized children. CLI routing and production stamping remain pending.
 
+`prepareSharedImportInput` from `@kozane/core` builds that envelope from decoded
+export tables. It selects shared SQL columns, reads selected fields through data
+descriptors and returns a deeply frozen copy. Local tables and unrelated export
+fields are excluded without invoking their accessors. Card timestamp omissions,
+zero values and boolean cells remain unchanged for action execution.
+
+The internal CLI `prepareDbJsonActionImport` helper validates supported dump
+versions, references and local path permissions before returning a plan. Its
+`input` field contains the version 3 shared envelope. Its `localTables` field
+contains separately owned local row groups, with counts for every portable table.
+Legacy inline taskspace paths are split into local rows. Only explicit permission
+allows absolute paths, and that permission is captured before dump validation.
+Preparation opens no database and performs no filesystem work. The live CLI
+import command continues to use its existing execution path.
+
 Pass a complete map of the 12 shared SQL table names to row arrays, including
 empty tables. Every row supplies its SQL columns except optional card timestamps.
 Unknown tables, local metadata, destination authority and migration history are

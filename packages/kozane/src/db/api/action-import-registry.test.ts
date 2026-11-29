@@ -1,4 +1,5 @@
 import { expect, expectTypeOf, it, vi } from "vitest";
+import { prepareSharedImportInput } from "@kozane/core";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
 import {
@@ -235,6 +236,26 @@ it("records and replays a registered import with original input and retained loc
   expect(f.now).toHaveBeenCalledOnce();
   expect(f.allocateId).not.toHaveBeenCalled();
   expect(await f.local()).toEqual(local);
+  await f.capture.verify();
+});
+
+it("executes a public prepared import without exposing local or unused source fields", async () => {
+  const f = await fixture();
+  f.tables.taskspace_local = [
+    { taskspace_id: "absent", path: "/private/remote", path_kind: "absolute", last_seen_at: 1 },
+  ];
+  f.tables.card[0].private_note = "host-only";
+  const local = await f.local();
+  const input = prepareSharedImportInput(f.tables);
+  f.tables.card[0].content = "Changed after preparation";
+  const group = await f.run("system.import", input);
+  expect(group.invocation.input).toEqual(input);
+  expect(JSON.stringify(group.invocation.input)).not.toMatch(
+    /private_note|host-only|\/private\/remote/,
+  );
+  expect((await f.cards())[0]).toMatchObject({ content: "Imported", created: 123, updated: 123 });
+  expect(await f.local()).toEqual(local);
+  expect(f.now).toHaveBeenCalledOnce();
   await f.capture.verify();
 });
 
