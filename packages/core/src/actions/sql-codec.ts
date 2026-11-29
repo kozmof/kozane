@@ -11,7 +11,9 @@ const identifier = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 /** Prototype SQL encoding. Scale by exact powers of two instead of formatting a decimal REAL. */
 function realBits(value: string): string {
-  return `(CASE WHEN abs(${value}) > CAST('1.7976931348623157e308' AS REAL) THEN NULL ELSE (
+  // Keep infinities distinct for opaque receipts. Final row decoding still refuses them.
+  return `(CASE WHEN abs(${value}) > CAST('1.7976931348623157e308' AS REAL)
+    THEN CASE WHEN ${value}<0 THEN 'fff0000000000000' ELSE '7ff0000000000000' END ELSE (
     WITH RECURSIVE norm(x,e,s) AS (
       SELECT abs(${value}), 0, CASE WHEN atan2(${value},-1.0)<0 THEN 0x8000000000000000 ELSE 0 END
       UNION ALL

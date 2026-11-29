@@ -121,6 +121,13 @@ evidence, exact local values and clean retries. The fixed capture gates now
 require local capture and validation suites. Production activation and browser
 verification remain pending.
 
+Provisional SQL capture now preserves opposite infinity signs in opaque
+metadata comparisons. Shared staging refuses sign changes during receipt
+publication, rolls back its rows and record, and preserves the original local
+observation for a clean retry. Final row decoding and recovery payloads still
+require finite REAL values. Native and Node WASM checks cover both provisional
+bits and the complete staging refusal and retry.
+
 Taskspace records now expose transaction-bound database creation, label edits,
 location updates and deletion. Label edits preserve local observations, and
 location updates preserve both shared timestamps. CLI scans use the location
@@ -1118,6 +1125,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Persist one immutable destination installation record outside portable local snapshots, shared projections and JSON exports. Preserve it through JSON imports and refuse transported authority, conflicting descriptors, unsupported schemas and incomplete migration history.
 - [x] Install exact local rows and the destination record in one commit after isolated validation. Preserve absent metadata and pending operations, verify tagged read-back and rollback, serialize competing writers and acknowledge matching retries without replaying later edits.
 - [x] Stage the reconstructed shared projection once after matching local installation. Require empty shared tables, preserve current local rows and migration history, suppress and restore mutating business triggers atomically, verify exact tagged read-back and roll back rows and authority together.
+- [x] Preserve distinct infinity signs in provisional SQL images used for protected metadata comparisons. Verify shared staging rollback and retry after publication changes an opaque local observation, while keeping finalized rows and recovery payloads restricted to finite REAL values on native and Node WASM.
 - [x] Persist immutable shared installation metadata outside portable snapshots, shared projections and JSON dumps. Validate complete published bundles before first staging, serialize competing installations and preserve later edits on matching retries without reopening source files.
 - [x] Stage explicit shared-only recovery in a new destination under an independently trusted receiving identity. Install no source local paths, uploads, manifests or pending operations. Refuse populated destinations and conflicting recovery modes, preserve later edits on retry and validate complete published source bundles before first staging.
 - [x] Inspect pending file operations in staged complete recovery without automatically repeating filesystem changes. Require matching local installation authority, preserve exact tagged journal values and unsafe timestamps, bound disk observations and refuse stale reports after concurrent journal changes.

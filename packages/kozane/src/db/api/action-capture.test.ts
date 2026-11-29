@@ -17,6 +17,7 @@ import {
   createRowProjection,
   type ProjectionEffect,
 } from "../../../../core/src/actions/projection.js";
+import { captureRecoveryDestinationRows } from "../../../../core/src/actions/recovery-destination.js";
 
 // Fixture identifiers contain no question marks. Production integration will use driver bindings.
 function statement(value: InstallationValue): SQL {
@@ -326,4 +327,44 @@ it("captures REAL columns whose names overlap SQL helper aliases", async () => {
   };
   await db.run(statement(installationInsert("probe_names", expected)));
   expect(await capture(db, "probe_names", Object.keys(expected))).toEqual([expected]);
+});
+
+it.each([
+  ["positive", "1e999", "7ff0000000000000"],
+  ["negative", "-1e999", "fff0000000000000"],
+] as const)(
+  "keeps %s infinity bits provisional while refusing finalized rows",
+  async (_sign, value, bits) => {
+    const db = await createTestDB();
+    await db.run(sql`CREATE TABLE probe_infinity(value)`);
+    await db.run(sql`INSERT INTO probe_infinity VALUES(CAST(${value} AS REAL))`);
+    const image = String(
+      (await db.values(sql.raw(`SELECT ${captureRowSql(["value"])} FROM probe_infinity`)))[0][0],
+    );
+    expect(JSON.parse(image)).toEqual({ value: ["real", bits] });
+    expect(() => decodeCapturedRow(image)).toThrow("Non-finite REAL is unsupported");
+  },
+);
+
+it("distinguishes protected infinity observations without decoding local metadata", async () => {
+  const db = await createTestDB();
+  await db.run(
+    sql`INSERT INTO taskspace_local VALUES('absent',CAST(X'ff00' AS TEXT),'workspace_relative',CAST('1e999' AS REAL))`,
+  );
+  const snapshot = () =>
+    withTx(db, (tx) =>
+      captureRecoveryDestinationRows(
+        tx as unknown as Parameters<typeof captureRecoveryDestinationRows>[0],
+        new Set(),
+      ),
+    );
+  const positive = await snapshot();
+  await db.run(sql`UPDATE taskspace_local SET last_seen_at=CAST('-1e999' AS REAL)`);
+  const negative = await snapshot();
+  expect(negative).not.toEqual(positive);
+  await db.run(sql`UPDATE taskspace_local SET last_seen_at=CAST('1e999' AS REAL)`);
+  expect(await snapshot()).toEqual(positive);
+  expect(
+    Array.from((await db.values(sql`SELECT typeof(path),hex(path) FROM taskspace_local`))[0]),
+  ).toEqual(["text", "FF00"]);
 });

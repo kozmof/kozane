@@ -24,7 +24,7 @@ export async function requireRecoveryDestinationSchema(tx: Tx | ReadTx) {
   );
 }
 
-/** Capture protected metadata as exact tagged row images, including migration history. */
+/** Capture protected metadata as provisional SQL images, including migration history. */
 export async function captureRecoveryDestinationRows(tx: Tx, excluded: ReadonlySet<string>) {
   const result: Record<string, readonly string[]> = {};
   for (const table of canonicalSchemaManifest.filter(

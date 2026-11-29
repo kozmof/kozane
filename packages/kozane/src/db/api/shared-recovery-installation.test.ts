@@ -13,6 +13,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows, capturedTables } from "../../test-utils/action-tables.js";
 import { runArchiveAssetFixture } from "../../test-utils/run-archive-assets.js";
 import { identity } from "../../test-utils/retained-recovery-assets.js";
+import { captureRecoveryDestinationRows } from "../../../../core/src/actions/recovery-destination.js";
 beforeEach(async () => {
   if (!crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
 });
@@ -456,4 +457,69 @@ it("refuses a conflicting shared receipt even when the original local receipt ma
   await expect(f.install(f.destination, create)).rejects.toThrow("different shared installation");
   expect(create).not.toHaveBeenCalled();
   expect(await recovery.inspectSharedRecoveryInstallation(f.destination)).toEqual(other);
+});
+
+it("preserves infinity observations across refused receipt publication and a clean retry", async () => {
+  const f = await fixture({ rich: false });
+  await f.destination.run(
+    sql`UPDATE taskspace_local SET last_seen_at=CAST('1e999' AS REAL) WHERE taskspace_id='absent'`,
+  );
+  const excluded = new Set([
+    ...capturedTables.map((table) => table.name),
+    "shared_recovery_installation",
+  ]);
+  const localState = () =>
+    withTx(f.destination, (tx) =>
+      captureRecoveryDestinationRows(
+        tx as unknown as Parameters<typeof captureRecoveryDestinationRows>[0],
+        excluded,
+      ),
+    );
+  const before = await localState();
+  const wrapped = createDatabaseAdapter(new Proxy(f.destination, {}), {
+    read: (work) => withReadTx(f.destination, (tx) => work(tx as unknown as DatabaseHandle)),
+    write: (work) =>
+      withTx(f.destination, (tx) =>
+        work(
+          new Proxy(tx, {
+            get(target, key) {
+              if (key === "insert")
+                return (...args: Parameters<typeof tx.insert>) => {
+                  const insertion = target.insert(...args);
+                  return new Proxy(insertion, {
+                    get(value, property) {
+                      if (property === "values")
+                        return async (...values: Parameters<typeof insertion.values>) => {
+                          await value.values(...values);
+                          await tx.run(
+                            sql`UPDATE taskspace_local SET last_seen_at=CAST('-1e999' AS REAL) WHERE taskspace_id='absent'`,
+                          );
+                        };
+                      const result = Reflect.get(value, property, value);
+                      return typeof result === "function" ? result.bind(value) : result;
+                    },
+                  });
+                };
+              const result = Reflect.get(target, key, target);
+              return typeof result === "function" ? result.bind(target) : result;
+            },
+          }),
+        ),
+      ),
+  });
+  await expect(f.install(wrapped)).rejects.toThrow("changed protected local metadata");
+  expect(await localState()).toEqual(before);
+  expect(await captureRows(f.destination)).toEqual([]);
+  expect(await recovery.inspectSharedRecoveryInstallation(f.destination)).toBeNull();
+  expect((await f.install()).changed).toBe(true);
+  expect(await localState()).toEqual(before);
+  expect(
+    Array.from(
+      (
+        await f.destination.values(
+          sql`SELECT last_seen_at>0 FROM taskspace_local WHERE taskspace_id='absent'`,
+        )
+      )[0],
+    ),
+  ).toEqual([1]);
 });

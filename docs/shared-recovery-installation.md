@@ -54,6 +54,11 @@ with embedded NUL characters. It compares all protected local rows, the local
 installation record and migration history after receipt publication. It also
 rechecks the canonical schema and required connection flags before commit.
 
+Protected observations compare as provisional SQL images. Infinity signs remain
+distinct, so sign changes during receipt publication roll back staging. An
+unchanged observation survives a clean retry. Recovery payload validation
+continues to require finite REAL values.
+
 SQL errors, changed rows, changed metadata, missing triggers and failed commits
 roll back the whole step. A failed shared attempt preserves the earlier local
 installation. Other connections see no partial shared rows or shared record.

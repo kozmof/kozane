@@ -82,7 +82,9 @@ BLOB values become hexadecimal strings.
 REAL values are scaled by exact powers of two inside a recursive SQL expression.
 The result encodes their binary64 sign, exponent and mantissa directly. The SQL
 uses `atan2` to distinguish signed zeros. Both tested engines provide this function.
-Non-finite REAL values produce invalid provisional images and abort finalization.
+Provisional images preserve distinct positive and negative infinity bit patterns
+for opaque metadata comparisons. Finalization refuses both because non-finite
+REAL values remain unsupported by the tagged row codec.
 An adapter must provide these SQL operations before it can support this prototype.
 
 TEXT is captured provisionally as hexadecimal UTF-8 bytes. This keeps malformed
