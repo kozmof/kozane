@@ -72,10 +72,30 @@ again, including after reopening the database. Cleanup preserves both pending
 and retained staging owners. Explicit release ends their protection and prevents
 reuse of that owner.
 
-Import publication must reverify bytes and retain the complete captured manifest
-before releasing staging protection in the same transaction. Captured before and
-intermediate row images can require additional entries beyond the incoming
-manifest. Live CLI routing and production action publication remain pending.
+## Publish staged import images
+
+`publishSharedImportImagesInTx` transfers a staged import's protection to an
+effect-set owner inside the caller's transaction. Use it from a trusted capture
+publication hook for that staged input. Pass the exact effect-set ID and complete
+manifest produced by capture, and commit history in the same transaction.
+The helper does not execute imports or publish history itself.
+
+Publication checks the staged input and owner identity, exact incoming coverage
+and the retained staging reservation. The captured manifest must include every
+incoming entry with identical length and hash. It can also include replaced and
+intermediate row images required by captured history. Even an empty import can
+retain images from removed rows.
+
+Under the image writer lock, the helper reserves the effect-set owner and verifies
+the complete manifest before retaining it. It then releases staging protection,
+verifies all bytes again and checks both final receipts. Changed workspace roots,
+staging evidence, release triggers or files refuse publication. A failed statement,
+later publication callback or commit rolls back the handoff with the import and
+history, preserving earlier staging protection and newer disk contents.
+
+Node tests exercise real version 3 imports, database reopen, cleanup and history
+restoration with actual files. Live CLI routing and production action publication
+remain pending.
 
 ## Current integration
 

@@ -9,14 +9,20 @@ import {
   type ActionInputsV3,
   type AssetManifest,
 } from "@kozane/core";
-import { withTx, type DB } from "../../db/database.js";
+import { withTx, type DB, type Tx } from "../../db/database.js";
 import { lockImageAssetWork } from "../../db/api/image-upload.js";
 import {
   reserveAssetManifest,
+  reserveAssetManifestInTx,
   readAssetManifest,
+  releaseAssetManifestInTx,
   type AssetManifestOwner,
 } from "../../db/api/asset-manifest.js";
-import { retainImageManifestInTx } from "./image-manifest-retention.js";
+import {
+  retainImageManifestInTx,
+  verifyRetainedImageManifestInTx,
+} from "./image-manifest-retention.js";
+import { readAssetManifestReceipt } from "../../db/api/asset-manifest-state.js";
 
 export interface StagedSharedImportImages {
   readonly id: string;
@@ -28,6 +34,17 @@ export interface StagedSharedImportImages {
   readonly owner: AssetManifestOwner;
   readonly manifest: AssetManifest;
   readonly changed: boolean;
+}
+
+function importOwner(id: string, input: ActionInputsV3["system.import"]): AssetManifestOwner {
+  return Object.freeze({
+    kind: "pending-work",
+    id:
+      "shared-import:v1:" +
+      createHash("sha256")
+        .update(JSON.stringify([id, input]))
+        .digest("hex"),
+  });
 }
 
 /** The reservation commits before byte reads. Publication must reverify and transfer this owner. */
@@ -62,14 +79,7 @@ export async function stageSharedImportImages(options: {
       return entry;
     }),
   });
-  const owner: AssetManifestOwner = Object.freeze({
-    kind: "pending-work",
-    id:
-      "shared-import:v1:" +
-      createHash("sha256")
-        .update(JSON.stringify([id, input]))
-        .digest("hex"),
-  });
+  const owner = importOwner(id, input);
   const base = await realpath(requestedRoot);
   const original = await lstat(base, { bigint: true });
   if (!original.isDirectory() || original.isSymbolicLink())
@@ -108,4 +118,67 @@ export async function stageSharedImportImages(options: {
     manifest,
     changed: reserved.changed || retained.changed,
   });
+}
+
+/** Trusted capture publication. The caller must publish this import's history in the same transaction. */
+export async function publishSharedImportImagesInTx(
+  tx: Tx,
+  staged: StagedSharedImportImages,
+  publication: { readonly id: string; readonly manifest: unknown },
+) {
+  const { id, root, input, owner: source, manifest: incoming, contractVersion, kind } = staged;
+  const required = sharedImportAssetNames(input);
+  const prepared = prepareSharedImportInput(input.body.tables);
+  const sourceOwner = importOwner(id, prepared);
+  if (
+    contractVersion !== 3 ||
+    kind !== "system.import" ||
+    source.kind !== sourceOwner.kind ||
+    source.id !== sourceOwner.id
+  )
+    throw new Error("Import image staging identity changed");
+  if (typeof root !== "string" || !root || root.includes("\0"))
+    throw new Error("Import image publication requires a workspace root");
+  const stagedManifest = parseAssetManifest(incoming);
+  if (JSON.stringify(stagedManifest.entries.map(({ name }) => name)) !== JSON.stringify(required))
+    throw new Error("Import staging manifest does not cover the prepared input");
+  const manifest = parseAssetManifest(publication.manifest);
+  const entries = new Map(manifest.entries.map((entry) => [entry.name, entry]));
+  for (const entry of stagedManifest.entries)
+    if (JSON.stringify(entries.get(entry.name)) !== JSON.stringify(entry))
+      throw new Error("Captured manifest does not cover staged import images");
+  const owner: AssetManifestOwner = Object.freeze({ kind: "effect-set", id: publication.id });
+  const base = resolve(root);
+  await lockImageAssetWork(tx);
+  const original = await lstat(base, { bigint: true });
+  const assertRoot = async () => {
+    const current = await lstat(base, { bigint: true });
+    if (
+      !current.isDirectory() ||
+      current.isSymbolicLink() ||
+      current.dev !== original.dev ||
+      current.ino !== original.ino
+    )
+      throw new Error("Import workspace root changed during image publication");
+  };
+  await assertRoot();
+  const current = await readAssetManifest(tx, sourceOwner);
+  if (
+    current.record.state !== "retained" ||
+    JSON.stringify(current.manifest) !== JSON.stringify(stagedManifest)
+  )
+    throw new Error("Import image staging is no longer retained or has changed");
+  await reserveAssetManifestInTx(tx, owner, manifest);
+  const retained = await retainImageManifestInTx(tx, base, owner);
+  const released = await releaseAssetManifestInTx(
+    tx,
+    sourceOwner,
+    "Published captured import image requirements",
+  );
+  // Release triggers must not invalidate the bytes or receipts accepted above.
+  await verifyRetainedImageManifestInTx(tx, base, owner);
+  await assertRoot();
+  await readAssetManifestReceipt(tx, retained.record);
+  await readAssetManifestReceipt(tx, released.record);
+  return Object.freeze({ owner, manifest });
 }

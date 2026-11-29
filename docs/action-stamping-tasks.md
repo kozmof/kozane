@@ -70,7 +70,12 @@ reservation bound to the action ID and shared input, then verifies bytes under
 the image writer lock. Failed verification preserves pending protection and
 matching retries resume after database reopen. Native filesystem tests cover
 cleanup, unsafe files, changed reservations and workspace root replacement.
-Live CLI routing and production publication remain pending. See
+An internal transaction-bound publication helper now retains the complete
+captured manifest before releasing the staged owner. It rechecks bytes after
+release and preserves staging protection when import history or its commit rolls
+back. Native tests cover real version 3 imports, replaced images, empty imports,
+reopen, cleanup and restoration. Live CLI routing and production publication remain
+pending. See
 [import image staging](action-asset-manifests.md#stage-existing-import-images).
 
 The real service registry now requires its owning live action handle and binding
@@ -1059,6 +1064,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Add public shared-envelope preparation and a read-only CLI dump preparation bridge. Validate format versions, references and captured path permissions, separate legacy local metadata from shared SQL columns, preserve timestamp omissions and freeze owned plans. Verify public prepared-input execution on native and Node WASM while retaining the existing CLI import path.
 - [x] Plan incoming import image requirements from the owned shared envelope. Verify prototype version 3 capture retains replaced and intermediate images, transfers staging protection atomically, rolls back byte verification, publication and commit failures, and restores verified history without running handlers or clocks on native and Node WASM.
 - [x] Stage existing incoming import images through durable local manifest ownership bound to the root action ID and owned shared input. Commit protection before byte reads, verify files under the image writer lock, retain interrupted reservations across reopen and refuse changed metadata or workspace roots. Verify cleanup protection and explicit release without activating CLI routing.
+- [x] Add a trusted transaction-bound import image handoff from retained staging to the complete captured effect-set manifest. Verify incoming coverage, retained staging identity, all captured bytes and final ownership after release. Exercise real version 3 imports, empty imports, reopen, cleanup, restoration and rollback after byte, trigger, publication and commit failures without activating production capture.
 - [x] Replace no-op upserts with existence checks inside serialized write transactions.
 - [x] Implement `system.compose` with read helpers, a registered dispatcher and a serialized ordered list of direct children. The implementation is opt-in; caller migration remains pending.
 - [x] Reserve composition input copying, path iteration and reader preparation against reentrant facade calls. Refuse nested reads and dispatches before reader or child entry, preserve independent concurrent readers after preparation and verify caught-error rollback and fresh-root retries on native and Node WASM adapters.

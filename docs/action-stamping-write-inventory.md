@@ -95,7 +95,11 @@ The internal Node `stageSharedImportImages` helper now commits durable incoming
 image protection before byte reads. It binds the owner to the root action ID and
 owned shared input, verifies existing files under the image writer lock and keeps
 failed staging retryable across database reopen. Cleanup honors the reservation
-until explicit release. Live CLI routing and action publication remain pending.
+until explicit release. The companion `publishSharedImportImagesInTx` helper
+retains the full captured manifest before releasing staging in the caller's
+transaction. Real version 3 import tests verify replaced-image retention, final
+byte checks, cleanup, restoration and handoff rollback. Live CLI routing and
+production action publication remain pending.
 See [import image staging](action-asset-manifests.md#stage-existing-import-images).
 
 Taskspace lifecycle and file methods are declared local-only while their current
