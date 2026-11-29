@@ -30,6 +30,90 @@ function v1Handlers() {
 
 describe("versioned action registry", () => {
   type Inputs = { edit: { value: number } };
+  it.each(["prepare", "replay", "recover"] as const)(
+    "retains and validates one copied %s function",
+    async (field) => {
+      const prepare = vi.fn((input: unknown) => input as Inputs["edit"]);
+      const handler = vi.fn(async (input: Inputs["edit"]) => input.value);
+      const definition =
+        field === "recover"
+          ? { eligibility: "local-only" as const, prepare, recover: handler }
+          : { eligibility: "syncable" as const, prepare, replay: handler };
+      const replacement =
+        field === "prepare" ? vi.fn(() => ({ value: 999 })) : vi.fn(async () => 999);
+      const getter = vi
+        .fn()
+        .mockReturnValueOnce(field === "prepare" ? prepare : handler)
+        .mockReturnValue(replacement);
+      Object.defineProperty(definition, field, { enumerable: true, get: getter });
+      const registry = defineActionRegistry<Inputs, { writes: unknown[] }>({
+        contractVersion: 1,
+        schemaVersions: [19],
+        definitions: { edit: definition },
+      });
+      const result =
+        field === "recover"
+          ? await registry.recover("edit", { value: 7 }, execution())
+          : await registry.replay("edit", { value: 7 }, execution());
+      expect(result).toBe(7);
+      expect(getter).toHaveBeenCalledOnce();
+      expect(replacement).not.toHaveBeenCalled();
+      expect(prepare).toHaveBeenCalledOnce();
+      expect(handler).toHaveBeenCalledOnce();
+    },
+  );
+  it.each(["syncable", "local-only"] as const)(
+    "owns a dynamic %s eligibility value once",
+    async (eligibility) => {
+      const handler = vi.fn(async () => "original");
+      const definition = {
+        eligibility,
+        prepare: (input: unknown) => input as Inputs["edit"],
+        replay: handler,
+        recover: handler,
+      };
+      const getter = vi
+        .fn()
+        .mockReturnValueOnce(eligibility)
+        .mockReturnValue(eligibility === "syncable" ? "local-only" : "syncable");
+      Object.defineProperty(definition, "eligibility", { enumerable: true, get: getter });
+      const registry = defineActionRegistry<Inputs, { writes: unknown[] }>({
+        contractVersion: 1,
+        schemaVersions: [19],
+        definitions: { edit: definition },
+      });
+      if (eligibility === "syncable") {
+        expect(() => registry.assertSyncable("edit")).not.toThrow();
+        expect(await registry.replay("edit", { value: 1 }, execution())).toBe("original");
+      } else {
+        expect(() => registry.assertSyncable("edit")).toThrow("local-only");
+        expect(await registry.recover("edit", { value: 1 }, execution())).toBe("original");
+      }
+      expect(getter).toHaveBeenCalledOnce();
+      expect(handler).toHaveBeenCalledOnce();
+    },
+  );
+  it.each(["eligibility", "prepare", "replay", "recover"] as const)(
+    "refuses a hidden required %s before admitting a registry",
+    (field) => {
+      const prepare = vi.fn((input: unknown) => input as Inputs["edit"]);
+      const handler = vi.fn(async () => "unexpected");
+      const definition =
+        field === "recover"
+          ? { eligibility: "local-only" as const, prepare, recover: handler }
+          : { eligibility: "syncable" as const, prepare, replay: handler };
+      Object.defineProperty(definition, field, { enumerable: false });
+      expect(() =>
+        defineActionRegistry<Inputs, { writes: unknown[] }>({
+          contractVersion: 1,
+          schemaVersions: [19],
+          definitions: { edit: definition },
+        }),
+      ).toThrow(TypeError);
+      expect(prepare).not.toHaveBeenCalled();
+      expect(handler).not.toHaveBeenCalled();
+    },
+  );
   function version(contractVersion: number, schemaVersions: number[]) {
     const replay = vi.fn(async (input: Inputs["edit"]) => ({
       contractVersion,

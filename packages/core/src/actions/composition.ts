@@ -174,10 +174,11 @@ export async function composeActionsForContract<
   if (bindings.mode !== "record") throw new TypeError("Composition callbacks are recording-only");
   if (typeof operation !== "function") throw new TypeError("Composition requires a callback");
   const readers = new Map(
-    Object.entries(options.readers).map(([name, reader]) => {
+    Object.entries(options.readers).map(([name, input]) => {
+      const reader = { ...input };
       if (typeof reader?.prepare !== "function" || typeof reader.read !== "function")
         throw new TypeError(`Invalid composition reader: ${name}`);
-      return [name, Object.freeze({ ...reader })] as const;
+      return [name, Object.freeze(reader)] as const;
     }),
   );
   const children: RecordedChild[] = [];

@@ -992,6 +992,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Inventory service, record, CLI and system write paths, including direct statements, import, repair and migrations.
 - [x] Inventory generated IDs, ORM defaults, SQL clock expressions, business triggers and conflict modes.
 - [x] Define the versioned core action registry and type-check coverage against client write classifications.
+- [x] Validate registry definitions and composition readers on their retained descriptor copies. Verify one-time dynamic field reads and refusal of hidden required fields, and cover reader admission, recording and replay on native and Node WASM adapters.
 - [x] Install real transaction-bound service handlers for the declared syncable database kinds and `system.compose` in an opt-in version 1 registry.
 - [x] Add version 2 shared taskspace lifecycle handlers for schema 20 while preserving version 1 lifecycle eligibility and recovery semantics.
 - [ ] Define complete invocation envelopes, including routing and target IDs, for every registered kind.

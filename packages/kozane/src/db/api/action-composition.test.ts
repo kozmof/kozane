@@ -175,6 +175,55 @@ async function fixture() {
   };
 }
 
+it.each(["prepare", "read"] as const)(
+  "retains one copied composition reader %s function",
+  async (field) => {
+    const f = await fixture();
+    const original = f.readers.find;
+    const replacement =
+      field === "prepare" ? vi.fn(() => ({ content: "wrong" })) : vi.fn(async () => []);
+    const getter = vi.fn().mockReturnValueOnce(original[field]).mockReturnValue(replacement);
+    const descriptor = { ...original };
+    Object.defineProperty(descriptor, field, { enumerable: true, get: getter });
+    f.readers.find = descriptor;
+    const group = await f.record(async (access) => {
+      await access.dispatch(["create"], "cards.create", create);
+      expect(await access.read("find", { content: "initial" })).toHaveLength(1);
+    });
+    expect(getter).toHaveBeenCalledOnce();
+    expect(replacement).not.toHaveBeenCalled();
+    expect(f.read).toHaveBeenCalledOnce();
+    const stored = await f.rows();
+    expect(stored).toEqual([{ id: expect.any(String), content: "initial" }]);
+    await f.db.run(sql`DELETE FROM composition_card`);
+    await f.replay(group);
+    expect(await f.rows()).toEqual(stored);
+    expect(getter).toHaveBeenCalledOnce();
+    expect(f.read).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(["prepare", "read"] as const)(
+  "refuses a hidden reader %s before opening its root",
+  async (field) => {
+    const f = await fixture();
+    const descriptor = { ...f.readers.find };
+    Object.defineProperty(descriptor, field, { enumerable: false });
+    f.readers.find = descriptor;
+    const operation = vi.fn(async (access: CompositionAccess<typeof f.readers>) => {
+      await access.dispatch(["create"], "cards.create", create);
+      await access.read("find", { content: "initial" });
+    });
+    await expect(f.record(operation)).rejects.toThrow("Invalid composition reader");
+    expect(operation).not.toHaveBeenCalled();
+    expect(f.enter).not.toHaveBeenCalled();
+    expect(f.allocateId).not.toHaveBeenCalled();
+    expect(f.created).not.toHaveBeenCalled();
+    expect(await f.rows()).toEqual([]);
+    expect(await f.logs()).toEqual([]);
+  },
+);
+
 it("records complete direct calls and resolved read arguments, then replays without the callback", async () => {
   const f = await fixture();
   const callback = vi.fn(async (access: CompositionAccess<typeof f.readers>) => {

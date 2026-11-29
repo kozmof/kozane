@@ -65,10 +65,11 @@ export function defineActionRegistry<Inputs extends object, C>(options: {
     );
   // Copy descriptors so later caller mutation cannot change a registered contract.
   const definitions = new Map<string, ActionDefinition<unknown, C>>();
-  for (const [kind, entry] of Object.entries(options.definitions) as [
+  for (const [kind, input] of Object.entries(options.definitions) as [
     string,
     ActionDefinition<unknown, C>,
   ][]) {
+    const entry = { ...input };
     if (
       !isActionIdentity(kind) ||
       typeof entry?.prepare !== "function" ||
@@ -77,7 +78,7 @@ export function defineActionRegistry<Inputs extends object, C>(options: {
       throw new TypeError(`Invalid action definition: ${kind}`);
     const handler = entry.eligibility === "syncable" ? entry.replay : entry.recover;
     if (typeof handler !== "function") throw new TypeError(`Missing action handler: ${kind}`);
-    definitions.set(kind, Object.freeze({ ...entry }));
+    definitions.set(kind, Object.freeze(entry));
   }
   function syncableDefinition(kind: string) {
     const definition = definitions.get(kind);

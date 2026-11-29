@@ -33,9 +33,15 @@ runtime. Their recovery handlers are never invoked by composition. Registered
 read helpers remain trusted application code. Shared-table read footprints and
 production reader registration must be settled before sync activation.
 
+Reader descriptors are copied once, then their preparation and read functions
+are validated on that copy. Recording uses the frozen result without rereading
+the caller's descriptor. Missing copied functions are refused before the root
+starts, so neither the callback nor child writes run. Replay continues to use
+the recorded children without invoking recording-time readers.
+
 For shared taskspace lifecycle children, use `composeActionsV2` from
 `actions/composition-v2.ts` with `createServiceActionRegistryV2`. This pair uses
-contract 2 and supports schemas 20–27. Creation, label changes and removal affect
+contract 2 and supports schemas 20–39. Creation, label changes and removal affect
 shared rows only. The five taskspace file methods remain excluded. Version 1
 continues to exclude all taskspace lifecycle and file methods. Each wrapper
 refuses the other contract's registry before running its callback.

@@ -29,6 +29,11 @@ contract version against supported schema versions and returns
 descriptors and schema support are copied so callers cannot replace them afterward.
 Intent replay requires a replay binding provider and cannot invoke file recovery.
 
+Registry definitions are copied once before their eligibility, preparation function
+and selected handler are validated. Validation and dispatch use that same frozen
+copy. A dynamic descriptor cannot supply one function for validation and another
+for execution. Required fields omitted from the copy are refused at registration.
+
 The [execution scope](action-execution-scopes.md) now provides an opt-in root
 transaction, sequential child dispatch, handler ownership and a failure latch.
 Core `InTx` services share that latch, including failures before SQL.
