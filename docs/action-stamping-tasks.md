@@ -1044,6 +1044,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Require matching live execution scopes for real service registry dispatch and enforce ORM write restrictions through opted-in handles.
 - [x] Define and register the opt-in `system.repair` action for explicitly requested inventory repair.
 - [ ] Add stamped import and route CLI repair operations through persistent action boundaries.
+- [x] Add an internal transaction-bound shared import executor with complete table and column coverage, stable card timestamp bindings and bounded inserts. Preserve local metadata, IDs, supplied historical times and original envelopes, keep repair explicit, verify rollback and reordered replay on native and Node WASM, and require the suite in every capture gate. Registry and CLI routing remain pending.
 - [x] Replace no-op upserts with existence checks inside serialized write transactions.
 - [x] Implement `system.compose` with read helpers, a registered dispatcher and a serialized ordered list of direct children. The implementation is opt-in; caller migration remains pending.
 - [x] Reserve composition input copying, path iteration and reader preparation against reentrant facade calls. Refuse nested reads and dispatches before reader or child entry, preserve independent concurrent readers after preparation and verify caught-error rollback and fresh-root retries on native and Node WASM adapters.

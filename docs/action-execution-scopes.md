@@ -110,6 +110,32 @@ Exact restoration does not invoke this handler. Keep requested repair separate
 from loading recorded row images. CLI repair calls and the CLI's post-import
 repair still need production action routing and persistent history.
 
+## Import shared rows inside an action
+
+`actions/import-shared.ts` provides the internal `importSharedRowsInTx` executor.
+It requires a live action handle and its owning binding provider. Registry and
+CLI routing for `system.import` remain pending.
+
+Pass a complete map of the 12 shared SQL table names to row arrays, including
+empty tables. Every row supplies its SQL columns except optional card timestamps.
+Unknown tables, local metadata, destination authority and migration history are
+refused. Keys must be nonempty strings and unique within each table. Cells accept
+null, well-formed strings, finite numbers and booleans. Unsafe integers are
+refused, and booleans bind as SQLite integers.
+
+The executor owns the whole map before resolving card timestamps. Missing or
+zero `created_at` values use bindings keyed by card ID. Missing or zero
+`updated_at` values use the resolved creation time. Supplied nonzero timestamps
+remain exact. Original envelopes retain the caller's values, while generated
+clocks are recorded separately and reused if replay changes row order.
+
+Shared rows are deleted in reverse dependency order and inserted in bounded
+batches with business triggers active. The helper preserves IDs, local rows and
+recovery authority. It runs no inventory repair and never performs filesystem
+work. A caught validation or SQL error still fails the owning root and rolls back
+earlier writes and captured history. Use exact restoration for recorded row
+images, which must preserve historical zero timestamps without import defaults.
+
 ## Root boundary and failure handling
 
 `packages/core/src/actions/execution.ts` runs a selected registry inside one adapter

@@ -69,6 +69,13 @@ observation envelopes remain pending. Contract version persistence and
 group dispatch integration also remain pending. Do not submit work based only on
 a declaration's sync classification.
 
+An internal shared import executor now replaces complete shared row maps inside
+an owning action transaction. It binds missing card timestamps, retains original
+envelopes, preserves local metadata and keeps repair explicit. Capture tests cover
+recording, reordered replay, batching and rollback on native and Node WASM.
+`system.import` registry and CLI routing remain pending. See
+[shared imports](action-execution-scopes.md#import-shared-rows-inside-an-action).
+
 Taskspace lifecycle and file methods are declared local-only while their current
 handlers still combine filesystem work and shared rows. Before activation, split
 lifecycle handlers into syncable shared changes and separate local operations.
