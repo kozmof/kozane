@@ -1046,6 +1046,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Replace no-op upserts with existence checks inside serialized write transactions.
 - [x] Implement `system.compose` with read helpers, a registered dispatcher and a serialized ordered list of direct children. The implementation is opt-in; caller migration remains pending.
 - [x] Reserve composition input copying, path iteration and reader preparation against reentrant facade calls. Refuse nested reads and dispatches before reader or child entry, preserve independent concurrent readers after preparation and verify caught-error rollback and fresh-root retries on native and Node WASM adapters.
+- [x] Retain each recording wrapper's checked registry and replay's checked kind, input and selected destination. Refuse registry and root-kind substitution, preserve envelopes across binding preparation and verify stable session and database routing on native and Node WASM adapters.
 - [ ] Migrate composition callers that use direct SQL or need replayed control flow to dispatcher calls or named handlers.
 - [x] Enforce handler ownership, sequential child calls and refusal of parent SQL while a child is active in opted-in execution scopes.
 - [x] Reserve child admission before caller-controlled input copying, path reads and ID allocation. Recheck scoped allocation ownership after source callbacks, roll back caught reentrant failures and verify fresh retries on native and Node WASM adapters. Require these checks in every capture gate while preserving provider-side allocations at other paths.

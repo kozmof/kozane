@@ -305,6 +305,137 @@ it("replays a composition and its named descendants inside a recoverable root sa
   expect(f.updated).toHaveBeenCalledTimes(3);
 });
 
+it.each(["standalone", "session"] as const)(
+  "retains the checked composition kind during %s replay",
+  async (route) => {
+    const f = await fixture();
+    const origin = await f.record(async (access) => {
+      await access.dispatch(["create"], "cards.create", create);
+    });
+    await f.db.run(sql`DELETE FROM composition_card`);
+    const invocation = { ...origin.invocation };
+    const getter = vi
+      .fn()
+      .mockReturnValueOnce("system.compose")
+      .mockImplementation(() => {
+        throw new Error("kind was read twice");
+      });
+    Object.defineProperty(invocation, "kind", { enumerable: true, get: getter });
+    const replay = (session?: ActionReplaySession) => f.replay({ ...origin, invocation }, session);
+    const group = await (route === "session"
+      ? withActionReplayTransaction(f.db, replay)
+      : replay());
+    expect(getter).toHaveBeenCalledOnce();
+    expect(group.invocation).toEqual(origin.invocation);
+    expect(await f.rows()).toEqual([{ id: "id-2", content: "initial" }]);
+    expect(await f.logs()).toHaveLength(2);
+  },
+);
+
+it.each(["standalone", "session"] as const)(
+  "refuses a changing kind that would dispatch a non-composition root during %s replay",
+  async (route) => {
+    const f = await fixture();
+    const origin = await f.record(async () => {});
+    const invocation = { ...origin.invocation, input: create };
+    const getter = vi.fn().mockReturnValueOnce("system.compose").mockReturnValue("cards.create");
+    Object.defineProperty(invocation, "kind", { enumerable: true, get: getter });
+    const replay = (session?: ActionReplaySession) => f.replay({ ...origin, invocation }, session);
+    await expect(
+      route === "session" ? withActionReplayTransaction(f.db, replay) : replay(),
+    ).rejects.toThrow();
+    expect(getter).toHaveBeenCalledOnce();
+    expect(f.created).not.toHaveBeenCalled();
+    expect(await f.rows()).toEqual([]);
+    expect(await f.logs()).toHaveLength(1);
+    await f.replay(origin);
+    expect(await f.logs()).toHaveLength(2);
+  },
+);
+
+it.each(["standalone", "session"] as const)(
+  "owns the composition input before binding preparation during %s replay",
+  async (route) => {
+    const f = await fixture();
+    const origin = await f.record(async (access) => {
+      await access.dispatch(["create"], "cards.create", create);
+    });
+    await f.db.run(sql`DELETE FROM composition_card`);
+    const input = structuredClone(origin.invocation.input) as ActionInputsV1["system.compose"];
+    const generated = new Proxy(origin.generated, {
+      ownKeys(target) {
+        (input.body.children[0].input as ActionInputsV1["cards.create"]).body.content = "changed";
+        return Reflect.ownKeys(target);
+      },
+    });
+    const replay = (session?: ActionReplaySession) =>
+      f.replay({ ...origin, invocation: { ...origin.invocation, input }, generated }, session);
+    const group = await (route === "session"
+      ? withActionReplayTransaction(f.db, replay)
+      : replay());
+    expect(group.invocation.input).toEqual(origin.invocation.input);
+    expect((input.body.children[0].input as ActionInputsV1["cards.create"]).body.content).toBe(
+      "changed",
+    );
+    expect(await f.rows()).toEqual([{ id: "id-2", content: "initial" }]);
+  },
+);
+
+it("retains the replay session selected before preparation", async () => {
+  const f = await fixture();
+  const origin = await f.record(async (access) => {
+    await access.dispatch(["create"], "cards.create", create);
+  });
+  await f.db.run(sql`DELETE FROM composition_card`);
+  await withActionReplayTransaction(f.db, async (session) => {
+    const options = {
+      session,
+      schemaVersion: 19,
+      registry: f.registry,
+      invocation: origin.invocation,
+      generated: origin.generated,
+      value: undefined,
+    };
+    const getter = vi
+      .fn()
+      .mockReturnValueOnce(session)
+      .mockImplementation(() => {
+        throw new Error("session was read twice");
+      });
+    Object.defineProperty(options, "session", { get: getter });
+    await replayComposition(options);
+    expect(getter).toHaveBeenCalledOnce();
+  });
+  expect(await f.rows()).toEqual([{ id: "id-2", content: "initial" }]);
+});
+
+it("retains the standalone replay database before binding preparation", async () => {
+  const f = await fixture();
+  const other = await fixture();
+  const origin = await f.record(async (access) => {
+    await access.dispatch(["create"], "cards.create", create);
+  });
+  await f.db.run(sql`DELETE FROM composition_card`);
+  const options = {
+    db: f.db,
+    schemaVersion: 19,
+    registry: f.registry,
+    invocation: origin.invocation,
+    generated: origin.generated,
+    value: undefined,
+  };
+  options.generated = new Proxy(origin.generated, {
+    ownKeys(target) {
+      options.db = other.db;
+      return Reflect.ownKeys(target);
+    },
+  });
+  await replayComposition(options);
+  expect(options.db).toBe(other.db);
+  expect(await f.rows()).toEqual([{ id: "id-2", content: "initial" }]);
+  expect(await other.rows()).toEqual([]);
+});
+
 it("records only direct children and lets a named handler invoke its descendants once", async () => {
   const f = await fixture();
   const origin = await f.record(async (access) => {

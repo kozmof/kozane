@@ -152,10 +152,10 @@ function finalizedGroup(
 export function composeActions<C, R extends CompositionReaders>(
   options: CompositionOptions<C, R>,
 ): Promise<ActionGroupResult> {
-  if (options.registry.contractVersion !== 1)
-    return Promise.reject(new TypeError("Composition requires action contract 1"));
-  return composeActionsForContract<C, R, ActionInputsV1, SyncableActionKindV1>(options, (input) =>
-    prepareActionInputV1("system.compose", input),
+  return composeActionsForContract<C, R, ActionInputsV1, SyncableActionKindV1>(
+    options,
+    1,
+    (input) => prepareActionInputV1("system.compose", input),
   );
 }
 
@@ -167,10 +167,13 @@ export async function composeActionsForContract<
   Kind extends keyof Inputs & string,
 >(
   options: CompositionOptions<C, R, Inputs, Kind>,
+  contractVersion: number,
   prepareComposition: (input: unknown) => unknown,
 ): Promise<ActionGroupResult> {
   const { db, id, schemaVersion, registry, bindings, value, operation, enter, leave, complete } =
     options;
+  if (registry.contractVersion !== contractVersion)
+    throw new TypeError(`Composition requires action contract ${contractVersion}`);
   if (bindings.mode !== "record") throw new TypeError("Composition callbacks are recording-only");
   if (typeof operation !== "function") throw new TypeError("Composition requires a callback");
   const readers = new Map(
@@ -295,7 +298,7 @@ export async function composeActionsForContract<
 }
 
 /** Interpret the frozen list with no callback or recording-time read helper execution. */
-export function replayComposition<C, Inputs extends object = ActionInputsV1>(
+export async function replayComposition<C, Inputs extends object = ActionInputsV1>(
   options: CompositionPersistence &
     (
       | { readonly db: DB; readonly session?: never }
@@ -309,12 +312,19 @@ export function replayComposition<C, Inputs extends object = ActionInputsV1>(
     },
 ): Promise<ActionGroupResult> {
   const { schemaVersion, registry, invocation, generated, value, enter, leave, complete } = options;
-  if (invocation.kind !== "system.compose")
+  const session = options.session;
+  const db = session ? undefined : options.db;
+  const { input, ...envelope } = invocation;
+  if (envelope.kind !== "system.compose")
     throw new TypeError("Expected a system.compose invocation");
+  const prepared = Object.freeze({
+    ...envelope,
+    input: freezeActionInput(prepareInput(input)),
+  });
   const groupOptions = {
     schemaVersion,
     registry,
-    invocation,
+    invocation: prepared,
     bindings: createActionBindings({ mode: "replay", bindings: generated }),
     createContext: (actions: ActionFrameAccess, handle: Tx) =>
       Object.freeze({ value, db: handle, actions }),
@@ -322,7 +332,7 @@ export function replayComposition<C, Inputs extends object = ActionInputsV1>(
     leave,
     complete,
   };
-  return options.session
-    ? options.session.replay(groupOptions)
-    : runActionGroup({ ...groupOptions, db: options.db });
+  if (session) return session.replay(groupOptions);
+  if (!db) throw new TypeError("Composition replay requires a database or session");
+  return runActionGroup({ ...groupOptions, db });
 }

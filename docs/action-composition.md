@@ -51,6 +51,8 @@ contract 2 and supports schemas 20–39. Creation, label changes and removal aff
 shared rows only. The five taskspace file methods remain excluded. Version 1
 continues to exclude all taskspace lifecycle and file methods. Each wrapper
 refuses the other contract's registry before running its callback.
+The registry is retained once and checked inside the shared recording boundary.
+A changing caller getter cannot substitute a different registry after that check.
 See the [version 2 services](action-execution-scopes.md#replay-shared-taskspace-actions-with-version-2).
 
 ## Freeze the root invocation
@@ -94,6 +96,12 @@ It supports both registry versions without rerunning a callback.
 It supplies no callback or recording-time reader functions. The registered handler
 interprets the list sequentially and checks each bound child ID before entering
 that child's handler. New allocations remain forbidden during replay.
+
+Replay retains its selected session or database and checks the kind on its copied
+envelope. It owns and freezes input before preparing the recorded bindings.
+Caller getters cannot switch to a different root kind or destination, and binding
+preparation cannot change the children that will execute. Preparation errors
+reject the returned Promise.
 
 Named child handlers own their descendants. Their execution records are retained
 for audit, and are not flattened into additional root-list calls. Nested serialized

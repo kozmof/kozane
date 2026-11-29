@@ -33,9 +33,9 @@ export function createCompositionRegistryV2<C>(
 export function composeActionsV2<C, R extends CompositionReaders>(
   options: CompositionOptions<C, R, ActionInputsV2, SyncableActionKindV2>,
 ) {
-  if (options.registry.contractVersion !== 2)
-    return Promise.reject(new TypeError("Composition requires action contract 2"));
-  return composeActionsForContract<C, R, ActionInputsV2, SyncableActionKindV2>(options, (input) =>
-    prepareActionInputForContracts("system.compose", input, actionContractsV2),
+  return composeActionsForContract<C, R, ActionInputsV2, SyncableActionKindV2>(
+    options,
+    2,
+    (input) => prepareActionInputForContracts("system.compose", input, actionContractsV2),
   );
 }

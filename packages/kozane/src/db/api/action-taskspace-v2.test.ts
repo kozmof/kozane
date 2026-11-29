@@ -509,6 +509,37 @@ it("refuses the wrong composition registry before invoking its callback", async 
   expect(await f.capture.runs()).toEqual([]);
 });
 
+it.each([1, 2])(
+  "retains the registry checked by the version %s composition wrapper",
+  async (version) => {
+    const f = await fixture();
+    const operation = vi.fn(async () => {});
+    const common = {
+      db: f.db,
+      id: "owned",
+      schemaVersion: 20,
+      value,
+      bindings: f.bindings(),
+      readers: {},
+      operation,
+      ...f.capture.hooks("owned-run"),
+    };
+    const first = { ...common, registry: f.v1 };
+    const second = { ...common, registry: f.registry };
+    const getter = vi
+      .fn()
+      .mockReturnValueOnce(version === 1 ? f.v1 : f.registry)
+      .mockReturnValue(version === 1 ? f.registry : f.v1);
+    Object.defineProperty(version === 1 ? first : second, "registry", { get: getter });
+    const group = await (version === 1 ? composeActions(first) : composeActionsV2(second));
+    expect(getter).toHaveBeenCalledOnce();
+    expect(group.invocation.contractVersion).toBe(version);
+    expect(operation).toHaveBeenCalledOnce();
+    expect(await f.capture.runs()).toHaveLength(1);
+    expect(f.recover).not.toHaveBeenCalled();
+  },
+);
+
 it("validates nested composition children using the selected contract's eligibility map", async () => {
   const f = await fixture();
   const input = {
