@@ -87,6 +87,11 @@ same page and count again. If its journal evidence or installation binding
 changed, it refuses the report. Read-boundary failures also refuse success.
 Files can change independently, so observations remain point-in-time diagnostics.
 
+File hashes also require stable entry identity, size and nanosecond modification
+metadata across the bounded read. The observer checks the opened descriptor and
+current path before reporting matching content. A file or parent replaced during
+the read refuses that result. See [file operation checks](local-file-operations.md).
+
 ## Use the core metadata reader
 
 Import these helpers and types from `@kozane/core/recovery`.

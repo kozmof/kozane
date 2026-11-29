@@ -154,6 +154,12 @@ reports source and destination presence. Removal inspection reports entry
 presence. These observations do not prove which process changed a file and do not
 confirm an operation. `doctor --fix` does not retry file work.
 
+File content checks bind the path's entry to the opened descriptor and recheck
+both after hashing. Device, inode, size and nanosecond modification and change
+times must agree. Replacement, in-place edits and removal during the read refuse
+matching content. Replaced symlinks or unsafe parent paths report `unsafe-path`.
+The observer closes its descriptor and leaves the current file unchanged.
+
 `taskspace recover <operationId>` previews file outcomes without changing files or
 database rows. It requires an existing taskspace visible in the recorded namespace
 and an existing namespace. The requested path must resolve through the current

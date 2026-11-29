@@ -1,5 +1,13 @@
 /** Immutable local intent and read-only disk evidence for taskspace file mutations. */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  type BigIntStats,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { and, count, eq } from "drizzle-orm";
@@ -142,11 +150,22 @@ function entry(path: string) {
     }
   }
   try {
-    return lstatSync(path);
+    return lstatSync(path, { bigint: true });
   } catch (error) {
     if (errorCode(error) === "ENOENT") return null;
     throw error;
   }
+}
+
+function sameFileState(a: BigIntStats, b: BigIntStats) {
+  return (
+    b.isFile() &&
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mtimeNs === b.mtimeNs &&
+    a.ctimeNs === b.ctimeNs
+  );
 }
 
 export function inspectTaskspaceFileOperation(
@@ -184,8 +203,9 @@ export function inspectTaskspaceFileOperation(
       constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
     );
     try {
-      const stat = fstatSync(fd);
-      if (!stat.isFile() || stat.size > TASKSPACE_FILE_BYTES_MAX) return "different-content";
+      const stat = fstatSync(fd, { bigint: true });
+      if (!sameFileState(source, stat) || stat.size > TASKSPACE_FILE_BYTES_MAX)
+        return "different-content";
       const bytes = Buffer.alloc(65536);
       const hash = createHash("sha256");
       let size = 0;
@@ -201,7 +221,15 @@ export function inspectTaskspaceFileOperation(
         size += read;
         hash.update(bytes.subarray(0, read));
       }
-      return size <= TASKSPACE_FILE_BYTES_MAX && hash.digest("hex") === intent.contentHash
+      const after = fstatSync(fd, { bigint: true });
+      const current = entry(path);
+      if (current === "unsafe-path" || current?.isSymbolicLink()) return "unsafe-path";
+      return size <= TASKSPACE_FILE_BYTES_MAX &&
+        BigInt(size) === stat.size &&
+        sameFileState(stat, after) &&
+        current &&
+        sameFileState(after, current) &&
+        hash.digest("hex") === intent.contentHash
         ? "matching-content"
         : "different-content";
     } finally {
