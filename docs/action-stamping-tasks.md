@@ -78,6 +78,14 @@ reopen, cleanup and restoration. Live CLI routing and production publication rem
 pending. See
 [import image staging](action-asset-manifests.md#stage-existing-import-images).
 
+The internal JSON staging bridge now joins dump preparation to verified incoming
+image protection under an explicit shared-only policy. It reports shared and
+ignored local counts separately and omits transported local payloads from the
+staged result. Native integration tests execute that shared action and image
+handoff while preserving all 14 local tables and three destination authorities
+through success and rollback. Historical SQL values remain opaque. Live CLI
+routing remains pending.
+
 The real service registry now requires its owning live action handle and binding
 provider. Guarded ORM writes refuse implicit generated values, primary-key
 assignments, conflict clauses, insert-select and runtime update generators.
@@ -1065,6 +1073,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Plan incoming import image requirements from the owned shared envelope. Verify prototype version 3 capture retains replaced and intermediate images, transfers staging protection atomically, rolls back byte verification, publication and commit failures, and restores verified history without running handlers or clocks on native and Node WASM.
 - [x] Stage existing incoming import images through durable local manifest ownership bound to the root action ID and owned shared input. Commit protection before byte reads, verify files under the image writer lock, retain interrupted reservations across reopen and refuse changed metadata or workspace roots. Verify cleanup protection and explicit release without activating CLI routing.
 - [x] Add a trusted transaction-bound import image handoff from retained staging to the complete captured effect-set manifest. Verify incoming coverage, retained staging identity, all captured bytes and final ownership after release. Exercise real version 3 imports, empty imports, reopen, cleanup, restoration and rollback after byte, trigger, publication and commit failures without activating production capture.
+- [x] Connect supported JSON dump preparation to verified incoming image staging under an explicit shared-only policy. Separate shared and ignored local counts, exclude transported local payloads, preserve retryable reservations across reopen and verify actual version 3 execution and image handoff preserve all 14 local tables and three destination authorities through success and rollback. Keep live CLI routing pending.
 - [x] Replace no-op upserts with existence checks inside serialized write transactions.
 - [x] Implement `system.compose` with read helpers, a registered dispatcher and a serialized ordered list of direct children. The implementation is opt-in; caller migration remains pending.
 - [x] Reserve composition input copying, path iteration and reader preparation against reentrant facade calls. Refuse nested reads and dispatches before reader or child entry, preserve independent concurrent readers after preparation and verify caught-error rollback and fresh-root retries on native and Node WASM adapters.

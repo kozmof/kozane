@@ -85,6 +85,14 @@ dumps, projects shared columns and retains local rows separately. Omitted card
 timestamps remain unresolved for action bindings. These helpers prepare future
 routing without changing the live import command.
 
+The internal `stageDbJsonSharedActionImport` bridge now connects prepared dumps to
+verified image staging. It reports shared counts separately from ignored local
+counts and returns no transported local payloads. Its explicit shared-only policy
+preserves existing local metadata and destination authority. Native tests execute
+the prepared action through capture and verify all 17 protected tables through
+success and rollback without decoding historical local values. Live CLI routing
+remains pending.
+
 Prepared CLI plans now expose incoming managed image names as `requiredImages`.
 The public `sharedImportAssetNames` helper derives them from a validated shared
 envelope. Capture adds replaced and intermediate row references separately.
