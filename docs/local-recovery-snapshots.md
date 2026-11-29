@@ -25,6 +25,12 @@ rows before computing either descriptor.
 The helper verifies the canonical local schema and captures every row from these
 tables, including explicit empty tables.
 
+Capture refuses temporary schema objects before invoking the selection reader.
+It rechecks the local schema after that reader returns and reads local rows from
+the main database. A reader that introduces a temporary shadow, removes a local
+table or changes its columns causes capture to fail. The read transaction rolls
+those schema changes back without returning a partial snapshot.
+
 | Table | Retained data |
 | --- | --- |
 | `taskspace_local` | Current attachments and observations, including absent taskspaces |
@@ -254,7 +260,12 @@ identity, copies transport and validates local asset metadata before calling a
 trusted database factory. The factory supplies a separate empty database and owns
 its disposal. The helper
 configures and verifies foreign keys and recursive triggers, checks the complete
-bundled schema and refuses existing shared or local application rows.
+bundled schema and refuses existing shared or local application rows. It also
+refuses temporary schema objects and requires complete bundled migration history
+before loading snapshot rows. Migration timestamps must use INTEGER storage and
+match the bundled records. Preflight reads unsafe timestamps as SQL text so they
+can be rejected without numeric driver conversion. Refusal preserves persistent
+rows, schema and migration evidence without applying migrations or repairing data.
 
 Validation loads the tagged rows under the database's SQL constraints. It leaves
 constraints and triggers installed, checks foreign keys and reads every local row

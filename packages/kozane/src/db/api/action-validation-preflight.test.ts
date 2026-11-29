@@ -9,6 +9,8 @@ import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
 import type { DB } from "../../../../core/src/database.js";
 import { namespaceTable } from "../../../../core/src/schema.js";
+import { captureLocalRecoverySnapshot } from "../../../../core/src/actions/local-recovery.js";
+import { validateLocalRecoverySnapshot } from "../../../../core/src/actions/local-recovery-validation.js";
 
 const database = async () => (await createTestDB()) as unknown as DB;
 const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
@@ -32,9 +34,25 @@ async function state(db: DB) {
   }
   return { schema, rows };
 }
-async function fixture(kind: "prototype" | "shared") {
+async function fixture(kind: "prototype" | "shared" | "local") {
   const source = await database();
   await source.insert(namespaceTable).values({ id: "n", name: "Source", isDefault: true });
+  const identity = {
+    workspaceId: "w",
+    deviceId: "d",
+    epochId: "e",
+    checkpointId: "c",
+    schemaId: migrations.at(-1)!.id,
+  };
+  const selection = { baselineId: "baseline", effectSetIds: [] };
+  if (kind === "local")
+    await source.run(
+      sql`INSERT INTO taskspace_local VALUES('absent','local/retained','workspace_relative',9007199254740993)`,
+    );
+  const local =
+    kind === "local"
+      ? await captureLocalRecoverySnapshot(source, identity, async () => selection)
+      : undefined;
   const rows = await captureApplicationRows(source);
   const target = createRowProjection(capturedTables, rows);
   const projection = {
@@ -50,8 +68,17 @@ async function fixture(kind: "prototype" | "shared") {
   const validate = () =>
     kind === "prototype"
       ? validateApplicationProjection(async () => validation, target)
-      : validateSharedRecoveryProjection(async () => validation, projection);
-  return { source, rows, validation, validate };
+      : kind === "shared"
+        ? validateSharedRecoveryProjection(async () => validation, projection)
+        : validateLocalRecoverySnapshot(async () => validation, local!, identity);
+  const unchanged = async () => {
+    expect(await captureApplicationRows(source)).toEqual(rows);
+    if (local)
+      expect(await captureLocalRecoverySnapshot(source, identity, async () => selection)).toEqual(
+        local,
+      );
+  };
+  return { source, rows, validation, validate, unchanged };
 }
 
 const temporaryObjects = [
@@ -95,7 +122,7 @@ const damagedHistory = [
   ],
 ] as const;
 
-for (const kind of ["prototype", "shared"] as const) {
+for (const kind of ["prototype", "shared", "local"] as const) {
   it.each(temporaryObjects)(
     `${kind} validation refuses a temporary %s before loading rows`,
     async (_name, statement) => {
@@ -104,7 +131,7 @@ for (const kind of ["prototype", "shared"] as const) {
       const before = await state(f.validation);
       await expect(f.validate()).rejects.toThrow(/temporary schema objects/);
       expect(await state(f.validation)).toEqual(before);
-      expect(await captureApplicationRows(f.source)).toEqual(f.rows);
+      await f.unchanged();
     },
   );
 
@@ -123,7 +150,7 @@ for (const kind of ["prototype", "shared"] as const) {
     await f.validate();
     const loaded = await captureApplicationRows(f.validation);
     expect(loaded).toEqual(kind === "prototype" ? f.rows : []);
-    expect(await captureApplicationRows(f.source)).toEqual(f.rows);
+    await f.unchanged();
   });
 
   it.each(damagedHistory)(
@@ -134,7 +161,7 @@ for (const kind of ["prototype", "shared"] as const) {
       const before = await state(f.validation);
       await expect(f.validate()).rejects.toThrow(/migration/i);
       expect(await state(f.validation)).toEqual(before);
-      expect(await captureApplicationRows(f.source)).toEqual(f.rows);
+      await f.unchanged();
     },
   );
 }

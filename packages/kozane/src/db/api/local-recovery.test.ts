@@ -5,6 +5,7 @@ import {
   createDatabaseAdapter,
   withReadTx,
   type DB,
+  type ReadTx,
   type DatabaseHandle,
 } from "../../../../core/src/database.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
@@ -260,3 +261,77 @@ it("preserves local state and permits a later capture after a checkpoint reader 
   ).rejects.toThrow("Checkpoint unavailable");
   expect(await capture(db)).toEqual(before);
 });
+
+it.each([
+  [
+    "table",
+    "CREATE TEMP TABLE capture_scratch(value)",
+    "DROP TABLE IF EXISTS temp.capture_scratch",
+  ],
+  [
+    "view",
+    "CREATE TEMP VIEW capture_view AS SELECT 1 AS value",
+    "DROP VIEW IF EXISTS temp.capture_view",
+  ],
+  [
+    "trigger",
+    "CREATE TEMP TRIGGER capture_temp AFTER INSERT ON main.taskspace_local BEGIN SELECT 1; END",
+    "DROP TRIGGER IF EXISTS temp.capture_temp",
+  ],
+] as const)(
+  "refuses a temporary source %s before calling the checkpoint reader",
+  async (_kind, create, drop) => {
+    const db = await seeded();
+    const before = await capture(db);
+    await db.run(sql.raw(create));
+    const reader = vi.fn(async () => selected);
+    await expect(captureLocalRecoverySnapshot(db, keys, reader)).rejects.toThrow(
+      "temporary schema objects",
+    );
+    expect(reader).not.toHaveBeenCalled();
+    await db.run(sql.raw(drop));
+    expect(await capture(db)).toEqual(before);
+  },
+);
+
+it("refuses a temporary local table shadow without capturing its rows", async () => {
+  const db = await seeded();
+  const before = await capture(db);
+  const definition = (
+    await db.values(sql`SELECT sql FROM main.sqlite_schema WHERE name='taskspace_local'`)
+  )[0][0];
+  await db.run(sql.raw(String(definition).replace(/^CREATE TABLE/i, "CREATE TEMP TABLE")));
+  await db.run(
+    sql`INSERT INTO temp.taskspace_local VALUES('shadow','remote/path','workspace_relative',1)`,
+  );
+  await expect(capture(db)).rejects.toThrow("temporary schema objects");
+  await db.run(sql`DROP TABLE IF EXISTS temp.taskspace_local`);
+  expect(await capture(db)).toEqual(before);
+});
+
+it.each([
+  [
+    "temporary shadow",
+    "CREATE TEMP TABLE taskspace_local(taskspace_id,path,path_kind,last_seen_at)",
+    "temporary schema objects",
+  ],
+  ["removed local table", "DROP TABLE taskspace_local", "canonical local schema"],
+  [
+    "changed local column",
+    "ALTER TABLE taskspace_local RENAME COLUMN path TO changed_path",
+    "canonical local schema",
+  ],
+] as const)(
+  "refuses a checkpoint reader's %s and rolls back its schema changes",
+  async (_kind, statement, message) => {
+    const db = await seeded();
+    const before = await capture(db);
+    const reader = vi.fn(async (tx: ReadTx) => {
+      await tx.values(sql.raw(statement));
+      return selected;
+    });
+    await expect(captureLocalRecoverySnapshot(db, keys, reader)).rejects.toThrow(message);
+    expect(reader).toHaveBeenCalledOnce();
+    expect(await capture(db)).toEqual(before);
+  },
+);

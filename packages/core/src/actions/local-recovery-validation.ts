@@ -6,6 +6,7 @@ import { withTx, type DB } from "../database.js";
 import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
 import { compareSchemaManifests } from "../migrations/schema.js";
 import { readSchemaManifest } from "../migrations/schema-reader.js";
+import { validateMigrationHistory } from "../migrations/history.js";
 import { configureActionConnection, verifyActionConnection } from "./connection.js";
 import { localTableNames } from "./local-tables.js";
 import { localRecoveryAssetManifest } from "./local-recovery-assets.js";
@@ -302,11 +303,20 @@ export async function validateLocalRecoverySnapshot(
   await withTx(db, async (tx) => {
     const execute = (query: string) => tx.values(sql.raw(query));
     await configureActionConnection(execute);
+    if ((await tx.values(sql`SELECT 1 FROM sqlite_temp_schema LIMIT 1`)).length)
+      throw new LocalRecoveryError("Local recovery validation refuses temporary schema objects");
     const actual = await readSchemaManifest(async (query) =>
       (await execute(query)).map((row) => Array.from(row)),
     );
     if (!compareSchemaManifests(actual).matches)
       throw new LocalRecoveryError("Local recovery validation requires the canonical schema");
+    const history = await tx.values(
+      sql`SELECT hash,typeof(created_at),CAST(created_at AS TEXT) FROM main.__drizzle_migrations ORDER BY created_at`,
+    );
+    validateMigrationHistory(
+      history.map((row) => ({ hash: row[0], created_at: row[1] === "integer" ? row[2] : null })),
+      "complete",
+    );
     for (const table of canonicalSchemaManifest.filter(
       (entry) => entry.type === "table" && entry.name !== "__drizzle_migrations",
     ))

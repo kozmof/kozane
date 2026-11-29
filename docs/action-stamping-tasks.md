@@ -112,6 +112,15 @@ the validation factory result before opening a nested transaction. Native and
 Node WASM checks cover both validators in the fixed capture gate. Production
 activation and browser verification remain pending.
 
+Local recovery now applies the same temporary-schema and complete-history checks
+before isolated validation. Snapshot capture refuses temporary objects before
+calling the checkpoint reader, rechecks local schema after it returns and reads
+rows explicitly from the main database. Reader-side schema changes roll back
+without returning a partial snapshot. Native and Node WASM tests verify retained
+evidence, exact local values and clean retries. The fixed capture gates now
+require local capture and validation suites. Production activation and browser
+verification remain pending.
+
 Taskspace records now expose transaction-bound database creation, label edits,
 location updates and deletion. Label edits preserve local observations, and
 location updates preserve both shared timestamps. CLI scans use the location
@@ -1064,6 +1073,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Expose combined local-row and complete selected shared-history capture through one consistent read boundary. Derive one selection, verify exact live shared rows, reject stale or malformed history before hashing and compute both existing descriptors after successful read completion. Verify native concurrent commits and native/Node WASM capture and failure boundaries.
 - [x] Add an internal versioned local snapshot format and capture helper with complete table coverage, exact tagged values, checkpoint selection and identity checks. Verify concurrent checkpoint reads and refuse malformed transport without changing source data.
 - [x] Validate local snapshot rows in a separate empty database under canonical SQL constraints. Compare exact tagged read-back, roll back temporary rows and refuse success after connection, cleanup or commit failures.
+- [x] Refuse temporary objects and incomplete or mismatched migration history before local validation. Recheck capture schema after checkpoint readers, read main local tables explicitly, preserve evidence after refused validation or reader-side schema changes, and require native and Node WASM coverage in the fixed capture gates.
 - [x] Collect local checkpoint image requirements and merge selected shared-history manifests. Reject malformed active or inactive metadata and immutable name conflicts before SQL validation. Verify recovery-owner pins through cleanup and missing-file verification.
 - [x] Bind local checkpoints to canonical snapshot hashes and UTF-8 byte lengths. Verify separately retained descriptors before SQL allocation, preserve exact TEXT and materialization order, and hash captured snapshots after the consistent read boundary closes.
 - [x] Persist trusted checkpoint descriptors in a local catalog with immutable identity bindings and idempotent registration. Preserve historical metadata through shared restoration and recovery exports, and verify competing registrations, rollback and migration.

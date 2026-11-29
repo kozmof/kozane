@@ -179,6 +179,18 @@ export function captureLocalRecoverySnapshot(
   return withReadTx(db, (tx) => readLocalRecoverySnapshot(tx, copied, readSelection));
 }
 
+async function requireLocalCaptureSchema(tx: ReadTx) {
+  if ((await tx.values(sql`SELECT 1 FROM sqlite_temp_schema LIMIT 1`)).length)
+    throw new LocalRecoveryError("Local recovery capture refuses temporary schema objects");
+  const actual = await readSchemaManifest(async (query) =>
+    (await tx.values(sql.raw(query))).map((row) => Array.from(row)),
+  );
+  const local = (objects: typeof canonicalSchemaManifest) =>
+    objects.filter((entry) => localTableNames.includes(entry.table));
+  if (!compareSchemaManifests(local(actual), local(canonicalSchemaManifest)).matches)
+    throw new LocalRecoveryError("Local recovery requires the canonical local schema");
+}
+
 /** Internal composition helper. The caller owns one consistent read snapshot. */
 export async function readLocalRecoverySnapshot(
   tx: ReadTx,
@@ -188,19 +200,14 @@ export async function readLocalRecoverySnapshot(
   const copied = parseLocalRecoveryIdentity(keys);
   if (typeof readSelection !== "function")
     throw new LocalRecoveryError("Local recovery requires a checkpoint reader");
-  const actual = await readSchemaManifest(async (query) =>
-    (await tx.values(sql.raw(query))).map((row) => Array.from(row)),
-  );
-  const local = (objects: typeof canonicalSchemaManifest) =>
-    objects.filter((entry) => localTableNames.includes(entry.table));
-  if (!compareSchemaManifests(local(actual), local(canonicalSchemaManifest)).matches)
-    throw new LocalRecoveryError("Local recovery requires the canonical local schema");
+  await requireLocalCaptureSchema(tx);
   const selected = parseLocalRecoverySelection(await readSelection(tx));
+  await requireLocalCaptureSchema(tx);
   const tables = [];
   for (const table of plan.loadOrder) {
     const rows = await tx.values(
       sql.raw(
-        `SELECT ${captureRowSql(table.columns)} FROM ${quote(table.name)} ORDER BY ${table.primaryKey.map(quote).join(",")}`,
+        `SELECT ${captureRowSql(table.columns)} FROM main.${quote(table.name)} ORDER BY ${table.primaryKey.map(quote).join(",")}`,
       ),
     );
     tables.push({
