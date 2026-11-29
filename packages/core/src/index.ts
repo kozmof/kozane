@@ -243,5 +243,5 @@ export type { LocalRecoveryIdentity, LocalRecoverySelection } from "./actions/lo
 export type { ActionInputsV1, ActionKindV1 } from "./actions/contracts.js";
 export type { ActionInputsV2, ActionKindV2 } from "./actions/contracts-v2.js";
 export type { ActionInputsV3, ActionKindV3 } from "./actions/contracts-v3.js";
-export { prepareSharedImportInput } from "./actions/import-input.js";
+export { prepareSharedImportInput, sharedImportAssetNames } from "./actions/import-input.js";
 export type { SharedTaskspace } from "./database-types.js";

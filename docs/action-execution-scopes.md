@@ -135,6 +135,20 @@ allows absolute paths, and that permission is captured before dump validation.
 Preparation opens no database and performs no filesystem work. The live CLI
 import command continues to use its existing execution path.
 
+`sharedImportAssetNames` validates a version 3 input and returns sorted, unique
+managed image names for incoming shared references. The CLI plan exposes this
+list as `requiredImages`, derived from its owned `input`. Local metadata and
+discarded export columns cannot add requirements. This list supports staging
+before execution. Capture adds references from replaced and intermediate row
+images when publishing the completed effect manifest.
+
+The import capture fixture verifies image bytes and retains an effect owner
+before releasing incoming staging in the same transaction. Replaced and
+intermediate images stay protected after all live rows disappear. Missing
+manifests, changed bytes, publication failures and failed commits preserve the
+pending stage and earlier history. Restoration verifies retained bytes before
+changing rows and does not rerun import handlers or allocate clocks.
+
 Pass a complete map of the 12 shared SQL table names to row arrays, including
 empty tables. Every row supplies its SQL columns except optional card timestamps.
 Unknown tables, local metadata, destination authority and migration history are

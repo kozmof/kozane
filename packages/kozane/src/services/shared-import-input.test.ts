@@ -1,5 +1,8 @@
 import { expect, it, vi } from "vitest";
-import { prepareSharedImportInput } from "../../../core/src/actions/import-input.js";
+import {
+  prepareSharedImportInput,
+  sharedImportAssetNames,
+} from "../../../core/src/actions/import-input.js";
 import { sharedRecoveryPlan } from "../../../core/src/actions/shared-recovery.js";
 import {
   INPUT_MAX_NODES,
@@ -119,4 +122,35 @@ it("applies shared string limits while ignoring unrelated local payloads", () =>
     }),
   );
   expect(() => prepareSharedImportInput(source)).toThrow();
+});
+
+it("collects sorted image requirements from the prepared shared envelope only", () => {
+  const name = (n: number) =>
+    `.kozane/assets/images/00000000-0000-4000-8000-${String(n).padStart(12, "0")}.png`;
+  const ref = (n: number) => `kozane-image:/api/images/${name(n).split("/").pop()}`;
+  const source = tables();
+  source.namespace.push(row("namespace", { id: "n", name: ref(1), is_default: 1 }));
+  source.card.push(
+    row("card", {
+      id: "card",
+      content: ref(2),
+      created_at: 100,
+      updated_at: 100,
+      private_note: ref(3),
+    }),
+  );
+  source.card.push(row("card", { id: "other", content: ref(2), created_at: 100, updated_at: 100 }));
+  source.taskspace_local = [{ path: ref(4) }];
+  const input = prepareSharedImportInput(source);
+  const required = sharedImportAssetNames(input);
+  expect(required).toEqual([name(1), name(2)]);
+  expect(Object.isFrozen(required)).toBe(true);
+});
+
+it.each([
+  undefined,
+  { args: {}, body: { tables: {} } },
+  { args: {}, body: { tables: {}, private_note: "secret" } },
+])("refuses invalid import input before collecting images (%s)", (input) => {
+  expect(() => sharedImportAssetNames(input)).toThrow();
 });

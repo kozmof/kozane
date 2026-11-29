@@ -129,6 +129,22 @@ it("retains timestamp omissions for action defaults while legacy parsing remains
   expect(source.tables.card[0]).not.toHaveProperty("created_at");
 });
 
+it("plans incoming image requirements from the exact shared input without local or unused references", () => {
+  const name = (n: number) =>
+    `.kozane/assets/images/00000000-0000-4000-8000-${String(n).padStart(12, "0")}.png`;
+  const ref = (n: number) => `kozane-image:/api/images/${name(n).split("/").pop()}`;
+  const source = dump();
+  source.tables.card[0].content = ref(2);
+  source.tables.namespace[0].name = ref(1);
+  source.tables.card[0].private_note = ref(3);
+  source.tables.taskspace_local[0].last_seen_at = ref(4);
+  const prepared = prepareDbJsonActionImport(source);
+  expect(prepared.requiredImages).toEqual([name(1), name(2)]);
+  expect(Object.isFrozen(prepared.requiredImages)).toBe(true);
+  source.tables.card[0].content = ref(3);
+  expect(prepared.requiredImages).toEqual([name(1), name(2)]);
+});
+
 it.each([7, 9])(
   "adapts version %s inline paths without including them in shared input",
   (version) => {

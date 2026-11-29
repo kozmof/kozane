@@ -85,6 +85,12 @@ dumps, projects shared columns and retains local rows separately. Omitted card
 timestamps remain unresolved for action bindings. These helpers prepare future
 routing without changing the live import command.
 
+Prepared CLI plans now expose incoming managed image names as `requiredImages`.
+The public `sharedImportAssetNames` helper derives them from a validated shared
+envelope. Capture adds replaced and intermediate row references separately.
+Version 3 prototype tests verify retained image ownership, staging handoff,
+failed publication and commit rollback, and byte verification during restoration.
+
 Taskspace lifecycle and file methods are declared local-only while their current
 handlers still combine filesystem work and shared rows. Before activation, split
 lifecycle handlers into syncable shared changes and separate local operations.

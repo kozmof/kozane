@@ -1,7 +1,9 @@
 /** Project decoded export rows into the version 3 shared import envelope. */
 import { ValidationError } from "../errors.js";
 import { INPUT_MAX_NODES, prepareInput } from "../services/prepare-input.js";
-import type { ActionInputsV3 } from "./contracts-v3.js";
+import { actionContractsV3, type ActionInputsV3 } from "./contracts-v3.js";
+import { prepareActionInputForContracts } from "./invocation.js";
+import { effectAssetNames } from "./asset-manifest.js";
 import { validateSharedImportTables, type SharedImportCell } from "./import-shared.js";
 import { sharedRecoveryPlan } from "./shared-recovery.js";
 
@@ -83,4 +85,10 @@ export function prepareSharedImportInput(source: unknown): ActionInputsV3["syste
   Object.freeze(prepared.body);
   Object.freeze(prepared.args);
   return Object.freeze(prepared);
+}
+
+/** Incoming input requirements only. Captured before-images add replaced-row requirements. */
+export function sharedImportAssetNames(input: unknown): readonly string[] {
+  const prepared = prepareActionInputForContracts("system.import", input, actionContractsV3);
+  return effectAssetNames([prepared], []);
 }

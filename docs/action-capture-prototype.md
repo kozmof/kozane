@@ -44,6 +44,9 @@ reentrant child admission, transaction-bound shared imports and version 3 import
 registry compatibility.
 The registry suite also executes public prepared inputs and checks that local
 metadata and unrelated export fields stay outside recorded shared envelopes.
+Import checks also retain replaced and intermediate images, transfer staging
+protection with publication and verify rollback and exact restoration against
+retained bytes.
 WASM and browser runs also check worker queue and read-snapshot behavior.
 The runner selects the adapter explicitly, bounds workers and refuses extra
 filters or focused tests. It checks

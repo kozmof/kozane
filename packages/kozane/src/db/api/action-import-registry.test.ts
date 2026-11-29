@@ -1,10 +1,12 @@
-import { expect, expectTypeOf, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, expectTypeOf, it, vi } from "vitest";
 import { prepareSharedImportInput } from "@kozane/core";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
 import {
   captureApplicationRows,
   installCapturePrototype,
+  openCapturePrototype,
+  type CaptureAssetPublisher,
 } from "../../test-utils/action-capture.js";
 import { withTx, type DB, type Tx } from "../../../../core/src/database.js";
 import * as schema from "../../../../core/src/schema.js";
@@ -39,9 +41,32 @@ import type { SharedImportCell } from "../../../../core/src/actions/import-share
 import { sharedRecoveryPlan } from "../../../../core/src/actions/shared-recovery.js";
 import { withActionReplayTransaction } from "../../../../core/src/actions/replay.js";
 import { ActionScopeRequiredError } from "../../../../core/src/actions/allocations.js";
+import {
+  buildAssetManifest,
+  parseAssetManifest,
+  selectAssetManifest,
+  verifyAssetManifest,
+  type AssetManifest,
+} from "../../../../core/src/actions/asset-manifest.js";
+import {
+  reserveAssetManifest,
+  reserveAssetManifestInTx,
+  confirmVerifiedAssetManifestInTx,
+  releaseAssetManifestInTx,
+  inspectAssetManifest,
+  retainedImageNames,
+} from "./asset-manifest.js";
+import type { DB as HostDB, Tx as HostTx } from "../database.js";
+
+beforeEach(async () => {
+  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
+});
+afterEach(() => vi.unstubAllGlobals());
 
 const value = createServiceContext();
-async function fixture() {
+async function fixture(
+  assets: { content?: string; catalog?: AssetManifest; publish?: CaptureAssetPublisher } = {},
+) {
   const db = (await createTestDB()) as unknown as DB;
   await db.insert(schema.namespaceTable).values({ id: "n", name: "Main", isDefault: true });
   await db.insert(schema.scopeTable).values({ id: "s", name: "Scope" });
@@ -55,7 +80,7 @@ async function fixture() {
     id: "card",
     partitionId: "p",
     layerId: "l",
-    content: "Before",
+    content: assets.content ?? "Before",
     createdAt: new Date(100000),
     updatedAt: new Date(100000),
   });
@@ -95,7 +120,7 @@ async function fixture() {
     "taskspaces.rename": { recover },
     "taskspaces.remove": { recover },
   });
-  const capture = await installCapturePrototype(db);
+  const capture = await installCapturePrototype(db, assets.catalog, assets.publish);
   let runId = 0,
     nextId = 0;
   const allocateId = vi.fn(() => `allocated-${++nextId}`);
@@ -106,8 +131,8 @@ async function fixture() {
       : createActionBindings({ mode: "replay", bindings: generated });
   const complete = vi.fn();
   const enter = vi.fn();
-  const hooks = () => {
-    const persistence = capture.hooks(`run-${++runId}`);
+  const hooks = (catalog?: AssetManifest) => {
+    const persistence = capture.hooks(`run-${++runId}`, catalog);
     return {
       ...persistence,
       enter: async (...args: Parameters<typeof persistence.enter>) => {
@@ -124,6 +149,7 @@ async function fixture() {
     kind = "system.import",
     request: unknown = input,
     generated?: ActionBindingMap,
+    catalog?: AssetManifest,
   ) => ({
     db,
     registry,
@@ -131,7 +157,7 @@ async function fixture() {
     invocation: { id: "root", kind, contractVersion: 3, input: request },
     bindings: bindings(generated),
     createContext: (actions: ActionFrameAccess, db: Tx) => ({ value, db, actions }),
-    ...hooks(),
+    ...hooks(catalog),
   });
   const composition = () => ({
     db,
@@ -143,8 +169,12 @@ async function fixture() {
     bindings: bindings(),
     ...hooks(),
   });
-  const run = (kind = "system.import", request: unknown = input, generated?: ActionBindingMap) =>
-    runActionGroup(options(kind, request, generated));
+  const run = (
+    kind = "system.import",
+    request: unknown = input,
+    generated?: ActionBindingMap,
+    catalog?: AssetManifest,
+  ) => runActionGroup(options(kind, request, generated, catalog));
   const cards = () =>
     db
       .select({
@@ -179,6 +209,159 @@ async function fixture() {
     allocateId,
   };
 }
+
+const imageName = (n: number) =>
+  `.kozane/assets/images/00000000-0000-4000-8000-${String(n).padStart(12, "0")}.png`;
+const imageRef = (n: number) => `kozane-image:/api/images/${imageName(n).split("/").pop()}`;
+async function imageFixture(incoming: number[], afterPublish?: CaptureAssetPublisher) {
+  const storage = new Map(
+    [1, 2, 3].map((n) => [imageName(n), new TextEncoder().encode(`Image ${n}`)]),
+  );
+  const read = vi.fn(async (name: string) => {
+    const bytes = storage.get(name);
+    if (!bytes) throw new Error("Missing image bytes");
+    return bytes;
+  });
+  const catalog = await buildAssetManifest([...storage.keys()], read);
+  const staging = { kind: "pending-work" as const, id: "incoming-import" };
+  const publish: CaptureAssetPublisher = async (handle, publication) => {
+    const tx = handle as unknown as HostTx;
+    const owner = {
+      kind: publication.kind,
+      id: publication.kind === "baseline" ? "import-baseline" : publication.id,
+    };
+    const reserved = await reserveAssetManifestInTx(tx, owner, publication.manifest);
+    await verifyAssetManifest(
+      publication.manifest,
+      publication.manifest.entries.map(({ name }) => name),
+      read,
+    );
+    await confirmVerifiedAssetManifestInTx(tx, owner, reserved.record.manifest);
+    if (publication.kind === "effect-set")
+      await releaseAssetManifestInTx(tx, staging, "Published import");
+    await afterPublish?.(handle, publication);
+  };
+  const f = await fixture({ content: imageRef(1), catalog, publish });
+  await reserveAssetManifest(
+    f.db as unknown as HostDB,
+    staging,
+    selectAssetManifest(catalog, incoming.map(imageName)),
+  );
+  const state = async () => ({
+    rows: await captureApplicationRows(f.db),
+    local: await f.local(),
+    owners: await f.db
+      .select()
+      .from(schema.localAssetManifestTable)
+      .orderBy(schema.localAssetManifestTable.ownerKind, schema.localAssetManifestTable.ownerId),
+    runs: await f.capture.runs(),
+    selection: await f.capture.selection(),
+    marker: await f.capture.marker(),
+  });
+  return { ...f, staging, catalog, storage, read, state };
+}
+
+it("retains replaced and intermediate import images after live rows disappear and verifies bytes before restoration", async () => {
+  const f = await imageFixture([2, 3]);
+  f.tables.card[0].content = imageRef(2);
+  const first = prepareSharedImportInput(f.tables);
+  f.tables.card[0].content = imageRef(3);
+  const second = prepareSharedImportInput(f.tables);
+  await composeActionsV3({
+    ...f.composition(),
+    operation: async (access) => {
+      await access.dispatch(["first"], "system.import", first);
+      await access.dispatch(["second"], "system.import", second);
+    },
+  });
+  const [run] = await f.capture.runs();
+  expect(parseAssetManifest(JSON.parse(run.assets!)).entries.map(({ name }) => name)).toEqual(
+    [1, 2, 3].map(imageName),
+  );
+  expect((await inspectAssetManifest(f.db as unknown as HostDB, f.staging)).record.state).toBe(
+    "released",
+  );
+  const owner = await inspectAssetManifest(f.db as unknown as HostDB, {
+    kind: "effect-set",
+    id: "run-1",
+  });
+  expect(owner.record.state).toBe("retained");
+  expect(owner.manifest).toEqual(f.catalog);
+  const empty = {
+    args: {},
+    body: { tables: Object.fromEntries(Object.keys(f.tables).map((name) => [name, []])) },
+  };
+  await f.run("system.import", empty);
+  expect(await f.cards()).toEqual([]);
+  const protectedNames = await withTx(f.db, (tx) => retainedImageNames(tx as unknown as HostTx));
+  expect([...protectedNames].sort()).toEqual([1, 2, 3].map((n) => imageName(n).split("/").pop()));
+  const reopened = await openCapturePrototype(f.db);
+  const before = await f.state();
+  const original = f.storage.get(imageName(2))!;
+  f.storage.set(imageName(2), new TextEncoder().encode("Changed bytes"));
+  const database = async () => (await createTestDB()) as unknown as DB;
+  await expect(reopened.restore(database, ["run-1"], f.read)).rejects.toThrow(
+    "Asset bytes do not match",
+  );
+  expect(await f.state()).toEqual(before);
+  f.storage.set(imageName(2), original);
+  const clocks = f.now.mock.calls.length;
+  await reopened.restore(database, ["run-1"], f.read);
+  expect((await f.cards())[0].content).toBe(imageRef(3));
+  expect(f.now).toHaveBeenCalledTimes(clocks);
+  expect(
+    await inspectAssetManifest(f.db as unknown as HostDB, { kind: "effect-set", id: "run-1" }),
+  ).toEqual(owner);
+  await reopened.verify();
+});
+
+it.each(["missing manifest", "verification", "publication", "commit"] as const)(
+  "preserves image staging, local rows and durable history after import %s failure",
+  async (phase) => {
+    let fail = true;
+    const f = await imageFixture([2], async (_tx, publication) => {
+      if (phase === "publication" && fail && publication.kind === "effect-set")
+        throw new Error("Import publication failed");
+    });
+    f.tables.card[0].content = imageRef(2);
+    const input = prepareSharedImportInput(f.tables);
+    if (phase === "commit") {
+      await f.db.run(sql`CREATE TABLE import_deferred_parent(id TEXT PRIMARY KEY)`);
+      await f.db.run(
+        sql`CREATE TABLE import_deferred_child(id TEXT REFERENCES import_deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+      );
+      await f.db.run(
+        sql`CREATE TRIGGER reject_import_publication AFTER UPDATE ON local_asset_manifest WHEN NEW.owner_id='incoming-import' AND NEW.state='released' BEGIN INSERT INTO import_deferred_child VALUES('missing'); END`,
+      );
+    }
+    const before = await f.state();
+    const original = f.storage.get(imageName(2))!;
+    if (phase === "verification")
+      f.storage.set(imageName(2), new TextEncoder().encode("Changed bytes"));
+    await expect(
+      f.run(
+        "system.import",
+        input,
+        undefined,
+        phase === "missing manifest" ? selectAssetManifest(f.catalog, [imageName(1)]) : undefined,
+      ),
+    ).rejects.toThrow();
+    expect(await f.state()).toEqual(before);
+    expect((await inspectAssetManifest(f.db as unknown as HostDB, f.staging)).record.state).toBe(
+      "pending",
+    );
+    fail = false;
+    f.storage.set(imageName(2), original);
+    if (phase === "commit") await f.db.run(sql`DROP TRIGGER reject_import_publication`);
+    await f.run("system.import", input);
+    expect((await f.cards())[0].content).toBe(imageRef(2));
+    expect((await inspectAssetManifest(f.db as unknown as HostDB, f.staging)).record.state).toBe(
+      "released",
+    );
+    expect(await f.capture.runs()).toHaveLength(1);
+    await f.capture.verify();
+  },
+);
 
 it("pins shared import to version 3 and preserves earlier declarations and schema compatibility", async () => {
   const f = await fixture();

@@ -1,5 +1,9 @@
 /** Prepare shared action input and separate local rows without opening a database. */
-import { prepareSharedImportInput, type ActionInputsV3 } from "@kozane/core";
+import {
+  prepareSharedImportInput,
+  sharedImportAssetNames,
+  type ActionInputsV3,
+} from "@kozane/core";
 import { TABLES, type JsonObject, type TableName } from "./format.js";
 import { parseDump } from "./parse.js";
 import { validateDumpRefs, validateDumpPaths } from "./validate.js";
@@ -9,6 +13,7 @@ export interface PreparedDbJsonActionImport {
   readonly contractVersion: 3;
   readonly kind: "system.import";
   readonly input: ActionInputsV3["system.import"];
+  readonly requiredImages: readonly string[];
   readonly localTables: readonly {
     readonly name: TableName;
     readonly columns: readonly string[];
@@ -43,6 +48,7 @@ export function prepareDbJsonActionImport(
     contractVersion: 3,
     kind: "system.import",
     input: shared,
+    requiredImages: sharedImportAssetNames(shared),
     localTables: Object.freeze(localTables),
     counts: Object.freeze(
       Object.fromEntries(TABLES.map(({ name }) => [name, dump.tables[name].length])) as Record<
