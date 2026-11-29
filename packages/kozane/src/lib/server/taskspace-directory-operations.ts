@@ -219,12 +219,28 @@ export function inspectTaskspaceDirectoryOperation(
           : [],
       );
       if (matches.length > 1) return "both-present";
-      if (matches.length === 1)
+      if (matches.length === 1) {
+        const paths = intent.paths as string[];
+        for (let index = 0; index < states.length; index++) {
+          if (index === matches[0] || states[index].state === "absent") continue;
+          if (states[index].state === "owned") return "different-directory";
+          // Nested moves recreate unmarked ancestors to contain the destination.
+          if (isStrictlyInside(resolve(root, paths[index]), resolve(root, paths[matches[0]]))) {
+            try {
+              lstatSync(join(root, paths[index], TASKSPACE_MARKER_FILE));
+            } catch (error) {
+              if (errorCode(error) === "ENOENT") continue;
+              throw error;
+            }
+          }
+          return "foreign-marker";
+        }
         return matches[0] === 0
           ? "source-only"
           : matches[0] === states.length - 1
             ? "target-only"
             : "intermediate-only";
+      }
       if (states.some((evidence) => evidence.state === "owned")) return "different-directory";
       if (states.some((evidence) => evidence.state === "foreign-marker")) return "foreign-marker";
       return "both-absent";

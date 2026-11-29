@@ -89,6 +89,53 @@ afterEach(() => {
 const record = () => getTaskspace({ db, taskspaceId });
 const rows = () => db.select().from(localFileOperationTable);
 const recover = (id: string, apply = false) => recoverTaskspaceOperation(db, root, id, apply);
+it.each(
+  (["preflight", "publication"] as const).flatMap((phase) =>
+    (["unmarked", "different-directory", "foreign-marker"] as const).map(
+      (kind) => [phase, kind] as const,
+    ),
+  ),
+)(
+  "refuses a conflicting layout source during %s (%s) and preserves newer disk state",
+  async (phase, kind) => {
+    const pending = await interrupted("layout");
+    const before = await record(),
+      attachment = await db.select().from(taskspaceLocalTable);
+    const conflict = () => {
+      mkdirSync(join(root, path));
+      writeFileSync(join(root, path, "newer.txt"), "Newer independent work");
+      if (kind !== "unmarked")
+        writeFileSync(
+          join(root, path, TASKSPACE_MARKER_FILE),
+          taskspaceMarkerText(
+            kind === "different-directory" ? taskspaceId : "other-task",
+            namespaceId,
+            true,
+          ),
+        );
+    };
+    if (phase === "preflight") conflict();
+    else {
+      const inspect = evidence.inspectTaskspaceDirectoryOperation;
+      let observations = 0;
+      vi.spyOn(evidence, "inspectTaskspaceDirectoryOperation").mockImplementation((...args) => {
+        const result = inspect(...args);
+        if (++observations === 1) conflict();
+        return result;
+      });
+    }
+    await expect(recover(pending.id, true)).rejects.toThrow(
+      "Directory operation cannot be confirmed",
+    );
+    expect(await rows()).toEqual([pending]);
+    expect(await record()).toEqual(before);
+    expect(await db.select().from(taskspaceLocalTable)).toEqual(attachment);
+    expect(readFileSync(join(root, path, "newer.txt"), "utf8")).toBe("Newer independent work");
+    expect(readFileSync(join(root, target, "a.txt"), "utf8")).toBe("Retained content");
+    rmSync(join(root, path), { recursive: true });
+    expect((await recover(pending.id, true)).status).toBe("confirmed");
+  },
+);
 async function interrupted(operation: "move" | "remove" | "layout" = "move") {
   await db.run(
     sql`CREATE TRIGGER reject_confirmation BEFORE UPDATE ON local_file_operation BEGIN SELECT RAISE(ABORT,'interrupted'); END`,

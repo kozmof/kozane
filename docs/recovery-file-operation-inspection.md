@@ -97,6 +97,11 @@ and verify directory identities along the path after reading. Replaced markers,
 changed bytes and unsafe directory changes refuse matching evidence without
 altering files or journal rows.
 
+Layout observations also check every recorded location for conflicting entries.
+They report completion only when the recorded directory is at its destination and
+other locations are absent or are unmarked ancestors containing that destination.
+Conflicting directories and markers remain available for manual review.
+
 ## Use the core metadata reader
 
 Import these helpers and types from `@kozane/core/recovery`.

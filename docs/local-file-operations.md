@@ -269,6 +269,14 @@ operation requires the exact recorded directory and marker at its destination.
 A removal requires the source to be absent. Source-only, intermediate, ambiguous
 or unsafe disk states block recovery.
 
+Layout inspection checks every recorded source, temporary and destination path.
+A matching destination does not override a conflicting directory or marker at
+another recorded path. Unmarked ancestor directories may remain when they contain
+the nested destination. Other unmarked directories, foreign markers and different
+owned directories block confirmation. Refusal preserves both completed moves and
+newer independent work. After reviewing and resolving the conflicting path,
+retry explicit confirmation without repeating the move.
+
 `--apply` commits the recorded label and attachment change, layout attachment
 change or shared deletion with journal confirmation in one transaction. Deletion
 clears linked card references and retains local metadata. Recovery preserves
