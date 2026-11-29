@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { withReadTx } from "../../db/database.js";
 import { createTestDB } from "../../test-utils/db.js";
 import { addNamespace } from "../../db/api/namespace.js";
@@ -15,7 +15,7 @@ import {
   taskspaceLocalTable,
 } from "../../db/schema.js";
 import { TASKSPACE_MARKER_FILE, taskspaceMarkerText } from "../taskspace-marker.js";
-import { directoryEvidence } from "./taskspace-directory-operations.js";
+import * as directoryObservers from "./taskspace-directory-operations.js";
 import { readDirectorySnapshot } from "./taskspace-service/directory-state.js";
 import { recoverDirectoryOperation } from "./taskspace-service/recover-directory.js";
 import * as disk from "./taskspace-directory.js";
@@ -59,6 +59,17 @@ afterEach(() => {
   actual.rmSync(root, { recursive: true, force: true });
 });
 function retarget(change: string) {
+  if (change === "parent replacement" || change === "entry appeared") {
+    if (change === "parent replacement")
+      actual.renameSync(dirname(join(workspace, path)), join(root, "earlier-parent"));
+    actual.mkdirSync(join(workspace, path), { recursive: true });
+    actual.writeFileSync(
+      join(workspace, path, TASKSPACE_MARKER_FILE),
+      actual.readFileSync(join(alternate, path, TASKSPACE_MARKER_FILE)),
+    );
+    actual.writeFileSync(join(workspace, path, "notes.txt"), "Newer workspace");
+    return;
+  }
   if (change === "replacement") {
     actual.renameSync(workspace, join(root, "earlier-workspace"));
     actual.mkdirSync(join(workspace, path), { recursive: true });
@@ -109,9 +120,10 @@ it.each(["retarget", "missing", "loop", "file", "ancestor"])(
         actual.symlinkSync("earlier-holder", join(root, "holder"));
       } else retarget(change);
     });
-    expect(directoryEvidence(change === "ancestor" ? workspace : alias, path, "task").state).toBe(
-      "unsafe-path",
-    );
+    expect(
+      directoryObservers.directoryEvidence(change === "ancestor" ? workspace : alias, path, "task")
+        .state,
+    ).toBe("unsafe-path");
     checked();
   },
 );
@@ -131,22 +143,24 @@ it.each(["retarget", "missing", "loop", "file", "replacement"])(
         throw error;
       }
     });
-    expect(directoryEvidence(alias, path, "task").state).toBe("unsafe-path");
+    expect(directoryObservers.directoryEvidence(alias, path, "task").state).toBe("unsafe-path");
     expect(changed).toBe(true);
     expect(fs.openSync).not.toHaveBeenCalled();
   },
 );
 it("accepts an unchanged symlinked workspace root", () => {
-  expect(directoryEvidence(alias, path, "task").state).toBe("owned");
+  expect(directoryObservers.directoryEvidence(alias, path, "task").state).toBe("owned");
 });
 it("accepts a rewritten alias to the same physical workspace", () => {
   const checked = duringMarkerRead(() => retarget("same target"));
-  expect(directoryEvidence(alias, path, "task").state).toBe("owned");
+  expect(directoryObservers.directoryEvidence(alias, path, "task").state).toBe("owned");
   checked();
 });
 it.each(
   ([1, 2] as const).flatMap((at) =>
-    (["retarget", "replacement"] as const).map((change) => [change, at] as const),
+    (["retarget", "replacement", "parent replacement", "entry appeared"] as const).map(
+      (change) => [change, at] as const,
+    ),
   ),
 )("rolls back removal confirmation after root %s at observation %s", async (change, at) => {
   const db = await createTestDB();
@@ -158,7 +172,7 @@ it.each(
     join(workspace, path, TASKSPACE_MARKER_FILE),
     taskspaceMarkerText(taskspaceId, namespaceId, true),
   );
-  const identity = directoryEvidence(workspace, path, taskspaceId);
+  const identity = directoryObservers.directoryEvidence(workspace, path, taskspaceId);
   if (identity.state !== "owned") throw Error("Missing fixture directory");
   await db.insert(partitionTable).values({ id: "p", namespaceId, name: "Inbox", isDefault: true });
   await db.insert(layerTable).values({ id: "l", namespaceId, name: "Base", isDefault: true });
@@ -191,12 +205,28 @@ it.each(
   const prior = await state(),
     remove = vi.spyOn(disk, "removeTaskspaceDirectory"),
     move = vi.spyOn(disk, "moveTaskspaceDirectory");
-  let observations = 0;
+  let observations = 0,
+    observing = false,
+    changed = false;
+  const inspect = directoryObservers.inspectTaskspaceDirectoryOperation;
+  vi.spyOn(directoryObservers, "inspectTaskspaceDirectoryOperation").mockImplementation(
+    (...args) => {
+      observing = ++observations === at;
+      try {
+        return inspect(...args);
+      } finally {
+        observing = false;
+      }
+    },
+  );
   vi.mocked(fs.lstatSync).mockImplementation((...args) => {
     try {
       return Reflect.apply(actual.lstatSync, actual, args);
     } catch (error) {
-      if (args[0] === join(workspace, path) && ++observations === at) retarget(change);
+      if (args[0] === join(workspace, path) && observing && !changed) {
+        changed = true;
+        retarget(change);
+      }
       throw error;
     }
   });
@@ -204,11 +234,14 @@ it.each(
     "unsafe-path",
   );
   expect(observations).toBe(at);
+  expect(changed).toBe(true);
   expect(await state()).toEqual(prior);
   expect(actual.readFileSync(join(alternate, path, "notes.txt"), "utf8")).toBe("Newer workspace");
   if (change === "replacement") {
     actual.renameSync(workspace, join(root, "retained-newer-workspace"));
     actual.renameSync(join(root, "earlier-workspace"), workspace);
+  } else if (change === "parent replacement" || change === "entry appeared") {
+    actual.renameSync(join(workspace, path), join(root, "retained-newer-entry"));
   } else {
     actual.unlinkSync(alias);
     actual.symlinkSync(workspace, alias);
@@ -220,6 +253,10 @@ it.each(
     expect(
       actual.readFileSync(join(root, "retained-newer-workspace", path, "notes.txt"), "utf8"),
     ).toBe("Newer workspace");
+  if (change === "parent replacement" || change === "entry appeared")
+    expect(actual.readFileSync(join(root, "retained-newer-entry", "notes.txt"), "utf8")).toBe(
+      "Newer workspace",
+    );
   expect(remove).not.toHaveBeenCalled();
   expect(move).not.toHaveBeenCalled();
 });

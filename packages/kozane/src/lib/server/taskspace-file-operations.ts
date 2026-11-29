@@ -1,5 +1,13 @@
 /** Immutable local intent and read-only disk evidence for taskspace file mutations. */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  type BigIntStats,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { and, count, eq } from "drizzle-orm";
@@ -10,7 +18,7 @@ import { entryNameIssue } from "../entry-name.js";
 import { contentHash } from "./local-file-operations.js";
 import { resolveTaskspaceEntry, TaskspaceFilesError } from "./taskspace-files.js";
 import { resolveTaskspacePath, storedLocation } from "./taskspace-path.js";
-import { errorCode, sameFileState } from "./fs-paths.js";
+import { errorCode, pathRemainsAbsent, sameFileState } from "./fs-paths.js";
 
 import type { LocalFileOperationEvidence } from "../local-file-operation-evidence.js";
 
@@ -128,23 +136,27 @@ export function parseTaskspaceFileIntent(
 /** Observe an entry without following any symlink in its parent directories. */
 function entry(path: string) {
   const parents: string[] = [];
+  const checked: { path: string; stat: BigIntStats }[] = [];
   for (let parent = dirname(resolve(path)); ; parent = dirname(parent)) {
     parents.unshift(parent);
     if (dirname(parent) === parent) break;
   }
   for (const parent of parents) {
     try {
-      const stat = lstatSync(parent);
+      const stat = lstatSync(parent, { bigint: true });
       if (stat.isSymbolicLink() || !stat.isDirectory()) return "unsafe-path" as const;
+      checked.push({ path: parent, stat });
     } catch (error) {
-      if (errorCode(error) === "ENOENT") return null;
+      if (errorCode(error) === "ENOENT")
+        return pathRemainsAbsent(parent, checked) ? null : ("unsafe-path" as const);
       throw error;
     }
   }
   try {
     return lstatSync(path, { bigint: true });
   } catch (error) {
-    if (errorCode(error) === "ENOENT") return null;
+    if (errorCode(error) === "ENOENT")
+      return pathRemainsAbsent(path, checked) ? null : ("unsafe-path" as const);
     throw error;
   }
 }

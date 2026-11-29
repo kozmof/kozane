@@ -1,4 +1,4 @@
-import type { BigIntStats, Stats } from "node:fs";
+import { lstatSync, type BigIntStats, type Stats } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 
 /** True when `child` sits strictly underneath `parent`. Compares whole path segments. */
@@ -34,4 +34,33 @@ export function sameFileState(a: BigIntStats, b: BigIntStats): boolean {
     a.mtimeNs === b.mtimeNs &&
     a.ctimeNs === b.ctimeNs
   );
+}
+
+/** Accept absence only through unchanged directories and a second missing-path check. */
+export function pathRemainsAbsent(
+  path: string,
+  parents: readonly { readonly path: string; readonly stat: BigIntStats }[],
+): boolean {
+  try {
+    for (const parent of parents) {
+      const current = lstatSync(parent.path, { bigint: true });
+      if (
+        !current.isDirectory() ||
+        current.isSymbolicLink() ||
+        current.dev !== parent.stat.dev ||
+        current.ino !== parent.stat.ino
+      )
+        return false;
+    }
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR", "ELOOP"].includes(errorCode(error) ?? "")) return false;
+    throw error;
+  }
+  try {
+    lstatSync(path, { bigint: true });
+    return false;
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return true;
+    throw error;
+  }
 }

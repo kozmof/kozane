@@ -255,6 +255,13 @@ supported when it resolves to the same physical directory. Refused recovery keep
 pending evidence, prior attachments and shared links intact without repeating disk
 work or altering the newer workspace.
 
+File and managed-directory absence observations recheck each visited parent's
+device and inode identity, then check the missing path again. A replaced parent,
+newly appearing entry or symlink refuses completion with `unsafe-path`. Unrelated
+sibling edits remain allowed when the parent identities and absence are unchanged.
+Failed confirmation retains pending evidence and shared links without deleting
+newer entries. Review the changed path before an explicit retry.
+
 CLI layout repair records the source and destination before its first move. When
 the destination is inside the source, the intent also records the temporary path.
 Each step checks the original directory identity and marker. Attachment updates

@@ -16,7 +16,7 @@ import { localFileOperationTable } from "../../db/schema.js";
 import { TASKSPACE_MARKER_FILE, TASKSPACE_MARKER_KIND } from "../taskspace-marker.js";
 import { taskspaceNameIssue } from "../constants.js";
 import { contentHash } from "./local-file-operations.js";
-import { errorCode, isStrictlyInside, sameFileState } from "./fs-paths.js";
+import { errorCode, isStrictlyInside, pathRemainsAbsent, sameFileState } from "./fs-paths.js";
 import { taskspacePathIssue } from "./taskspace-path.js";
 import { taskspaceLayoutPaths } from "./taskspace-layout-paths.js";
 
@@ -73,7 +73,8 @@ function readDirectoryEvidence(
       if (!stat.isDirectory() || stat.isSymbolicLink()) return { state: "unsafe-path" };
       directories.push({ path: parent, stat });
     } catch (error) {
-      if (errorCode(error) === "ENOENT") return { state: "absent" };
+      if (errorCode(error) === "ENOENT")
+        return { state: pathRemainsAbsent(parent, directories) ? "absent" : "unsafe-path" };
       throw error;
     }
   }

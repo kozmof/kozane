@@ -102,6 +102,11 @@ path and directory identity through inspection. Changed roots report `unsafe-pat
 even when the observed directory was absent. An unchanged alias to the same
 physical workspace remains supported.
 
+File and managed-directory absence results also require unchanged parent
+identities and a second missing-path check. New entries or replaced parents
+refuse completion, while unrelated sibling changes leave valid absence results
+available. Inspection preserves all current files and pending journal evidence.
+
 Layout observations also check every recorded location for conflicting entries.
 They report completion only when the recorded directory is at its destination and
 other locations are absent or are unmarked ancestors containing that destination.
