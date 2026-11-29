@@ -247,6 +247,14 @@ changing them. Inspection reports source and destination presence, marker and
 directory identity mismatches, unsafe paths and unreadable evidence. Database-only
 changes that keep or already lack a directory do not create a directory journal entry.
 
+Managed-directory observations bind to the resolved workspace root and its device
+and inode identity. Both must remain unchanged when inspection returns, including
+when the recorded directory is absent. Retargeted aliases, missing roots, symlink
+loops and replaced root directories report `unsafe-path`. A symlinked root remains
+supported when it resolves to the same physical directory. Refused recovery keeps
+pending evidence, prior attachments and shared links intact without repeating disk
+work or altering the newer workspace.
+
 CLI layout repair records the source and destination before its first move. When
 the destination is inside the source, the intent also records the temporary path.
 Each step checks the original directory identity and marker. Attachment updates

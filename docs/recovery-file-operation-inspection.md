@@ -97,6 +97,11 @@ and verify directory identities along the path after reading. Replaced markers,
 changed bytes and unsafe directory changes refuse matching evidence without
 altering files or journal rows.
 
+Managed-directory evidence also requires the workspace root to retain its resolved
+path and directory identity through inspection. Changed roots report `unsafe-path`
+even when the observed directory was absent. An unchanged alias to the same
+physical workspace remains supported.
+
 Layout observations also check every recorded location for conflicting entries.
 They report completion only when the recorded directory is at its destination and
 other locations are absent or are unmarked ancestors containing that destination.

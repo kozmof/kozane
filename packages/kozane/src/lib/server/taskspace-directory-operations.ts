@@ -30,6 +30,33 @@ type Evidence =
 export function directoryEvidence(root: string, storedPath: string, taskspaceId: string): Evidence {
   if (taskspacePathIssue(storedPath, "workspace_relative")) return { state: "unsafe-path" };
   const base = realpathSync(root);
+  const rootStat = lstatSync(base, { bigint: true });
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return { state: "unsafe-path" };
+  const result = readDirectoryEvidence(base, rootStat, storedPath, taskspaceId);
+  try {
+    if (realpathSync(root) !== base) return { state: "unsafe-path" };
+    const current = lstatSync(base, { bigint: true });
+    if (
+      !current.isDirectory() ||
+      current.isSymbolicLink() ||
+      current.dev !== rootStat.dev ||
+      current.ino !== rootStat.ino
+    )
+      return { state: "unsafe-path" };
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR", "ELOOP"].includes(errorCode(error) ?? ""))
+      return { state: "unsafe-path" };
+    throw error;
+  }
+  return result;
+}
+
+function readDirectoryEvidence(
+  base: string,
+  rootStat: BigIntStats,
+  storedPath: string,
+  taskspaceId: string,
+): Evidence {
   const path = resolve(base, storedPath);
   if (
     !isStrictlyInside(base, path) ||
@@ -38,7 +65,7 @@ export function directoryEvidence(root: string, storedPath: string, taskspaceId:
   )
     return { state: "unsafe-path" };
   let parent = base;
-  const directories = [{ path: base, stat: lstatSync(base, { bigint: true }) }];
+  const directories = [{ path: base, stat: rootStat }];
   for (const part of relative(base, path).split(sep)) {
     parent = join(parent, part);
     try {
