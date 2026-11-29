@@ -1049,6 +1049,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Reserve child admission before caller-controlled input copying, path reads and ID allocation. Recheck scoped allocation ownership after source callbacks, roll back caught reentrant failures and verify fresh retries on native and Node WASM adapters. Require these checks in every capture gate while preserving provider-side allocations at other paths.
 - [x] Add a root failure latch that survives caught child errors and SQL savepoints, and check it before transaction commit.
 - [x] Integrate fresh execution scopes with root replay savepoints and check the latch before savepoint release in opt-in replay transactions.
+- [x] Reserve replay admission before reading options and copying inputs. Retain each option once, refuse reentrant roots before savepoint creation or handler entry, roll back earlier roots despite caught errors and verify fresh-session retries and stable option getters on native and Node WASM adapters.
 - [x] Wait for outstanding children and service work to settle before rollback and discard each failed root's execution scope.
 - [ ] Separate filesystem handlers from syncable database handlers. Refuse local-only children in generic compositions and named syncable handlers.
 - [x] Reject local-only and unknown roots before opening opt-in action boundaries, and reject children before allocating IDs or calling persistence hooks. Verify caught failures still roll back named handlers and generic compositions on native and Node WASM adapters.

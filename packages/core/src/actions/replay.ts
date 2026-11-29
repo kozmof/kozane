@@ -39,6 +39,7 @@ export function withActionReplayTransaction<T>(
     let failed = false;
     let firstFailure: unknown;
     let ordinal = 0;
+    let preparing = false;
     let pending: Promise<void> | null = null;
     const fail = (cause: unknown) => {
       if (!failed) {
@@ -53,6 +54,7 @@ export function withActionReplayTransaction<T>(
     async function savepoint(
       execute: (tx: Tx) => Promise<ActionGroupResult>,
     ): Promise<ActionGroupResult> {
+      check();
       const name = `kozane_action_replay_${++ordinal}`;
       try {
         await tx.run(sql.raw(`SAVEPOINT ${name}`));
@@ -60,6 +62,7 @@ export function withActionReplayTransaction<T>(
         throw fail(cause);
       }
       try {
+        check();
         const result = await execute(tx);
         check();
         try {
@@ -82,13 +85,43 @@ export function withActionReplayTransaction<T>(
       db: tx,
       replay<Inputs extends object, C>(options: ActionGroupOptions<Inputs, C>) {
         let promise: Promise<ActionGroupResult>;
+        let reserved = false;
         try {
           if (!open) throw new ActionExecutionError("Replay transaction has closed");
           check();
-          if (pending) throw fail(new ActionExecutionError("Replay roots must run sequentially"));
-          if (options.bindings.mode !== "replay")
+          if (pending || preparing)
+            throw fail(new ActionExecutionError("Replay roots must run sequentially"));
+          // Reserve admission before option getters or input copying can start another root.
+          preparing = true;
+          reserved = true;
+          const {
+            schemaVersion,
+            registry,
+            invocation,
+            bindings,
+            createContext,
+            enter,
+            leave,
+            complete,
+          } = options;
+          check();
+          const mode = bindings.mode;
+          check();
+          if (mode !== "replay")
             throw new ActionExecutionError("Replay savepoints require recorded bindings");
-          promise = runActionGroupAtBoundary(options, savepoint);
+          promise = runActionGroupAtBoundary(
+            {
+              schemaVersion,
+              registry,
+              invocation,
+              bindings,
+              createContext,
+              enter,
+              leave,
+              complete,
+            },
+            savepoint,
+          );
           const settled = promise.then(
             () => {
               pending = null;
@@ -100,6 +133,8 @@ export function withActionReplayTransaction<T>(
           pending = settled;
         } catch (cause) {
           promise = Promise.reject(cause);
+        } finally {
+          if (reserved) preparing = false;
         }
         // Observe ignored failures while still returning the original rejection to callers.
         void promise.catch(() => {});

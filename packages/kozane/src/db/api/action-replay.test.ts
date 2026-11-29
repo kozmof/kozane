@@ -343,6 +343,127 @@ it("refuses overlapping roots and drains the active root before outer rollback",
   expect(await groups(f.db)).toEqual([]);
 });
 
+it.each(["bindings", "mode", "invocation", "input", "savepoint"] as const)(
+  "refuses replay admission reentered through %s before another handler runs",
+  async (phase) => {
+    const calls = vi.fn();
+    const f = await fixture(async (input, { context }) => {
+      calls(input.id);
+      await write(input, context.db);
+    });
+    let reenter = () => {};
+    const savepoints: string[] = [];
+    const db = faultingDatabase(
+      f.db,
+      (statement) => {
+        if (statement.startsWith("SAVEPOINT ")) {
+          savepoints.push(statement);
+          if (phase === "savepoint" && savepoints.length === 2) reenter();
+        }
+        return false;
+      },
+      new Error("unused database fault"),
+    );
+    await expect(
+      withActionReplayTransaction(db, async (session) => {
+        await session.replay(f.options("earlier"));
+        const pending: ReturnType<ActionReplaySession["replay"]>[] = [];
+        let armed = true;
+        reenter = () => {
+          if (!armed) return;
+          armed = false;
+          pending.push(session.replay(f.options("nested-one")));
+          pending.push(session.replay(f.options("nested-two")));
+        };
+        const options = f.options("outer");
+        let supplied = options;
+        if (phase === "bindings" || phase === "invocation")
+          supplied = new Proxy(options, {
+            get(target, property, receiver) {
+              if (property === phase) reenter();
+              return Reflect.get(target, property, receiver);
+            },
+          });
+        if (phase === "mode")
+          supplied = {
+            ...options,
+            bindings: new Proxy(options.bindings, {
+              get(target, property, receiver) {
+                if (property === "mode") reenter();
+                return Reflect.get(target, property, receiver);
+              },
+            }),
+          };
+        if (phase === "input")
+          supplied = {
+            ...options,
+            invocation: {
+              ...options.invocation,
+              input: new Proxy(options.invocation.input as Input, {
+                ownKeys(target) {
+                  reenter();
+                  return Reflect.ownKeys(target);
+                },
+              }),
+            },
+          };
+        const outer = session.replay(supplied);
+        const results = await Promise.allSettled([outer, ...pending]);
+        expect(results).toHaveLength(3);
+        for (const result of results) {
+          expect(result.status).toBe("rejected");
+          if (result.status === "rejected") expect(result.reason.message).toContain("sequentially");
+        }
+        await expect(session.replay(f.options("later"))).rejects.toThrow("sequentially");
+      }),
+    ).rejects.toThrow("sequentially");
+    expect(calls.mock.calls).toEqual([["earlier"]]);
+    expect(savepoints).toHaveLength(phase === "savepoint" ? 2 : 1);
+    expect(await values(f.db)).toEqual([]);
+    expect(await groups(f.db)).toEqual([]);
+    expect(await f.db.select({ id: sql<string>`id` }).from(sql`replay_entry`)).toEqual([]);
+    expect(await marker(f.db)).toEqual([{ id: null }]);
+    await withActionReplayTransaction(f.db, async ({ replay }) => {
+      await replay(f.options("retry"));
+    });
+    expect(await values(f.db)).toEqual([{ id: "retry", value: 1 }]);
+  },
+);
+
+it.each(["bindings", "invocation"] as const)(
+  "retains the first replay %s option through preflight and execution",
+  async (field) => {
+    const modes: string[] = [];
+    const f = await fixture(async (input, { context, bindings }) => {
+      modes.push(bindings.mode);
+      await write(input, context.db);
+    });
+    const first = f.options("owned");
+    const later = {
+      ...f.options("replacement"),
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => "unexpected",
+        now: () => 123,
+      }),
+    };
+    let reads = 0;
+    const supplied = new Proxy(first, {
+      get(target, property, receiver) {
+        if (property === field) return ++reads === 1 ? first[field] : later[field];
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    await withActionReplayTransaction(f.db, async ({ replay }) => {
+      const group = await replay(supplied);
+      expect(group.invocation).toEqual(first.invocation);
+    });
+    expect(reads).toBe(1);
+    expect(modes).toEqual(["replay"]);
+    expect(await values(f.db)).toEqual([{ id: "owned", value: 1 }]);
+  },
+);
+
 it("waits for an unawaited root before rolling back and rejects retained sessions", async () => {
   const began = gate();
   const held = gate();

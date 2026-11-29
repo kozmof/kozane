@@ -353,6 +353,13 @@ the selected registry, root invocation, recorded binding provider, context facto
 and persistence hooks to `replay`. Each call uses a root savepoint and a fresh
 execution scope. Recording bindings are refused.
 
+Root admission reserves the session before reading caller-supplied options or
+copying invocation input. Each option is retained once, so execution uses the
+same binding provider checked at admission. Reentrant roots fail the outer
+transaction even when their errors are caught. The session checks this failure
+before opening a savepoint and again after its creation, before any handler runs.
+Ordinary preflight errors release admission so a corrected root can still run.
+
 Await roots sequentially. A failed root drains its outstanding work, rolls back
 data and history, releases its savepoint and then rejects. The caller can handle
 the error and run a later root with a fresh failure latch. A caught child failure
