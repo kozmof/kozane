@@ -243,6 +243,14 @@ original input remain unchanged. The resolver is not yet connected to CLI import
 and must never be used for exact restoration. Use epoch seconds when binding
 SQLite timestamps. Do not use query result positions to identify allocations.
 
+The resolver copies the imported ID and timestamp fields before calling a clock
+source. Those fields must be enumerable plain data on a normal or null-prototype
+record. Accessors, hidden fields and inherited records are refused without
+invoking getters or allocating a clock. Other card fields are left to the import
+validator. Clock callbacks cannot change the resolved timestamps or recorded
+binding path by mutating their input. Native and Node WASM action tests verify
+identical SQL timestamps and retained envelopes during recording and replay.
+
 ## Tables, triggers and adapter gate
 
 Application tables are `namespace`, `scope`, `scope_area`, `partition`, `layer`,

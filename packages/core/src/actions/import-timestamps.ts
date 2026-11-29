@@ -12,20 +12,39 @@ export function resolveImportedCardTimestamps(
   card: ImportedCardTimestamps,
   bindings: ActionBindings,
 ): { created_at: number; updated_at: number } {
-  if (!card.id || typeof card.id !== "string")
-    throw new ValidationError("Imported card requires an ID");
-  for (const column of ["created_at", "updated_at"] as const) {
-    const value = card[column];
-    if (value !== undefined && (typeof value !== "number" || !Number.isSafeInteger(value)))
-      throw new ValidationError(`Invalid imported card ${card.id}.${column}`);
-  }
+  if (
+    !card ||
+    typeof card !== "object" ||
+    Array.isArray(card) ||
+    ![Object.prototype, null].includes(Object.getPrototypeOf(card))
+  )
+    throw new ValidationError("Imported card timestamps require a plain record");
+  const field = (name: keyof ImportedCardTimestamps): unknown => {
+    const descriptor = Object.getOwnPropertyDescriptor(card, name);
+    if (!descriptor) return undefined;
+    if (!("value" in descriptor) || !descriptor.enumerable)
+      throw new ValidationError("Imported card timestamps require plain data fields");
+    return descriptor.value;
+  };
+  const id = field("id"),
+    created = field("created_at"),
+    updated = field("updated_at");
+  if (!id || typeof id !== "string") throw new ValidationError("Imported card requires an ID");
+  const timestamp = (value: unknown, column: "created_at" | "updated_at") => {
+    if (value === undefined) return undefined;
+    if (typeof value !== "number" || !Number.isSafeInteger(value))
+      throw new ValidationError(`Invalid imported card ${id}.${column}`);
+    return value;
+  };
+  const suppliedCreated = timestamp(created, "created_at"),
+    suppliedUpdated = timestamp(updated, "updated_at");
   const created_at =
-    card.created_at === undefined || card.created_at === 0
-      ? bindings.clock(actionBindingPath("system.import", "card", card.id, "created_at"))
-      : card.created_at;
+    suppliedCreated === undefined || suppliedCreated === 0
+      ? bindings.clock(actionBindingPath("system.import", "card", id, "created_at"))
+      : suppliedCreated;
   if (created_at === 0)
-    throw new ValidationError(`Imported card ${card.id} requires a nonzero timestamp`);
+    throw new ValidationError(`Imported card ${id} requires a nonzero timestamp`);
   const updated_at =
-    card.updated_at === undefined || card.updated_at === 0 ? created_at : card.updated_at;
+    suppliedUpdated === undefined || suppliedUpdated === 0 ? created_at : suppliedUpdated;
   return { created_at, updated_at };
 }

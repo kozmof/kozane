@@ -25,6 +25,10 @@ import {
   type ActionBindings,
 } from "../../../../core/src/actions/bindings.js";
 import { runActionGroup, type ActionFrameAccess } from "../../../../core/src/actions/execution.js";
+import {
+  resolveImportedCardTimestamps,
+  type ImportedCardTimestamps,
+} from "../../../../core/src/actions/import-timestamps.js";
 import { defineActionRegistry, type ActionHandler } from "../../../../core/src/actions/registry.js";
 import {
   INPUT_MAX_NODES,
@@ -113,6 +117,41 @@ async function fixture(root: ActionHandler<Input, Context>) {
 async function cardRows(db: DB | Tx) {
   return db.select().from(schema.cardTable).orderBy(schema.cardTable.id);
 }
+
+it.each([0, 200])(
+  "keeps imported SQL timestamps identical on record and replay after a clock callback changes its input (%s)",
+  async (updated_at) => {
+    let held: { id: string; created_at: number; updated_at: number };
+    const now = vi.fn(() => {
+      held.id = "changed";
+      held.created_at = 999;
+      held.updated_at = 999;
+      return 123;
+    });
+    const f = await fixture(async (input, { context: execution, bindings }) => {
+      held = input.card as typeof held;
+      const timestamps = resolveImportedCardTimestamps(held as ImportedCardTimestamps, bindings);
+      await execution.db.run(
+        sql`UPDATE card SET created_at=${timestamps.created_at},updated_at=${timestamps.updated_at} WHERE id='first'`,
+      );
+      return timestamps;
+    });
+    const input = { card: { id: "first", created_at: 0, updated_at } };
+    const original = structuredClone(input);
+    const provider = createActionBindings({ mode: "record", now, allocateId: () => "unused" });
+    const recorded = await f.run(input, undefined, provider);
+    expect(recorded.result).toEqual({ created_at: 123, updated_at: updated_at || 123 });
+    expect(recorded.invocation.input).toEqual(original);
+    expect(input).toEqual(original);
+    const rows = await cardRows(f.db);
+    const replayed = await f.run(input, recorded.generated);
+    expect(replayed.result).toEqual(recorded.result);
+    expect(replayed.generated).toEqual(recorded.generated);
+    expect(await cardRows(f.db)).toEqual(rows);
+    expect(now).toHaveBeenCalledOnce();
+    expect(f.now).not.toHaveBeenCalled();
+  },
+);
 
 it.each(["entityId", "childId", "clock"] as const)(
   "rolls back caught reentrant %s allocation and permits a fresh root retry",
