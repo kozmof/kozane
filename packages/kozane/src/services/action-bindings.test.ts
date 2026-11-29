@@ -20,6 +20,74 @@ function recording() {
 }
 
 describe("action allocation bindings", () => {
+  it.each(["record", "replay"] as const)(
+    "retains the first %s mode returned by a getter",
+    (mode) => {
+      const allocateId = vi.fn(() => "recorded-id");
+      const now = vi.fn(() => 123);
+      const saved: ActionBindingMap = {
+        id: { type: "entity-id", value: "saved-id" },
+        clock: { type: "clock", value: 456 },
+      };
+      const getter = vi
+        .fn()
+        .mockReturnValueOnce(mode)
+        .mockReturnValue(mode === "record" ? "replay" : "record");
+      const options = { mode, allocateId, now, bindings: saved };
+      Object.defineProperty(options, "mode", { get: getter });
+      const provider = createActionBindings(options);
+      expect(getter).toHaveBeenCalledOnce();
+      expect(provider.mode).toBe(mode);
+      expect(provider.entityId("id")).toBe(mode === "record" ? "recorded-id" : "saved-id");
+      expect(provider.clock("clock")).toBe(mode === "record" ? 123 : 456);
+      expect(allocateId).toHaveBeenCalledTimes(mode === "record" ? 1 : 0);
+      expect(now).toHaveBeenCalledTimes(mode === "record" ? 1 : 0);
+      if (mode === "replay") {
+        expect(() => provider.entityId("unbound")).toThrow("Unbound replay allocation");
+        expect(provider.snapshot()).toEqual(saved);
+      }
+    },
+  );
+
+  it.each([undefined, null, "", "Record", 0, {}, Symbol("record")])(
+    "refuses an invalid provider mode before reading sources: %s",
+    (mode) => {
+      const read = vi.fn(() => {
+        throw new Error("source must not be read");
+      });
+      const options = {
+        mode,
+        get allocateId() {
+          return read();
+        },
+        get now() {
+          return read();
+        },
+        get bindings() {
+          return read();
+        },
+      };
+      expect(() =>
+        createActionBindings(options as unknown as Parameters<typeof createActionBindings>[0]),
+      ).toThrow(ActionBindingError);
+      expect(read).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(
+    (["allocateId", "now"] as const).flatMap((field) =>
+      [undefined, null, 1, "source", {}].map((value) => [field, value] as const),
+    ),
+  )("refuses a nonfunction %s source at construction (%s)", (field, value) => {
+    const allocateId = vi.fn(() => "id");
+    const now = vi.fn(() => 123);
+    const options = { mode: "record" as const, allocateId, now };
+    Reflect.set(options, field, value);
+    expect(() => createActionBindings(options)).toThrow(ActionBindingError);
+    expect(allocateId).not.toHaveBeenCalled();
+    expect(now).not.toHaveBeenCalled();
+  });
+
   it.each(
     ["entityId", "childId", "clock"].flatMap((outer) =>
       ["entityId", "childId", "clock"].map((inner) => [outer, inner] as const),

@@ -20,6 +20,7 @@ import { addWarp } from "../../../../core/src/api/warp.js";
 import { addCardInTx, addCardsInTx, updateCardInTx } from "../../../../core/src/api/card.js";
 import {
   ActionBindingError,
+  actionBindingPath,
   createActionBindings,
   type ActionBindingMap,
   type ActionBindings,
@@ -117,6 +118,52 @@ async function fixture(root: ActionHandler<Input, Context>) {
 async function cardRows(db: DB | Tx) {
   return db.select().from(schema.cardTable).orderBy(schema.cardTable.id);
 }
+
+it.each(["record", "replay"] as const)(
+  "keeps the first constructor mode through %s action writes and binding receipts",
+  async (mode) => {
+    const allocateId = vi.fn(() => "owned-id");
+    const now = vi.fn(() => 123);
+    const path = (key: string) => actionBindingPath("root", "root", "root", "allocation", key);
+    const saved: ActionBindingMap = {
+      [path("entity")]: { type: "entity-id", value: "owned-id" },
+      [path("clock")]: { type: "clock", value: 123 },
+    };
+    const options = { mode, allocateId, now, bindings: saved };
+    const getter = vi
+      .fn()
+      .mockReturnValueOnce(mode)
+      .mockReturnValue(mode === "record" ? "replay" : "record");
+    Object.defineProperty(options, "mode", { get: getter });
+    const provider = createActionBindings(options);
+    const f = await fixture(async (_input, { context: execution, bindings }) => {
+      const id = bindings.entityId("entity");
+      await execution.db.select().from(schema.namespaceTable);
+      const stamp = bindings.clock("clock");
+      await execution.db
+        .update(schema.cardTable)
+        .set({ content: id, updatedAt: new Date(stamp * 1000) })
+        .where(eq(schema.cardTable.id, "first"));
+    });
+    const group = await f.run({}, undefined, provider);
+    expect(getter).toHaveBeenCalledOnce();
+    expect(group.generated).toEqual(saved);
+    expect(group.executions[0].generated).toEqual(saved);
+    expect(provider.mode).toBe(mode);
+    expect((await cardRows(f.db)).find(({ id }) => id === "first")).toMatchObject({
+      content: "owned-id",
+      updatedAt: new Date(123000),
+    });
+    const [receipt] = await f.db
+      .select({ generated: sql<string>`generated` })
+      .from(sql`allocation_log`);
+    expect(JSON.parse(receipt.generated)).toEqual(saved);
+    expect(allocateId).toHaveBeenCalledTimes(mode === "record" ? 1 : 0);
+    expect(now).toHaveBeenCalledTimes(mode === "record" ? 1 : 0);
+    expect(f.allocate).not.toHaveBeenCalled();
+    expect(f.now).not.toHaveBeenCalled();
+  },
+);
 
 it.each([0, 200])(
   "keeps imported SQL timestamps identical on record and replay after a clock callback changes its input (%s)",

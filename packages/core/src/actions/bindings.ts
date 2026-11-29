@@ -57,10 +57,18 @@ export function createActionBindings(
     | { readonly mode: "replay"; readonly bindings: ActionBindingMap },
 ) {
   // Own the mode and allocation sources for the provider's entire lifetime.
+  const mode = options.mode;
+  if (mode !== "record" && mode !== "replay")
+    throw new ActionBindingError("", "Invalid action binding mode");
   const source =
-    options.mode === "record"
-      ? Object.freeze({ mode: options.mode, allocateId: options.allocateId, now: options.now })
-      : Object.freeze({ mode: options.mode, bindings: options.bindings });
+    mode === "record"
+      ? Object.freeze({ mode, allocateId: options.allocateId, now: options.now })
+      : Object.freeze({ mode, bindings: options.bindings });
+  if (
+    source.mode === "record" &&
+    (typeof source.allocateId !== "function" || typeof source.now !== "function")
+  )
+    throw new ActionBindingError("", "Recording bindings require ID and clock sources");
   const bindings = new Map<string, ActionBinding>();
   const allocating = new Set<string>();
   let stringUnits = 0;

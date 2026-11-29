@@ -235,8 +235,12 @@ binding map, and their errors remain latched if a handler catches them. Replay
 refuses invalid ID bindings when its provider is created. Registry construction
 also refuses invalid action kinds.
 
-Binding providers retain their initial mode and allocation callbacks. Changing
-the caller's options after creation cannot switch replay into recording or
+Binding providers read their initial mode once and retain it with copied
+allocation callbacks. Invalid modes are refused before source fields are read.
+Recording requires callable ID and clock sources, which are checked at
+construction without invoking them.
+
+Changing the caller's options after creation cannot switch replay into recording or
 replace the sources used for recorded IDs and clock readings. Replay also copies
 its original binding map. An unbound replay allocation fails the root even when
 the handler catches the error after earlier writes.
