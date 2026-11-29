@@ -22,6 +22,12 @@ syncable action kind and its complete invocation envelope. Await dispatches
 sequentially. Returned values and reader results can resolve arguments for later
 calls in the same transaction.
 
+Input copying, path iteration and reader preparation reserve the callback facade
+until preparation finishes. Reentrant reads or dispatches fail before a reader
+or child handler runs. Catching those errors still rolls back earlier children
+and history. Independent readers may finish concurrently after preparation, while
+the execution scope continues to check SQL and child ownership.
+
 Direct transaction, raw SQL and record access through the callback facade is
 refused. Attempted access latches a root failure even when the callback catches
 it. Reader validation errors, child errors and outstanding work use the same

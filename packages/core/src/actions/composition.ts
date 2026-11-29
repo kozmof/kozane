@@ -197,38 +197,54 @@ export async function composeActionsForContract<
     createContext: (actions, handle): CompositionContext<C> => {
       if (actions.id !== id) return Object.freeze({ value, db: handle, actions });
       let dispatching = false;
+      let preparing = false;
+      function prepare<T>(operation: () => T): T {
+        actions.check();
+        if (preparing || dispatching)
+          actions.fail(new ValidationError("Composition calls must be awaited sequentially"));
+        preparing = true;
+        try {
+          const prepared = operation();
+          actions.check();
+          return prepared;
+        } finally {
+          preparing = false;
+        }
+      }
       const methods: CompositionAccess<R, Inputs, Kind> = Object.freeze({
         read: <K extends keyof R & string>(kind: K, input: Parameters<R[K]["read"]>[1]) =>
           withActionService<Awaited<ReturnType<R[K]["read"]>>>(
             handle,
             async (): Promise<Awaited<ReturnType<R[K]["read"]>>> => {
-              actions.check();
-              const reader = readers.get(kind);
-              if (!reader) throw new ValidationError(`Unknown composition reader: ${kind}`);
-              const prepared = reader.prepare(prepareInput(input));
+              const { reader, prepared } = prepare(() => {
+                const reader = readers.get(kind);
+                if (!reader) throw new ValidationError(`Unknown composition reader: ${kind}`);
+                return { reader, prepared: reader.prepare(prepareInput(input)) };
+              });
               return (await reader.read(readHandle(handle, actions), prepared as never)) as Awaited<
                 ReturnType<R[K]["read"]>
               >;
             },
           ),
         dispatch: <K extends Kind>(path: readonly string[], kind: K, input: Inputs[K]) => {
+          let reserved = false;
           const work = withActionService(handle, async () => {
-            actions.check();
-            if (dispatching)
-              actions.fail(new ValidationError("Composition calls must be awaited sequentially"));
-            const copied = prepareInput(input);
-            const keys = prepareInput([...path]);
+            const { copied, keys } = prepare(() => ({
+              copied: prepareInput(input),
+              keys: prepareInput([...path]),
+            }));
             dispatching = true;
+            reserved = true;
             const child = await actions.dispatch(keys, kind, copied);
             children.push({ id: child.id, path: keys, kind, input: copied });
             return child.result;
           });
           void work.then(
             () => {
-              dispatching = false;
+              if (reserved) dispatching = false;
             },
             () => {
-              dispatching = false;
+              if (reserved) dispatching = false;
             },
           );
           return work;

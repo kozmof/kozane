@@ -383,6 +383,104 @@ it("rejects overlapping and unawaited composition calls", async () => {
   }
 });
 
+it.each(
+  (["dispatch-input", "dispatch-path", "read-input", "reader-prepare"] as const).flatMap((phase) =>
+    (["read", "dispatch"] as const).map((target) => [phase, target] as const),
+  ),
+)("rolls back caught %s preparation reentered through %s", async (phase, target) => {
+  const f = await fixture();
+  f.read.mockImplementation(async () => []);
+  let reenter = () => {};
+  const original = f.readers.find.prepare;
+  f.readers.find = defineCompositionReader({
+    ...f.readers.find,
+    prepare: (input) => {
+      if (phase === "reader-prepare") reenter();
+      return original(input);
+    },
+  });
+  await expect(
+    f.record(async (access) => {
+      await access.dispatch(["earlier"], "cards.create", create);
+      f.created.mockClear();
+      f.allocateId.mockClear();
+      const pending: Promise<unknown>[] = [];
+      let armed = true;
+      reenter = () => {
+        if (!armed) return;
+        armed = false;
+        pending.push(
+          target === "read"
+            ? access.read("find", { content: "initial" })
+            : access.dispatch(["nested"], "cards.create", create),
+        );
+      };
+      const trapped = <T extends object>(input: T): T =>
+        new Proxy(input, {
+          ownKeys(object) {
+            reenter();
+            return Reflect.ownKeys(object);
+          },
+        });
+      try {
+        if (phase === "read-input" || phase === "reader-prepare")
+          await access.read(
+            "find",
+            phase === "read-input" ? trapped({ content: "initial" }) : { content: "initial" },
+          );
+        else {
+          const path = ["outer"];
+          if (phase === "dispatch-path")
+            Object.defineProperty(path, Symbol.iterator, {
+              value: function* () {
+                reenter();
+                yield "outer";
+              },
+            });
+          await access.dispatch(
+            path,
+            "cards.create",
+            phase === "dispatch-input" ? trapped(create) : create,
+          );
+        }
+      } catch {}
+      await Promise.allSettled(pending);
+    }),
+  ).rejects.toThrow("Composition calls must be awaited sequentially");
+  expect(f.created).not.toHaveBeenCalled();
+  expect(f.read).not.toHaveBeenCalled();
+  expect(f.allocateId).not.toHaveBeenCalled();
+  expect(f.enter).toHaveBeenCalledTimes(2);
+  expect(await f.rows()).toEqual([]);
+  expect(await f.logs()).toEqual([]);
+  await f.record(async (access) => {
+    await access.dispatch(["retry"], "cards.create", create);
+  });
+  expect(await f.rows()).toEqual([{ id: "id-2", content: "initial" }]);
+  expect(await f.logs()).toHaveLength(1);
+});
+
+it("allows independent readers to finish concurrently after preparation", async () => {
+  const f = await fixture();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  f.read.mockImplementation(async () => {
+    await gate;
+    return [];
+  });
+  await f.record(async (access) => {
+    const first = access.read("find", { content: "one" });
+    const second = access.read("find", { content: "two" });
+    release();
+    expect(await Promise.all([first, second])).toEqual([[], []]);
+    await access.dispatch(["create"], "cards.create", create);
+  });
+  expect(f.read).toHaveBeenCalledTimes(2);
+  expect(await f.rows()).toEqual([{ id: "id-2", content: "initial" }]);
+});
+
 it("rejects a recorded child ID mismatch before its handler runs", async () => {
   const f = await fixture();
   const origin = await f.record(async (access) => {
