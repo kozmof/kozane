@@ -43,6 +43,13 @@ and triggers and complete bundled migration history. Independent host history
 tables may coexist with those objects. Altered managed objects and temporary
 schema objects are refused.
 
+Capture repeats these checks after owning the reader's result and before reading
+local rows. Migration timestamps use exact decimal text and must have SQLite
+INTEGER storage, so malformed values produce `MigrationHistoryError` without
+numeric driver conversion. Reader-side schema or migration changes roll back
+before hashing. Refusal preserves the original source evidence and permits a
+clean capture retry.
+
 The helper owns and reconstructs the supplied history, checking expected counts,
 materialization order, consecutive effect ordinals and full before images.
 It derives the local snapshot's baseline and ordered effect-set IDs from that

@@ -11,6 +11,7 @@ import {
 } from "../../../../core/src/database.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
 import type { TaggedRow } from "../../../../core/src/actions/row-codec.js";
+import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
 import { captureRecoveryCheckpoint } from "../../../../core/src/actions/recovery-checkpoint-capture.js";
 import { captureLocalRecoveryCheckpoint } from "../../../../core/src/actions/local-recovery-checkpoint.js";
 import { describeSharedRecoveryHistory } from "../../../../core/src/actions/shared-recovery-checkpoint.js";
@@ -64,6 +65,28 @@ const update = (before: string, after: string): SharedRecoveryEffect => ({
   before: row(before),
   after: row(after),
 });
+async function sourceEvidence(db: DB) {
+  const schema = (
+    await db.values(
+      sql`SELECT 'main',type,name,tbl_name,sql FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,sql FROM temp.sqlite_schema ORDER BY 1,2,3`,
+    )
+  ).map((value) => Array.from(value));
+  const rows: Record<string, string[]> = {};
+  for (const table of await db.values(
+    sql`SELECT name FROM main.sqlite_schema WHERE type='table' ORDER BY name`,
+  )) {
+    const name = '"' + String(table[0]).replaceAll('"', '""') + '"';
+    const columns = (await db.values(sql.raw(`PRAGMA main.table_info(${name})`))).map((column) =>
+      String(column[1]),
+    );
+    rows[String(table[0])] = (
+      await db.values(sql.raw(`SELECT ${captureRowSql(columns)} FROM main.${name}`))
+    )
+      .map((value) => String(value[0]))
+      .sort();
+  }
+  return { schema, rows };
+}
 async function fixture() {
   const db = (await createTestDB()) as unknown as DB;
   await db.run(sql`INSERT INTO namespace(id,name,is_default) VALUES('n','final',0)`);
@@ -150,6 +173,119 @@ it("captures exact local rows and reconstructed shared history with matching unc
       sql`SELECT 1 FROM local_recovery_checkpoint UNION ALL SELECT 1 FROM local_recovery_shared_history`,
     ),
   ).toEqual([]);
+});
+it.each([
+  "9007199254740993",
+  "9223372036854775807",
+  "-9223372036854775808",
+  "1.5",
+  "X'313233'",
+  "NULL",
+])(
+  "refuses malformed source migration timestamp %s before invoking the reader or hashing",
+  async (value) => {
+    const f = await fixture(),
+      expected = await captureRecoveryCheckpoint(f.db, identity, f.read);
+    const latest = migrations.at(-1)!;
+    await f.db.run(
+      sql`UPDATE main.__drizzle_migrations SET created_at=${sql.raw(value)} WHERE hash=${latest.hash}`,
+    );
+    const before = await sourceEvidence(f.db),
+      read = vi.fn(f.read);
+    const digest = vi.spyOn(globalThis.crypto.subtle, "digest");
+    await expect(captureRecoveryCheckpoint(f.db, identity, read)).rejects.toMatchObject({
+      name: "MigrationHistoryError",
+      reason: "invalid",
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(digest).not.toHaveBeenCalled();
+    expect(await sourceEvidence(f.db)).toEqual(before);
+    await f.db.run(
+      sql`UPDATE main.__drizzle_migrations SET created_at=${latest.when} WHERE hash=${latest.hash}`,
+    );
+    expect(await captureRecoveryCheckpoint(f.db, identity, read)).toEqual(expected);
+  },
+);
+it.each([
+  ["shared index", "CREATE INDEX unexpected_namespace ON namespace(name)"],
+  ["shared trigger", "DROP TRIGGER card_stamp_missing_timestamps"],
+  ["shared column", "ALTER TABLE namespace ADD COLUMN extra TEXT"],
+  ["empty history", "DELETE FROM main.__drizzle_migrations"],
+  [
+    "missing migration",
+    "DELETE FROM main.__drizzle_migrations WHERE created_at=(SELECT max(created_at) FROM main.__drizzle_migrations)",
+  ],
+  [
+    "changed hash",
+    "UPDATE main.__drizzle_migrations SET hash='changed' WHERE created_at=(SELECT max(created_at) FROM main.__drizzle_migrations)",
+  ],
+  [
+    "duplicate migration",
+    "INSERT INTO main.__drizzle_migrations(hash,created_at) SELECT hash,created_at FROM main.__drizzle_migrations ORDER BY created_at LIMIT 1",
+  ],
+  [
+    "unknown migration",
+    "INSERT INTO main.__drizzle_migrations(hash,created_at) VALUES('future',9007199254740991)",
+  ],
+  [
+    "unsafe timestamp",
+    "UPDATE main.__drizzle_migrations SET created_at=9223372036854775807 WHERE created_at=(SELECT max(created_at) FROM main.__drizzle_migrations)",
+  ],
+  [
+    "timestamp storage class",
+    "UPDATE main.__drizzle_migrations SET created_at=CAST(created_at AS BLOB) WHERE created_at=(SELECT max(created_at) FROM main.__drizzle_migrations)",
+  ],
+  ["temporary shadow", "CREATE TEMP TABLE __drizzle_migrations(id,hash,created_at)"],
+] as const)(
+  "refuses reader changes to %s and rolls back without hashing",
+  async (_kind, statement) => {
+    const f = await fixture(),
+      expected = await captureRecoveryCheckpoint(f.db, identity, f.read);
+    const before = await sourceEvidence(f.db),
+      digest = vi.spyOn(globalThis.crypto.subtle, "digest");
+    const read = vi.fn(async (tx: ReadTx) => {
+      const input = await f.read(tx);
+      await tx.values(sql.raw(statement));
+      return input;
+    });
+    await expect(captureRecoveryCheckpoint(f.db, identity, read)).rejects.toThrow(
+      /schema|migration/i,
+    );
+    expect(read).toHaveBeenCalledOnce();
+    expect(digest).not.toHaveBeenCalled();
+    expect(await sourceEvidence(f.db)).toEqual(before);
+    expect(await captureRecoveryCheckpoint(f.db, identity, f.read)).toEqual(expected);
+    expect(digest).toHaveBeenCalledTimes(2);
+  },
+);
+it("owns reader results before post-reader database checks yield", async () => {
+  const f = await fixture(),
+    expected = await captureRecoveryCheckpoint(f.db, identity, f.read);
+  let returned: Awaited<ReturnType<typeof f.read>> | undefined,
+    changed = false;
+  const wrapped = createDatabaseAdapter(new Proxy(f.db, {}), {
+    write: async () => {
+      throw Error("Unexpected write");
+    },
+    read: (work) =>
+      withReadTx(f.db, (tx) =>
+        work({
+          ...tx,
+          values: (...args: Parameters<ReadTx["values"]>) => {
+            if (returned && !changed) {
+              changed = true;
+              returned.history.baseline.projection.tables.length = 0;
+              returned.selection.effectSets.reverse();
+            }
+            return tx.values(...args);
+          },
+        } as unknown as DatabaseHandle),
+      ),
+  });
+  expect(
+    await captureRecoveryCheckpoint(wrapped, identity, async (tx) => (returned = await f.read(tx))),
+  ).toEqual(expected);
+  expect(changed).toBe(true);
 });
 it("captures an initial populated baseline without selected effects", async () => {
   const f = await fixture();

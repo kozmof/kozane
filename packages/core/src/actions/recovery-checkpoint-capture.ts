@@ -56,10 +56,10 @@ async function requireSourceSchema(tx: ReadTx) {
   if (!compareSchemaManifests(actual.filter((entry) => managed.has(entry.table))).matches)
     throw new SharedRecoveryError("Checkpoint capture requires the canonical managed schema");
   const history = await tx.values(
-    sql`SELECT hash,created_at FROM __drizzle_migrations ORDER BY created_at`,
+    sql`SELECT hash,typeof(created_at),CAST(created_at AS TEXT) FROM main.__drizzle_migrations ORDER BY created_at`,
   );
   validateMigrationHistory(
-    history.map((row) => ({ hash: row[0], created_at: row[1] })),
+    history.map((row) => ({ hash: row[0], created_at: row[1] === "integer" ? row[2] : null })),
     "complete",
   );
 }
@@ -79,6 +79,7 @@ export async function captureRecoveryCheckpoint(
       input.history,
       input.selection as SharedRecoverySelection,
     );
+    await requireSourceSchema(tx);
     const local = await readLocalRecoverySnapshot(tx, expected, async () => ({
       baselineId: shared.selection.baselineId,
       effectSetIds: shared.selection.effectSets.map((set) => set.id),
