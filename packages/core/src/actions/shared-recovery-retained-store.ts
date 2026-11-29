@@ -136,6 +136,11 @@ export async function rememberSharedRecoveryRetainedCheckpointInTx(tx: Tx, input
     localDescriptor: JSON.stringify(binding.localCheckpoint),
     createdAt: new Date(Math.floor(Date.now() / 1000) * 1000),
   });
+  await requireSharedRecoveryRetainedSources(tx, binding);
+  if (
+    JSON.stringify(await readSharedRecoveryRetainedCheckpoint(tx, key)) !== JSON.stringify(binding)
+  )
+    throw new SharedRecoveryError("Retained checkpoint registration changed or is missing");
   return { binding, changed: true };
 }
 export function rememberSharedRecoveryRetainedCheckpoint(db: DB, input: unknown) {

@@ -115,6 +115,11 @@ export async function rememberSharedRecoveryExecutionCheckpointInTx(tx: Tx, inpu
     localDescriptor: JSON.stringify(binding.localCheckpoint),
     createdAt: new Date(Math.floor(Date.now() / 1000) * 1000),
   });
+  await requireSources(tx, binding);
+  if (
+    JSON.stringify(await readSharedRecoveryExecutionCheckpoint(tx, key)) !== JSON.stringify(binding)
+  )
+    throw new SharedRecoveryError("Execution checkpoint registration changed or is missing");
   return { binding, changed: true };
 }
 export function rememberSharedRecoveryExecutionCheckpoint(db: DB, input: unknown) {

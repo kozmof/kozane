@@ -150,6 +150,12 @@ export async function rememberSharedRecoveryRunArchiveCheckpointInTx(tx: Tx, inp
     localDescriptor: JSON.stringify(binding.localCheckpoint),
     createdAt: new Date(Math.floor(Date.now() / 1000) * 1000),
   });
+  await requireSharedRecoveryRunArchiveSources(tx, binding);
+  if (
+    JSON.stringify(await readSharedRecoveryRunArchiveCheckpoint(tx, key)) !==
+    JSON.stringify(binding)
+  )
+    throw new SharedRecoveryError("Run archive checkpoint registration changed or is missing");
   return { binding, changed: true };
 }
 export function rememberSharedRecoveryRunArchiveCheckpoint(db: DB, input: unknown) {

@@ -45,6 +45,8 @@ export async function rememberLocalRecoveryCheckpointInTx(tx: Tx, input: unknown
     descriptor: JSON.stringify(checkpoint),
     createdAt: new Date(Math.floor(Date.now() / 1000) * 1000),
   });
+  if (JSON.stringify(await readLocalRecoveryCheckpoint(tx, key)) !== JSON.stringify(checkpoint))
+    throw new LocalRecoveryError("Local checkpoint registration changed or is missing");
   return { checkpoint, changed: true };
 }
 export function rememberLocalRecoveryCheckpoint(db: DB, input: unknown) {

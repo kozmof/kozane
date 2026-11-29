@@ -93,14 +93,18 @@ export async function rememberSharedRecoveryCheckpointInTx(tx: Tx, input: unknow
       );
     return { binding: existing, changed: false };
   }
-  await tx
-    .insert(table)
-    .values({
-      ...key,
-      descriptor: JSON.stringify(checkpoint),
-      localDescriptor: JSON.stringify(localCheckpoint),
-      createdAt: new Date(Math.floor(Date.now() / 1000) * 1000),
-    });
+  await tx.insert(table).values({
+    ...key,
+    descriptor: JSON.stringify(checkpoint),
+    localDescriptor: JSON.stringify(localCheckpoint),
+    createdAt: new Date(Math.floor(Date.now() / 1000) * 1000),
+  });
+  if (
+    JSON.stringify(await readLocalRecoveryCheckpoint(tx, key)) !== JSON.stringify(localCheckpoint)
+  )
+    throw new SharedRecoveryError("Trusted local checkpoint binding changed during registration");
+  if (JSON.stringify(await readSharedRecoveryCheckpoint(tx, key)) !== JSON.stringify(binding))
+    throw new SharedRecoveryError("Shared checkpoint registration changed or is missing");
   return { binding, changed: true };
 }
 export function rememberSharedRecoveryCheckpoint(db: DB, input: unknown) {

@@ -1014,6 +1014,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 
 - [x] Add fixed native, WASM and browser capture gate commands with complete suite-report checks. Require WASM checks during workspace verification and browser checks in CI and full local release preparation without treating skipped suites as runtime verification.
 - [x] Require upload migration, upload completion and manifest receipt and protection suites in every fixed adapter gate. Keep the complete suite inventory and refusal of skipped, missing or focused tests.
+- [x] Verify final descriptor receipts and original source bindings after insertion in all ten recovery catalogs. Refuse suppressed, deleted or changed registrations, roll back dependent writes, preserve prior catalog metadata and require portable retry and idempotency checks in every fixed capture gate.
 - [ ] Prototype persistent `BEFORE` capture with an unconstrained row projection on every supported adapter.
 - [x] Implement the tagged row-value codec for baseline rows, primary keys and full effect images.
 - [x] Integrate test-only capture across all application tables with real service actions, execution attribution and full projection read-back on libsql and Node WASM.

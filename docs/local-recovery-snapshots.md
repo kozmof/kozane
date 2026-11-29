@@ -127,6 +127,14 @@ identity. Read helpers validate the descriptor and its row identity without
 converting the registration timestamp to a JavaScript date. There is no catalog
 deletion API or automatic expiry.
 
+All ten recovery catalog registrars read back new descriptor records before
+returning success. Registrars with source bindings also recheck every required
+source after insertion. Suppressed inserts, changed or deleted receipts and
+source changes refuse registration and roll back dependent writes in the same
+transaction. Refusal preserves earlier catalog records. A clean retry registers
+once, and matching retries preserve the original registration metadata. Native
+and Node WASM tests cover these checks in the fixed capture gates.
+
 Capture and hash the snapshot before registering its descriptor. The snapshot
 therefore excludes its own registration, while later snapshots include prior
 catalog records. Save the original payload separately. The catalog stores no

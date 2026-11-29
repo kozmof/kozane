@@ -88,6 +88,9 @@ export async function rememberRecoveryAssetCheckpointInTx(tx: Tx, input: unknown
     descriptor: JSON.stringify(checkpoint),
     createdAt: new Date(Math.floor(Date.now() / 1000) * 1000),
   });
+  await requireBindings(tx, checkpoint);
+  if (JSON.stringify(await readRecoveryAssetCheckpoint(tx, key)) !== JSON.stringify(checkpoint))
+    throw new SharedRecoveryError("Asset checkpoint registration changed or is missing");
   return { checkpoint, changed: true };
 }
 export function rememberRecoveryAssetCheckpoint(db: DB, input: unknown) {

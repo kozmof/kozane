@@ -89,6 +89,9 @@ export async function rememberRunArchiveAssetCheckpointInTx(tx: Tx, input: unkno
     descriptor: JSON.stringify(checkpoint),
     createdAt: new Date(Math.floor(Date.now() / 1000) * 1000),
   });
+  await requireSources(tx, checkpoint);
+  if (JSON.stringify(await readRunArchiveAssetCheckpoint(tx, key)) !== JSON.stringify(checkpoint))
+    throw new SharedRecoveryError("Run asset checkpoint registration changed or is missing");
   return { checkpoint, changed: true };
 }
 export function rememberRunArchiveAssetCheckpoint(db: DB, input: unknown) {
