@@ -12,6 +12,7 @@ export const captureSuites = Object.freeze([
   "packages/kozane/src/db/api/action-restoration.test.ts",
   "packages/kozane/src/db/api/action-restoration-receipts.test.ts",
   "packages/kozane/src/db/api/action-restoration-validation.test.ts",
+  "packages/kozane/src/db/api/action-validation-preflight.test.ts",
   "packages/kozane/src/db/api/action-asset-history.test.ts",
   "packages/kozane/src/db/api/action-asset-publication.test.ts",
   "packages/kozane/src/db/api/action-epochs.test.ts",

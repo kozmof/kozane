@@ -11,6 +11,7 @@ import { installationInsert, type InstallationValue } from "../../../core/src/ac
 import { canonicalSchemaManifest } from "../../../core/src/generated/schema-manifest.js";
 import { compareSchemaManifests } from "../../../core/src/migrations/schema.js";
 import { readSchemaManifest } from "../../../core/src/migrations/schema-reader.js";
+import { validateMigrationHistory } from "../../../core/src/migrations/history.js";
 import { capturedTables, captureApplicationRows } from "./action-tables.js";
 
 export function installationStatement(value: InstallationValue) {
@@ -42,11 +43,20 @@ export async function validateApplicationProjection(
   const db = await createDatabase();
   await withTx(db, async (tx) => {
     await configureActionConnection((query) => tx.values(sql.raw(query)));
+    if ((await tx.values(sql`SELECT 1 FROM sqlite_temp_schema LIMIT 1`)).length)
+      throw new Error("Validation refuses temporary schema objects");
     const actual = await readSchemaManifest(async (query) =>
       (await tx.values(sql.raw(query))).map((row) => Array.from(row)),
     );
     if (!compareSchemaManifests(actual).matches)
       throw new Error("Validation requires the canonical schema");
+    const history = await tx.values(
+      sql`SELECT hash,typeof(created_at),CAST(created_at AS TEXT) FROM main.__drizzle_migrations ORDER BY created_at`,
+    );
+    validateMigrationHistory(
+      history.map((row) => ({ hash: row[0], created_at: row[1] === "integer" ? row[2] : null })),
+      "complete",
+    );
     if ((await captureApplicationRows(tx)).length)
       throw new Error("Validation requires an empty database");
     // Remove only the two mutating triggers inside this isolated validation transaction.

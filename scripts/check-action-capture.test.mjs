@@ -12,8 +12,9 @@ import {
 
 test("all adapters retain the complete capture, restoration, asset and epoch gate", () => {
   assert.ok(Object.isFrozen(captureSuites));
-  assert.equal(new Set(captureSuites).size, 14);
+  assert.equal(new Set(captureSuites).size, 15);
   for (const file of [
+    "action-validation-preflight",
     "action-restoration-receipts",
     "action-asset-publication",
     "image-upload",

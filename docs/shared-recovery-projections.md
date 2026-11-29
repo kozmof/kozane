@@ -180,6 +180,13 @@ filesystem work. Complete history and bundle publication remain pending.
 ## Validate in a separate database
 
 Pass a trusted factory that owns a separate empty database and its disposal.
+Use the normal migration path to prepare that database. Validation requires
+complete bundled migration history with INTEGER timestamps and matching hashes.
+Temporary tables, views and triggers are refused, including objects that shadow
+canonical names. These checks run before loading rows or removing business
+triggers. Refused validation leaves persistent rows, schema and migration evidence
+unchanged. It does not apply migrations or repair history.
+
 The validator copies the projection before awaiting the factory. It configures
 and verifies foreign keys and recursive triggers, checks the complete canonical
 schema and refuses existing application rows, including local rows.

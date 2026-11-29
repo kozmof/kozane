@@ -103,6 +103,15 @@ during deletion, loading, selection and cleanup, retained unselected history,
 clean retries and local edits committed during image reads. Production
 restoration and browser verification remain pending.
 
+Shared recovery and prototype projection validation now refuse temporary schema
+objects and require complete bundled migration history before loading rows or
+removing triggers. Timestamp checks reject unsafe integers and unsupported storage
+classes without numeric driver conversion. Failed preflight preserves persistent
+validation evidence. Prototype restoration also refuses its live database as
+the validation factory result before opening a nested transaction. Native and
+Node WASM checks cover both validators in the fixed capture gate. Production
+activation and browser verification remain pending.
+
 Taskspace records now expose transaction-bound database creation, label edits,
 location updates and deletion. Label edits preserve local observations, and
 location updates preserve both shared timestamps. CLI scans use the location
@@ -1026,6 +1035,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 
 - [x] Derive and test an internal acyclic restoration load plan from schema metadata and refuse unsupported table dependencies.
 - [x] Prototype isolated application projection validation with constraints, trigger invariants and exact read-back on libsql and Node WASM.
+- [x] Require complete bundled migration history and refuse temporary schema objects before public shared recovery or prototype projection validation. Preserve validation evidence on refusal, reject the live restoration database before nested validation, and verify native and Node WASM behavior in the fixed capture gate.
 - [x] Prototype atomic populated-row replacement and selected-history bookkeeping with active guards, suppressed mutation triggers and rollback checks on libsql and Node WASM.
 - [x] Verify populated migration, hidden retained taskspace attachments and shared restoration without remote attachment installation on libsql and Node WASM.
 - [x] Recheck prototype restoration after marker cleanup against owned target rows and exact selection positions. Bind complete history across image staging, refuse validation-side changes, preserve all portable local rows and destination authority opaquely, and verify trigger rollback, clean retries and concurrent local observations on native and Node WASM.

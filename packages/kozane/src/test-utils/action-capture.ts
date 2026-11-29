@@ -567,7 +567,11 @@ export async function openCapturePrototype(
           ["capture_context", "capture_selection"],
           false,
         );
-        await validateApplicationProjection(createDatabase, projection);
+        await validateApplicationProjection(async () => {
+          const validation = await createDatabase();
+          if (validation === db) throw Error("Restoration validation requires a separate database");
+          return validation;
+        }, projection);
         if (
           (await captureStateReceipt(tx)) !== source ||
           (await localRestorationReceipt(tx)) !== local

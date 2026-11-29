@@ -36,7 +36,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same fourteen suite files from
+All three commands use the same fifteen suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion and manifest protection.
 WASM and browser runs also check worker queue and read-snapshot behavior.
@@ -208,8 +208,11 @@ and does not authorize live row replacement.
 
 `packages/kozane/src/test-utils/action-validation.ts` loads complete target rows
 into a separate, empty test database. It verifies the canonical schema before
-loading and suppresses only the two mutating card triggers in that isolated
-transaction. Checks, unique indexes, foreign keys and validation-only triggers
+loading, requires complete bundled migration history and refuses temporary schema
+objects. Restoration refuses a factory that returns its live database handle
+before opening a nested validation transaction. The validator suppresses only the
+two mutating card triggers in that isolated transaction. Checks, unique indexes,
+foreign keys and validation-only triggers
 remain active. It also checks the final inventory pair invariant, runs
 `foreign_key_check` and compares every loaded row with the target projection.
 

@@ -5,6 +5,7 @@ import { migrations } from "../generated/migrations.js";
 import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
 import { compareSchemaManifests } from "../migrations/schema.js";
 import { readSchemaManifest } from "../migrations/schema-reader.js";
+import { validateMigrationHistory } from "../migrations/history.js";
 import { configureActionConnection, verifyActionConnection } from "./connection.js";
 import { localTableNames, recoveryDestinationTableNames } from "./local-tables.js";
 import { createRestorationPlan } from "./restoration-plan.js";
@@ -262,11 +263,20 @@ export async function validateSharedRecoveryProjection(
   await withTx(db, async (tx) => {
     const execute = (query: string) => tx.values(sql.raw(query));
     await configureActionConnection(execute);
+    if ((await tx.values(sql`SELECT 1 FROM sqlite_temp_schema LIMIT 1`)).length)
+      throw new SharedRecoveryError("Shared recovery validation refuses temporary schema objects");
     const actual = await readSchemaManifest(async (query) =>
       (await execute(query)).map((row) => Array.from(row)),
     );
     if (!compareSchemaManifests(actual).matches)
       throw new SharedRecoveryError("Shared recovery validation requires the canonical schema");
+    const history = await tx.values(
+      sql`SELECT hash,typeof(created_at),CAST(created_at AS TEXT) FROM main.__drizzle_migrations ORDER BY created_at`,
+    );
+    validateMigrationHistory(
+      history.map((row) => ({ hash: row[0], created_at: row[1] === "integer" ? row[2] : null })),
+      "complete",
+    );
     for (const table of applicationTables)
       if ((await execute(`SELECT 1 FROM ${quote(table.name)} LIMIT 1`)).length)
         throw new SharedRecoveryError("Shared recovery validation requires an empty database");

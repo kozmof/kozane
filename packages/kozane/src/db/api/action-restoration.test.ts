@@ -24,6 +24,19 @@ import {
   imageBytes,
 } from "../../test-utils/action-restoration-fixture.js";
 
+it("refuses the live database as the restoration validator before opening a nested boundary", async () => {
+  const f = await fixture();
+  const before = await exactState(f.db);
+  const create = vi.fn(async () => f.db);
+  await expect(f.capture.restore(create, ["inventory"])).rejects.toThrow(
+    "Restoration validation requires a separate database",
+  );
+  expect(create).toHaveBeenCalledOnce();
+  expect(await exactState(f.db)).toEqual(before);
+  await f.capture.restore(createDatabase, ["inventory"]);
+  await f.capture.verify();
+});
+
 it("restores selected complete groups into populated rows without new effects, actions, clocks or timestamp normalization", async () => {
   const f = await fixture();
   const history = await f.history();
