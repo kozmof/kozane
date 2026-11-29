@@ -7,6 +7,15 @@ import {
 } from "./contracts-v2.js";
 import type { ActionHandlersV2 } from "./registry-v2.js";
 import { createCompositionRegistryV2 } from "./composition-v2.js";
+import {
+  actionContractsV3,
+  type ActionInputsV3,
+  type ActionKindV3,
+  type SyncableActionKindV3,
+} from "./contracts-v3.js";
+import type { ActionHandlersV3 } from "./registry-v3.js";
+import { createCompositionRegistryV3 } from "./composition-v3.js";
+import { importSharedRowsInTx } from "./import-shared.js";
 import * as cards from "../services/cards.js";
 import * as glues from "../services/glues.js";
 import * as layers from "../services/layers.js";
@@ -277,6 +286,25 @@ export type LocalRecoveryHandlersV2<C extends ServiceContext = ServiceContext> =
   ActionHandlersV2<ServiceActionContext<C>>,
   Exclude<ActionKindV2, SyncableActionKindV2>
 >;
+function sharedTaskspaceHandlers<C extends ServiceContext>(): Pick<
+  ActionHandlersV2<ServiceActionContext<C>>,
+  "taskspaces.create" | "taskspaces.rename" | "taskspaces.remove"
+> {
+  return {
+    "taskspaces.create": {
+      replay: ({ args, body }, { context }) =>
+        taskspaces.createInTx(context.db, context.value, args.namespaceId, body),
+    },
+    "taskspaces.rename": {
+      replay: ({ args, body }, { context }) =>
+        taskspaces.renameInTx(context.db, context.value, args.namespaceId, args.taskspaceId, body),
+    },
+    "taskspaces.remove": {
+      replay: ({ args }, { context }) =>
+        taskspaces.removeInTx(context.db, context.value, args.namespaceId, args.taskspaceId),
+    },
+  };
+}
 /** Version 2 taskspace lifecycle handlers read and change shared rows only. */
 export function createServiceActionRegistryV2<C extends ServiceContext = ServiceContext>(
   recoveryHandlers: LocalRecoveryHandlersV2<C>,
@@ -291,18 +319,34 @@ export function createServiceActionRegistryV2<C extends ServiceContext = Service
   const registry = createCompositionRegistryV2<C>({
     ...recoveryHandlers,
     ...databaseHandlers<C>(),
-    "taskspaces.create": {
-      replay: ({ args, body }, { context }) =>
-        taskspaces.createInTx(context.db, context.value, args.namespaceId, body),
-    },
-    "taskspaces.rename": {
-      replay: ({ args, body }, { context }) =>
-        taskspaces.renameInTx(context.db, context.value, args.namespaceId, args.taskspaceId, body),
-    },
-    "taskspaces.remove": {
-      replay: ({ args }, { context }) =>
-        taskspaces.removeInTx(context.db, context.value, args.namespaceId, args.taskspaceId),
-    },
+    ...sharedTaskspaceHandlers<C>(),
   });
   return scopedServiceRegistry<C, ActionInputsV2>(registry);
+}
+
+export type LocalRecoveryHandlersV3<C extends ServiceContext = ServiceContext> = Pick<
+  ActionHandlersV3<ServiceActionContext<C>>,
+  Exclude<ActionKindV3, SyncableActionKindV3>
+>;
+/** Version 3 adds complete shared imports while retaining version 2 database intents. */
+export function createServiceActionRegistryV3<C extends ServiceContext = ServiceContext>(
+  recoveryHandlers: LocalRecoveryHandlersV3<C>,
+) {
+  for (const kind of Object.keys(recoveryHandlers)) {
+    if (
+      !Object.hasOwn(actionContractsV3, kind) ||
+      actionContractsV3[kind as ActionKindV3] !== "local-only"
+    )
+      throw new TypeError("Unexpected local recovery handler: " + kind);
+  }
+  const registry = createCompositionRegistryV3<C>({
+    ...recoveryHandlers,
+    ...databaseHandlers<C>(),
+    ...sharedTaskspaceHandlers<C>(),
+    "system.import": {
+      replay: ({ body }, { context, bindings }) =>
+        importSharedRowsInTx(context.db, bindings, body.tables),
+    },
+  });
+  return scopedServiceRegistry<C, ActionInputsV3>(registry);
 }

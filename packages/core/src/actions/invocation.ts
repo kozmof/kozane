@@ -1,11 +1,13 @@
 import { prepareInput } from "../services/prepare-input.js";
 import { ValidationError } from "../errors.js";
-import { actionContractsV1, type ActionInputsV1, type ActionKindV1 } from "./contracts.js";
+import { actionContractsV1, type ActionKindV1 } from "./contracts.js";
+import type { ActionInputsV3, ActionKindV3 } from "./contracts-v3.js";
+import { validateSharedImportTables } from "./import-shared.js";
 
 type InputShapes = {
-  [K in ActionKindV1]: {
-    args: { [P in keyof ActionInputsV1[K]["args"]]: true };
-    body: "body" extends keyof ActionInputsV1[K] ? true : false;
+  [K in ActionKindV3]: {
+    args: { [P in keyof ActionInputsV3[K]["args"]]: true };
+    body: "body" extends keyof ActionInputsV3[K] ? true : false;
   };
 };
 const namespace = { namespaceId: true } as const;
@@ -22,6 +24,7 @@ const taskspace = { ...namespace, taskspaceId: true } as const;
 const inputShapes = {
   "system.compose": { args: {}, body: true },
   "system.repair": { args: {}, body: true },
+  "system.import": { args: {}, body: true },
   "cards.create": { args: namespace, body: true },
   "cards.update": { args: card, body: true },
   "cards.updatePositions": { args: namespace, body: true },
@@ -78,12 +81,12 @@ const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
 function validateEnvelope(
-  kind: ActionKindV1,
+  kind: ActionKindV3,
   prepared: unknown,
   childIds: Set<string>,
-  contracts: Readonly<Record<ActionKindV1, "syncable" | "local-only">>,
+  contracts: Readonly<Record<string, "syncable" | "local-only">>,
 ): asserts prepared is PreparedActionInput {
-  if (!Object.hasOwn(actionContractsV1, kind))
+  if (!Object.hasOwn(contracts, kind) || !Object.hasOwn(inputShapes, kind))
     throw new ValidationError(`Unknown action kind: ${kind}`);
   if (!object(prepared) || !object(prepared.args))
     throw new ValidationError(`Action ${kind} requires an args object`);
@@ -100,6 +103,16 @@ function validateEnvelope(
     Object.keys(prepared).some((key) => key !== "args" && key !== "body")
   )
     throw new ValidationError(`Invalid invocation envelope for ${kind}`);
+  if (kind === "system.import") {
+    if (
+      !object(prepared.body) ||
+      Object.keys(prepared.body).length !== 1 ||
+      !Object.hasOwn(prepared.body, "tables")
+    )
+      throw new ValidationError("Import body requires exactly one tables map");
+    validateSharedImportTables(prepared.body.tables);
+    return;
+  }
   if (kind !== "system.compose") return;
   const body = prepared.body;
   if (!object(body) || Object.keys(body).length !== 1 || !Array.isArray(body.children))
@@ -112,14 +125,15 @@ function validateEnvelope(
       typeof child.id !== "string" ||
       !child.id ||
       typeof child.kind !== "string" ||
-      !Object.hasOwn(actionContractsV1, child.kind) ||
+      !Object.hasOwn(contracts, child.kind) ||
+      !Object.hasOwn(inputShapes, child.kind) ||
       !Object.hasOwn(child, "input") ||
       !Array.isArray(child.path) ||
       !child.path.length ||
       child.path.some((key: unknown) => typeof key !== "string" || !key)
     )
       throw new ValidationError("Invalid recorded composition child");
-    const childKind = child.kind as ActionKindV1;
+    const childKind = child.kind as ActionKindV3;
     if (contracts[childKind] !== "syncable")
       throw new ValidationError(`Composition child is local-only: ${childKind}`);
     const path = JSON.stringify([childKind, ...child.path]);
@@ -138,9 +152,9 @@ export function prepareActionInputV1(kind: ActionKindV1, input: unknown): Prepar
 
 /** Shared envelope shapes with a version-pinned eligibility map for recursive compositions. */
 export function prepareActionInputForContracts(
-  kind: ActionKindV1,
+  kind: ActionKindV3,
   input: unknown,
-  contracts: Readonly<Record<ActionKindV1, "syncable" | "local-only">>,
+  contracts: Readonly<Record<string, "syncable" | "local-only">>,
 ): PreparedActionInput {
   const prepared = prepareInput(input);
   validateEnvelope(kind, prepared, new Set(), contracts);

@@ -113,15 +113,21 @@ repair still need production action routing and persistent history.
 ## Import shared rows inside an action
 
 `actions/import-shared.ts` provides the internal `importSharedRowsInTx` executor.
-It requires a live action handle and its owning binding provider. Registry and
-CLI routing for `system.import` remain pending.
+It requires a live action handle and its owning binding provider.
+`createServiceActionRegistryV3` registers `system.import` on schemas 20–39 with
+the envelope `{args: {}, body: {tables}}`. The `tables` field is the complete map
+described below. Version 3 inherits the version 2 database handlers and requires
+the same five local recovery registrations. Versions 1 and 2 refuse imports as
+roots and serialized children. CLI routing and production stamping remain pending.
 
 Pass a complete map of the 12 shared SQL table names to row arrays, including
 empty tables. Every row supplies its SQL columns except optional card timestamps.
 Unknown tables, local metadata, destination authority and migration history are
 refused. Keys must be nonempty strings and unique within each table. Cells accept
 null, well-formed strings, finite numbers and booleans. Unsafe integers are
-refused, and booleans bind as SQLite integers.
+refused, and booleans bind as SQLite integers. Supplied card timestamps must be
+safe integer numbers, including the zero sentinel. Envelope validation checks
+the map before the import handler runs or allocates clocks.
 
 The executor owns the whole map before resolving card timestamps. Missing or
 zero `created_at` values use bindings keyed by card ID. Missing or zero
@@ -383,8 +389,8 @@ the five file mutation methods with affected paths and intended content hashes.
 These local operations leave shared application rows unchanged and retain pending
 evidence after statement and commit failures.
 Taskspace lifecycle kinds remain local-only in the version 1 service registry.
-Version 2 shared lifecycle routing is opt-in. Raw SQL allocations and system
-import handlers also need integration.
+Version 2 shared lifecycle routing is opt-in. Raw SQL allocation coverage and CLI
+import routing still need integration.
 Migration 0019's fallback needs replacement before activation. These helpers do
 not enable mandatory SQL guards or route production writes.
 

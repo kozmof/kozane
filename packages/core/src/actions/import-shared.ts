@@ -12,6 +12,10 @@ import { sharedRecoveryPlan } from "./shared-recovery.js";
 
 type Cell = string | number | null;
 type Row = Record<string, Cell>;
+export type SharedImportCell = Cell | boolean;
+export type SharedImportTables = Readonly<
+  Record<string, readonly Readonly<Record<string, SharedImportCell>>[]>
+>;
 const plan = sharedRecoveryPlan;
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -44,6 +48,12 @@ function prepareTables(input: unknown): Map<string, Row[]> {
       const row: Row = {};
       for (const [column, value] of Object.entries(inputRow)) {
         if (
+          table.name === "card" &&
+          (column === "created_at" || column === "updated_at") &&
+          (typeof value !== "number" || !Number.isSafeInteger(value))
+        )
+          throw new ValidationError(`Invalid imported card timestamp: ${column}`);
+        if (
           value !== null &&
           typeof value !== "string" &&
           typeof value !== "number" &&
@@ -73,6 +83,11 @@ function prepareTables(input: unknown): Map<string, Row[]> {
     tables.set(table.name, rows);
   }
   return tables;
+}
+
+/** Validate an owned copy without SQL, clock allocation or changing the original envelope. */
+export function validateSharedImportTables(input: unknown): void {
+  prepareTables(input);
 }
 
 /** Replace only shared rows through the owning action. This is intent execution, not restoration. */

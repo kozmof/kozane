@@ -55,6 +55,13 @@ The registry is retained once and checked inside the shared recording boundary.
 A changing caller getter cannot substitute a different registry after that check.
 See the [version 2 services](action-execution-scopes.md#replay-shared-taskspace-actions-with-version-2).
 
+Use `composeActionsV3` with `createServiceActionRegistryV3` to include
+`system.import` children. Contract 3 inherits version 2 database intents and adds
+the complete shared import envelope. Imports, edits, shared taskspace lifecycle
+operations and explicit repair share the same action transaction. Nested
+serialized compositions use the same contract. See
+[shared imports](action-execution-scopes.md#import-shared-rows-inside-an-action).
+
 ## Freeze the root invocation
 
 The committed root input contains only direct children in invocation order.
@@ -92,7 +99,7 @@ All children use the root registry's contract version.
 ## Replay the frozen list
 
 `replayComposition` accepts the matching root invocation and recorded binding map.
-It supports both registry versions without rerunning a callback.
+It supports all three registry versions without rerunning a callback.
 It supplies no callback or recording-time reader functions. The registered handler
 interprets the list sequentially and checks each bound child ID before entering
 that child's handler. New allocations remain forbidden during replay.

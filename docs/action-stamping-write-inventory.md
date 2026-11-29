@@ -64,7 +64,7 @@ clocks. Replay may resolve a different repair set or no changes. Requested repai
 remains separate from exact restoration. See
 [repair requests](action-execution-scopes.md#request-an-inventory-repair).
 
-Production application routing, system import, config and taskspace
+Production application routing, CLI import, config and taskspace
 observation envelopes remain pending. Contract version persistence and
 group dispatch integration also remain pending. Do not submit work based only on
 a declaration's sync classification.
@@ -73,7 +73,10 @@ An internal shared import executor now replaces complete shared row maps inside
 an owning action transaction. It binds missing card timestamps, retains original
 envelopes, preserves local metadata and keeps repair explicit. Capture tests cover
 recording, reordered replay, batching and rollback on native and Node WASM.
-`system.import` registry and CLI routing remain pending. See
+The opt-in version 3 service registry now installs `system.import` with
+`{args: {}, body: {tables}}` and supports it as a composition child on schemas
+20–39. Versions 1 and 2 keep their earlier declarations. CLI routing remains
+pending. See
 [shared imports](action-execution-scopes.md#import-shared-rows-inside-an-action).
 
 Taskspace lifecycle and file methods are declared local-only while their current

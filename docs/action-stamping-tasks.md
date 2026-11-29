@@ -53,10 +53,11 @@ IDs and timestamps to the source card and segment roles. Production stamping
 remains pending.
 
 The opt-in service registry now installs real handlers for every declared
-syncable database kind and `system.compose`. It supports schemas 19–39 and requires
-explicit host recovery registrations for local-only kinds. Application routing,
-system import handlers, durable recovery and persistence remain
-pending.
+syncable database kind and `system.compose`. Version 1 supports schemas 19–39.
+Versions 2 and 3 support schemas 20–39 and require explicit host recovery
+registrations for the five local-only file kinds. Version 3 registers
+`system.import` and supports imports as composition children. Application and CLI
+import routing, durable recovery and persistence remain pending.
 
 `system.repair` now accepts the explicit `inventories` target and runs the real
 workspace-wide repair service in its action transaction. Replay can resolve
@@ -1044,7 +1045,8 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Require matching live execution scopes for real service registry dispatch and enforce ORM write restrictions through opted-in handles.
 - [x] Define and register the opt-in `system.repair` action for explicitly requested inventory repair.
 - [ ] Add stamped import and route CLI repair operations through persistent action boundaries.
-- [x] Add an internal transaction-bound shared import executor with complete table and column coverage, stable card timestamp bindings and bounded inserts. Preserve local metadata, IDs, supplied historical times and original envelopes, keep repair explicit, verify rollback and reordered replay on native and Node WASM, and require the suite in every capture gate. Registry and CLI routing remain pending.
+- [x] Add an internal transaction-bound shared import executor with complete table and column coverage, stable card timestamp bindings and bounded inserts. Preserve local metadata, IDs, supplied historical times and original envelopes, keep repair explicit, verify rollback and reordered replay on native and Node WASM, and require the suite in every capture gate. CLI routing remains pending.
+- [x] Register `system.import` in contract 3 with a closed shared-table envelope and a pinned service and composition registry. Preserve versions 1 and 2, reject malformed payloads without clock allocation, verify nested replay and atomic import, edit, shared lifecycle and repair workflows, and require the suite in every adapter capture gate.
 - [x] Replace no-op upserts with existence checks inside serialized write transactions.
 - [x] Implement `system.compose` with read helpers, a registered dispatcher and a serialized ordered list of direct children. The implementation is opt-in; caller migration remains pending.
 - [x] Reserve composition input copying, path iteration and reader preparation against reentrant facade calls. Refuse nested reads and dispatches before reader or child entry, preserve independent concurrent readers after preparation and verify caught-error rollback and fresh-root retries on native and Node WASM adapters.

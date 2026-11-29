@@ -36,11 +36,12 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same twenty suite files from
+All three commands use the same 21 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
-reentrant child admission and transaction-bound shared imports.
+reentrant child admission, transaction-bound shared imports and version 3 import
+registry compatibility.
 WASM and browser runs also check worker queue and read-snapshot behavior.
 The runner selects the adapter explicitly, bounds workers and refuses extra
 filters or focused tests. It checks
