@@ -169,17 +169,19 @@ export function createActionRegistryCatalog<R extends RegistryCompatibility>(
 ) {
   const versions = new Map<number, R>();
   for (const registry of registries) {
-    if (versions.has(registry.contractVersion))
-      throw new TypeError(`Duplicate action contract: ${registry.contractVersion}`);
-    versions.set(registry.contractVersion, registry);
+    const version = registry.contractVersion;
+    if (!Number.isSafeInteger(version) || version < 1)
+      throw new TypeError("Action catalogs require positive contract versions");
+    if (versions.has(version)) throw new TypeError(`Duplicate action contract: ${version}`);
+    versions.set(version, registry);
   }
   return Object.freeze({
     select(contractVersion: number, schemaVersion: number): R {
       const registry = versions.get(contractVersion);
       if (registry?.supportsSchema(schemaVersion)) return registry;
-      const supported = [...versions.values()]
-        .filter((entry) => entry.supportsSchema(schemaVersion))
-        .map((entry) => entry.contractVersion)
+      const supported = [...versions.entries()]
+        .filter(([, entry]) => entry.supportsSchema(schemaVersion))
+        .map(([version]) => version)
         .sort((a, b) => a - b);
       throw new ActionContractRequiredError(contractVersion, schemaVersion, supported);
     },

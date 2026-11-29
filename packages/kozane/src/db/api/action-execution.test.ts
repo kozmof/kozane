@@ -17,7 +17,11 @@ import {
   type ActionGroupOptions,
   type ActionGroupResult,
 } from "../../../../core/src/actions/execution.js";
-import { defineActionRegistry, type ActionHandler } from "../../../../core/src/actions/registry.js";
+import {
+  createActionRegistryCatalog,
+  defineActionRegistry,
+  type ActionHandler,
+} from "../../../../core/src/actions/registry.js";
 
 type Inputs = {
   root: { value?: number };
@@ -197,6 +201,46 @@ function rootOptions(f: Awaited<ReturnType<typeof fixture>>, mode: "record" | "r
   };
   return { options, complete };
 }
+
+it.each(["record", "replay"] as const)(
+  "preserves the earlier %s contract when a later registration changes its version",
+  async (mode) => {
+    const original = vi.fn(
+      async (input: Inputs["root"], { context }: Parameters<Handlers["root"]>[1]) => {
+        await context.db.run(sql`INSERT INTO execution_value VALUES('owned',${input.value})`);
+        return input.value;
+      },
+    );
+    const f = await fixture({ root: original });
+    const replacement = vi.fn(
+      async (
+        _kind: keyof Inputs & string,
+        _input: unknown,
+        { context }: Parameters<Handlers["root"]>[1],
+      ) => {
+        await context.db.run(sql`INSERT INTO execution_value VALUES('replacement',99)`);
+        return 99;
+      },
+    );
+    const candidate: typeof f.registry = {
+      ...f.registry,
+      execute: replacement,
+      replay: replacement,
+    };
+    const getter = vi.fn().mockReturnValueOnce(2).mockReturnValue(1);
+    Object.defineProperty(candidate, "contractVersion", { get: getter });
+    const catalog = createActionRegistryCatalog([f.registry, candidate]);
+    const { options, complete } = rootOptions(f, mode);
+    const group = await runActionGroup({ ...options, registry: catalog.select(1, 19) });
+    expect(group.result).toBe(7);
+    expect(group.invocation.contractVersion).toBe(1);
+    expect(original).toHaveBeenCalledOnce();
+    expect(replacement).not.toHaveBeenCalled();
+    expect(getter).toHaveBeenCalledOnce();
+    expect(complete).toHaveBeenCalledOnce();
+    expect(await stored(f)).toEqual([{ id: "owned", value: 7 }]);
+  },
+);
 
 it.each(
   (["record", "replay"] as const).flatMap((mode) =>

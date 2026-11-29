@@ -129,6 +129,50 @@ describe("versioned action registry", () => {
     return { registry, replay };
   }
 
+  it("retains one registration version for lookup and compatibility reports", () => {
+    const old = version(1, [19]);
+    const current = version(2, [19]);
+    const getter = vi.fn().mockReturnValueOnce(2).mockReturnValue(99);
+    const candidate = { ...current.registry };
+    Object.defineProperty(candidate, "contractVersion", { get: getter });
+    const catalog = createActionRegistryCatalog([old.registry, candidate]);
+    expect(catalog.select(2, 19)).toBe(candidate);
+    expect(catalog.select(1, 19)).toBe(old.registry);
+    try {
+      catalog.select(3, 19);
+      throw new Error("selection should require another contract");
+    } catch (cause) {
+      expect(cause).toBeInstanceOf(ActionContractRequiredError);
+      expect((cause as ActionContractRequiredError).supportedVersions).toEqual([1, 2]);
+    }
+    expect(getter).toHaveBeenCalledOnce();
+    expect(old.replay).not.toHaveBeenCalled();
+    expect(current.replay).not.toHaveBeenCalled();
+  });
+
+  it("reports a duplicate using the registration version read once", () => {
+    const old = version(1, [19]);
+    const getter = vi.fn().mockReturnValueOnce(1).mockReturnValue(2);
+    const candidate = { ...old.registry };
+    Object.defineProperty(candidate, "contractVersion", { get: getter });
+    expect(() => createActionRegistryCatalog([old.registry, candidate])).toThrow(
+      "Duplicate action contract: 1",
+    );
+    expect(getter).toHaveBeenCalledOnce();
+    expect(old.replay).not.toHaveBeenCalled();
+  });
+
+  it.each([0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
+    "refuses an invalid catalog registration version: %s",
+    (contractVersion) => {
+      const supportsSchema = vi.fn(() => true);
+      expect(() => createActionRegistryCatalog([{ contractVersion, supportsSchema }])).toThrow(
+        TypeError,
+      );
+      expect(supportsSchema).not.toHaveBeenCalled();
+    },
+  );
+
   it("dispatches the recorded version instead of the latest handler", async () => {
     const old = version(1, [19, 20]);
     const current = version(2, [20]);

@@ -992,6 +992,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Inventory service, record, CLI and system write paths, including direct statements, import, repair and migrations.
 - [x] Inventory generated IDs, ORM defaults, SQL clock expressions, business triggers and conflict modes.
 - [x] Define the versioned core action registry and type-check coverage against client write classifications.
+- [x] Retain each catalog registration's version once for duplicate checks, lookup and compatibility reports. Refuse invalid versions and verify that changing registration getters cannot replace an earlier contract's recording or replay handler on native and Node WASM adapters.
 - [x] Validate registry definitions and composition readers on their retained descriptor copies. Verify one-time dynamic field reads and refusal of hidden required fields, and cover reader admission, recording and replay on native and Node WASM adapters.
 - [x] Retain the root database and invocation before input preparation. Read the invocation source and input once, preserve matching handler inputs and persistence receipts, refuse callback-side database redirection and verify unused-provider retries after getter failures on native and Node WASM adapters.
 - [x] Install real transaction-bound service handlers for the declared syncable database kinds and `system.compose` in an opt-in version 1 registry.

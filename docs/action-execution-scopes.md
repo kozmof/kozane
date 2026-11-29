@@ -10,7 +10,7 @@ Production log tables, application routing and guard activation remain pending.
 It installs handlers for every declared syncable database service kind and
 the built-in `system.compose` interpreter. Each database handler forwards its
 complete routing arguments and body to the corresponding `InTx` service.
-The registry currently supports schemas 19–27.
+The registry currently supports schemas 19–39.
 
 Supply a complete `LocalRecoveryHandlersV1` map when constructing the registry.
 Missing handlers, wrong handler roles, unknown kinds and attempts to replace a
@@ -37,6 +37,12 @@ Handler semantics, invocation shapes and allocation paths belong to contract
 version 1. Incompatible service changes require a new registry version. This
 factory is an internal opt-in integration and does not install action history,
 route application writes or activate guards.
+
+Registry catalogs read each registration's version once and require a positive
+safe integer. The retained version controls duplicate checks, lookup and
+compatibility reports. A later getter value cannot overwrite an earlier
+registration. Selection returns the registered instance without preparing input
+or invoking a handler.
 
 ## Replay shared taskspace actions with version 2
 
