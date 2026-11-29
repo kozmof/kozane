@@ -91,6 +91,13 @@ envelope. Capture adds replaced and intermediate row references separately.
 Version 3 prototype tests verify retained image ownership, staging handoff,
 failed publication and commit rollback, and byte verification during restoration.
 
+The internal Node `stageSharedImportImages` helper now commits durable incoming
+image protection before byte reads. It binds the owner to the root action ID and
+owned shared input, verifies existing files under the image writer lock and keeps
+failed staging retryable across database reopen. Cleanup honors the reservation
+until explicit release. Live CLI routing and action publication remain pending.
+See [import image staging](action-asset-manifests.md#stage-existing-import-images).
+
 Taskspace lifecycle and file methods are declared local-only while their current
 handlers still combine filesystem work and shared rows. Before activation, split
 lifecycle handlers into syncable shared changes and separate local operations.

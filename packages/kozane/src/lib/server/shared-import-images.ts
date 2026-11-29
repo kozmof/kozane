@@ -1,0 +1,111 @@
+/** Durable protection for existing incoming images before a shared import executes. */
+import { createHash } from "node:crypto";
+import { lstat, realpath } from "node:fs/promises";
+import { resolve } from "node:path";
+import {
+  parseAssetManifest,
+  prepareSharedImportInput,
+  sharedImportAssetNames,
+  type ActionInputsV3,
+  type AssetManifest,
+} from "@kozane/core";
+import { withTx, type DB } from "../../db/database.js";
+import { lockImageAssetWork } from "../../db/api/image-upload.js";
+import {
+  reserveAssetManifest,
+  readAssetManifest,
+  type AssetManifestOwner,
+} from "../../db/api/asset-manifest.js";
+import { retainImageManifestInTx } from "./image-manifest-retention.js";
+
+export interface StagedSharedImportImages {
+  readonly id: string;
+  readonly root: string;
+  readonly contractVersion: 3;
+  readonly kind: "system.import";
+  readonly input: ActionInputsV3["system.import"];
+  readonly requiredImages: readonly string[];
+  readonly owner: AssetManifestOwner;
+  readonly manifest: AssetManifest;
+  readonly changed: boolean;
+}
+
+/** The reservation commits before byte reads. Publication must reverify and transfer this owner. */
+export async function stageSharedImportImages(options: {
+  readonly db: DB;
+  readonly root: string;
+  readonly id: string;
+  readonly tables: unknown;
+  readonly catalog: unknown;
+}): Promise<StagedSharedImportImages> {
+  const { db, root, id, tables, catalog } = options;
+  if (typeof root !== "string" || !root || root.includes("\0"))
+    throw new Error("Import image staging requires a workspace root");
+  if (
+    typeof id !== "string" ||
+    !id.trim() ||
+    id.length > 1000 ||
+    id.includes("\0") ||
+    !id.isWellFormed()
+  )
+    throw new Error("Import image staging requires a valid root action ID");
+  const requestedRoot = resolve(root);
+  const input = prepareSharedImportInput(tables);
+  const requiredImages = sharedImportAssetNames(input);
+  const parsed = parseAssetManifest(catalog);
+  const entries = new Map(parsed.entries.map((entry) => [entry.name, entry]));
+  const manifest = parseAssetManifest({
+    version: 1,
+    entries: requiredImages.map((name) => {
+      const entry = entries.get(name);
+      if (!entry) throw new Error(`Required import image is missing from the catalog: ${name}`);
+      return entry;
+    }),
+  });
+  const owner: AssetManifestOwner = Object.freeze({
+    kind: "pending-work",
+    id:
+      "shared-import:v1:" +
+      createHash("sha256")
+        .update(JSON.stringify([id, input]))
+        .digest("hex"),
+  });
+  const base = await realpath(requestedRoot);
+  const original = await lstat(base, { bigint: true });
+  if (!original.isDirectory() || original.isSymbolicLink())
+    throw new Error("Import workspace root is not a directory");
+  const assertRoot = async () => {
+    const current = await lstat(base, { bigint: true });
+    if (
+      !current.isDirectory() ||
+      current.isSymbolicLink() ||
+      current.dev !== original.dev ||
+      current.ino !== original.ino
+    )
+      throw new Error("Import workspace root changed during image staging");
+  };
+  const reserved = await reserveAssetManifest(db, owner, manifest);
+  const retained = await withTx(db, async (tx) => {
+    await lockImageAssetWork(tx);
+    await assertRoot();
+    const current = await readAssetManifest(tx, owner);
+    if (JSON.stringify(current.manifest) !== JSON.stringify(manifest))
+      throw new Error("Import image reservation changed before verification");
+    const result = await retainImageManifestInTx(tx, base, owner);
+    await assertRoot();
+    if (JSON.stringify(result.manifest) !== JSON.stringify(manifest))
+      throw new Error("Import image reservation changed during verification");
+    return result;
+  });
+  return Object.freeze({
+    id,
+    root: base,
+    contractVersion: 3,
+    kind: "system.import",
+    input,
+    requiredImages,
+    owner,
+    manifest,
+    changed: reserved.changed || retained.changed,
+  });
+}

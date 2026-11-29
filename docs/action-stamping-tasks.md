@@ -64,6 +64,15 @@ workspace-wide repair service in its action transaction. Replay can resolve
 changed rows or a no-op while preserving the original request and timestamps.
 CLI repair routing, including the separate post-import repair, remains pending.
 
+An internal Node import staging helper now protects existing incoming image files
+before shared execution. It owns the input and selected catalog, commits a
+reservation bound to the action ID and shared input, then verifies bytes under
+the image writer lock. Failed verification preserves pending protection and
+matching retries resume after database reopen. Native filesystem tests cover
+cleanup, unsafe files, changed reservations and workspace root replacement.
+Live CLI routing and production publication remain pending. See
+[import image staging](action-asset-manifests.md#stage-existing-import-images).
+
 The real service registry now requires its owning live action handle and binding
 provider. Guarded ORM writes refuse implicit generated values, primary-key
 assignments, conflict clauses, insert-select and runtime update generators.
@@ -1049,6 +1058,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Register `system.import` in contract 3 with a closed shared-table envelope and a pinned service and composition registry. Preserve versions 1 and 2, reject malformed payloads without clock allocation, verify nested replay and atomic import, edit, shared lifecycle and repair workflows, and require the suite in every adapter capture gate.
 - [x] Add public shared-envelope preparation and a read-only CLI dump preparation bridge. Validate format versions, references and captured path permissions, separate legacy local metadata from shared SQL columns, preserve timestamp omissions and freeze owned plans. Verify public prepared-input execution on native and Node WASM while retaining the existing CLI import path.
 - [x] Plan incoming import image requirements from the owned shared envelope. Verify prototype version 3 capture retains replaced and intermediate images, transfers staging protection atomically, rolls back byte verification, publication and commit failures, and restores verified history without running handlers or clocks on native and Node WASM.
+- [x] Stage existing incoming import images through durable local manifest ownership bound to the root action ID and owned shared input. Commit protection before byte reads, verify files under the image writer lock, retain interrupted reservations across reopen and refuse changed metadata or workspace roots. Verify cleanup protection and explicit release without activating CLI routing.
 - [x] Replace no-op upserts with existence checks inside serialized write transactions.
 - [x] Implement `system.compose` with read helpers, a registered dispatcher and a serialized ordered list of direct children. The implementation is opt-in; caller migration remains pending.
 - [x] Reserve composition input copying, path iteration and reader preparation against reentrant facade calls. Refuse nested reads and dispatches before reader or child entry, preserve independent concurrent readers after preparation and verify caught-error rollback and fresh-root retries on native and Node WASM adapters.

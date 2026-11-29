@@ -52,6 +52,31 @@ refuses missing entries. It validates and copies metadata without reading files.
 The host must verify and protect the catalog's bytes before entering a database
 action. Selection alone does not establish that the files are available.
 
+## Stage existing import images
+
+The internal Node helper `lib/server/shared-import-images.ts` prepares a version 3
+shared import and protects its incoming images. Pass the shared table map, root
+action ID, workspace root and image catalog to `stageSharedImportImages`. It owns
+the shared input and selects only its required catalog entries before yielding.
+The immutable result includes the prepared input, selected manifest and owner.
+
+The helper commits a `pending-work` manifest reservation before reading image
+bytes. Its owner ID binds the root action ID and complete prepared shared input.
+It then verifies existing live or archived bytes and retains the owner under the
+image writer lock. It refuses changed reservation metadata and workspace root
+replacement during verification. It does not install files or execute the import.
+
+Missing, corrupt or unsafe files leave the pending reservation protected for
+review or retry. Matching retries reuse the reservation and verify the bytes
+again, including after reopening the database. Cleanup preserves both pending
+and retained staging owners. Explicit release ends their protection and prevents
+reuse of that owner.
+
+Import publication must reverify bytes and retain the complete captured manifest
+before releasing staging protection in the same transaction. Captured before and
+intermediate row images can require additional entries beyond the incoming
+manifest. Live CLI routing and production action publication remain pending.
+
 ## Current integration
 
 The capture prototype stores tagged baseline rows, their encoding version and
