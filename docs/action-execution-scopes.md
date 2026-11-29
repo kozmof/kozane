@@ -209,6 +209,13 @@ Execution records include parent IDs, the contract version, handler-entry ordina
 and the bindings used by that handler. Children with no row changes still get
 execution records.
 
+Standalone execution retains its database before preparing the root invocation.
+The invocation reference and input are read once, and metadata is retained before
+copying the input. Dynamic getters cannot mix envelope sources or redirect the
+transaction during preparation. A getter failure rejects before entry hooks or
+provider ownership, so the unused provider remains available for a corrected
+attempt.
+
 Child IDs use handler-defined stable keys and the full invocation hierarchy.
 Each hierarchy level is encoded separately so a multipart key cannot collide
 with a deeper tree. Entity IDs and clock paths are scoped to their handler.

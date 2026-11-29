@@ -82,10 +82,11 @@ export interface ActionGroupOptions<Inputs extends object, C> {
 }
 
 /** Internal opt-in boundary. Persistence hooks may write only transaction-owned log/context rows. */
-export function runActionGroup<Inputs extends object, C>(
+export async function runActionGroup<Inputs extends object, C>(
   options: ActionGroupOptions<Inputs, C> & { readonly db: DB },
 ): Promise<ActionGroupResult> {
-  return runActionGroupAtBoundary(options, (execute) => withTx(options.db, execute));
+  const db = options.db;
+  return runActionGroupAtBoundary(options, (execute) => withTx(db, execute));
 }
 
 /** Trusted orchestration owns rollback and must await this callback before releasing its boundary. */
@@ -94,9 +95,10 @@ export async function runActionGroupAtBoundary<Inputs extends object, C>(
   boundary: (execute: (tx: Tx) => Promise<ActionGroupResult>) => Promise<ActionGroupResult>,
 ): Promise<ActionGroupResult> {
   const { registry, bindings, schemaVersion, createContext, enter, leave, complete } = options;
+  const { input, ...envelope } = options.invocation;
   const invocation = Object.freeze({
-    ...options.invocation,
-    input: freezeActionInput(prepareInput(options.invocation.input)),
+    ...envelope,
+    input: freezeActionInput(prepareInput(input)),
   });
   if (
     !registry.supportsSchema(schemaVersion) ||

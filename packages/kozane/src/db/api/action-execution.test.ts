@@ -14,6 +14,8 @@ import {
   runActionGroup,
   runActionGroupAtBoundary,
   type ActionFrameAccess,
+  type ActionGroupOptions,
+  type ActionGroupResult,
 } from "../../../../core/src/actions/execution.js";
 import { defineActionRegistry, type ActionHandler } from "../../../../core/src/actions/registry.js";
 
@@ -150,7 +152,7 @@ async function fixture(
       },
     });
   };
-  return { db, execute, allocateId, enter };
+  return { db, execute, allocateId, enter, registry };
 }
 async function stored(f: Awaited<ReturnType<typeof fixture>>) {
   // Mapped selects keep the test independent of raw driver row shapes.
@@ -173,6 +175,136 @@ async function audit(f: Awaited<ReturnType<typeof fixture>>) {
 async function marker(f: Awaited<ReturnType<typeof fixture>>) {
   return f.db.select({ id: sql<string | null>`action_id` }).from(sql`execution_marker`);
 }
+
+function rootOptions(f: Awaited<ReturnType<typeof fixture>>, mode: "record" | "replay") {
+  const complete = vi.fn(async (tx: Tx, group: ActionGroupResult) => {
+    await tx.run(
+      sql`INSERT INTO execution_group VALUES(${group.invocation.id},${JSON.stringify(group.generated)},${JSON.stringify(group.executions)})`,
+    );
+  });
+  const options: ActionGroupOptions<Inputs, Context> & { db: DB } = {
+    db: f.db,
+    registry: f.registry,
+    schemaVersion: 19,
+    invocation: { id: "owned-root", kind: "root", contractVersion: 1, input: { value: 7 } },
+    bindings:
+      mode === "record"
+        ? createActionBindings({ mode, allocateId: () => "unused", now: () => 123 })
+        : createActionBindings({ mode, bindings: {} }),
+    createContext: (actions, db) => ({ actions, db, undoSavepoint: async () => {} }),
+    enter: f.enter,
+    complete,
+  };
+  return { options, complete };
+}
+
+it.each(
+  (["record", "replay"] as const).flatMap((mode) =>
+    (["invocation", "input"] as const).flatMap((field) =>
+      (["replace", "throw"] as const).map((later) => [mode, field, later] as const),
+    ),
+  ),
+)("owns the first %s root %s before a later getter can %s", async (mode, field, later) => {
+  const f = await fixture({
+    root: async (input, { context }) => {
+      await context.db.run(sql`INSERT INTO execution_value VALUES('owned',${input.value})`);
+      return input.value;
+    },
+  });
+  const { options, complete } = rootOptions(f, mode);
+  const first = options.invocation;
+  const getter = vi
+    .fn()
+    .mockImplementationOnce(() => (field === "invocation" ? first : { value: 7 }));
+  getter.mockImplementation(() => {
+    if (later === "throw") throw new Error("root getter was read twice");
+    return field === "invocation"
+      ? { ...first, id: "replacement", input: { value: 99 } }
+      : { value: 99 };
+  });
+  Object.defineProperty(field === "invocation" ? options : first, field, {
+    enumerable: true,
+    get: getter,
+  });
+  const group = await runActionGroup(options);
+  expect(getter).toHaveBeenCalledOnce();
+  expect(group.result).toBe(7);
+  expect(group.invocation).toEqual({
+    id: "owned-root",
+    kind: "root",
+    contractVersion: 1,
+    input: { value: 7 },
+  });
+  expect(group.executions[0].input).toEqual({ value: 7 });
+  expect(Object.isFrozen(group.invocation.input)).toBe(true);
+  expect(f.enter.mock.calls[0][1].input).toEqual({ value: 7 });
+  expect(complete).toHaveBeenCalledOnce();
+  expect(await stored(f)).toEqual([{ id: "owned", value: 7 }]);
+  const [receipt] = await f.db
+    .select({ executions: sql<string>`executions` })
+    .from(sql`execution_group`);
+  expect(JSON.parse(receipt.executions)[0].input).toEqual({ value: 7 });
+});
+
+it.each(["record", "replay"] as const)(
+  "retains the %s database before invocation preparation can redirect it",
+  async (mode) => {
+    const f = await fixture({
+      root: async (input, { context }) => {
+        await context.db.run(sql`INSERT INTO execution_value VALUES('owned',${input.value})`);
+      },
+    });
+    const other = await fixture();
+    const { options } = rootOptions(f, mode);
+    Object.defineProperty(options.invocation, "input", {
+      enumerable: true,
+      value: new Proxy(
+        { value: 7 },
+        {
+          ownKeys(target) {
+            options.db = other.db;
+            return Reflect.ownKeys(target);
+          },
+        },
+      ),
+    });
+    await runActionGroup(options);
+    expect(options.db).toBe(other.db);
+    expect(await stored(f)).toEqual([{ id: "owned", value: 7 }]);
+    expect(await stored(other)).toEqual([]);
+    expect(await audit(other)).toEqual([]);
+    expect(await other.db.select({ id: sql<string>`root_id` }).from(sql`execution_group`)).toEqual(
+      [],
+    );
+  },
+);
+
+it.each(["record", "replay"] as const)(
+  "keeps a %s provider available after an invocation getter fails preflight",
+  async (mode) => {
+    const f = await fixture();
+    const { options, complete } = rootOptions(f, mode);
+    const failure = new Error("input source failed");
+    const getter = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw failure;
+      })
+      .mockReturnValue({ value: 7 });
+    Object.defineProperty(options.invocation, "input", { enumerable: true, get: getter });
+    const rejected = runActionGroup(options);
+    expect(rejected).toBeInstanceOf(Promise);
+    await expect(rejected).rejects.toBe(failure);
+    expect(f.enter).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+    expect(await audit(f)).toEqual([]);
+    const group = await runActionGroup(options);
+    expect(getter).toHaveBeenCalledTimes(2);
+    expect(group.invocation.input).toEqual({ value: 7 });
+    expect(f.enter).toHaveBeenCalledOnce();
+    expect(complete).toHaveBeenCalledOnce();
+  },
+);
 
 it("refuses a recording provider reused by a different root before hooks or stale allocations", async () => {
   const allocateId = vi.fn(() => "entity");
