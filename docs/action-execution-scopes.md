@@ -296,6 +296,20 @@ capture tables or provide an enrollment workflow. Native tests use the persisten
 capture prototype with actual image files. Live CLI routing and production
 activation remain pending.
 
+Native process tests terminate workers at eleven acknowledged boundaries across
+reservation, retained verification, root entry, import, repair, image handoff,
+capture completion and commit. Fresh connections compare complete durable rows
+and schema, check database integrity and foreign keys, and verify persistent
+guards. Pending and retained owners protect queued images from cleanup, including
+cleanup attempted by another process while the writer lock is held. Files retain
+their bytes and filesystem identities.
+
+Death before the root commit leaves the original shared rows, local metadata and
+history intact. A fresh process resumes staging and executes with fresh bindings.
+Death after commit preserves one complete group, repaired rows, retained history
+images and released staging. Reusing that released staging owner is refused
+without adding another group. Durable outcome lookup remains pending.
+
 ### Verify import effects and rows
 
 The import capture fixture verifies image bytes and retains an effect owner

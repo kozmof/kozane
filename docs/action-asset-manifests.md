@@ -136,6 +136,10 @@ rollback and verifies final protection receipts before commit.
 An explicitly requested inventory repair joins the import in one captured
 composition. Protection is checked against the root receipt across both children,
 and failed repair leaves the staging owner retained.
+Native process tests kill staged JSON imports across reservation, verification,
+child execution, handoff and commit. Reopened databases preserve pending or
+retained protection, exact local metadata and the committed history boundary.
+Queued deletion and cleanup preserve both incoming and replaced image files.
 
 ## Current integration
 
