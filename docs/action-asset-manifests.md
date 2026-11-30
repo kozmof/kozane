@@ -75,6 +75,12 @@ import tests change bytes after EOF during the final check after staging release
 The refusal rolls back import rows, history and ownership together, preserves the
 retained staging owner and leaves newer files available for review.
 
+Evidence checks retain one resolved workspace and the identities of every managed
+parent directory across live and archived reads. Changed directories, symlinks
+or workspace aliases refuse publication. A live entry appearing during an archive
+read also refuses publication. Native tests verify complete import and ownership
+rollback, preserve newer paths and bytes, and retry after explicit path review.
+
 After a reservation commits, failed byte verification leaves it protected for
 review or retry. Matching retries reuse the reservation and verify the bytes
 again, including after reopening the database. Cleanup preserves both pending

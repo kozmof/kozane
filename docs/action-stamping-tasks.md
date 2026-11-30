@@ -356,6 +356,13 @@ the expected hash. Native tests cover live and archived files, short reads,
 descriptor closure and import rollback when the final read changes after staging
 release. Restoring expected bytes permits a fresh retry.
 
+Image evidence now retains one resolved workspace and managed directory identities
+across live, temporary and archive observations. Directory replacement, symlinks,
+redirected workspace aliases and live entries appearing during archive reads
+refuse publication. Intent metadata is copied before yielding. Native tests
+preserve unchanged file metadata and newer paths while verifying complete import
+and ownership rollback, retained staging and explicit retries.
+
 Manifest publication also preserves every other owner and upload record. Changes
 made by triggers or during host byte reads refuse publication and roll back the
 dependent transaction. Comparisons keep unrelated SQL values opaque, including
@@ -1286,6 +1293,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Verify upload reservation, installation, error recording and card-reference completion after database triggers. Preserve separately committed errors, verify the whole completion batch and other unfinished pins, retain exact SQL timestamps and refuse changed disk publication without repeating installation.
 - [x] Preserve all other owners and uploads through reservation, installation, error recording, recovery and abandonment. Bind recovery checks across byte reads and matching installed retries, keep separately committed owner decisions intact between phases and preserve original pins and disk evidence after refusal.
 - [x] Bind image byte verification to path and descriptor receipts before and after reading. Refuse observed changes to size, inode, modification time or change time, including edits with restored modification times. Verify short reads, descriptor closure, live and archived files, invalid intent preflight and atomic import history and ownership rollback after the final read changes following staging release. Preserve newer files and retained staging for a fresh retry.
+- [x] Retain workspace and managed directory identities across image evidence reads and archive fallback. Own intent metadata before yielding, refuse directory replacement, symlinks, redirected aliases and live entries appearing during archive reads, and preserve newer paths and bytes. Verify unchanged file metadata, atomic import history and ownership rollback, retained staging and explicit path review before retry.
 - [x] Archive unused regular images through synced exclusive hard links. Preserve conflicting archive entries, resume matching interrupted links and refuse symlinked managed directories without changing outside bytes.
 - [x] Sync deletion requests before card commits and acknowledge only the original empty regular request after removal sync checks. Preserve requests after failed commits, unsafe entries, interrupted publication and request replacement.
 - [x] Terminate native image workers at reservation, temporary creation and writes, file and directory syncs, publication, card completion, archive and deletion-request boundaries. Verify database integrity and exact retained evidence after reopening, preserve queued deletion requests behind pending pins and live references, refuse cleanup from competing processes while writers remain paused, and resume cleanup or explicit recovery in fresh processes.

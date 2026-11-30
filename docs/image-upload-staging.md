@@ -19,6 +19,14 @@ restore the modification time. Invalid lengths and hashes are refused before
 file I/O. Verification closes its descriptor on success or failure and leaves
 newer disk contents intact.
 
+Read-only evidence checks also retain directory identities for the resolved
+workspace, managed image directories and any archive used. They recheck those
+directories and the workspace alias after reading. Replaced directories, new
+symlinks or redirected aliases refuse confirmation even when file bytes and
+metadata remain unchanged. Archive fallback uses the same directory receipts and
+is refused if a live entry appears during its read. Intended filename, length
+and hash are copied before asynchronous work.
+
 Reservation verifies its exact generated fields after insertion triggers and
 before commit. The installer rechecks that reservation before disk work. After
 installation triggers finish, it verifies the final receipt, published bytes,

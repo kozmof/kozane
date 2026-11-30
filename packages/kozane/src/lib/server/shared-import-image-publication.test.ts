@@ -142,6 +142,35 @@ async function fixture(emptyImport = false) {
   };
 }
 
+function changeFinalRead(path: string, mutate: () => Promise<void>) {
+  const open = fs.open;
+  let reads = 0,
+    changed = false;
+  let observed: Awaited<ReturnType<typeof fs.open>> | undefined;
+  vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+    const handle = await open(...args);
+    if (String(args[0]) !== path || ++reads !== 3) return handle;
+    observed = handle;
+    // The third read verifies retained bytes after staging release in the same transaction.
+    return new Proxy(handle, {
+      get(target, property) {
+        if (property === "read")
+          return async (...args: unknown[]) => {
+            const result = await Reflect.apply(target.read, target, args);
+            if (!result.bytesRead && !changed) {
+              changed = true;
+              await mutate();
+            }
+            return result;
+          };
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  });
+  return { changed: () => changed, handle: () => observed! };
+}
+
 it.each(["edit", "growth", "truncation"] as const)(
   "rolls back import and image handoff when final verification observes %s after EOF",
   async (change) => {
@@ -149,39 +178,17 @@ it.each(["edit", "growth", "truncation"] as const)(
     const path = join(f.root, f.names[1]);
     await fs.utimes(path, 0, 0);
     const before = await f.state();
-    const open = fs.open;
-    let reads = 0;
-    let changed = false;
-    let observed: Awaited<ReturnType<typeof fs.open>> | undefined;
-    vi.spyOn(fs, "open").mockImplementation(async (...args) => {
-      const handle = await open(...args);
-      if (String(args[0]) !== path || ++reads !== 3) return handle;
-      observed = handle;
-      // The third read verifies retained bytes after staging release in the same transaction.
-      return new Proxy(handle, {
-        get(target, property) {
-          if (property === "read")
-            return async (...args: unknown[]) => {
-              const result = await Reflect.apply(target.read, target, args);
-              if (!result.bytesRead && !changed) {
-                changed = true;
-                if (change === "edit") {
-                  await fs.writeFile(path, f.bytes[1].replace("svg", "SVG"));
-                  await fs.utimes(path, 0, 0);
-                }
-                if (change === "growth") await fs.appendFile(path, "more");
-                if (change === "truncation") await fs.truncate(path, 1);
-              }
-              return result;
-            };
-          const value = Reflect.get(target, property, target);
-          return typeof value === "function" ? value.bind(target) : value;
-        },
-      });
+    const read = changeFinalRead(path, async () => {
+      if (change === "edit") {
+        await fs.writeFile(path, f.bytes[1].replace("svg", "SVG"));
+        await fs.utimes(path, 0, 0);
+      }
+      if (change === "growth") await fs.appendFile(path, "more");
+      if (change === "truncation") await fs.truncate(path, 1);
     });
     await expect(f.run()).rejects.toThrow("Required image is different-content");
-    expect(changed).toBe(true);
-    expect(observed!.fd).toBe(-1);
+    expect(read.changed()).toBe(true);
+    expect(read.handle().fd).toBe(-1);
     expect(await f.state()).toEqual(before);
     expect((await manifests.inspectAssetManifest(f.db, f.staged.owner)).record.state).toBe(
       "retained",
@@ -203,6 +210,71 @@ it.each(["edit", "growth", "truncation"] as const)(
     await f.capture.verify();
   },
 );
+
+it.each(["symlink", "replacement"] as const)(
+  "rolls back the final image handoff when a managed directory changes by %s",
+  async (change) => {
+    const f = await fixture();
+    const path = join(f.root, ".kozane"),
+      saved = join(f.parent, "saved-images");
+    const before = await f.state();
+    const read = changeFinalRead(join(f.root, f.names[1]), async () => {
+      await fs.rename(path, saved);
+      if (change === "symlink") await fs.symlink(saved, path);
+      else {
+        await fs.mkdir(path);
+        await fs.rename(join(saved, "assets"), join(path, "assets"));
+      }
+    });
+    await expect(f.run()).rejects.toThrow("Required image is unsafe-path");
+    expect(read.changed()).toBe(true);
+    expect(read.handle().fd).toBe(-1);
+    expect(await f.state()).toEqual(before);
+    expect(await fs.readFile(join(f.root, f.names[1]), "utf8")).toBe(f.bytes[1]);
+    expect((await manifests.inspectAssetManifest(f.db, f.staged.owner)).record.state).toBe(
+      "retained",
+    );
+    vi.restoreAllMocks();
+    if (change === "symlink") await fs.unlink(path);
+    else {
+      await fs.rename(join(path, "assets"), join(saved, "assets"));
+      await fs.rmdir(path);
+    }
+    await fs.rename(saved, path);
+    await f.run();
+    expect((await manifests.inspectAssetManifest(f.db, f.staged.owner)).record.state).toBe(
+      "released",
+    );
+    await f.capture.verify();
+  },
+);
+
+it("preserves staging and newer live bytes when they appear during the final archive read", async () => {
+  const f = await fixture();
+  const live = join(f.root, f.names[1]);
+  const archive = join(f.root, ".kozane/assets/images/.retained");
+  await fs.mkdir(archive);
+  const archived = join(archive, f.names[1].split("/").pop()!);
+  await fs.rename(live, archived);
+  const before = await f.state();
+  const read = changeFinalRead(archived, async () => {
+    await fs.writeFile(live, "Newer live bytes");
+  });
+  await expect(f.run()).rejects.toThrow("Required image is different-content");
+  expect(read.changed()).toBe(true);
+  expect(read.handle().fd).toBe(-1);
+  expect(await f.state()).toEqual(before);
+  expect(await fs.readFile(live, "utf8")).toBe("Newer live bytes");
+  expect(await fs.readFile(archived, "utf8")).toBe(f.bytes[1]);
+  expect((await manifests.inspectAssetManifest(f.db, f.staged.owner)).record.state).toBe(
+    "retained",
+  );
+  vi.restoreAllMocks();
+  await fs.unlink(live);
+  await f.run();
+  expect((await manifests.inspectAssetManifest(f.db, effect)).record.state).toBe("retained");
+  await f.capture.verify();
+});
 
 it("publishes full import history and hands off protection before cleanup or restoration", async () => {
   const f = await fixture();
