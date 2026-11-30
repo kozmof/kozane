@@ -97,6 +97,11 @@ Node tests exercise real version 3 imports, database reopen, cleanup and history
 restoration with actual files. Live CLI routing and production action publication
 remain pending.
 
+The opt-in [staged JSON runner](action-execution-scopes.md#run-staged-json-imports-through-capture)
+requires this handoff during its capture completion hook. It binds publication
+to the declared effect set and transaction, settles pending publication before
+rollback and verifies final protection receipts before commit.
+
 ## Current integration
 
 The capture prototype stores tagged baseline rows, their encoding version and

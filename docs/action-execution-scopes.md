@@ -225,6 +225,63 @@ destination-authority preservation through successful publication and rollback,
 including historical values outside JavaScript's safe integer range. Live CLI
 routing remains pending.
 
+### Run staged JSON imports through capture
+
+The internal `runStagedDbJsonSharedActionImport` runner executes a staged import
+through the public version 3 service boundary. Pass the staged result, a numeric
+schema index, the declared effect-set ID, fresh recording bindings and the five
+local recovery registrations. The shared-only policy preserves existing local
+metadata. Inventory repair remains a separate explicit action.
+
+```ts
+const group = await runStagedDbJsonSharedActionImport({
+  db,
+  staged,
+  schemaVersion: actionSchemaVersion,
+  effectSetId,
+  bindings: createActionBindings({
+    mode: "record",
+    allocateId: () => crypto.randomUUID(),
+    now: () => Math.floor(Date.now() / 1000),
+  }),
+  recoveryHandlers,
+  capture: captureFactory,
+});
+```
+
+The trusted `captureFactory` opens existing capture state without changing rows.
+It receives an image publisher and returns callable `enter`, `leave` and
+`complete` hooks. Its completion hook must await exactly one publisher call in
+the provided transaction. Pass `{kind: "effect-set", id: effectSetId, manifest}`
+with the complete manifest derived from captured history. Replaced and
+intermediate images can add requirements beyond the incoming staging manifest.
+Text-only imports still publish an explicit empty manifest and transfer their
+staging owner.
+
+The runner owns staged input and metadata before asynchronous preparation. It
+binds the workspace directory throughout the attempt and verifies retained
+incoming bytes before capture entry or clock allocation. Hooks use the provided
+transaction for history and execution context. Image protection changes go
+through the supplied publisher. Changed workspace roots, missing hooks, altered
+staging evidence or unsupported schemas refuse execution.
+
+Publication is bound to the declared effect-set ID and owning completion
+transaction. Duplicate, early or late calls are refused. Caught publication
+failures still abort the root. If completion fails or returns with publication
+pending, the runner settles that work before rollback. It then checks the final
+owner receipts and every owner and upload record without decoding unrelated SQL
+timestamps. Completion callbacks cannot silently change earlier protection.
+
+Import rows, captured history and image ownership commit together. Failed byte
+verification, capture publication or commit preserves the earlier staging owner
+and newer disk contents. Retry with fresh recording bindings. The runner returns
+the root input, generated bindings and execution records. It does not install
+capture tables or provide an enrollment workflow. Native tests use the persistent
+capture prototype with actual image files. Live CLI routing and production
+activation remain pending.
+
+### Verify import effects and rows
+
 The import capture fixture verifies image bytes and retains an effect owner
 before releasing incoming staging in the same transaction. Replaced and
 intermediate images stay protected after all live rows disappear. Missing

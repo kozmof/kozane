@@ -13,3 +13,8 @@ export {
   stageDbJsonSharedActionImport,
   type StagedDbJsonSharedActionImport,
 } from "./db-json/action-import-staging.js";
+export {
+  runStagedDbJsonSharedActionImport,
+  type SharedImportImagePublisher,
+  type SharedImportCaptureFactory,
+} from "./db-json/action-import-execution.js";

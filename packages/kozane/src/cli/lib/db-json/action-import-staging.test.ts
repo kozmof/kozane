@@ -8,9 +8,20 @@ import { createTestDB } from "../../../test-utils/db.js";
 import { openDb } from "../../../db/client.js";
 import type { Tx } from "../../../db/database.js";
 import { namespaceTable } from "../../../db/schema.js";
-import { inspectAssetManifest } from "../../../db/api/asset-manifest.js";
+import {
+  inspectAssetManifest,
+  reserveAssetManifest,
+  reserveAssetManifestInTx,
+} from "../../../db/api/asset-manifest.js";
+import { retainImageManifestInTx } from "../../../lib/server/image-manifest-retention.js";
+import * as imageEvidence from "../../../lib/server/image-upload-evidence.js";
 import { publishSharedImportImagesInTx } from "../../../lib/server/shared-import-images.js";
 import { stageDbJsonSharedActionImport } from "./action-import-staging.js";
+import {
+  runStagedDbJsonSharedActionImport,
+  type SharedImportCaptureFactory,
+  type SharedImportImagePublisher,
+} from "./action-import-execution.js";
 import {
   TABLES,
   EXPORT_KIND,
@@ -20,7 +31,11 @@ import {
   type TableName,
   type JsonObject,
 } from "./format.js";
-import { installCapturePrototype } from "../../../test-utils/action-capture.js";
+import {
+  installCapturePrototype,
+  openCapturePrototype,
+  captureApplicationRows,
+} from "../../../test-utils/action-capture.js";
 import type { DB as CoreDB, Tx as CaptureTx } from "../../../../../core/src/database.js";
 import {
   localTableNames,
@@ -31,6 +46,7 @@ import {
   createServiceActionRegistryV3,
   runActionGroup,
   createActionBindings,
+  type CompositionPersistence,
 } from "@kozane/core/actions";
 import { createServiceContext } from "../../../services/context.js";
 
@@ -357,5 +373,420 @@ it.each([false, true])(
     );
     expect(await capture.runs()).toHaveLength(rollback ? 0 : 1);
     await capture.verify();
+  },
+);
+
+async function executionFixture(withBeforeImage = false) {
+  const workspace = join(root, "execution-workspace");
+  await fs.mkdir(workspace);
+  await fs.rename(join(root, ".kozane"), join(workspace, ".kozane"));
+  const previous = { name: name.replace("001.svg", "002.svg"), bytes: "<svg>Before</svg>" };
+  await db.insert(namespaceTable).values({
+    id: "old",
+    name: withBeforeImage
+      ? `kozane-image:/api/images/${previous.name.split("/").pop()}`
+      : "Existing",
+    isDefault: true,
+  });
+  if (withBeforeImage) await fs.writeFile(join(workspace, previous.name), previous.bytes);
+  const staged = await stageDbJsonSharedActionImport({
+    db,
+    root: workspace,
+    id: "json-import",
+    input: dump(),
+    catalog: { version: 1, entries: [entry] },
+  });
+  const catalog = {
+    version: 1 as const,
+    entries: [
+      ...staged.manifest.entries,
+      ...(withBeforeImage
+        ? [
+            {
+              name: previous.name,
+              byteLength: Buffer.byteLength(previous.bytes),
+              sha256: createHash("sha256").update(previous.bytes).digest("hex"),
+            },
+          ]
+        : []),
+    ],
+  };
+  const core = db as unknown as CoreDB;
+  const history = await installCapturePrototype(core, catalog, async (tx, publication) => {
+    const owner = { kind: "baseline" as const, id: "runner-baseline" };
+    await reserveAssetManifestInTx(tx as unknown as Tx, owner, publication.manifest);
+    await retainImageManifestInTx(tx as unknown as Tx, workspace, owner);
+  });
+  const recover = async () => {
+    throw Error("File recovery is unavailable in this test");
+  };
+  const recoveryHandlers = {
+    "taskspaces.createFile": { recover },
+    "taskspaces.saveFile": { recover },
+    "taskspaces.createDirectory": { recover },
+    "taskspaces.renameEntry": { recover },
+    "taskspaces.removeEntry": { recover },
+  };
+  const now = vi.fn(() => 123);
+  const bindings = () =>
+    createActionBindings({
+      mode: "record",
+      allocateId: () => {
+        throw Error("Unexpected ID allocation");
+      },
+      now,
+    });
+  let callback: SharedImportImagePublisher;
+  let transaction: Tx;
+  const capture: SharedImportCaptureFactory = async (publish) => {
+    callback = publish;
+    const opened = await openCapturePrototype(core, catalog, async (tx, publication) => {
+      if (publication.kind !== "effect-set") throw Error("Unexpected baseline publication");
+      transaction = tx as unknown as Tx;
+      await publish(transaction, publication);
+    });
+    const hooks = opened.hooks("executed-import");
+    const adapter: Required<CompositionPersistence> = {
+      enter: (tx, entry) => hooks.enter(tx as unknown as CaptureTx, entry),
+      leave: (tx, id, parentId) => hooks.leave(tx as unknown as CaptureTx, id, parentId),
+      complete: (tx, group) => hooks.complete(tx as unknown as CaptureTx, group),
+    };
+    return adapter;
+  };
+  const run = (overrides: Partial<Parameters<typeof runStagedDbJsonSharedActionImport>[0]> = {}) =>
+    runStagedDbJsonSharedActionImport({
+      db,
+      staged,
+      schemaVersion: 39,
+      effectSetId: "executed-import",
+      recoveryHandlers,
+      bindings: bindings(),
+      capture,
+      ...overrides,
+    });
+  const ownerColumns = TABLES.find(({ name }) => name === "local_asset_manifest")!.columns;
+  const state = async () => ({
+    rows: await captureApplicationRows(core),
+    local: await localState(),
+    owners: (
+      await db.values(
+        sql`SELECT ${sql.raw(captureRowSql(ownerColumns))} FROM local_asset_manifest ORDER BY owner_kind,owner_id`,
+      )
+    ).map((row) => row[0]),
+    runs: await history.runs(),
+    selection: await history.selection(),
+    marker: await history.marker(),
+  });
+  return {
+    catalog,
+    previous,
+    staged,
+    history,
+    capture,
+    run,
+    now,
+    bindings,
+    state,
+    callback: () => callback,
+    transaction: () => transaction,
+  };
+}
+
+it("runs a staged JSON import through capture and transfers only its image ownership", async () => {
+  await seedLocalState();
+  const local = await localState();
+  const f = await executionFixture();
+  const result = await f.run();
+  expect(result.invocation).toMatchObject({
+    id: f.staged.id,
+    kind: "system.import",
+    contractVersion: 3,
+    input: f.staged.input,
+  });
+  expect(result.executions).toHaveLength(1);
+  expect(f.now).toHaveBeenCalledOnce();
+  expect(await localState()).toEqual(local);
+  expect((await inspectAssetManifest(db, f.staged.owner)).record.state).toBe("released");
+  expect(
+    (await inspectAssetManifest(db, { kind: "effect-set", id: "executed-import" })).record.state,
+  ).toBe("retained");
+  expect(await f.history.runs()).toHaveLength(1);
+  const before = await f.state();
+  await expect(
+    f.callback()(f.transaction(), { kind: "effect-set", id: "late", manifest: f.staged.manifest }),
+  ).rejects.toThrow("owning completion transaction");
+  expect(await f.state()).toEqual(before);
+  await f.history.verify();
+});
+
+it("refuses changed staged bytes before clocks or capture entry and retries with a fresh provider", async () => {
+  const f = await executionFixture();
+  const before = await f.state();
+  await fs.writeFile(join(f.staged.root, name), "Changed bytes");
+  await expect(f.run()).rejects.toThrow("Required image");
+  expect(f.now).not.toHaveBeenCalled();
+  expect(await f.state()).toEqual(before);
+  await fs.writeFile(join(f.staged.root, name), image);
+  await f.run();
+  expect(f.now).toHaveBeenCalledOnce();
+});
+
+it("publishes text-only imports with an empty manifest without releasing other pending work", async () => {
+  const f = await executionFixture();
+  const source = dump();
+  source.tables.card[0].content = "Text only";
+  const staged = await stageDbJsonSharedActionImport({
+    db,
+    root: f.staged.root,
+    id: "text-only-import",
+    input: source,
+    catalog: { version: 1, entries: [] },
+  });
+  const group = await f.run({ staged });
+  expect(group.invocation.input).toEqual(staged.input);
+  expect((await inspectAssetManifest(db, staged.owner)).record.state).toBe("released");
+  expect((await inspectAssetManifest(db, f.staged.owner)).record.state).toBe("retained");
+  expect(
+    (await inspectAssetManifest(db, { kind: "effect-set", id: "executed-import" })).manifest
+      .entries,
+  ).toEqual([]);
+  await f.history.verify();
+});
+
+it.each([false, true])(
+  "retains replaced image requirements and refuses their changed bytes (corrupt=%s)",
+  async (corrupt) => {
+    const f = await executionFixture(true);
+    if (corrupt) {
+      const before = await f.state();
+      await fs.writeFile(join(f.staged.root, f.previous.name), "Changed previous image");
+      await expect(f.run()).rejects.toThrow("Required image");
+      expect(await f.state()).toEqual(before);
+      await fs.writeFile(join(f.staged.root, f.previous.name), f.previous.bytes);
+    }
+    await f.run();
+    const retained = await inspectAssetManifest(db, { kind: "effect-set", id: "executed-import" });
+    expect(retained.manifest.entries).toEqual(f.catalog.entries);
+    expect(retained.record.state).toBe("retained");
+    expect((await inspectAssetManifest(db, f.staged.owner)).record.state).toBe("released");
+    await f.history.verify();
+  },
+);
+
+it.each([
+  "missing publication",
+  "duplicate publication",
+  "wrong transaction",
+  "wrong effect set",
+  "later failure",
+  "commit",
+] as const)("rolls back the import and its history after %s", async (failure) => {
+  const f = await executionFixture();
+  if (failure === "commit") {
+    await db.run(sql`CREATE TABLE runner_parent(id TEXT PRIMARY KEY)`);
+    await db.run(
+      sql`CREATE TABLE runner_child(id TEXT REFERENCES runner_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+    );
+    await db.run(
+      sql`CREATE TRIGGER reject_runner_commit AFTER UPDATE ON local_asset_manifest WHEN NEW.state='released' BEGIN INSERT INTO runner_child VALUES('missing'); END`,
+    );
+  }
+  const before = await f.state();
+  const capture: SharedImportCaptureFactory = (publish) =>
+    f.capture(async (tx, publication) => {
+      if (failure === "missing publication") return;
+      if (failure === "wrong transaction") {
+        await publish(new Proxy(tx, {}), publication).catch(() => {});
+        return;
+      }
+      if (failure === "wrong effect set") {
+        await publish(tx, { ...publication, id: "other-effect" }).catch(() => {});
+        return;
+      }
+      await publish(tx, publication);
+      if (failure === "duplicate publication") await publish(tx, publication).catch(() => {});
+      if (failure === "later failure") throw Error("Capture refused after publication");
+    });
+  await expect(f.run({ capture })).rejects.toThrow();
+  expect(await f.state()).toEqual(before);
+  expect((await inspectAssetManifest(db, f.staged.owner)).record.state).toBe("retained");
+  if (failure === "commit") await db.run(sql`DROP TRIGGER reject_runner_commit`);
+  await f.run();
+  expect(await f.history.runs()).toHaveLength(1);
+});
+
+it.each([
+  "missing hook",
+  "early publication",
+  "unsupported schema",
+  "replay provider",
+  "changed policy",
+] as const)("refuses %s before handler entry", async (failure) => {
+  const f = await executionFixture();
+  const before = await f.state();
+  type ExecutionOptions = Parameters<typeof runStagedDbJsonSharedActionImport>[0];
+  const overrides: { -readonly [K in keyof ExecutionOptions]?: ExecutionOptions[K] } = {};
+  if (failure === "missing hook")
+    overrides.capture = async (publish) => {
+      const hooks = await f.capture(publish);
+      Reflect.deleteProperty(hooks, "complete");
+      return hooks;
+    };
+  if (failure === "early publication")
+    overrides.capture = async (publish) => {
+      await publish(db as unknown as Tx, {
+        kind: "effect-set",
+        id: "early",
+        manifest: f.staged.manifest,
+      }).catch(() => {});
+      return f.capture(publish);
+    };
+  if (failure === "unsupported schema") overrides.schemaVersion = 19;
+  if (failure === "replay provider")
+    overrides.bindings = createActionBindings({ mode: "replay", bindings: {} });
+  if (failure === "changed policy") {
+    const staged = { ...f.staged };
+    Reflect.set(staged, "localPolicy", "replace");
+    overrides.staged = staged;
+  }
+  await expect(f.run(overrides)).rejects.toThrow();
+  expect(f.now).not.toHaveBeenCalled();
+  expect(await f.state()).toEqual(before);
+});
+
+it.each(["enter", "after publication"] as const)(
+  "preserves every owner's exact protection when capture changes metadata during %s",
+  async (phase) => {
+    const f = await executionFixture();
+    await reserveAssetManifest(
+      db,
+      { kind: "recovery", id: "other-owner" },
+      { version: 1, entries: [] },
+    );
+    await db.run(
+      sql`UPDATE local_asset_manifest SET created_at=9007199254740993 WHERE owner_id='other-owner'`,
+    );
+    const before = await f.state();
+    const alter = (tx: Tx) =>
+      tx.run(
+        sql`UPDATE local_asset_manifest SET created_at=created_at+1 WHERE owner_id='other-owner'`,
+      );
+    const capture: SharedImportCaptureFactory = async (publish) => {
+      const hooks = await f.capture(async (tx, publication) => {
+        await publish(tx, publication);
+        if (phase === "after publication") await alter(tx);
+      });
+      return {
+        ...hooks,
+        enter: async (tx, entry) => {
+          await hooks.enter(tx, entry);
+          if (phase === "enter") await alter(tx);
+        },
+      };
+    };
+    await expect(f.run({ capture })).rejects.toThrow("Image protection changed");
+    expect(await f.state()).toEqual(before);
+  },
+);
+
+it.each([false, true])(
+  "settles an unawaited publication before rolling back capture (throws=%s)",
+  async (throws) => {
+    const f = await executionFixture();
+    const before = await f.state();
+    const inspect = imageEvidence.inspectRetainedImage;
+    let resolveBlocked!: () => void, release!: () => void, resolveComplete!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      resolveBlocked = resolve;
+    });
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const complete = new Promise<void>((resolve) => {
+      resolveComplete = resolve;
+    });
+    let reads = 0;
+    vi.spyOn(imageEvidence, "inspectRetainedImage").mockImplementation(async (...args) => {
+      if (++reads === 2) {
+        resolveBlocked();
+        await hold;
+      }
+      return inspect(...args);
+    });
+    const cause = new Error("Capture threw while publication was pending");
+    const capture: SharedImportCaptureFactory = async (publish) => {
+      const hooks = await f.capture(async (tx, publication) => {
+        void publish(tx, publication);
+      });
+      return {
+        ...hooks,
+        complete: async (tx, group) => {
+          await hooks.complete(tx, group);
+          resolveComplete();
+          if (throws) throw cause;
+        },
+      };
+    };
+    let settled = false;
+    const operation = f.run({ capture }).finally(() => {
+      settled = true;
+    });
+    void operation.catch(() => {});
+    try {
+      await blocked;
+      await complete;
+      expect(settled).toBe(false);
+    } finally {
+      release();
+    }
+    if (throws) await expect(operation).rejects.toBe(cause);
+    else await expect(operation).rejects.toThrow("must await image publication");
+    expect(await f.state()).toEqual(before);
+    await f.run();
+    expect(await f.history.runs()).toHaveLength(1);
+  },
+);
+
+it("owns staged input and hook references before capture preparation yields", async () => {
+  const f = await executionFixture();
+  const staged = structuredClone(f.staged);
+  const capture: SharedImportCaptureFactory = async (publish) => {
+    Object.assign(staged.input.body.tables.card[0], {
+      content: "Changed during capture preparation",
+    });
+    Object.assign(staged.manifest.entries[0], { sha256: "0".repeat(64) });
+    const hooks = await f.capture(publish);
+    setTimeout(() => {
+      Reflect.set(hooks, "complete", async () => {});
+    }, 0);
+    return hooks;
+  };
+  const group = await f.run({ staged, capture });
+  expect(group.invocation.input).toEqual(f.staged.input);
+  expect(await f.history.runs()).toHaveLength(1);
+});
+
+it.each(["preparation", "completion"] as const)(
+  "refuses workspace replacement during capture %s and preserves the earlier reservation",
+  async (phase) => {
+    const f = await executionFixture();
+    const before = await f.state();
+    const replaceRoot = async () => {
+      await fs.rename(f.staged.root, join(root, "previous-workspace"));
+      await fs.mkdir(join(f.staged.root, ".kozane/assets/images"), { recursive: true });
+      await fs.writeFile(join(f.staged.root, name), image);
+    };
+    const capture: SharedImportCaptureFactory = async (publish) => {
+      const hooks = await f.capture(async (tx, publication) => {
+        await publish(tx, publication);
+        if (phase === "completion") await replaceRoot();
+      });
+      if (phase === "preparation") await replaceRoot();
+      return hooks;
+    };
+    await expect(f.run({ capture })).rejects.toThrow("workspace root changed");
+    expect(await f.state()).toEqual(before);
+    await f.run();
+    expect(await f.history.runs()).toHaveLength(1);
   },
 );

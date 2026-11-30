@@ -47,6 +47,48 @@ function importOwner(id: string, input: ActionInputsV3["system.import"]): AssetM
   });
 }
 
+/** Own a staged request and verify its input, owner binding and exact incoming coverage without I/O. */
+export function ownSharedImportImageStage(
+  staged: StagedSharedImportImages,
+): StagedSharedImportImages {
+  const {
+    id,
+    root,
+    input,
+    owner: source,
+    manifest: incoming,
+    contractVersion,
+    kind,
+    changed,
+  } = staged;
+  const requiredImages = sharedImportAssetNames(input);
+  const prepared = prepareSharedImportInput(input.body.tables);
+  const owner = importOwner(id, prepared);
+  if (
+    contractVersion !== 3 ||
+    kind !== "system.import" ||
+    source.kind !== owner.kind ||
+    source.id !== owner.id
+  )
+    throw new Error("Import image staging identity changed");
+  if (typeof root !== "string" || !root || root.includes("\0"))
+    throw new Error("Import image publication requires a workspace root");
+  const manifest = parseAssetManifest(incoming);
+  if (JSON.stringify(manifest.entries.map(({ name }) => name)) !== JSON.stringify(requiredImages))
+    throw new Error("Import staging manifest does not cover the prepared input");
+  return Object.freeze({
+    id,
+    root: resolve(root),
+    input: prepared,
+    owner,
+    manifest,
+    requiredImages,
+    contractVersion: 3,
+    kind: "system.import",
+    changed,
+  });
+}
+
 /** The reservation commits before byte reads. Publication must reverify and transfer this owner. */
 export async function stageSharedImportImages(options: {
   readonly db: DB;
@@ -126,22 +168,7 @@ export async function publishSharedImportImagesInTx(
   staged: StagedSharedImportImages,
   publication: { readonly id: string; readonly manifest: unknown },
 ) {
-  const { id, root, input, owner: source, manifest: incoming, contractVersion, kind } = staged;
-  const required = sharedImportAssetNames(input);
-  const prepared = prepareSharedImportInput(input.body.tables);
-  const sourceOwner = importOwner(id, prepared);
-  if (
-    contractVersion !== 3 ||
-    kind !== "system.import" ||
-    source.kind !== sourceOwner.kind ||
-    source.id !== sourceOwner.id
-  )
-    throw new Error("Import image staging identity changed");
-  if (typeof root !== "string" || !root || root.includes("\0"))
-    throw new Error("Import image publication requires a workspace root");
-  const stagedManifest = parseAssetManifest(incoming);
-  if (JSON.stringify(stagedManifest.entries.map(({ name }) => name)) !== JSON.stringify(required))
-    throw new Error("Import staging manifest does not cover the prepared input");
+  const { root, owner: sourceOwner, manifest: stagedManifest } = ownSharedImportImageStage(staged);
   const manifest = parseAssetManifest(publication.manifest);
   const entries = new Map(manifest.entries.map((entry) => [entry.name, entry]));
   for (const entry of stagedManifest.entries)

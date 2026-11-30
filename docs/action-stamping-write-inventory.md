@@ -97,8 +97,15 @@ verified image staging. It reports shared counts separately from ignored local
 counts and returns no transported local payloads. Its explicit shared-only policy
 preserves existing local metadata and destination authority. Native tests execute
 the prepared action through capture and verify all 17 protected tables through
-success and rollback without decoding historical local values. Live CLI routing
-remains pending.
+success and rollback without decoding historical local values.
+
+The companion `runStagedDbJsonSharedActionImport` runner now connects the staged
+result to public version 3 execution and required trusted capture hooks. It binds
+the workspace directory, verifies incoming bytes before capture entry and requires
+one awaited image handoff for the declared effect set. Missing or caught
+publication failures abort the root, pending SQL settles before rollback and
+final checks preserve exact owner and upload evidence. Live CLI routing remains
+pending. See [staged import execution](action-execution-scopes.md#run-staged-json-imports-through-capture).
 
 Prepared CLI plans now expose incoming managed image names as `requiredImages`.
 The public `sharedImportAssetNames` helper derives them from a validated shared
