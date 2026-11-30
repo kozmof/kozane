@@ -64,6 +64,14 @@ clocks. Replay may resolve a different repair set or no changes. Requested repai
 remains separate from exact restoration. See
 [repair requests](action-execution-scopes.md#request-an-inventory-repair).
 
+The internal `runCapturedInventoryRepair` host runner now connects standalone
+repair to required trusted capture hooks and atomic effect-set image retention.
+It shares import's guarded publication boundary, preserves exact local evidence
+and rolls back rows, history and ownership after image, SQL, publication or commit
+failures. No-op requests retain their execution with an empty manifest. Live CLI
+routing remains pending. See
+[captured standalone repair](action-execution-scopes.md#run-standalone-inventory-repair-through-capture).
+
 Production application routing, CLI import, config and taskspace
 observation envelopes remain pending. Contract version persistence and
 group dispatch integration also remain pending. Do not submit work based only on

@@ -231,6 +231,47 @@ destination-authority preservation through successful publication and rollback,
 including historical values outside JavaScript's safe integer range. Live CLI
 routing remains pending.
 
+### Run standalone inventory repair through capture
+
+The internal `cli/lib/action-repair.ts` runner records an explicit inventory
+repair through the public version 3 service boundary. Supply a workspace root,
+action ID, numeric schema index, effect-set ID, fresh recording bindings and the
+five local recovery registrations.
+
+```ts
+const group = await runCapturedInventoryRepair({
+  db,
+  root,
+  id: actionId,
+  schemaVersion: actionSchemaVersion,
+  effectSetId,
+  bindings: freshRecordingBindings,
+  recoveryHandlers,
+  capture: captureFactory,
+});
+```
+
+The trusted factory opens existing capture state and supplies `enter`, `leave`
+and `complete` hooks. Completion must await exactly one image publication for
+the declared effect set in its own transaction. The runner retains the complete
+captured manifest and commits it with repair rows and history. It preserves
+existing local metadata, upload records, other owners and card timestamps.
+Repair requests no generated ID or clock bindings. A no-op still records one
+execution and publishes an empty image manifest.
+
+Standalone repair and staged import share the host publication guard in
+`lib/server/captured-action-images.ts`. It binds the workspace directory across
+the attempt, holds the image writer lock before capture entry, preserves exact
+protection evidence and drains pending publication before rollback. Missing,
+duplicate, misrouted, early or late publications refuse the whole group even when
+caught by capture code. Failed image verification, capture or commit preserves
+the prior rows and history for a retry with fresh bindings.
+
+Native tests execute real repair and no-op requests, preserve opaque local values
+across all 14 local tables and three destination authorities, and verify image,
+SQL, publication and commit rollback. Production capture, browser verification
+and live CLI routing remain pending.
+
 ### Run staged JSON imports through capture
 
 The internal `runStagedDbJsonSharedActionImport` runner executes a staged import

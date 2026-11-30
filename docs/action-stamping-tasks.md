@@ -71,6 +71,14 @@ workspace-wide repair service in its action transaction. Replay can resolve
 changed rows or a no-op while preserving the original request and timestamps.
 CLI repair routing, including the separate post-import repair, remains pending.
 
+An opt-in standalone repair runner now connects that action to required trusted
+capture hooks and atomic image ownership. It shares import's publication guard,
+binds the workspace directory, drains pending publication before rollback and
+preserves exact local protection. Native tests cover actual repair, no-op
+execution, unchanged card timestamps, all 17 protected local tables and image,
+SQL, publication and commit failures with fresh retries. Live CLI routing remains
+pending.
+
 An internal Node import staging helper now protects existing incoming image files
 before shared execution. It owns the input and selected catalog, commits a
 reservation bound to the action ID and shared input, then verifies bytes under
@@ -1115,6 +1123,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [ ] Require active action groups in transaction-bound record and service methods.
 - [x] Require matching live execution scopes for real service registry dispatch and enforce ORM write restrictions through opted-in handles.
 - [x] Define and register the opt-in `system.repair` action for explicitly requested inventory repair.
+- [x] Add an opt-in standalone inventory repair runner with required trusted capture hooks and atomic effect-set image retention. Share guarded publication with staged imports, verify actual repair and no-op history, preserve card timestamps and exact local evidence, reject malformed capture and publication, and roll back rows, history and ownership after image, SQL, publication or commit failure. Keep production capture and live CLI routing pending.
 - [ ] Add stamped import and route CLI repair operations through persistent action boundaries.
 - [x] Add an internal transaction-bound shared import executor with complete table and column coverage, stable card timestamp bindings and bounded inserts. Preserve local metadata, IDs, supplied historical times and original envelopes, keep repair explicit, verify rollback and reordered replay on native and Node WASM, and require the suite in every capture gate. CLI routing remains pending.
 - [x] Register `system.import` in contract 3 with a closed shared-table envelope and a pinned service and composition registry. Preserve versions 1 and 2, reject malformed payloads without clock allocation, verify nested replay and atomic import, edit, shared lifecycle and repair workflows, and require the suite in every adapter capture gate.
