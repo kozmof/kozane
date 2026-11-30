@@ -11,6 +11,14 @@ an exclusive hard link. Existing destination names are never overwritten.
 Installation verifies the final file's identity, length and hash before marking
 the record installed and returning its URL. Symlinked image directories are refused.
 
+File verification owns a path receipt before opening the descriptor. The opened
+file and final descriptor and path receipts must retain the same device, inode,
+size, modification time and change time. This rejects edits, growth, truncation
+and replacement observed after reading the expected bytes, including edits that
+restore the modification time. Invalid lengths and hashes are refused before
+file I/O. Verification closes its descriptor on success or failure and leaves
+newer disk contents intact.
+
 Reservation verifies its exact generated fields after insertion triggers and
 before commit. The installer rechecks that reservation before disk work. After
 installation triggers finish, it verifies the final receipt, published bytes,

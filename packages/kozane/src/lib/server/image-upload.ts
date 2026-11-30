@@ -1,8 +1,9 @@
 /** Reserve and verify local image bytes before publishing a usable upload URL. */
 import * as fs from "node:fs/promises";
-import { constants } from "node:fs";
+import { constants, type BigIntStats } from "node:fs";
 import * as crypto from "node:crypto";
 import { dirname, join } from "node:path";
+import { IMAGE_MAX_BYTES } from "@kozane/core";
 import { withTx, type DB } from "../../db/database.js";
 import { localImageUploadTable } from "../../db/schema.js";
 import { lockImageAssetWork } from "../../db/api/image-upload.js";
@@ -58,15 +59,38 @@ export class ImageUploadVerificationError extends Error {
   override readonly name = "ImageUploadVerificationError";
 }
 
+function sameImageFile(current: BigIntStats, original: BigIntStats) {
+  return (
+    current.isFile() &&
+    !current.isSymbolicLink() &&
+    current.dev === original.dev &&
+    current.ino === original.ino &&
+    current.size === original.size &&
+    current.mtimeNs === original.mtimeNs &&
+    current.ctimeNs === original.ctimeNs
+  );
+}
+
 export async function verifyImageUploadFile(path: string, length: number, sha256: string) {
+  if (
+    !Number.isSafeInteger(length) ||
+    length < 1 ||
+    length > IMAGE_MAX_BYTES ||
+    typeof sha256 !== "string" ||
+    !/^[a-f0-9]{64}$/.test(sha256)
+  )
+    throw new ImageUploadVerificationError("Invalid image verification intent");
+  const original = await fs.lstat(path, { bigint: true });
+  if (!original.isFile() || original.isSymbolicLink() || original.size !== BigInt(length))
+    throw new ImageUploadVerificationError("Installed image length differs from intent");
   const handle = await fs.open(
     path,
     constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
   );
   try {
     const stat = await handle.stat({ bigint: true });
-    if (!stat.isFile() || stat.size !== BigInt(length))
-      throw new ImageUploadVerificationError("Installed image length differs from intent");
+    if (!sameImageFile(stat, original))
+      throw new ImageUploadVerificationError("Installed image changed before reading");
     const buffer = Buffer.alloc(length + 1);
     let size = 0;
     while (size < buffer.length) {
@@ -74,13 +98,12 @@ export async function verifyImageUploadFile(path: string, length: number, sha256
       if (!bytesRead) break;
       size += bytesRead;
     }
-    const current = await fs.lstat(path, { bigint: true });
+    const digest = crypto.createHash("sha256").update(buffer.subarray(0, size)).digest("hex");
     if (
-      !current.isFile() ||
-      current.dev !== stat.dev ||
-      current.ino !== stat.ino ||
       size !== length ||
-      crypto.createHash("sha256").update(buffer.subarray(0, size)).digest("hex") !== sha256
+      digest !== sha256 ||
+      !sameImageFile(await handle.stat({ bigint: true }), stat) ||
+      !sameImageFile(await fs.lstat(path, { bigint: true }), stat)
     )
       throw new ImageUploadVerificationError("Installed image bytes differ from intent");
   } finally {

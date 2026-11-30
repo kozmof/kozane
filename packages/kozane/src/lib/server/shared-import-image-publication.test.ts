@@ -26,6 +26,10 @@ import { runActionGroup } from "../../../../core/src/actions/execution.js";
 import { createActionBindings } from "../../../../core/src/actions/bindings.js";
 import { createServiceContext } from "../../services/context.js";
 
+vi.mock("node:fs/promises", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:fs/promises")>()),
+}));
+
 const roots: string[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -137,6 +141,68 @@ async function fixture(emptyImport = false) {
     },
   };
 }
+
+it.each(["edit", "growth", "truncation"] as const)(
+  "rolls back import and image handoff when final verification observes %s after EOF",
+  async (change) => {
+    const f = await fixture();
+    const path = join(f.root, f.names[1]);
+    await fs.utimes(path, 0, 0);
+    const before = await f.state();
+    const open = fs.open;
+    let reads = 0;
+    let changed = false;
+    let observed: Awaited<ReturnType<typeof fs.open>> | undefined;
+    vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await open(...args);
+      if (String(args[0]) !== path || ++reads !== 3) return handle;
+      observed = handle;
+      // The third read verifies retained bytes after staging release in the same transaction.
+      return new Proxy(handle, {
+        get(target, property) {
+          if (property === "read")
+            return async (...args: unknown[]) => {
+              const result = await Reflect.apply(target.read, target, args);
+              if (!result.bytesRead && !changed) {
+                changed = true;
+                if (change === "edit") {
+                  await fs.writeFile(path, f.bytes[1].replace("svg", "SVG"));
+                  await fs.utimes(path, 0, 0);
+                }
+                if (change === "growth") await fs.appendFile(path, "more");
+                if (change === "truncation") await fs.truncate(path, 1);
+              }
+              return result;
+            };
+          const value = Reflect.get(target, property, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    });
+    await expect(f.run()).rejects.toThrow("Required image is different-content");
+    expect(changed).toBe(true);
+    expect(observed!.fd).toBe(-1);
+    expect(await f.state()).toEqual(before);
+    expect((await manifests.inspectAssetManifest(f.db, f.staged.owner)).record.state).toBe(
+      "retained",
+    );
+    expect(await fs.readFile(path, "utf8")).toBe(
+      change === "edit"
+        ? f.bytes[1].replace("svg", "SVG")
+        : change === "growth"
+          ? f.bytes[1] + "more"
+          : "<",
+    );
+    vi.restoreAllMocks();
+    await fs.writeFile(path, f.bytes[1]);
+    await f.run();
+    expect((await manifests.inspectAssetManifest(f.db, f.staged.owner)).record.state).toBe(
+      "released",
+    );
+    expect((await manifests.inspectAssetManifest(f.db, effect)).record.state).toBe("retained");
+    await f.capture.verify();
+  },
+);
 
 it("publishes full import history and hands off protection before cleanup or restoration", async () => {
   const f = await fixture();

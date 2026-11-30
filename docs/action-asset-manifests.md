@@ -68,6 +68,13 @@ It then verifies existing live or archived bytes and retains the owner under the
 image writer lock. It refuses changed reservation metadata and workspace root
 replacement during verification. It does not install files or execute the import.
 
+Live and archived byte verification binds the opened descriptor to path receipts
+before and after reading. Size, inode, modification time or change time changes
+refuse publication even when the read buffer matches the expected hash. Native
+import tests change bytes after EOF during the final check after staging release.
+The refusal rolls back import rows, history and ownership together, preserves the
+retained staging owner and leaves newer files available for review.
+
 After a reservation commits, failed byte verification leaves it protected for
 review or retry. Matching retries reuse the reservation and verify the bytes
 again, including after reopening the database. Cleanup preserves both pending
