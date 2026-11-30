@@ -68,8 +68,10 @@ The internal `runCapturedInventoryRepair` host runner now connects standalone
 repair to required trusted capture hooks and atomic effect-set image retention.
 It shares import's guarded publication boundary, preserves exact local evidence
 and rolls back rows, history and ownership after image, SQL, publication or commit
-failures. No-op requests retain their execution with an empty manifest. Live CLI
-routing remains pending. See
+failures. No-op requests retain their execution with an empty manifest. Native
+process tests cover six crash boundaries, exact signed 64-bit timestamps, cleanup
+contention and restart without duplicate captured execution. Live CLI routing
+remains pending. See
 [captured standalone repair](action-execution-scopes.md#run-standalone-inventory-repair-through-capture).
 
 Production application routing, CLI import, config and taskspace

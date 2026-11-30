@@ -162,6 +162,9 @@ try {
   } else if (operation.startsWith("import-")) {
     const { runImageImportCrash } = await import("./image-import-crash.js");
     await runImageImportCrash(db, root, operation, boundary);
+  } else if (operation.startsWith("repair-")) {
+    const { runImageRepairCrash } = await import("./image-repair-crash.js");
+    await runImageRepairCrash(db, root, operation, boundary);
   } else throw new Error(`Unknown image crash operation ${operation}`);
   if (stop) throw new Error(`Image operation never reached ${stop}`);
 } finally {

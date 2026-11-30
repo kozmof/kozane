@@ -269,8 +269,19 @@ the prior rows and history for a retry with fresh bindings.
 
 Native tests execute real repair and no-op requests, preserve opaque local values
 across all 14 local tables and three destination authorities, and verify image,
-SQL, publication and commit rollback. Production capture, browser verification
-and live CLI routing remain pending.
+SQL, publication and commit rollback.
+
+Native process tests terminate repair at six acknowledged boundaries from root
+entry through commit. Fresh connections verify complete durable schema and rows,
+integrity, foreign keys and persistent guards. Death before commit preserves the
+prior repair state, history and ownership for a fresh-process retry. Death after
+commit retains one complete execution, repaired placements and its image owner.
+Both cases preserve signed 64-bit card timestamps, opaque local observations,
+queued deletion requests and unchanged image files. Competing cleanup is refused
+while the writer is paused. Reusing the completed capture identity refuses another
+execution. Durable outcome lookup remains pending.
+
+Production capture, browser verification and live CLI routing remain pending.
 
 ### Run staged JSON imports through capture
 

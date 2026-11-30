@@ -9,6 +9,10 @@ import { drizzle } from "drizzle-orm/libsql";
 import { brandDb, migrateNodeDatabase } from "../../db/tx.js";
 import * as schema from "../../db/schema.js";
 import { createNamespace } from "../../db/api/namespace.js";
+import {
+  localTableNames,
+  recoveryDestinationTableNames,
+} from "../../../../core/src/actions/local-tables.js";
 
 const worker = resolve("packages/kozane/src/test-utils/image-crash-worker.ts");
 const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
@@ -150,6 +154,103 @@ async function initializationState() {
     connection.close();
   }
 }
+
+it.each([
+  "repair-entered",
+  "repair-body-complete",
+  "repair-image-owned",
+  "repair-capture-complete",
+  "repair-before-commit",
+  "repair-committed",
+])(
+  "recovers standalone inventory repair after process death at %s",
+  async (stop) => {
+    await run("repair-setup");
+    const before = await initializationState();
+    const filename = "00000000-0000-4000-8000-000000000001.svg";
+    const path = join(images(), filename);
+    const bytes = await contents(path),
+      fileIdentity = await identity(path);
+    const queue = join(images(), ".pending-delete", filename);
+    await fs.mkdir(join(images(), ".pending-delete"), { recursive: true });
+    await fs.writeFile(queue, "");
+    const committed = stop === "repair-committed";
+    let visible: Awaited<ReturnType<typeof initializationState>> | undefined;
+    await run("repair-run", stop, async () => {
+      visible = await initializationState();
+      if (!committed) await run("contending-cleanup");
+    });
+    const after = await initializationState();
+    expect(after).toEqual(visible);
+    if (!committed) expect(after).toEqual(before);
+    await run("repair-verify");
+    if (!committed) {
+      await run("maintenance");
+      expect(await initializationState()).toEqual(before);
+      await run("repair-run");
+    }
+    await run("repair-verify");
+    const finished = await initializationState();
+    expect(finished.definitions).toEqual(before.definitions);
+    for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      if (table !== "local_asset_manifest")
+        expect(finished.tables[table]).toEqual(before.tables[table]);
+    }
+    expect(finished.tables.taskspace_local[0].last_seen_at).toBe(9007199254740993n);
+    expect(
+      finished.tables.card.find((row) => row.id === "repair-b")!.inventory_slot,
+    ).toBeGreaterThan(6n);
+    for (const card of finished.tables.card) {
+      expect(card.created_at).toBe(9007199254740993n);
+      expect(card.updated_at).toBe(9223372036854775807n);
+    }
+    expect(finished.tables.capture_run).toHaveLength(1);
+    expect(finished.tables.capture_run[0]).toMatchObject({
+      id: "repair-crash-effect",
+      root_id: "repair-crash-root",
+      contract_ver: 3n,
+      complete: 1n,
+    });
+    expect(JSON.parse(String(finished.tables.capture_run[0].generated))).toEqual({});
+    expect(finished.tables.capture_execution).toHaveLength(1);
+    expect(finished.tables.capture_execution[0]).toMatchObject({
+      action_id: "repair-crash-root",
+      kind: "system.repair",
+      parent_id: null,
+      execution_ord: 0n,
+    });
+    expect(finished.tables.capture_effect.length).toBeGreaterThan(0);
+    expect(
+      finished.tables.capture_effect.every(
+        (row) => row.action_id === "repair-crash-root" && row.execution_ord === 0n,
+      ),
+    ).toBe(true);
+    expect(finished.tables.capture_selection).toHaveLength(1);
+    expect(finished.tables.capture_context[0]).toMatchObject({
+      run_id: null,
+      action_id: null,
+      execution_ord: null,
+      next_effect_ord: 0n,
+    });
+    const owners = finished.tables.local_asset_manifest;
+    expect(owners.filter((row) => row.owner_kind !== "effect-set")).toEqual(
+      before.tables.local_asset_manifest,
+    );
+    const effects = owners.filter((row) => row.owner_kind === "effect-set");
+    expect(effects).toHaveLength(1);
+    expect(effects[0]).toMatchObject({ owner_id: "repair-crash-effect", state: "retained" });
+    expect(JSON.parse(String(effects[0].manifest)).entries).toMatchObject([
+      { name: ".kozane/assets/images/" + filename, byteLength: 6 },
+    ]);
+    await run("repair-retry-committed");
+    await run("maintenance");
+    expect(await initializationState()).toEqual(finished);
+    expect(await contents(path)).toBe(bytes);
+    expect(await identity(path)).toEqual(fileIdentity);
+    expect(await contents(queue)).toBe("");
+  },
+  60000,
+);
 
 it.each([
   ["import-stage", "import-stage-1-before-commit"],

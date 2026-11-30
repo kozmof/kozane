@@ -79,6 +79,13 @@ execution, unchanged card timestamps, all 17 protected local tables and image,
 SQL, publication and commit failures with fresh retries. Live CLI routing remains
 pending.
 
+Standalone repair now has native process verification at six acknowledged
+boundaries through commit. Reopened databases preserve exact schema, rows, local
+authorities and signed 64-bit card timestamps. Tests verify fresh-process retries,
+one completed capture and retained image owner, persistent guards, integrity,
+cleanup contention and unchanged queued files. Durable outcome lookup remains
+pending.
+
 An internal Node import staging helper now protects existing incoming image files
 before shared execution. It owns the input and selected catalog, commits a
 reservation bound to the action ID and shared input, then verifies bytes under
@@ -1124,6 +1131,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Require matching live execution scopes for real service registry dispatch and enforce ORM write restrictions through opted-in handles.
 - [x] Define and register the opt-in `system.repair` action for explicitly requested inventory repair.
 - [x] Add an opt-in standalone inventory repair runner with required trusted capture hooks and atomic effect-set image retention. Share guarded publication with staged imports, verify actual repair and no-op history, preserve card timestamps and exact local evidence, reject malformed capture and publication, and roll back rows, history and ownership after image, SQL, publication or commit failure. Keep production capture and live CLI routing pending.
+- [x] Verify standalone captured repair across native process death at root entry, handler completion, image retention, capture completion and both sides of commit. Compare exact durable schema and rows after reopen, preserve signed 64-bit card timestamps and opaque local authorities, retain queued image files, refuse competing cleanup under the writer lock and retry in fresh processes without duplicating completed capture identities. Keep durable outcome lookup and live CLI routing pending.
 - [ ] Add stamped import and route CLI repair operations through persistent action boundaries.
 - [x] Add an internal transaction-bound shared import executor with complete table and column coverage, stable card timestamp bindings and bounded inserts. Preserve local metadata, IDs, supplied historical times and original envelopes, keep repair explicit, verify rollback and reordered replay on native and Node WASM, and require the suite in every capture gate. CLI routing remains pending.
 - [x] Register `system.import` in contract 3 with a closed shared-table envelope and a pinned service and composition registry. Preserve versions 1 and 2, reject malformed payloads without clock allocation, verify nested replay and atomic import, edit, shared lifecycle and repair workflows, and require the suite in every adapter capture gate.
