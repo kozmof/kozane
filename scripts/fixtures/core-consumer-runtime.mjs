@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import * as core from "@kozane/core";
 import * as recovery from "@kozane/core/recovery";
+import * as actions from "@kozane/core/actions";
 import {
   ValidationError,
   domainErrorCode,
@@ -37,6 +38,10 @@ import {
 } from "@kozane/core/migrations";
 import { DatabaseSync } from "node:sqlite";
 assert.equal(ValidationError, services.ValidationError);
+assert.equal(actions.ACTION_CONTRACT_VERSION_V3, 3);
+assert.equal(actions.actionContractsV3["system.import"], "syncable");
+assert.equal("runActionGroupAtBoundary" in actions, false);
+assert.equal("bindActionAllocations" in actions, false);
 assert.equal(recovery.LocalRecoveryError, core.LocalRecoveryError);
 assert.equal(recovery.parseLocalRecoveryCheckpoint, core.parseLocalRecoveryCheckpoint);
 assert.equal(typeof recovery.validateStoredLocalRecoveryCheckpoint, "function");

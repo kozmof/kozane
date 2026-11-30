@@ -19,6 +19,7 @@ export async function checkCoreRuntime({
     "@kozane/core/services",
     "@kozane/core/schema",
     "@kozane/core/recovery",
+    "@kozane/core/actions",
   ])
     run(
       process.execPath,

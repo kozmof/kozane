@@ -69,6 +69,13 @@ observation envelopes remain pending. Contract version persistence and
 group dispatch integration also remain pending. Do not submit work based only on
 a declaration's sync classification.
 
+The public `@kozane/core/actions` entry now exposes opt-in version 3 service
+execution, bindings, composition and replay sessions. Host integration can use
+the package export map while persistent capture remains a trusted host concern.
+Portable capture tests and packed consumer checks exercise imports, explicit
+repair, replay and publication rollback through this entry. Production routing
+and activation remain pending.
+
 An internal shared import executor now replaces complete shared row maps inside
 an owning action transaction. It binds missing card timestamps, retains original
 envelopes, preserves local metadata and keeps repair explicit. Capture tests cover

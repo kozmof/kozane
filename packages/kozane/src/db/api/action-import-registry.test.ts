@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, expectTypeOf, it, vi } from "vitest";
 import { prepareSharedImportInput } from "@kozane/core";
+import * as publicActions from "@kozane/core/actions";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
 import {
@@ -714,4 +715,141 @@ it("refuses older recording wrappers and local-only composition children", async
   expect(operation).not.toHaveBeenCalled();
   expect(f.recover).not.toHaveBeenCalled();
   expect(await f.capture.runs()).toEqual([]);
+});
+
+async function publicFixture() {
+  const f = await fixture();
+  const registry = publicActions.createServiceActionRegistryV3(f.recovery);
+  const db = f.db as unknown as HostDB;
+  let childId = 0;
+  const now = vi.fn(() => 123);
+  const bindings = () =>
+    publicActions.createActionBindings({
+      mode: "record",
+      allocateId: () => `public-child-${++childId}`,
+      now,
+    });
+  // The test-only capture fixture brands the same runtime transaction through its source entry.
+  const persistence = (id: string) => {
+    const hooks = f.capture.hooks(id);
+    return {
+      enter: (tx: HostTx, execution: Omit<publicActions.ActionExecutionRecord, "generated">) =>
+        hooks.enter(tx as unknown as Tx, execution),
+      leave: (tx: HostTx, id: string, parentId: string | null) =>
+        hooks.leave(tx as unknown as Tx, id, parentId),
+      complete: (tx: HostTx, group: publicActions.ActionGroupResult) =>
+        hooks.complete(tx as unknown as Tx, group),
+    };
+  };
+  const context = (actions: publicActions.ActionFrameAccess, db: HostTx) => ({
+    actions,
+    db,
+    value,
+  });
+  return { ...f, db, registry, bindings, persistence, context, publicNow: now };
+}
+
+it("executes a prepared import through the public actions entry with the same core ownership", async () => {
+  const f = await publicFixture();
+  expect(publicActions.runActionGroup).toBe(runActionGroup);
+  expect(publicActions.createActionBindings).toBe(createActionBindings);
+  expect(publicActions.ActionScopeRequiredError).toBe(ActionScopeRequiredError);
+  const input = prepareSharedImportInput(f.tables);
+  const result = await publicActions.runActionGroup({
+    db: f.db,
+    registry: f.registry,
+    schemaVersion: 39,
+    invocation: {
+      id: "public-root",
+      kind: "system.import",
+      contractVersion: publicActions.ACTION_CONTRACT_VERSION_V3,
+      input,
+    },
+    bindings: f.bindings(),
+    createContext: f.context,
+    ...f.persistence("public-import"),
+  });
+  expect(result.invocation.input).toEqual(input);
+  expect(result.executions).toHaveLength(1);
+  expect((await f.cards())[0]).toMatchObject({ content: "Imported", created: 123, updated: 123 });
+  expect(f.publicNow).toHaveBeenCalledOnce();
+  await f.capture.verify();
+});
+
+it("records and replays public version 3 compositions through the same persistent capture", async () => {
+  const f = await publicFixture();
+  const input = prepareSharedImportInput(f.tables);
+  const options: publicActions.CompositionOptionsV3<typeof value, {}> = {
+    db: f.db,
+    registry: f.registry,
+    schemaVersion: 39,
+    id: "public-composition",
+    value,
+    readers: {},
+    bindings: f.bindings(),
+    ...f.persistence("public-composition"),
+    operation: async (access: publicActions.CompositionAccessV3<{}>) => {
+      await access.dispatch(["import"], "system.import", input);
+      await access.dispatch(["repair"], "system.repair", {
+        args: {},
+        body: { target: "inventories" },
+      });
+    },
+  };
+  const recorded = await publicActions.composeActionsV3(options);
+  expect(recorded.executions.map(({ kind }) => kind)).toEqual([
+    "system.compose",
+    "system.import",
+    "system.repair",
+  ]);
+  const clocks = f.publicNow.mock.calls.length;
+  await publicActions.withActionReplayTransaction(f.db, async (session) => {
+    await session.replay({
+      registry: f.registry,
+      schemaVersion: 39,
+      invocation: recorded.invocation,
+      bindings: publicActions.createActionBindings({
+        mode: "replay",
+        bindings: recorded.generated,
+      }),
+      createContext: f.context,
+      ...f.persistence("public-replay"),
+    });
+  });
+  expect(f.publicNow).toHaveBeenCalledTimes(clocks);
+  expect(await f.capture.runs()).toHaveLength(2);
+  await f.capture.verify();
+});
+
+it("rolls back public action publication failures and accepts a fresh provider on retry", async () => {
+  const f = await publicFixture();
+  const before = await captureApplicationRows(f.db as unknown as DB);
+  const failure = new publicActions.ActionExecutionError("Public publication refused");
+  const run = (reject: boolean) => {
+    const hooks = f.persistence("public-retry");
+    return publicActions.runActionGroup({
+      db: f.db,
+      registry: f.registry,
+      schemaVersion: 39,
+      invocation: {
+        id: "public-root",
+        kind: "system.import",
+        contractVersion: 3,
+        input: prepareSharedImportInput(f.tables),
+      },
+      bindings: f.bindings(),
+      createContext: f.context,
+      ...hooks,
+      complete: async (tx, group) => {
+        await hooks.complete(tx, group);
+        if (reject) throw failure;
+      },
+    });
+  };
+  await expect(run(true)).rejects.toBe(failure);
+  expect(await captureApplicationRows(f.db as unknown as DB)).toEqual(before);
+  expect(await f.capture.runs()).toEqual([]);
+  await run(false);
+  expect(await f.capture.runs()).toHaveLength(1);
+  await f.capture.verify();
 });

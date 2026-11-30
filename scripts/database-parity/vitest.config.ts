@@ -20,10 +20,12 @@ export default defineConfig({
   ],
   resolve: {
     alias: [
-      ...["index", "database", "schema", "services", "migrations", "recovery"].map((name) => ({
-        find: new RegExp("^@kozane/core" + (name === "index" ? "" : "/" + name) + "$"),
-        replacement: resolve(`packages/core/src/${name}.ts`),
-      })),
+      ...["index", "database", "schema", "services", "migrations", "recovery", "actions"].map(
+        (name) => ({
+          find: new RegExp("^@kozane/core" + (name === "index" ? "" : "/" + name) + "$"),
+          replacement: resolve(`packages/core/src/${name}.ts`),
+        }),
+      ),
     ],
   },
   test: {

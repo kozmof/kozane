@@ -4,6 +4,67 @@ The internal execution scope provides one rollback boundary for a root and its
 children. It is opt-in and does not activate stamping on application databases.
 Production log tables, application routing and guard activation remain pending.
 
+## Use the public opt-in boundary
+
+`@kozane/core/actions` exposes version 3 service execution through the package
+export map. It provides `createServiceActionRegistryV3`, `createActionBindings`,
+`runActionGroup`, `composeActionsV3` and `withActionReplayTransaction`, with their
+public context, result, binding and error types. `CompositionOptionsV3` and
+`CompositionAccessV3` pin typed composition dispatch to version 3 inputs and
+syncable kinds.
+
+Register all five local recovery handlers when creating the service registry.
+Each handler belongs to the host's explicit file recovery workflow. Local-only
+operations remain unavailable through normal root execution and composition
+dispatch.
+
+Pass a registered adapter, service context and trusted capture hooks to the
+boundary. Allocate a fresh binding provider for each root attempt.
+
+```ts
+import {
+  createActionBindings,
+  createServiceActionRegistryV3,
+  runActionGroup,
+} from "@kozane/core/actions";
+
+const registry = createServiceActionRegistryV3(recoveryHandlers);
+const group = await runActionGroup({
+  db,
+  registry,
+  schemaVersion,
+  invocation: {
+    id: rootId,
+    kind: "system.repair",
+    contractVersion: 3,
+    input: { args: {}, body: { target: "inventories" } },
+  },
+  bindings: createActionBindings({
+    mode: "record",
+    allocateId: () => crypto.randomUUID(),
+    now: () => Math.floor(Date.now() / 1000),
+  }),
+  createContext: (actions, db) => ({ actions, db, value: context }),
+  ...captureHooks,
+});
+```
+
+The host supplies `rootId`, the supported `schemaVersion`, `context` and
+`captureHooks`. Use the numeric migration index for `schemaVersion`. For a
+database with complete bundled migration history, that index is
+`migrations.at(-1)!.idx` from `@kozane/core/migrations`.
+Hooks use the provided transaction for log, execution-context and
+local image-protection bookkeeping. A failed hook rolls back the action with
+its captured records. The entry does not install persistent capture tables or
+guards. Without persistence hooks it returns execution metadata without storing
+an action log.
+
+Replay sessions run roots sequentially with separate savepoints. Supply recorded
+bindings through `createActionBindings({mode: "replay", bindings})` for intent
+replay. Hosts still own durable selections, outcomes, failure classification and
+reconciliation. Browser runtime verification and production activation remain
+pending.
+
 ## Dispatch real service actions
 
 `actions/service-registry.ts` provides `createServiceActionRegistryV1`.

@@ -5,6 +5,16 @@ import { createClient } from "@libsql/client";
 import { drizzle as libsqlDrizzle } from "drizzle-orm/libsql";
 import { drizzle as proxyDrizzle } from "drizzle-orm/sqlite-proxy";
 import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
+import { sql } from "drizzle-orm";
+import { getTableConfig } from "drizzle-orm/sqlite-core";
+import { prepareSharedImportInput } from "@kozane/core";
+import {
+  createActionBindings,
+  createServiceActionRegistryV3,
+  composeActionsV3,
+  runActionGroup,
+  withActionReplayTransaction,
+} from "@kozane/core/actions";
 import {
   createDatabaseAdapter,
   createServiceContext,
@@ -17,10 +27,12 @@ import {
   applyMigrations,
   validateDatabaseSchema,
   validateDatabaseMigrationHistory,
+  migrations,
 } from "@kozane/core/migrations";
 import { namespaces, cards, snapshot, taskspaces } from "@kozane/core/services";
 import * as schema from "@kozane/core/schema";
 
+const schemaVersion = migrations.at(-1).idx;
 const wasm = await sqlite3InitModule();
 for (const driver of ["libsql", "wasm"]) {
   const engine =
@@ -194,10 +206,143 @@ for (const driver of ["libsql", "wasm"]) {
     await taskspaces.remove(db, context, ns.id, shared.id);
     assert.equal(await records.taskspace.getTaskspace({ db, taskspaceId: shared.id }), undefined);
     assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), local);
+
+    const tables = {};
+    for (const table of [
+      schema.namespaceTable,
+      schema.scopeTable,
+      schema.scopeAreaTable,
+      schema.partitionTable,
+      schema.layerTable,
+      schema.warpTable,
+      schema.inventoryTable,
+      schema.taskspaceTable,
+      schema.cardTable,
+      schema.glueTable,
+      schema.glueRelTable,
+      schema.scopeRelTable,
+    ]) {
+      const config = getTableConfig(table);
+      const rows = await db.values(
+        sql`SELECT ${sql.join(
+          config.columns.map(({ name }) => sql.identifier(name)),
+          sql`, `,
+        )} FROM ${table}`,
+      );
+      tables[config.name] = rows.map((row) =>
+        Object.fromEntries(config.columns.map(({ name }, i) => [name, row[i]])),
+      );
+    }
+    tables.card.push({
+      ...Object.fromEntries(
+        getTableConfig(schema.cardTable).columns.map(({ name }) => [name, null]),
+      ),
+      id: "public-import-card",
+      partition_id: partitionId,
+      layer_id: initial.snapshot.layers[0].id,
+      content: "Public action import",
+      pos_x: 0,
+      pos_y: 0,
+      z_index: 0,
+      created_at: 0,
+      updated_at: 0,
+    });
+    const input = prepareSharedImportInput(tables);
+    const recover = async () => {
+      throw Error("File recovery is unavailable in this fixture");
+    };
+    const registry = createServiceActionRegistryV3({
+      "taskspaces.createFile": { recover },
+      "taskspaces.saveFile": { recover },
+      "taskspaces.createDirectory": { recover },
+      "taskspaces.renameEntry": { recover },
+      "taskspaces.removeEntry": { recover },
+    });
+    let allocated = 0;
+    const bindings = () =>
+      createActionBindings({
+        mode: "record",
+        allocateId: () => `public-child-${++allocated}`,
+        now: () => 12345,
+      });
+    const group = await composeActionsV3({
+      db,
+      id: "public-import-composition",
+      schemaVersion,
+      registry,
+      bindings: bindings(),
+      value: context,
+      readers: {},
+      operation: async (access) => {
+        await access.dispatch(["import"], "system.import", input);
+        await access.dispatch(["repair"], "system.repair", {
+          args: {},
+          body: { target: "inventories" },
+        });
+      },
+    });
+    assert.deepEqual(
+      group.executions.map(({ kind }) => kind),
+      ["system.compose", "system.import", "system.repair"],
+    );
+    const imported = await db.select().from(schema.cardTable).get();
+    assert.equal(imported.content, "Public action import");
+    assert.equal(imported.createdAt.getTime(), 12345000);
+    assert.equal(imported.updatedAt.getTime(), imported.createdAt.getTime());
+    const createContext = (actions, db) => ({ actions, db, value: context });
+    const invalid = structuredClone(input);
+    invalid.body.tables.card[0].partition_id = "missing-partition";
+    invalid.body.tables.card[0].created_at = 12345;
+    invalid.body.tables.card[0].updated_at = 12345;
+    await withActionReplayTransaction(db, async (session) => {
+      await assert.rejects(
+        session.replay({
+          schemaVersion,
+          registry,
+          invocation: {
+            id: "failed-import",
+            kind: "system.import",
+            contractVersion: 3,
+            input: invalid,
+          },
+          bindings: createActionBindings({ mode: "replay", bindings: {} }),
+          createContext,
+        }),
+      );
+      assert.deepEqual(await session.db.select().from(schema.cardTable).get(), imported);
+      await session.replay({
+        schemaVersion,
+        registry,
+        invocation: group.invocation,
+        bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
+        createContext,
+      });
+    });
+    await assert.rejects(
+      runActionGroup({
+        db,
+        schemaVersion,
+        registry,
+        invocation: {
+          id: "refused-public-import",
+          kind: "system.import",
+          contractVersion: 3,
+          input,
+        },
+        bindings: bindings(),
+        createContext,
+        complete: async () => {
+          throw failure;
+        },
+      }),
+      (error) => error === failure,
+    );
+    assert.deepEqual(await db.select().from(schema.cardTable).get(), imported);
+    assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), local);
   } finally {
     engine.close();
   }
 }
 console.log(
-  "Packed public libsql and wasm adapters passed migrations, services, nullable updates, missing reads and rollback checks.",
+  "Packed public libsql and wasm adapters passed migrations, services, version 3 action imports, composition, replay and rollback checks.",
 );

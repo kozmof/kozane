@@ -59,6 +59,13 @@ registrations for the five local-only file kinds. Version 3 registers
 `system.import` and supports imports as composition children. Application and CLI
 import routing, durable recovery and persistence remain pending.
 
+The public `@kozane/core/actions` entry now exposes opt-in version 3 service
+execution, binding providers, composition and replay sessions. Portable capture
+tests use the same scope and provider ownership through the public entry. Packed
+libsql and Node WASM consumers cover imports, explicit repair, replay and failed
+publication. This entry does not install production capture tables or activate
+guards. Live CLI routing remains pending.
+
 `system.repair` now accepts the explicit `inventories` target and runs the real
 workspace-wide repair service in its action transaction. Replay can resolve
 changed rows or a no-op while preserving the original request and timestamps.
@@ -1074,6 +1081,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Stage existing incoming import images through durable local manifest ownership bound to the root action ID and owned shared input. Commit protection before byte reads, verify files under the image writer lock, retain interrupted reservations across reopen and refuse changed metadata or workspace roots. Verify cleanup protection and explicit release without activating CLI routing.
 - [x] Add a trusted transaction-bound import image handoff from retained staging to the complete captured effect-set manifest. Verify incoming coverage, retained staging identity, all captured bytes and final ownership after release. Exercise real version 3 imports, empty imports, reopen, cleanup, restoration and rollback after byte, trigger, publication and commit failures without activating production capture.
 - [x] Connect supported JSON dump preparation to verified incoming image staging under an explicit shared-only policy. Separate shared and ignored local counts, exclude transported local payloads, preserve retryable reservations across reopen and verify actual version 3 execution and image handoff preserve all 14 local tables and three destination authorities through success and rollback. Keep live CLI routing pending.
+- [x] Expose version 3 service groups, scoped bindings, composition and replay sessions through a public core action entry. Verify shared execution ownership, persistent import capture and rollback on native and Node WASM, exercise staged JSON imports through public runtime imports, and check packed declarations and both driver adapters without activating production capture.
 - [x] Replace no-op upserts with existence checks inside serialized write transactions.
 - [x] Implement `system.compose` with read helpers, a registered dispatcher and a serialized ordered list of direct children. The implementation is opt-in; caller migration remains pending.
 - [x] Reserve composition input copying, path iteration and reader preparation against reentrant facade calls. Refuse nested reads and dispatches before reader or child entry, preserve independent concurrent readers after preparation and verify caught-error rollback and fresh-root retries on native and Node WASM adapters.

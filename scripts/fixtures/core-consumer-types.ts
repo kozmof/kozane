@@ -38,6 +38,19 @@ import {
 import { createServiceContext, withTx, withReadTx, records, type DB } from "@kozane/core/database";
 import { cards, namespaces, taskspaces } from "@kozane/core/services";
 import {
+  createActionBindings,
+  createServiceActionRegistryV3,
+  runActionGroup,
+  composeActionsV3,
+  withActionReplayTransaction,
+  type ActionInputsV3,
+  type CompositionAccessV3,
+  type CompositionOptionsV3,
+  type LocalRecoveryHandlersV3,
+  type ActionGroupResult,
+  type ServiceActionContext,
+} from "@kozane/core/actions";
+import {
   captureLocalRecoveryCheckpoint,
   captureRecoveryCheckpoint,
   type CapturedRecoveryCheckpoint,
@@ -1142,3 +1155,44 @@ void parseLocalRecoveryCheckpointRecord(checkpointKey, JSON.stringify(checkpoint
 checkpoint.sha256 = "b".repeat(64);
 // @ts-expect-error History checks require an explicit supported mode.
 void validateMigrationHistory([], "automatic");
+
+declare const actionRecovery: LocalRecoveryHandlersV3;
+declare const importInput: ActionInputsV3["system.import"];
+const actionRegistry = createServiceActionRegistryV3(actionRecovery);
+const actionBindings = () =>
+  createActionBindings({ mode: "record", allocateId: () => "allocated", now: () => 123 });
+const actionOptions = {
+  db,
+  schemaVersion: 39,
+  registry: actionRegistry,
+  invocation: { id: "root", kind: "system.import", contractVersion: 3, input: importInput },
+  bindings: actionBindings(),
+  createContext: (
+    actions: ServiceActionContext["actions"],
+    db: ServiceActionContext["db"],
+  ): ServiceActionContext => ({ actions, db, value: context }),
+};
+void runActionGroup(actionOptions).then((group: ActionGroupResult) => {
+  // @ts-expect-error Recorded root inputs and identities are immutable.
+  group.invocation.id = "changed";
+});
+const actionComposition: CompositionOptionsV3<typeof context, {}> = {
+  db,
+  id: "composition",
+  schemaVersion: 39,
+  registry: actionRegistry,
+  bindings: actionBindings(),
+  value: context,
+  readers: {},
+  operation: async (access: CompositionAccessV3<{}>) => {
+    await access.dispatch(["import"], "system.import", importInput);
+    await access.dispatch(["repair"], "system.repair", {
+      args: {},
+      body: { target: "inventories" },
+    });
+    // @ts-expect-error Local-only methods cannot become syncable composition children.
+    await access.dispatch(["local"], "taskspaces.saveFile", {});
+  },
+};
+void composeActionsV3(actionComposition);
+void withActionReplayTransaction(db, (session) => session.replay(actionOptions));

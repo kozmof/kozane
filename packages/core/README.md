@@ -38,7 +38,7 @@ Use pure helpers directly when a feature only needs a local calculation or previ
 
 ### Public entry points
 
-Import from these six entry points. Private module paths are unsupported and may change.
+Import from these seven entry points. Private module paths are unsupported and may change.
 
 | Entry point               | Purpose                                                                    |
 | ------------------------- | -------------------------------------------------------------------------- |
@@ -46,8 +46,16 @@ Import from these six entry points. Private module paths are unsupported and may
 | `@kozane/core/database`   | Adapter registration, transactions, service context, and low-level records |
 | `@kozane/core/schema`     | Drizzle tables and relations                                               |
 | `@kozane/core/services`   | Resource operations and domain input validation                            |
+| `@kozane/core/actions` | Opt-in version 3 service groups, bindings, composition and replay savepoints |
 | `@kozane/core/migrations` | Migration application, history checks, and schema comparison               |
 | `@kozane/core/recovery` | Shared reconstruction, content binding and projection validation, local snapshot capture, descriptor storage and asset requirements |
+
+The actions entry exposes version 3 service execution for trusted hosts. Supply
+fresh bindings for each root attempt and register the five local file recovery
+handlers explicitly. Use persistence hooks to publish captured history in the
+owning transaction. This entry does not install history tables, activate capture
+guards or provide sync queues. Production routing remains pending. See
+[opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 
 The recovery entry prepares shared projections and local checkpoints for trusted
 hosts. It does not enroll a workspace, activate a destination or publish complete

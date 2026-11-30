@@ -21,15 +21,17 @@ import {
   type JsonObject,
 } from "./format.js";
 import { installCapturePrototype } from "../../../test-utils/action-capture.js";
-import type { DB as CoreDB } from "../../../../../core/src/database.js";
+import type { DB as CoreDB, Tx as CaptureTx } from "../../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../../core/src/actions/sql-codec.js";
-import { createServiceActionRegistryV3 } from "../../../../../core/src/actions/service-registry.js";
-import { runActionGroup } from "../../../../../core/src/actions/execution.js";
-import { createActionBindings } from "../../../../../core/src/actions/bindings.js";
+import {
+  createServiceActionRegistryV3,
+  runActionGroup,
+  createActionBindings,
+} from "@kozane/core/actions";
 import { createServiceContext } from "../../../services/context.js";
 
 let root: string;
@@ -327,8 +329,9 @@ it.each([false, true])(
       "taskspaces.renameEntry": { recover },
       "taskspaces.removeEntry": { recover },
     });
+    const hooks = capture.hooks("json-import-effect");
     const operation = runActionGroup({
-      db: db as unknown as CoreDB,
+      db,
       registry,
       schemaVersion: 39,
       invocation: { id: staged.id, kind: staged.kind, contractVersion: 3, input: staged.input },
@@ -340,7 +343,10 @@ it.each([false, true])(
         now: () => 123,
       }),
       createContext: (actions, db) => ({ db, actions, value: createServiceContext() }),
-      ...capture.hooks("json-import-effect"),
+      // Bridge only the test fixture's source type to the public package transaction.
+      enter: (tx, execution) => hooks.enter(tx as unknown as CaptureTx, execution),
+      leave: (tx, id, parentId) => hooks.leave(tx as unknown as CaptureTx, id, parentId),
+      complete: (tx, group) => hooks.complete(tx as unknown as CaptureTx, group),
     });
     if (rollback) await expect(operation).rejects.toThrow("Refused after image handoff");
     else await operation;

@@ -81,7 +81,7 @@ export interface ActionGroupOptions<Inputs extends object, C> {
   readonly complete?: (db: Tx, group: ActionGroupResult) => Promise<void>;
 }
 
-/** Internal opt-in boundary. Persistence hooks may write only transaction-owned log/context rows. */
+/** Opt-in boundary. Trusted hooks publish log/context and local protection in the owning transaction. */
 export async function runActionGroup<Inputs extends object, C>(
   options: ActionGroupOptions<Inputs, C> & { readonly db: DB },
 ): Promise<ActionGroupResult> {
