@@ -3,6 +3,7 @@ import { lstat } from "node:fs/promises";
 import { parseAssetManifest } from "@kozane/core";
 import {
   createServiceActionRegistryV3,
+  composeActionsV3,
   runActionGroup,
   type ActionBindings,
   type ActionGroupResult,
@@ -53,10 +54,22 @@ export async function runStagedDbJsonSharedActionImport(options: {
   readonly bindings: ActionBindings;
   readonly recoveryHandlers: LocalRecoveryHandlersV3;
   readonly context?: ServiceContext;
+  readonly repair?: "inventories";
   readonly capture: SharedImportCaptureFactory;
 }): Promise<ActionGroupResult> {
-  const { db, staged, schemaVersion, effectSetId, bindings, recoveryHandlers, context, capture } =
-    options;
+  const {
+    db,
+    staged,
+    schemaVersion,
+    effectSetId,
+    bindings,
+    recoveryHandlers,
+    context,
+    repair,
+    capture,
+  } = options;
+  if (repair !== undefined && repair !== "inventories")
+    throw new Error("Unsupported shared import repair target");
   if (staged.localPolicy !== "preserve-existing")
     throw new Error("Shared JSON imports preserve existing local metadata");
   const owned = ownSharedImportImageStage(staged);
@@ -149,21 +162,17 @@ export async function runStagedDbJsonSharedActionImport(options: {
     check();
     if ([enter, leave, complete].some((hook) => typeof hook !== "function"))
       throw new Error("Shared import capture requires enter, leave and complete hooks");
-    return await runActionGroup({
-      db,
-      registry,
-      schemaVersion,
-      bindings,
-      invocation: { id: owned.id, kind: owned.kind, contractVersion: 3, input: owned.input },
-      createContext: (actions, db) => ({ actions, db, value }),
+    const persistence: Required<CompositionPersistence> = {
       enter: async (tx, entry) => {
         check();
-        phase = "running";
-        await assertRoot();
-        const verified = await verifyRetainedImageManifestInTx(tx, owned.root, owned.owner);
-        if (JSON.stringify(verified.manifest) !== JSON.stringify(owned.manifest))
-          throw new Error("Import staging manifest changed before execution");
-        before = await readImageProtectionStateInTx(tx, null);
+        if (entry.parentId === null) {
+          phase = "running";
+          await assertRoot();
+          const verified = await verifyRetainedImageManifestInTx(tx, owned.root, owned.owner);
+          if (JSON.stringify(verified.manifest) !== JSON.stringify(owned.manifest))
+            throw new Error("Import staging manifest changed before execution");
+          before = await readImageProtectionStateInTx(tx, null);
+        }
         await enter(tx, entry);
         check();
       },
@@ -190,6 +199,34 @@ export async function runStagedDbJsonSharedActionImport(options: {
         await assertImageProtectionStateInTx(tx, null, after!);
         for (const receipt of receipts!) await readAssetManifestReceipt(tx, receipt);
       },
+    };
+    if (repair === "inventories") {
+      return await composeActionsV3({
+        db,
+        id: owned.id,
+        registry,
+        schemaVersion,
+        bindings,
+        value,
+        readers: {},
+        ...persistence,
+        operation: async (actions) => {
+          await actions.dispatch(["import"], "system.import", owned.input);
+          return actions.dispatch(["repair"], "system.repair", {
+            args: {},
+            body: { target: repair },
+          });
+        },
+      });
+    }
+    return await runActionGroup({
+      db,
+      registry,
+      schemaVersion,
+      bindings,
+      invocation: { id: owned.id, kind: owned.kind, contractVersion: 3, input: owned.input },
+      createContext: (actions, db) => ({ actions, db, value }),
+      ...persistence,
     });
   } finally {
     phase = "closed";

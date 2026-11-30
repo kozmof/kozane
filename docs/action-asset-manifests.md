@@ -133,6 +133,9 @@ The opt-in [staged JSON runner](action-execution-scopes.md#run-staged-json-impor
 requires this handoff during its capture completion hook. It binds publication
 to the declared effect set and transaction, settles pending publication before
 rollback and verifies final protection receipts before commit.
+An explicitly requested inventory repair joins the import in one captured
+composition. Protection is checked against the root receipt across both children,
+and failed repair leaves the staging owner retained.
 
 ## Current integration
 

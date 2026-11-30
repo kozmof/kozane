@@ -110,6 +110,13 @@ reuse its recorded hashes. Native tests cover descriptor and directory changes,
 cleanup contention, exact existing protection, failed commits, archives and JSON
 execution without a supplied catalog. Live CLI routing remains pending.
 
+The staged JSON runner now accepts an explicit inventory repair request. It
+records import and repair as ordered version 3 composition children and commits
+their rows, history and image handoff together. Native tests cover actual
+overlapping placements, unchanged placements without the option, exact local
+metadata, child-entry and SQL failures, publication and commit rollback, original
+protection across children and fresh retries. Live CLI routing remains pending.
+
 The real service registry now requires its owning live action handle and binding
 provider. Guarded ORM writes refuse implicit generated values, primary-key
 assignments, conflict clauses, insert-select and runtime update generators.
@@ -1101,6 +1108,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Expose version 3 service groups, scoped bindings, composition and replay sessions through a public core action entry. Verify shared execution ownership, persistent import capture and rollback on native and Node WASM, exercise staged JSON imports through public runtime imports, and check packed declarations and both driver adapters without activating production capture.
 - [x] Add an opt-in staged JSON import runner with required capture hooks and one awaited image handoff bound to its declared effect set and completion transaction. Own the staged request, bind the workspace directory, verify incoming bytes before handler entry and preserve exact protection across the complete root. Settle pending publication before rollback and cover missing, duplicate, misrouted, caught and unawaited calls, changed roots, byte failures and failed commits without activating live CLI routing.
 - [x] Discover existing incoming image identities when JSON staging has no supplied catalog. Hold the image writer lock through bounded descriptor observations and complete reservation commit, preserve pending protection after verification failures and reuse original hashes across retries and reopen. Verify archive reads, file and parent replacement, same-size edits, cleanup contention, immutable-name collisions, exact existing protection and JSON capture execution without activating live CLI routing.
+- [x] Support explicitly requested inventory repair in the staged JSON runner as ordered import and repair composition children. Verify actual overlap repair, unchanged default imports, root protection across children, exact local metadata and atomic rollback after repair entry, SQL, publication and commit failures with fresh retries. Keep production capture and live CLI routing gated.
 - [x] Replace no-op upserts with existence checks inside serialized write transactions.
 - [x] Implement `system.compose` with read helpers, a registered dispatcher and a serialized ordered list of direct children. The implementation is opt-in; caller migration remains pending.
 - [x] Reserve composition input copying, path iteration and reader preparation against reentrant facade calls. Refuse nested reads and dispatches before reader or child entry, preserve independent concurrent readers after preparation and verify caught-error rollback and fresh-root retries on native and Node WASM adapters.

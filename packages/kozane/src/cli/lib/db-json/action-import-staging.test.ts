@@ -376,7 +376,7 @@ it.each([false, true])(
   },
 );
 
-async function executionFixture(withBeforeImage = false, discover = false) {
+async function executionFixture(withBeforeImage = false, discover = false, source = dump()) {
   const workspace = join(root, "execution-workspace");
   await fs.mkdir(workspace);
   await fs.rename(join(root, ".kozane"), join(workspace, ".kozane"));
@@ -393,7 +393,7 @@ async function executionFixture(withBeforeImage = false, discover = false) {
     db,
     root: workspace,
     id: "json-import",
-    input: dump(),
+    input: source,
     catalog: discover ? undefined : { version: 1, entries: [entry] },
   });
   const catalog = {
@@ -516,6 +516,175 @@ it("runs a staged JSON import through capture and transfers only its image owner
     f.callback()(f.transaction(), { kind: "effect-set", id: "late", manifest: f.staged.manifest }),
   ).rejects.toThrow("owning completion transaction");
   expect(await f.state()).toEqual(before);
+  await f.history.verify();
+});
+
+function overlappingDump() {
+  const source = dump();
+  source.tables.inventory.push(
+    row("inventory", {
+      id: "i",
+      namespace_id: "n",
+      name: "Stored",
+      pos_x: 0,
+      pos_y: 0,
+    }),
+  );
+  Object.assign(source.tables.card[0], { inventory_id: "i", inventory_slot: 0 });
+  source.tables.card.push({ ...source.tables.card[0], id: "c2", inventory_slot: 6 });
+  source.tables.card[0].content = `${"Wide ".repeat(200)}\n${source.tables.card[0].content}`;
+  return source;
+}
+function compositionBindings(now: () => number) {
+  let next = 0;
+  return createActionBindings({ mode: "record", allocateId: () => `import-child-${++next}`, now });
+}
+
+it.each([false, true])(
+  "repairs imported overlaps only when requested (repair=%s)",
+  async (repair) => {
+    await seedLocalState();
+    const local = await localState();
+    const f = await executionFixture(true, true, overlappingDump());
+    const result = await f.run({
+      repair: repair ? "inventories" : undefined,
+      bindings: compositionBindings(f.now),
+    });
+    expect(result.executions.map(({ kind }) => kind)).toEqual(
+      repair ? ["system.compose", "system.import", "system.repair"] : ["system.import"],
+    );
+    if (repair) {
+      expect(result.invocation).toMatchObject({ id: f.staged.id, kind: "system.compose" });
+      expect(result.invocation.input).toMatchObject({
+        body: {
+          children: [
+            { path: ["import"], kind: "system.import", input: f.staged.input },
+            {
+              path: ["repair"],
+              kind: "system.repair",
+              input: { args: {}, body: { target: "inventories" } },
+            },
+          ],
+        },
+      });
+      expect(result.result).toMatchObject({
+        moved: [expect.objectContaining({ inventoryId: "i" })],
+      });
+      expect(result.executions.slice(1).map(({ parentId }) => parentId)).toEqual([
+        f.staged.id,
+        f.staged.id,
+      ]);
+    }
+    const slots = await db.values(sql`SELECT inventory_slot FROM card ORDER BY id`);
+    expect(slots[0][0]).toBe(0);
+    if (repair) expect(slots[1][0]).toBeGreaterThan(6);
+    else expect(slots[1][0]).toBe(6);
+    expect(f.now).toHaveBeenCalledTimes(2);
+    expect(await localState()).toEqual(local);
+    expect((await inspectAssetManifest(db, f.staged.owner)).record.state).toBe("released");
+    expect(
+      (await inspectAssetManifest(db, { kind: "effect-set", id: "executed-import" })).manifest
+        .entries,
+    ).toEqual(f.catalog.entries);
+    await f.history.verify();
+  },
+);
+
+it.each(["repair entry", "repair SQL", "publication", "commit"] as const)(
+  "rolls back the complete import and repair group after %s and permits a fresh retry",
+  async (failure) => {
+    const f = await executionFixture(true, true, overlappingDump());
+    if (failure === "repair SQL")
+      await db.run(
+        sql`CREATE TRIGGER refuse_import_repair BEFORE UPDATE OF inventory_slot ON card BEGIN SELECT RAISE(ABORT, 'Repair refused'); END`,
+      );
+    if (failure === "commit") {
+      await db.run(sql`CREATE TABLE repair_parent(id TEXT PRIMARY KEY)`);
+      await db.run(
+        sql`CREATE TABLE repair_child(id TEXT REFERENCES repair_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+      );
+      await db.run(
+        sql`CREATE TRIGGER refuse_import_repair_commit AFTER UPDATE ON local_asset_manifest WHEN NEW.state='released' BEGIN INSERT INTO repair_child VALUES('missing'); END`,
+      );
+    }
+    const before = await f.state();
+    const capture: SharedImportCaptureFactory = async (publish) => {
+      const hooks = await f.capture(async (tx, publication) => {
+        await publish(tx, publication);
+        if (failure === "publication") throw Error("Repair publication refused");
+      });
+      return {
+        ...hooks,
+        enter: async (tx, entry) => {
+          await hooks.enter(tx, entry);
+          if (failure === "repair entry" && entry.kind === "system.repair")
+            throw Error("Repair entry refused");
+        },
+      };
+    };
+    await expect(
+      f.run({ repair: "inventories", bindings: compositionBindings(f.now), capture }),
+    ).rejects.toThrow();
+    expect(await f.state()).toEqual(before);
+    expect((await inspectAssetManifest(db, f.staged.owner)).record.state).toBe("retained");
+    if (failure === "repair SQL") await db.run(sql`DROP TRIGGER refuse_import_repair`);
+    if (failure === "commit") await db.run(sql`DROP TRIGGER refuse_import_repair_commit`);
+    await f.run({ repair: "inventories", bindings: compositionBindings(f.now) });
+    expect(await f.history.runs()).toHaveLength(1);
+    await f.history.verify();
+  },
+);
+
+it("keeps the root protection receipt across import and repair children", async () => {
+  const f = await executionFixture();
+  const before = await f.state();
+  const capture: SharedImportCaptureFactory = async (publish) => {
+    const hooks = await f.capture(publish);
+    return {
+      ...hooks,
+      enter: async (tx, entry) => {
+        await hooks.enter(tx, entry);
+        if (entry.kind === "system.import")
+          await tx.run(
+            sql`UPDATE local_asset_manifest SET created_at=created_at+1 WHERE owner_id='runner-baseline'`,
+          );
+      },
+    };
+  };
+  await expect(
+    f.run({ repair: "inventories", bindings: compositionBindings(f.now), capture }),
+  ).rejects.toThrow();
+  expect(await f.state()).toEqual(before);
+  await f.run({ repair: "inventories", bindings: compositionBindings(f.now) });
+  await f.history.verify();
+});
+
+it("owns the repair choice before capture preparation yields and rejects unknown targets", async () => {
+  const f = await executionFixture();
+  const before = await f.state();
+  await expect(f.run({ repair: "unknown" as "inventories" })).rejects.toThrow(
+    "Unsupported shared import repair target",
+  );
+  expect(await f.state()).toEqual(before);
+  let repair: "inventories" | undefined = "inventories";
+  const readRepair = vi.fn(() => repair);
+  const options = {
+    get repair() {
+      return readRepair();
+    },
+    bindings: compositionBindings(f.now),
+    capture: async (publish: SharedImportImagePublisher) => {
+      repair = undefined;
+      return f.capture(publish);
+    },
+  };
+  const result = await f.run(options);
+  expect(readRepair).toHaveBeenCalledOnce();
+  expect(result.executions.map(({ kind }) => kind)).toEqual([
+    "system.compose",
+    "system.import",
+    "system.repair",
+  ]);
   await f.history.verify();
 });
 

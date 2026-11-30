@@ -237,7 +237,7 @@ The internal `runStagedDbJsonSharedActionImport` runner executes a staged import
 through the public version 3 service boundary. Pass the staged result, a numeric
 schema index, the declared effect-set ID, fresh recording bindings and the five
 local recovery registrations. The shared-only policy preserves existing local
-metadata. Inventory repair remains a separate explicit action.
+metadata. Inventory repair runs only when explicitly requested.
 
 ```ts
 const group = await runStagedDbJsonSharedActionImport({
@@ -255,6 +255,15 @@ const group = await runStagedDbJsonSharedActionImport({
 });
 ```
 
+Pass `repair: "inventories"` to record a `system.compose` root with ordered
+`system.import` and `system.repair` children at the stable paths `["import"]` and
+`["repair"]`. Supply recording bindings that can allocate the child IDs. The
+composition returns the repair result and commits both children, capture and
+image ownership together. A repair, publication or commit failure rolls back the
+whole group and keeps staging retained for a retry with fresh bindings. Omitting
+the option records only the import and preserves imported inventory placements.
+Unknown repair targets are refused before capture preparation.
+
 The trusted `captureFactory` opens existing capture state without changing rows.
 It receives an image publisher and returns callable `enter`, `leave` and
 `complete` hooks. Its completion hook must await exactly one publisher call in
@@ -266,7 +275,8 @@ staging owner.
 
 The runner owns staged input and metadata before asynchronous preparation. It
 binds the workspace directory throughout the attempt and verifies retained
-incoming bytes before capture entry or clock allocation. Hooks use the provided
+incoming bytes before root capture entry, child ID or clock allocation. It retains
+the original protection receipt across all children. Hooks use the provided
 transaction for history and execution context. Image protection changes go
 through the supplied publisher. Changed workspace roots, missing hooks, altered
 staging evidence or unsupported schemas refuse execution.

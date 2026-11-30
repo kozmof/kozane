@@ -111,8 +111,11 @@ result to public version 3 execution and required trusted capture hooks. It bind
 the workspace directory, verifies incoming bytes before capture entry and requires
 one awaited image handoff for the declared effect set. Missing or caught
 publication failures abort the root, pending SQL settles before rollback and
-final checks preserve exact owner and upload evidence. Live CLI routing remains
-pending. See [staged import execution](action-execution-scopes.md#run-staged-json-imports-through-capture).
+final checks preserve exact owner and upload evidence. An explicit inventory
+repair option records import and repair as ordered composition children in the
+same transaction. Failed repair preserves the original rows, history and retained
+staging owner. Live CLI routing remains pending. See
+[staged import execution](action-execution-scopes.md#run-staged-json-imports-through-capture).
 
 Prepared CLI plans now expose incoming managed image names as `requiredImages`.
 The public `sharedImportAssetNames` helper derives them from a validated shared
