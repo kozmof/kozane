@@ -20,7 +20,7 @@ export async function stageDbJsonSharedActionImport(options: {
   readonly root: string;
   readonly id: string;
   readonly input: unknown;
-  readonly catalog: unknown;
+  readonly catalog?: unknown;
   readonly importOptions?: ImportDbJsonOptions;
 }): Promise<StagedDbJsonSharedActionImport> {
   const { db, root, id, input, catalog, importOptions } = options;

@@ -56,21 +56,53 @@ action. Selection alone does not establish that the files are available.
 
 The internal Node helper `lib/server/shared-import-images.ts` prepares a version 3
 shared import and protects its incoming images. Pass the shared table map, root
-action ID, workspace root and image catalog to `stageSharedImportImages`. It owns
-the shared input and selects only its required catalog entries before yielding.
+action ID and workspace root to `stageSharedImportImages`. Supply an image catalog
+when expected identities are already known. It owns the shared input and required
+names before yielding and selects only required entries from a supplied catalog.
 The immutable result includes the prepared input, selected manifest and owner.
 
-The helper commits a `pending-work` manifest reservation before reading image
-bytes. Its owner ID binds the root action ID and complete prepared shared input.
+With a supplied catalog, the helper commits a `pending-work` manifest reservation
+before reading image bytes. Its owner ID binds the root action ID and complete
+prepared shared input.
 It then verifies existing live or archived bytes and retains the owner under the
 image writer lock. It refuses changed reservation metadata and workspace root
 replacement during verification. It does not install files or execute the import.
 
-Missing, corrupt or unsafe files leave the pending reservation protected for
+After a reservation commits, failed byte verification leaves it protected for
 review or retry. Matching retries reuse the reservation and verify the bytes
 again, including after reopening the database. Cleanup preserves both pending
 and retained staging owners. Explicit release ends their protection and prevents
 reuse of that owner.
+
+### Discover local image identities
+
+Omit `catalog` to derive identities from current local image files. Discovery
+holds the image writer lock while observing every required file and committing
+the complete pending manifest. Cleanup and other writers cannot remove an
+unprotected filename during that interval. Contention returns a transient database
+failure for an explicit retry.
+
+The discovery reader opens bounded regular files and hashes their bytes through
+an owned descriptor. It checks the descriptor, current path and managed parent
+directories before accepting the observation. Replacement, growth, truncation,
+mtime or ctime changes and symlinked paths refuse discovery. An archived file is
+used when its live filename is absent. Handles close on success and failure.
+
+Incomplete discovery or a failed reservation commit rolls back the new owner.
+Once the pending manifest commits, the normal retention phase verifies its bytes
+again. A failed verification or retention commit preserves that pending owner.
+Image-free imports reserve an empty manifest without creating image directories.
+
+Existing reservations supply their original expected identities on retry,
+including after database reopen. Changed disk bytes cannot replace those recorded
+hashes through discovery, and released owner IDs remain closed. Reservation also
+checks every earlier upload and manifest identity for filename collisions.
+Opaque receipt checks preserve existing owners and uploads across observation.
+
+The JSON staging bridge uses this same optional-catalog behavior. Native tests
+cover descriptor races, cleanup contention before reservation, archived bytes,
+failed commits, exact historical protection and capture execution without a
+supplied catalog. Live CLI routing remains pending.
 
 ## Publish staged import images
 

@@ -102,6 +102,14 @@ Native tests cover text-only and image imports, replaced images, preparation,
 publication and commit refusal, unsafe local values and fresh retries. Live CLI
 routing and production activation remain pending.
 
+Image staging now discovers current local identities when no catalog is supplied.
+It holds the image writer lock from descriptor reads through reservation commit,
+then performs normal retained verification. Incomplete discovery publishes no
+partial owner. Later failures preserve the committed pending manifest, and retries
+reuse its recorded hashes. Native tests cover descriptor and directory changes,
+cleanup contention, exact existing protection, failed commits, archives and JSON
+execution without a supplied catalog. Live CLI routing remains pending.
+
 The real service registry now requires its owning live action handle and binding
 provider. Guarded ORM writes refuse implicit generated values, primary-key
 assignments, conflict clauses, insert-select and runtime update generators.
@@ -1092,6 +1100,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Connect supported JSON dump preparation to verified incoming image staging under an explicit shared-only policy. Separate shared and ignored local counts, exclude transported local payloads, preserve retryable reservations across reopen and verify actual version 3 execution and image handoff preserve all 14 local tables and three destination authorities through success and rollback. Keep live CLI routing pending.
 - [x] Expose version 3 service groups, scoped bindings, composition and replay sessions through a public core action entry. Verify shared execution ownership, persistent import capture and rollback on native and Node WASM, exercise staged JSON imports through public runtime imports, and check packed declarations and both driver adapters without activating production capture.
 - [x] Add an opt-in staged JSON import runner with required capture hooks and one awaited image handoff bound to its declared effect set and completion transaction. Own the staged request, bind the workspace directory, verify incoming bytes before handler entry and preserve exact protection across the complete root. Settle pending publication before rollback and cover missing, duplicate, misrouted, caught and unawaited calls, changed roots, byte failures and failed commits without activating live CLI routing.
+- [x] Discover existing incoming image identities when JSON staging has no supplied catalog. Hold the image writer lock through bounded descriptor observations and complete reservation commit, preserve pending protection after verification failures and reuse original hashes across retries and reopen. Verify archive reads, file and parent replacement, same-size edits, cleanup contention, immutable-name collisions, exact existing protection and JSON capture execution without activating live CLI routing.
 - [x] Replace no-op upserts with existence checks inside serialized write transactions.
 - [x] Implement `system.compose` with read helpers, a registered dispatcher and a serialized ordered list of direct children. The implementation is opt-in; caller migration remains pending.
 - [x] Reserve composition input copying, path iteration and reader preparation against reentrant facade calls. Refuse nested reads and dispatches before reader or child entry, preserve independent concurrent readers after preparation and verify caught-error rollback and fresh-root retries on native and Node WASM adapters.

@@ -99,6 +99,13 @@ preserves existing local metadata and destination authority. Native tests execut
 the prepared action through capture and verify all 17 protected tables through
 success and rollback without decoding historical local values.
 
+Catalogs are now optional for staging. The host can discover current local image
+identities while holding the image writer lock through complete reservation
+commit. Existing reservations retain their original hashes across failures and
+reopen. Native checks cover safe descriptor reads, archives, cleanup contention,
+failed commits and execution with discovered metadata. See
+[local image discovery](action-asset-manifests.md#discover-local-image-identities).
+
 The companion `runStagedDbJsonSharedActionImport` runner now connects the staged
 result to public version 3 execution and required trusted capture hooks. It binds
 the workspace directory, verifies incoming bytes before capture entry and requires

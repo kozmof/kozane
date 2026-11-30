@@ -6,10 +6,12 @@ import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
 import { openDb } from "../../db/client.js";
-import { withTx } from "../../db/database.js";
+import { withTx, databaseFailureKind } from "../../db/database.js";
 import { localAssetManifestTable } from "../../db/schema.js";
 import * as manifests from "../../db/api/asset-manifest.js";
 import * as evidence from "./image-upload-evidence.js";
+import * as discovery from "./image-manifest-discovery.js";
+import * as protection from "../../db/api/image-protection-state.js";
 import { sharedRecoveryPlan } from "../../../../core/src/actions/shared-recovery.js";
 import { collectUnusedImages, imageDirectory, retryImageDeletions } from "./image-assets.js";
 import { stageSharedImportImages } from "./shared-import-images.js";
@@ -239,4 +241,212 @@ it("reverifies retained retries and preserves protection if their bytes are late
   expect((await manifests.inspectAssetManifest(db, staged.owner)).record).toEqual(previous);
   await writeImage();
   expect((await stage()).changed).toBe(false);
+});
+
+it("discovers only incoming metadata under the writer lock and reuses it on matching retries", async () => {
+  const describe = vi.spyOn(discovery, "describeRetainedImage");
+  const staged = await stage({ catalog: undefined });
+  expect(staged.manifest.entries).toEqual([entry]);
+  expect(staged.changed).toBe(true);
+  expect((await stage({ catalog: undefined })).changed).toBe(false);
+  expect(describe).toHaveBeenCalledOnce();
+  expect((await owners())[0].state).toBe("retained");
+});
+
+it("discovers archived images without moving them back to the live directory", async () => {
+  const archive = join(imageDirectory(root), ".retained");
+  await fs.mkdir(archive);
+  await fs.rename(join(imageDirectory(root), filename), join(archive, filename));
+  expect((await stage({ catalog: undefined })).manifest.entries).toEqual([entry]);
+  await expect(fs.lstat(join(imageDirectory(root), filename))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+it("does not install a partial reservation when discovery cannot find every image", async () => {
+  const input = tables();
+  input.namespace.push({
+    ...input.namespace[0],
+    id: "second",
+    name: input.namespace[0].name!.toString().replace("001.svg", "002.svg"),
+  });
+  await expect(stage({ catalog: undefined, tables: input })).rejects.toThrow();
+  expect(await owners()).toEqual([]);
+  expect(await fs.readFile(join(imageDirectory(root), filename), "utf8")).toBe(source);
+});
+
+it("keeps the first discovered hash after verification fails, refuses changed retries and resumes after reopen", async () => {
+  const describe = discovery.describeRetainedImage;
+  const spy = vi
+    .spyOn(discovery, "describeRetainedImage")
+    .mockImplementationOnce(async (...args) => {
+      const result = await describe(...args);
+      await fs.writeFile(join(imageDirectory(root), filename), "Newer bytes");
+      return result;
+    });
+  await expect(stage({ catalog: undefined })).rejects.toThrow("Required image");
+  const [pending] = await owners();
+  expect(pending.state).toBe("pending");
+  expect(JSON.parse(pending.manifest).entries).toEqual([entry]);
+  await expect(stage({ catalog: undefined })).rejects.toThrow("Required image");
+  expect(await owners()).toEqual([pending]);
+  expect(spy).toHaveBeenCalledOnce();
+  const reopened = await openDb(`file:${join(parent, "db.sqlite")}`);
+  try {
+    await writeImage();
+    const resumed = await stage({ catalog: undefined, db: reopened.db });
+    expect(resumed.owner.id).toBe(pending.ownerId);
+    expect(resumed.changed).toBe(true);
+    expect(spy).toHaveBeenCalledOnce();
+  } finally {
+    reopened.close();
+  }
+});
+
+it("never discovers replacement metadata for a retained or released staging owner", async () => {
+  const staged = await stage({ catalog: undefined });
+  const describe = vi.spyOn(discovery, "describeRetainedImage");
+  await fs.writeFile(join(imageDirectory(root), filename), "Different bytes");
+  await expect(stage({ catalog: undefined })).rejects.toThrow("Required image");
+  expect((await manifests.inspectAssetManifest(db, staged.owner)).record.state).toBe("retained");
+  await manifests.releaseAssetManifest(db, staged.owner, "Abandoned after review");
+  await expect(stage({ catalog: undefined })).rejects.toThrow(
+    "Released manifest owners cannot be reused",
+  );
+  expect(describe).not.toHaveBeenCalled();
+});
+
+it.each(["reservation", "retention"] as const)(
+  "preserves the right reservation boundary after a discovered %s commit fails",
+  async (phase) => {
+    await db.run(sql`CREATE TABLE discovery_parent(id TEXT PRIMARY KEY)`);
+    await db.run(
+      sql`CREATE TABLE discovery_child(id TEXT REFERENCES discovery_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+    );
+    await db.run(
+      sql.raw(
+        `CREATE TRIGGER reject_discovery_commit AFTER ${phase === "reservation" ? "INSERT" : "UPDATE"} ON local_asset_manifest WHEN NEW.state='${phase === "reservation" ? "pending" : "retained"}' BEGIN INSERT INTO discovery_child VALUES('missing'); END`,
+      ),
+    );
+    await expect(stage({ catalog: undefined })).rejects.toThrow();
+    if (phase === "reservation") expect(await owners()).toEqual([]);
+    else expect((await owners())[0].state).toBe("pending");
+    await db.run(sql`DROP TRIGGER reject_discovery_commit`);
+    expect((await stage({ catalog: undefined })).manifest.entries).toEqual([entry]);
+  },
+);
+
+it("serializes cleanup before discovered names have durable protection", async () => {
+  const entered = Promise.withResolvers<void>();
+  const proceed = Promise.withResolvers<void>();
+  const describe = discovery.describeRetainedImage;
+  vi.spyOn(discovery, "describeRetainedImage").mockImplementationOnce(async (...args) => {
+    entered.resolve();
+    await proceed.promise;
+    return describe(...args);
+  });
+  await fs.utimes(join(imageDirectory(root), filename), new Date(0), new Date(0));
+  const other = await openDb(`file:${join(parent, "db.sqlite")}`);
+  await other.db.values(sql`PRAGMA busy_timeout=1`);
+  const running = stage({ catalog: undefined });
+  void running.catch(() => {});
+  try {
+    await entered.promise;
+    expect(await owners()).toEqual([]);
+    await expect(collectUnusedImages(root, other.db)).rejects.toThrow();
+    expect(await fs.readFile(join(imageDirectory(root), filename), "utf8")).toBe(source);
+  } finally {
+    proceed.resolve();
+    await running;
+    other.close();
+  }
+  await collectUnusedImages(root, db);
+  expect(await fs.readFile(join(imageDirectory(root), filename), "utf8")).toBe(source);
+});
+
+it("refuses a competing discovery and reuses the committed metadata on explicit retry", async () => {
+  const entered = Promise.withResolvers<void>(),
+    proceed = Promise.withResolvers<void>();
+  const read = discovery.describeRetainedImage;
+  const describe = vi
+    .spyOn(discovery, "describeRetainedImage")
+    .mockImplementationOnce(async (...args) => {
+      entered.resolve();
+      await proceed.promise;
+      return read(...args);
+    });
+  const running = stage({ catalog: undefined });
+  void running.catch(() => {});
+  let first: Awaited<ReturnType<typeof stage>>;
+  try {
+    await entered.promise;
+    const failure = await stage({ catalog: undefined }).catch((cause: unknown) => cause);
+    expect(databaseFailureKind(failure)).toBe("transient");
+  } finally {
+    proceed.resolve();
+    first = await running;
+  }
+  const second = await stage({ catalog: undefined });
+  expect(first.owner).toEqual(second.owner);
+  expect(first.manifest).toEqual(second.manifest);
+  expect(await owners()).toHaveLength(1);
+  expect(describe).toHaveBeenCalledOnce();
+});
+
+it("refuses discovered bytes that conflict with an earlier immutable image identity", async () => {
+  await manifests.reserveAssetManifest(
+    db,
+    { kind: "recovery", id: "earlier" },
+    { version: 1, entries: [entry] },
+  );
+  await fs.writeFile(join(imageDirectory(root), filename), "Changed bytes");
+  await expect(stage({ catalog: undefined })).rejects.toThrow();
+  expect(await owners()).toHaveLength(1);
+  expect((await owners())[0].ownerId).toBe("earlier");
+});
+
+it("preserves exact existing protection when an observation changes unrelated metadata", async () => {
+  await manifests.reserveAssetManifest(
+    db,
+    { kind: "recovery", id: "existing" },
+    { version: 1, entries: [] },
+  );
+  await db.run(sql`UPDATE local_asset_manifest SET created_at=9007199254740993`);
+  const state = async () =>
+    (
+      await db.values(
+        sql`SELECT owner_id,CAST(created_at AS TEXT),manifest,state FROM local_asset_manifest ORDER BY owner_id`,
+      )
+    ).map((row) => Array.from(row));
+  const before = await state();
+  let active: Parameters<typeof protection.readImageProtectionStateInTx>[0] | undefined;
+  const read = protection.readImageProtectionStateInTx;
+  vi.spyOn(protection, "readImageProtectionStateInTx").mockImplementation(async (...args) => {
+    active ??= args[0];
+    return read(...args);
+  });
+  const describe = discovery.describeRetainedImage;
+  vi.spyOn(discovery, "describeRetainedImage").mockImplementationOnce(async (...args) => {
+    const result = await describe(...args);
+    await active!.run(
+      sql`UPDATE local_asset_manifest SET created_at=created_at+1 WHERE owner_id='existing'`,
+    );
+    return result;
+  });
+  await expect(stage({ catalog: undefined })).rejects.toThrow("Image protection changed");
+  expect(await state()).toEqual(before);
+  expect((await stage({ catalog: undefined })).manifest.entries).toEqual([entry]);
+});
+
+it("refuses root replacement after observation without installing protection for a different directory", async () => {
+  const describe = discovery.describeRetainedImage;
+  vi.spyOn(discovery, "describeRetainedImage").mockImplementationOnce(async (...args) => {
+    const result = await describe(...args);
+    await fs.rename(root, join(parent, "previous-workspace"));
+    await writeImage();
+    return result;
+  });
+  await expect(stage({ catalog: undefined })).rejects.toThrow("workspace root changed");
+  expect(await owners()).toEqual([]);
+  expect((await stage({ catalog: undefined })).manifest.entries).toEqual([entry]);
 });

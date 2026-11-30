@@ -376,7 +376,7 @@ it.each([false, true])(
   },
 );
 
-async function executionFixture(withBeforeImage = false) {
+async function executionFixture(withBeforeImage = false, discover = false) {
   const workspace = join(root, "execution-workspace");
   await fs.mkdir(workspace);
   await fs.rename(join(root, ".kozane"), join(workspace, ".kozane"));
@@ -394,7 +394,7 @@ async function executionFixture(withBeforeImage = false) {
     root: workspace,
     id: "json-import",
     input: dump(),
-    catalog: { version: 1, entries: [entry] },
+    catalog: discover ? undefined : { version: 1, entries: [entry] },
   });
   const catalog = {
     version: 1 as const,
@@ -517,6 +517,28 @@ it("runs a staged JSON import through capture and transfers only its image owner
   ).rejects.toThrow("owning completion transaction");
   expect(await f.state()).toEqual(before);
   await f.history.verify();
+});
+
+it("discovers JSON import images without a supplied catalog and executes with replaced-image retention", async () => {
+  const f = await executionFixture(true, true);
+  expect(f.staged.manifest.entries).toEqual([entry]);
+  await f.run();
+  expect(
+    (await inspectAssetManifest(db, { kind: "effect-set", id: "executed-import" })).manifest
+      .entries,
+  ).toEqual(f.catalog.entries);
+  expect((await inspectAssetManifest(db, f.staged.owner)).record.state).toBe("released");
+  await f.history.verify();
+});
+
+it("stages text-only imports without a catalog or managed image directories", async () => {
+  await fs.rm(join(root, ".kozane"), { recursive: true });
+  const source = dump();
+  source.tables.card[0].content = "Text only";
+  const staged = await stageDbJsonSharedActionImport({ db, root, id: "text-auto", input: source });
+  expect(staged.manifest.entries).toEqual([]);
+  expect((await inspectAssetManifest(db, staged.owner)).record.state).toBe("retained");
+  await expect(fs.lstat(join(root, ".kozane"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("refuses changed staged bytes before clocks or capture entry and retries with a fresh provider", async () => {

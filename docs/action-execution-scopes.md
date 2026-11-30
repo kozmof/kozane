@@ -205,9 +205,15 @@ images when publishing the completed effect manifest.
 
 `stageDbJsonSharedActionImport` connects JSON preparation to the host image
 staging workflow. Pass the destination database, workspace root, root action ID,
-dump and image catalog. It validates the dump before reserving protection and
-returns the owned shared input with its verified staging owner. Failed image
+dump and an optional image catalog. It validates the dump before reserving
+protection and returns the owned shared input with its verified staging owner. Failed image
 verification leaves the reservation available for retry after database reopen.
+
+When the catalog is omitted, the bridge discovers current local image identities
+under the image writer lock and commits their complete pending manifest before
+retention. Existing reservations keep their expected hashes on retry. See
+[local image discovery](action-asset-manifests.md#discover-local-image-identities)
+for discovery failures, archive handling and cleanup serialization.
 
 This shared-only bridge returns `localPolicy` as `preserve-existing`. Its
 `sharedCounts` cover the 12 shared tables, and `ignoredLocalCounts` report the 14

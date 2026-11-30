@@ -1,5 +1,6 @@
 /** Durable protection for existing incoming images before a shared import executes. */
 import { createHash } from "node:crypto";
+import { and, eq } from "drizzle-orm";
 import { lstat, realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
@@ -10,6 +11,11 @@ import {
   type AssetManifest,
 } from "@kozane/core";
 import { withTx, type DB, type Tx } from "../../db/database.js";
+import { localAssetManifestTable } from "../../db/schema.js";
+import {
+  readImageProtectionStateInTx,
+  assertImageProtectionStateInTx,
+} from "../../db/api/image-protection-state.js";
 import { lockImageAssetWork } from "../../db/api/image-upload.js";
 import {
   reserveAssetManifest,
@@ -23,6 +29,7 @@ import {
   verifyRetainedImageManifestInTx,
 } from "./image-manifest-retention.js";
 import { readAssetManifestReceipt } from "../../db/api/asset-manifest-state.js";
+import { describeRetainedImage } from "./image-manifest-discovery.js";
 
 export interface StagedSharedImportImages {
   readonly id: string;
@@ -89,13 +96,13 @@ export function ownSharedImportImageStage(
   });
 }
 
-/** The reservation commits before byte reads. Publication must reverify and transfer this owner. */
+/** Known catalogs reserve before byte reads. Discovery locks observation through reservation commit. */
 export async function stageSharedImportImages(options: {
   readonly db: DB;
   readonly root: string;
   readonly id: string;
   readonly tables: unknown;
-  readonly catalog: unknown;
+  readonly catalog?: unknown;
 }): Promise<StagedSharedImportImages> {
   const { db, root, id, tables, catalog } = options;
   if (typeof root !== "string" || !root || root.includes("\0"))
@@ -111,16 +118,20 @@ export async function stageSharedImportImages(options: {
   const requestedRoot = resolve(root);
   const input = prepareSharedImportInput(tables);
   const requiredImages = sharedImportAssetNames(input);
-  const parsed = parseAssetManifest(catalog);
-  const entries = new Map(parsed.entries.map((entry) => [entry.name, entry]));
-  const manifest = parseAssetManifest({
-    version: 1,
-    entries: requiredImages.map((name) => {
-      const entry = entries.get(name);
-      if (!entry) throw new Error(`Required import image is missing from the catalog: ${name}`);
-      return entry;
-    }),
-  });
+  const parsed = catalog === undefined ? null : parseAssetManifest(catalog);
+  const entries = new Map(parsed?.entries.map((entry) => [entry.name, entry]));
+  const supplied =
+    parsed === null
+      ? null
+      : parseAssetManifest({
+          version: 1,
+          entries: requiredImages.map((name) => {
+            const entry = entries.get(name);
+            if (!entry)
+              throw new Error(`Required import image is missing from the catalog: ${name}`);
+            return entry;
+          }),
+        });
   const owner = importOwner(id, input);
   const base = await realpath(requestedRoot);
   const original = await lstat(base, { bigint: true });
@@ -136,7 +147,43 @@ export async function stageSharedImportImages(options: {
     )
       throw new Error("Import workspace root changed during image staging");
   };
-  const reserved = await reserveAssetManifest(db, owner, manifest);
+  const reserved = supplied
+    ? await reserveAssetManifest(db, owner, supplied)
+    : await withTx(db, async (tx) => {
+        await lockImageAssetWork(tx);
+        await assertRoot();
+        const existing = await tx
+          .select({ manifest: localAssetManifestTable.manifest })
+          .from(localAssetManifestTable)
+          .where(
+            and(
+              eq(localAssetManifestTable.ownerKind, owner.kind),
+              eq(localAssetManifestTable.ownerId, owner.id),
+            ),
+          )
+          .get();
+        let manifest: AssetManifest;
+        if (existing) {
+          manifest = parseAssetManifest(JSON.parse(existing.manifest));
+          if (
+            JSON.stringify(manifest.entries.map(({ name }) => name)) !==
+            JSON.stringify(requiredImages)
+          )
+            throw new Error("Existing import reservation has different image requirements");
+        } else {
+          const protection = await readImageProtectionStateInTx(tx, null);
+          const discovered = [];
+          for (const name of requiredImages)
+            discovered.push(await describeRetainedImage(base, name));
+          await assertImageProtectionStateInTx(tx, null, protection);
+          manifest = parseAssetManifest({ version: 1, entries: discovered });
+        }
+        await assertRoot();
+        const result = await reserveAssetManifestInTx(tx, owner, manifest);
+        await assertRoot();
+        return result;
+      });
+  const manifest = reserved.manifest;
   const retained = await withTx(db, async (tx) => {
     await lockImageAssetWork(tx);
     await assertRoot();
