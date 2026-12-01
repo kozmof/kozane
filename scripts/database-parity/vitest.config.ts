@@ -29,7 +29,11 @@ export default defineConfig({
     ],
   },
   test: {
-    include: ["packages/kozane/src/db/api/**/*.test.ts", "scripts/database-parity/*.test.ts"],
+    include: [
+      "packages/kozane/src/db/api/**/*.test.ts",
+      "packages/kozane/src/cli/lib/layer-move-action.test.ts",
+      "scripts/database-parity/*.test.ts",
+    ],
     environment: "node",
     maxWorkers: 1,
     testTimeout: 30_000,

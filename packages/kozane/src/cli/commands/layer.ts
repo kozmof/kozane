@@ -1,5 +1,4 @@
-import { composeWrite } from "../../db/database.js";
-import { ValidationError } from "../../services/errors.js";
+import { moveLayerWithActions } from "../lib/layer-move-action.js";
 import * as service from "../../services/layers.js";
 import { createServiceContext } from "../../services/context.js";
 import { getUiConfigForRoot } from "../../db/internal/config.js";
@@ -94,28 +93,12 @@ export async function layerMove(
     if (direction !== "up" && direction !== "down") {
       throw new Error(`Direction must be "up" or "down", not "${direction}".`);
     }
-    const context = createServiceContext(getUiConfigForRoot(root));
-    const { resolvedId, ids, target } = await composeWrite(db, async (tx) => {
-      const namespaceId = await resolveNamespaceId(tx, options.namespace);
-      const layers = await getAllLayers({ db: tx, namespaceId });
-      const resolvedId = resolveLayerRef(layers, layerId);
-      // getAllLayers is bottom to top, so "up" is one step later in the list.
-      const ids = layers.map((layer) => layer.id);
-      const index = ids.indexOf(resolvedId);
-      const target = index + (direction === "up" ? 1 : -1);
-      if (target < 0 || target >= ids.length) {
-        throw new Error(`Layer is already at the ${direction === "up" ? "top" : "bottom"}.`);
-      }
-      const reordered = [...ids];
-      [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
-      try {
-        await service.reorderInTx(tx, context, namespaceId, { layerIds: reordered });
-      } catch (error) {
-        if (error instanceof ValidationError)
-          throw new Error("Failed to reorder layers (stale).", { cause: error });
-        throw error;
-      }
-      return { resolvedId, ids, target };
+    const { resolvedId, ids, target } = await moveLayerWithActions({
+      db,
+      context: createServiceContext(getUiConfigForRoot(root)),
+      layer: layerId,
+      direction,
+      namespace: options.namespace,
     });
     console.log(`Layer moved ${direction}.`);
     console.log(`  id      : ${shortId(resolvedId, ids)}`);

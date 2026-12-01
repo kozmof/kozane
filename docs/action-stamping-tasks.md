@@ -14,9 +14,9 @@ bindings, import timestamp resolution and the tagged row codec are implemented
 and unit-tested. Production application routing, system envelopes, persistence
 and write-path integration remain pending. The persistent capture, unconstrained
 projection and lossless installation prototype passes on libsql and Node WASM.
-Browser verification remains pending because Chromium was unavailable and the
-environment denied its download. Skipped-insert upserts have been removed. Direct
-layer, partition and scope service writes now use adapter transactions and expose
+Browser verification is assigned to CI and remains required before activation.
+Skipped-insert upserts have been removed. Direct layer, partition and scope
+service writes now use adapter transactions and expose
 transaction-bound variants. An opt-in execution scope now provides handler-entry
 ordering, scoped bindings, ownership checks and a failure latch shared by core
 transaction-bound services. Caught child, SQL and pre-SQL service failures abort
@@ -26,6 +26,14 @@ application routing remain pending. The opt-in
 provides registered readers and sequential dispatch, and replays without the
 recording callback. Existing `composeWrite` callers still need migration. Capture
 guards remain disabled.
+
+The live `layer move` command now uses a registered read helper and a version 3
+composition child for `layers.reorder`. It preserves CLI reference resolution
+and output, captures the full resolved ID list, and replays without repeating
+name or default-namespace lookup. Native and Node WASM tests cover rollback,
+request and hook ownership, and changed replay state. The strict capture gate
+requires the suite on every adapter, including browser execution in CI. Ordinary
+workspaces use an in-memory group. Production capture routing remains pending.
 
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
@@ -1150,6 +1158,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Reserve composition input copying, path iteration and reader preparation against reentrant facade calls. Refuse nested reads and dispatches before reader or child entry, preserve independent concurrent readers after preparation and verify caught-error rollback and fresh-root retries on native and Node WASM adapters.
 - [x] Retain each recording wrapper's checked registry and replay's checked kind, input and selected destination. Refuse registry and root-kind substitution, preserve envelopes across binding preparation and verify stable session and database routing on native and Node WASM adapters.
 - [ ] Migrate composition callers that use direct SQL or need replayed control flow to dispatcher calls or named handlers.
+- [x] Migrate live CLI layer movement to a registered read helper and one version 3 `layers.reorder` child at a stable path. Preserve name, case-folded name and short-ID resolution, existing ordering and output, request and hook ownership, and rollback. Verify replay uses recorded full IDs after names and defaults change on native and Node WASM, require browser execution in the CI capture gate, and keep production capture routing separate.
 - [x] Enforce handler ownership, sequential child calls and refusal of parent SQL while a child is active in opted-in execution scopes.
 - [x] Reserve child admission before caller-controlled input copying, path reads and ID allocation. Recheck scoped allocation ownership after source callbacks, roll back caught reentrant failures and verify fresh retries on native and Node WASM adapters. Require these checks in every capture gate while preserving provider-side allocations at other paths.
 - [x] Add a root failure latch that survives caught child errors and SQL savepoints, and check it before transaction commit.

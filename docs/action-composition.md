@@ -128,6 +128,31 @@ It does not undo an origin's existing materialized rows. Authoritative and rebas
 history selection, baseline restoration and production reconciliation remain
 separate integration work.
 
+## CLI layer movement
+
+`kozane layer move` now uses `cli/lib/layer-move-action.ts` to record a version 3
+composition. Its registered `layerStep` reader selects namespace defaults and
+layer names and IDs through the read handle. It preserves name, case-insensitive
+name and short-ID resolution, with position and ID ordering for ties. The callback
+dispatches one `layers.reorder` child at `["reorder"]` with the resolved namespace
+and complete reordered ID list.
+
+Replay uses that recorded child without resolving CLI references again. Renaming
+the layer or changing the default namespace cannot redirect the recorded move.
+Reader refusals allocate no child IDs. Failed SQL, capture completion or commit
+rolls back the reorder and its history together.
+
+Ordinary workspaces use a fresh in-memory action group. The command preserves its
+existing output and leaves production capture enrollment separate. Existing
+capture adapters can pass a recording ID, fresh bindings and all three persistence
+hooks to the helper. Workspaces with persistent guards require those hooks.
+Production CLI capture routing and the remaining `composeWrite` caller migration
+are still pending.
+
+Native and Node WASM tests cover reference resolution, rollback, immutable request
+and hook ownership, and replay after names and defaults change. The fixed adapter
+gate requires this suite, including browser execution in CI.
+
 ## Verify composition
 
 The shared fixture covers recorded read arguments, callback-free replay, named
