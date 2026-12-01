@@ -35,6 +35,14 @@ request and hook ownership, and changed replay state. The strict capture gate
 requires the suite on every adapter, including browser execution in CI. Ordinary
 workspaces use an in-memory group. Production capture routing remains pending.
 
+Live scope deletion and membership commands now use a registered reader and
+version 3 composition children. They record full IDs, preserve namespace checks
+and CLI output, and replay without resolving short references again. Tests cover
+workspace deletion cascades, retained local attachments, no-op capture and atomic
+rollback after SQL, capture and commit failures. The portable suite runs on native
+and Node WASM and is required in the browser CI capture gate. Scope and layer
+commands share action setup. Production capture routing remains pending.
+
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
 repeat setup before handlers and verify again after completion. Libsql and Node
@@ -1159,6 +1167,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Retain each recording wrapper's checked registry and replay's checked kind, input and selected destination. Refuse registry and root-kind substitution, preserve envelopes across binding preparation and verify stable session and database routing on native and Node WASM adapters.
 - [ ] Migrate composition callers that use direct SQL or need replayed control flow to dispatcher calls or named handlers.
 - [x] Migrate live CLI layer movement to a registered read helper and one version 3 `layers.reorder` child at a stable path. Preserve name, case-folded name and short-ID resolution, existing ordering and output, request and hook ownership, and rollback. Verify replay uses recorded full IDs after names and defaults change on native and Node WASM, require browser execution in the CI capture gate, and keep production capture routing separate.
+- [x] Migrate live CLI scope deletion and membership changes to a registered read helper and version 3 children with resolved full IDs. Preserve namespace checks, CLI output, workspace cascades and local attachments. Verify no-op capture, immutable requests and hooks, replay after ambiguous references and changed defaults, and rollback after SQL, capture and deferred commit failure on native and Node WASM. Require the portable suite in browser CI and keep production capture routing separate.
 - [x] Enforce handler ownership, sequential child calls and refusal of parent SQL while a child is active in opted-in execution scopes.
 - [x] Reserve child admission before caller-controlled input copying, path reads and ID allocation. Recheck scoped allocation ownership after source callbacks, roll back caught reentrant failures and verify fresh retries on native and Node WASM adapters. Require these checks in every capture gate while preserving provider-side allocations at other paths.
 - [x] Add a root failure latch that survives caught child errors and SQL savepoints, and check it before transaction commit.

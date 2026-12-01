@@ -32,6 +32,7 @@ export default defineConfig({
     include: [
       "packages/kozane/src/db/api/**/*.test.ts",
       "packages/kozane/src/cli/lib/layer-move-action.test.ts",
+      "packages/kozane/src/cli/lib/scope-action.test.ts",
       "scripts/database-parity/*.test.ts",
     ],
     environment: "node",

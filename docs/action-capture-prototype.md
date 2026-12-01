@@ -36,13 +36,14 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 22 suite files from
+All three commands use the same 23 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
 reentrant child admission, transaction-bound shared imports and version 3 import
-registry compatibility. They also require the portable CLI layer-move composition
-suite, including resolved-reference replay and guarded rollback.
+registry compatibility. They also require the portable CLI layer-move and scope
+composition suites, including resolved-reference replay, namespace checks,
+workspace scope cascades and guarded rollback.
 The registry suite also executes public prepared inputs and checks that local
 metadata and unrelated export fields stay outside recorded shared envelopes.
 Import checks also retain replaced and intermediate images, transfer staging
@@ -59,11 +60,9 @@ Workspace verification always runs the WASM gate, including preparation with
 before preparing browser package fixtures. Full local release preparation also
 runs the browser gate unless browser checks are explicitly skipped.
 
-The libsql and Node WASM commands pass. Browser runtime verification remains
-pending. The current local command stops before tests because the environment
-denies the test server's listener with `listen EACCES`. Earlier Chromium download
-attempts were also denied by the network policy. Production log schema and
-activation remain gated until an actual browser run passes for the tested revision.
+The libsql and Node WASM commands pass. Browser runtime verification is assigned
+to CI and remains pending. Production log schema and activation remain gated
+until an actual browser run passes for the tested revision.
 
 The test fixture also exercises [durable epoch transitions](prototype-epoch-transitions.md).
 Migration progress survives restarts, committed repair is not repeated and

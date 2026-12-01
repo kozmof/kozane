@@ -1,15 +1,12 @@
 import * as service from "../../services/scopes.js";
-import { composeWrite } from "../../db/database.js";
 import { createServiceContext } from "../../services/context.js";
 import { getUiConfigForRoot } from "../../db/internal/config.js";
-import { ValidationError } from "../../services/errors.js";
 import { getAllScopes, getScopeNamespaceUsage, getScopesInNamespace } from "../../db/api/scope.js";
 import { getAllNamespaces } from "../../db/api/namespace.js";
 import { resolveNamespaceId } from "../lib/namespace-selection.js";
-import { resolveShortId, shortId } from "../lib/short-id.js";
+import { shortId } from "../lib/short-id.js";
 import { runWorkspaceCommand } from "../lib/workspace-command.js";
-import { partitionTable, cardTable } from "../../db/schema.js";
-import { eq } from "drizzle-orm";
+import { changeScopeWithActions } from "../lib/scope-action.js";
 
 export async function scopeAdd(name: string): Promise<void> {
   await runWorkspaceCommand(async ({ db, root }) => {
@@ -69,12 +66,11 @@ export async function scopeList(options: ScopeListOptions = {}): Promise<void> {
 export async function scopeDelete(scopeId: string): Promise<void> {
   await runWorkspaceCommand(async ({ db, root }) => {
     const context = createServiceContext(getUiConfigForRoot(root));
-    const { resolvedId, scopeIds } = await composeWrite(db, async (tx) => {
-      const scopes = await getAllScopes({ db: tx });
-      const scopeIds = scopes.map((scope) => scope.id);
-      const resolvedId = resolveShortId(scopeId, scopeIds, "Scope");
-      await service.removeWorkspaceInTx(tx, context, resolvedId);
-      return { resolvedId, scopeIds };
+    const { scopeId: resolvedId, scopeIds } = await changeScopeWithActions({
+      db,
+      context,
+      operation: "delete",
+      scope: scopeId,
     });
     console.log("Scope deleted.");
     console.log(`  id: ${shortId(resolvedId, scopeIds)}`);
@@ -92,49 +88,18 @@ async function changeScopeMembers(
 ): Promise<void> {
   await runWorkspaceCommand(async ({ db, root }) => {
     const context = createServiceContext(getUiConfigForRoot(root));
-    const { cardIds, scopeId, scopes } = await composeWrite(db, async (tx) => {
-      const namespaceId = await resolveNamespaceId(tx, options.namespace);
-      const scopes = await getAllScopes({ db: tx });
-      const scopeId = resolveShortId(
-        requestedScopeId,
-        scopes.map(({ id }) => id),
-        "Scope",
-      );
-      const cards = await tx
-        .select({ id: cardTable.id, namespaceId: partitionTable.namespaceId })
-        .from(cardTable)
-        .innerJoin(partitionTable, eq(cardTable.partitionId, partitionTable.id));
-      const allCardIds = cards.map(({ id }) => id);
-      const cardIds = requestedCardIds.map((id) => resolveShortId(id, allCardIds, "Card"));
-      try {
-        await (action === "add" ? service.addMembersInTx : service.removeMembersInTx)(
-          tx,
-          context,
-          namespaceId,
-          scopeId,
-          { cardIds },
-        );
-      } catch (error) {
-        if (error instanceof ValidationError)
-          throw new Error(
-            error.message === "Some cards do not belong to this namespace"
-              ? "Cards must belong to the selected namespace."
-              : "Scope not found.",
-            { cause: error },
-          );
-        throw error;
-      }
-      return { cardIds, scopeId, scopes };
+    const { cardIds, scopeId, scopeIds } = await changeScopeWithActions({
+      db,
+      context,
+      operation: action,
+      scope: requestedScopeId,
+      cards: requestedCardIds,
+      namespace: options.namespace,
     });
     console.log(
       `${cardIds.length} ${cardIds.length === 1 ? "card" : "cards"} ${action === "add" ? "added to" : "removed from"} scope.`,
     );
-    console.log(
-      `  scope: ${shortId(
-        scopeId,
-        scopes.map(({ id }) => id),
-      )}`,
-    );
+    console.log(`  scope: ${shortId(scopeId, scopeIds)}`);
   });
 }
 

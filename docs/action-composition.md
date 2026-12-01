@@ -153,6 +153,27 @@ Native and Node WASM tests cover reference resolution, rollback, immutable reque
 and hook ownership, and replay after names and defaults change. The fixed adapter
 gate requires this suite, including browser execution in CI.
 
+## CLI scope changes
+
+`kozane scope delete`, `scope add-cards` and `scope remove-cards` use
+`cli/lib/scope-action.ts`. Its registered reader resolves workspace scope and
+card references and selects the namespace for membership changes. The callback
+dispatches `scopes.removeWorkspace` at `["delete"]` or a membership child at
+`["members"]`. Each child records full IDs so replay keeps its original targets
+after short references become ambiguous or the default namespace changes.
+
+Membership changes retain the existing namespace checks and CLI errors. Scope
+deletion removes memberships and frames across namespaces and unscopes attached
+taskspaces. Local attachment evidence remains unchanged. SQL, capture completion
+and deferred commit failures roll back shared rows and captured history together.
+Successful no-op membership changes still record their child execution.
+
+Scope and layer helpers share recording setup in `cli/lib/reference-action.ts`.
+Ordinary workspaces execute in-memory groups. Supplying a recording ID, fresh
+bindings and all three persistence hooks enables prototype capture. Production
+capture routing remains pending. Native and Node WASM tests cover these paths,
+and the fixed capture gate requires the portable scope suite in browser CI.
+
 ## Verify composition
 
 The shared fixture covers recorded read arguments, callback-free replay, named
