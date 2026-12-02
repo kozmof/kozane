@@ -136,6 +136,19 @@ retained local metadata and rollback with fresh retries. Capture conflicts and
 SQL failures keep their own errors. The existing portable scope suite remains
 required in browser CI. Production capture routing remains pending.
 
+Live single-card database creation now uses a registered reference reader and a
+version 3 child. It records full targets, the generated card ID and one clock
+for both creation timestamps. Native and Node WASM tests cover changed defaults
+and reference prefixes, namespace and scope checks, exact existing timestamps,
+retained local metadata, owned inputs and hooks, and rollback with fresh
+retries after SQL, membership, capture, commit and allocation failures. Browser
+execution is required in CI. Image upload and cleanup keep their existing host
+workflow. Creation and text edits complete referenced local uploads atomically
+through an owned host callback before capture publication. Replay leaves local
+upload records unchanged. SQL, callback, publication and commit failures roll
+back both shared changes and local completion. Production capture,
+managed-image history integration and batch creation remain pending.
+
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
 repeat setup before handlers and verify again after completion. Libsql and Node
@@ -1271,6 +1284,9 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Migrate CLI card namespace moves to a registered reader and a version 3 child with full card and namespace IDs. Give multiple missing destination partition and layer names distinct stable bindings and deterministic creation order while preserving literal single-name paths in contracts 1, 2 and 3 and exact historical names. Verify exact shared state after reversed reads, ambiguous replay references, storage release, glue cleanup, taskspace ownership, scope memberships, exact timestamps, local metadata, owned inputs and hooks, service limits and SQL, allocation, capture and deferred commit rollback with fresh retries on native and Node WASM. Require the portable suite in browser CI and keep production capture routing separate.
 - [x] Migrate live CLI namespace creation and default selection to version 3 children. Bind the namespace, default partition and default layer IDs atomically. Resolve default references through a registered reader and record the full ID. Preserve stored-name validation and trimming, supplied-name output, duplicate names, existing defaults and no-op default selection. Verify replay after changed defaults, names and ambiguous prefixes, exact shared timestamps, retained local metadata, owned inputs and hooks, complete capture requirements, and SQL, allocation, capture and deferred commit rollback with fresh retries on native and Node WASM. Require the portable suite in browser CI and keep production capture routing and managed-image deletion integration separate.
 - [x] Migrate live CLI scope creation to one version 3 child with a generated scope ID binding. Preserve workspace-wide creation without namespaces, trimmed names, blank and oversized name errors, case-sensitive uniqueness, exact duplicate-name wording and output. Verify identity replay after defaults change, name-conflict replay refusal, complete capture requirements, owned inputs and hooks, exact timestamps, retained local metadata and SQL, allocation, capture and deferred commit rollback with fresh retries on native and Node WASM. Keep capture-hook conflicts and SQL uniqueness failures separate from application name errors. Require the existing portable scope suite in browser CI and keep production capture routing separate.
+- [x] Migrate live CLI single-card database creation to a registered reader and one version 3 child with full namespace, partition, layer and optional scope IDs. Reuse reference helpers through a select-only capability. Preserve lookup order, defaults, layer-name matching, content validation and normalization, bounds, stacking, scope membership and output. Bind the new card ID and one clock for both creation timestamps. Verify replay after changed defaults, names and prefixes, owned inputs and hooks, exact existing timestamps, retained local metadata and SQL, membership, capture, deferred commit and allocation rollback with fresh retries on native and Node WASM. Require the portable suite in browser CI and keep production capture and managed-image history integration separate.
+- [x] Preserve atomic local image-upload completion for action-dispatched CLI card creation and text edits through an owned host callback before capture publication. Keep completion out of recorded child inputs and shared replay. Verify exact imported pin timestamps, unchanged unrelated pins, completion and shared-write rollback after SQL, local callback, capture and deferred commit failures, fresh retries and replay with unchanged destination-local bookkeeping on native and Node WASM. Retain successful image deletion after local completion and installed pin protection when creation fails.
+- [ ] Migrate CLI card squash through a versioned batch-creation boundary while preserving splitting, inventory naming, layout, generated IDs, one shared timestamp, scoped membership and rollback.
 - [x] Enforce handler ownership, sequential child calls and refusal of parent SQL while a child is active in opted-in execution scopes.
 - [x] Reserve child admission before caller-controlled input copying, path reads and ID allocation. Recheck scoped allocation ownership after source callbacks, roll back caught reentrant failures and verify fresh retries on native and Node WASM adapters. Require these checks in every capture gate while preserving provider-side allocations at other paths.
 - [x] Add a root failure latch that survives caught child errors and SQL savepoints, and check it before transaction commit.

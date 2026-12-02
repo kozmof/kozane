@@ -323,6 +323,42 @@ references, glue cleanup and placement results. The fixed capture gate includes
 this portable suite in browser CI. Ordinary workspaces use in-memory groups.
 Production capture routing remains pending.
 
+## CLI card creation
+
+`kozane card add` uses `cli/lib/card-create-action.ts` for its database step.
+The registered `creationTargets` reader resolves the namespace, partition,
+layer and optional workspace scope inside the root transaction. It reuses the
+CLI reference helpers through a select-only capability. Defaults, exact layer
+names, case-insensitive layer names, short IDs and lookup-error order retain
+their existing behavior.
+
+One `cards.create` child at `["create"]` records full target IDs, raw content
+and the requested coordinates. The service still validates and trims content,
+clamps positions and places the card above its destination layer's existing
+cards. Optional scope membership commits with the card. Generated bindings
+retain the new card ID and one clock value shared by `created_at` and
+`updated_at`. Replay bypasses reference lookup and reuses those allocations
+after defaults, layer names and printed prefixes change.
+
+Native and Node WASM tests cover exact timestamps on existing cards, retained
+storage, glue and local metadata, global scopes, owned inputs and hooks, and
+SQL, scope-membership, capture and deferred commit rollback. Failed ID or clock
+allocation, including SQL timestamp zero, leaves no partial card. Fresh retries
+use fresh bindings. The portable creation suite is required in browser CI.
+
+Live card creation and text edits supply a trusted `completeLocal` callback
+through the shared CLI action setup. It completes referenced local image uploads
+in the same transaction before capture publication. The callback is owned before
+entry and stays outside the serialized child and replay. SQL, local completion,
+publication and commit failures roll back card changes and upload completion
+together. Other local timestamps and unrelated upload pins remain unchanged.
+
+Ordinary workspaces use in-memory groups. Image commands retain their existing
+upload and cleanup workflows around this database step, including upload
+completion before later deletion can remove image bytes. Production capture
+and managed-image history integration remain pending. `card squash` still uses
+its existing batch service pending a versioned batch-creation boundary.
+
 ## CLI card layer and partition assignment
 
 `kozane card layer` and `card partition` use
@@ -376,6 +412,11 @@ Native and Node WASM tests cover these paths and no-op capture. The fixed captur
 gate requires the portable suite in browser CI. Ordinary workspaces use
 in-memory groups. Production capture and managed-image retention routing remain
 separate integration work.
+
+Text edits use the same host-local upload completion boundary as
+[card creation](#cli-card-creation). Upload completion commits with the shared
+edit and runs before capture publication. Replaying the recorded child leaves
+local upload bookkeeping unchanged.
 
 ## CLI card namespace moves
 

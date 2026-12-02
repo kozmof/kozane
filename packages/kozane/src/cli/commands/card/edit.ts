@@ -1,4 +1,5 @@
 import { withImageDeletion } from "../../../lib/server/image-assets.js";
+import { completeImageUploadsInTx } from "../../../db/api/image-upload.js";
 import { removeInTx } from "../../../services/cards.js";
 import { createServiceContext } from "../../../services/context.js";
 import { ValidationError } from "../../../services/errors.js";
@@ -67,6 +68,7 @@ export async function cardEdit(requestedCardId: string, rawContent: string): Pro
       context,
       card: requestedCardId,
       content: rawContent,
+      completeLocal: completeImageUploadsInTx,
     });
     console.log("Card updated.");
     console.log(`  id: ${shortId(cardId, allIds)}`);

@@ -7,7 +7,7 @@ import {
   type ActionGroupResult,
   type CompositionReadHandle,
 } from "@kozane/core/actions";
-import type { DB, ServiceContext } from "../../db/database.js";
+import type { DB, Tx, ServiceContext } from "../../db/database.js";
 import type { updateInTx } from "../../services/cards.js";
 import { cardTable, partitionTable } from "../../db/schema.js";
 import { clamp } from "../../lib/constants.js";
@@ -120,12 +120,13 @@ export async function moveCardWithActions(
 export async function editCardWithActions(
   options: Options & {
     readonly content: string;
+    readonly completeLocal?: (tx: Tx) => Promise<void>;
   },
 ): Promise<Target & { readonly updated: Updated; readonly group: ActionGroupResult }> {
-  const { db, context, card, content, recording } = options;
+  const { db, context, card, content, recording, completeLocal } = options;
   const requested = ownCard(card);
   if (typeof content !== "string") throw Error("Invalid card content");
-  const runtime = prepareCliReferenceAction(context, recording);
+  const runtime = prepareCliReferenceAction(context, recording, completeLocal);
   let resolved: Target | undefined;
   let updated: Updated | undefined;
   let dispatchedError: ValidationError | undefined;

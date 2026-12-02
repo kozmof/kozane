@@ -334,6 +334,14 @@ describe("card add --type image", () => {
     const name = content.split("/").pop()!;
     expect(readFileSync(join(root, ".kozane", "assets", "images", name), "utf8")).toBe(svg);
     expect(readFileSync(source, "utf8")).toBe(svg);
+    const database = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      expect(
+        database.prepare("SELECT state FROM local_image_upload WHERE filename=?").get(name)!.state,
+      ).toBe("completed");
+    } finally {
+      database.close();
+    }
     expect(cli(root, "card", "delete", id)).toContain("deleted");
     expect(() => readFileSync(join(root, ".kozane", "assets", "images", name))).toThrow();
     expect(readFileSync(source, "utf8")).toBe(svg);

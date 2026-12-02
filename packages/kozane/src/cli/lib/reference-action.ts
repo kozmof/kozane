@@ -1,4 +1,4 @@
-/** Shared CLI action setup with UUIDv7 allocations for groups, children and created entities. */
+/** Shared CLI action setup with UUIDv7 allocations and optional host-local completion. */
 import { v7 as uuidv7 } from "uuid";
 import {
   createActionBindings,
@@ -7,9 +7,10 @@ import {
   type CompositionPersistence,
   type CompositionOptionsV3,
   type CompositionReaders,
+  type ActionGroupResult,
 } from "@kozane/core/actions";
 import { migrations } from "@kozane/core/migrations";
-import { createServiceContext, type ServiceContext } from "../../db/database.js";
+import { createServiceContext, type ServiceContext, type Tx } from "../../db/database.js";
 
 export type CliActionRecording = {
   readonly id: string;
@@ -25,7 +26,10 @@ type CliReferenceAction = Pick<
 export function prepareCliReferenceAction(
   context: ServiceContext,
   recording?: CliActionRecording,
+  completeLocal?: (tx: Tx) => Promise<void>,
 ): CliReferenceAction {
+  if (completeLocal !== undefined && typeof completeLocal !== "function")
+    throw Error("Invalid local card completion hook");
   const hooks: CompositionPersistence = recording ? { ...recording.persistence } : {};
   if (
     recording &&
@@ -54,5 +58,21 @@ export function prepareCliReferenceAction(
         allocateId: allocate!,
         now: () => Math.floor(Date.now() / 1000),
       });
-  return { id, bindings, registry, value, schemaVersion: migrations.at(-1)!.idx, ...hooks };
+  const complete = hooks.complete;
+  return {
+    id,
+    bindings,
+    registry,
+    value,
+    schemaVersion: migrations.at(-1)!.idx,
+    ...hooks,
+    ...(completeLocal
+      ? {
+          complete: async (tx: Tx, group: ActionGroupResult) => {
+            await completeLocal(tx);
+            await complete?.(tx, group);
+          },
+        }
+      : {}),
+  };
 }

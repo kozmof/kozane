@@ -1,7 +1,6 @@
 import { statSync } from "node:fs";
 import { storeImage, maintainImageAssets } from "../../../lib/server/image-assets.js";
 import { createInTx as createBatchInTx } from "../../../services/card-batch.js";
-import { createInTx } from "../../../services/cards.js";
 import { createServiceContext } from "../../../services/context.js";
 import { composeWrite } from "../../../db/database.js";
 /** `kozane card add` and `kozane card squash`. */
@@ -19,6 +18,8 @@ import { shortId, shortIdMap } from "../../lib/short-id.js";
 import { resolvePartitionId, resolveLayerId, resolveScopeId } from "../../lib/card-refs.js";
 import { splitCardContent } from "../../../lib/squash.js";
 import { resolveNamespaceId } from "../../lib/namespace-selection.js";
+import { createCardWithActions } from "../../lib/card-create-action.js";
+import { completeImageUploadsInTx } from "../../../db/api/image-upload.js";
 import { canvasBoundsForRoot } from "../../../lib/server/canvas.js";
 import { contentMaxForRoot } from "../../../lib/server/content-limit.js";
 import { type CardAddOptions, type CardSquashOptions } from "./options.js";
@@ -47,27 +48,18 @@ async function addCard(
       contentMax: contentMaxForRoot(root),
       ...canvasBoundsForRoot(root),
     });
-    // Resolve inside the writing transaction, as the HTTP route does, so a partition, layer, or
-    // scope deleted by another writer in between is reported as not found rather than as a
-    // foreign-key failure.
-    const { id, namespaceId, partitionId, layerId, scopeId } = await composeWrite(
+    const { id, namespaceId, partitionId, layerId, scopeId } = await createCardWithActions({
       db,
-      async (tx) => {
-        const namespaceId = await resolveNamespaceId(tx, options.namespace);
-        const partitionId = await resolvePartitionId(tx, namespaceId, options.partition);
-        const layerId = await resolveLayerId(tx, namespaceId, options.layer);
-        const scopeId = options.scope ? await resolveScopeId(tx, options.scope) : undefined;
-        const { id: cardId } = await createInTx(tx, context, namespaceId, {
-          partitionId,
-          layerId,
-          scopeId,
-          content: rawContent,
-          posX: options.x ?? 0,
-          posY: options.y ?? 0,
-        });
-        return { id: cardId, namespaceId, partitionId, layerId, scopeId };
-      },
-    );
+      context,
+      namespace: options.namespace,
+      partition: options.partition,
+      layer: options.layer,
+      scope: options.scope,
+      content: rawContent,
+      x: options.x ?? 0,
+      y: options.y ?? 0,
+      completeLocal: completeImageUploadsInTx,
+    });
     const [namespaces, partitions, cards, scopes, layers] = await Promise.all([
       db.select({ id: namespaceTable.id }).from(namespaceTable),
       db.select({ id: partitionTable.id }).from(partitionTable),
