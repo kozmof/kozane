@@ -99,6 +99,15 @@ They also verify the existing 2,000-card limit and bounded aligned writes. The
 portable glue suite is required in browser CI. Production capture routing
 remains pending.
 
+Live layer add, rename and delete and partition add and delete now use a
+registered reader and version 3 children. Creation binds generated IDs, and
+existing targets are recorded as full IDs. Name validation, duplicate-name
+wording, default deletion refusals, card reassignment and output remain intact.
+Native and Node WASM tests cover replay after changed references and defaults,
+exact timestamps, local metadata, owned inputs and hooks, and SQL, capture and
+deferred commit rollback. The portable suite is required in browser CI.
+Production capture routing remains pending.
+
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
 repeat setup before handlers and verify again after completion. Libsql and Node
@@ -1230,6 +1239,8 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Migrate live CLI card move and text edit to registered readers and version 3 children. Record full IDs, concrete positions and text clocks. Preserve relative offsets, untouched axes, workspace bounds, text validation and normalization, exact unchanged timestamps, inventory refits and CLI output. Verify no-op capture, owned fields, context and hooks, changed replay state, clock refusal, retained local metadata and SQL, capture and deferred commit rollback on native and Node WASM. Require the portable suite in browser CI and keep production capture and managed-image retention routing separate.
 - [x] Migrate live CLI warp and inventory creation to a registered namespace reader and version 3 children with generated entity ID bindings. Use UUIDv7 for default CLI allocations from the same pinned package version as core. Preserve namespace selection, clamping, inventory name validation, CLI output and creation order. Verify exact ID replay after changed defaults, owned inputs, context and hooks, retained local evidence, allocation refusal, SQL, capture and deferred commit rollback, fresh retries and ordering alongside legacy record writes under a fixed clock on native and Node WASM. Require the portable suite in browser CI and keep production capture routing separate.
 - [x] Migrate live CLI glue and unglue to registered readers and version 3 children. Preserve additive expansion order, group IDs, orphan cleanup, pinned widths, the list grid, workspace bounds and CLI refusals. Record concrete alignment positions as a second child after glue completes. Reuse card readers through a select-only capability. Verify replay after changed references and groups, owned inputs, metrics, context and hooks, exact timestamps, local attachments, no-op unglue capture, allocation refusal, SQL, capture and deferred commit rollback, fresh retries and the 2,000-card service limit on native and Node WASM. Require the portable suite in browser CI and keep production capture routing separate.
+- [x] Migrate live CLI layer add, rename and delete and partition add and delete to a registered namespace and target reader and version 3 children. Bind created entity IDs and record full existing target IDs. Preserve name validation, exact duplicate-name errors, default deletion refusals, current-default card reassignment and output. Verify owned requests and hooks, replay after changed references and defaults, exact timestamps, retained local metadata and SQL, capture and deferred commit rollback on native and Node WASM. Require the portable suite in browser CI and keep production capture routing separate.
+- [ ] Migrate CLI card namespace moves after verifying distinct stable generated-ID bindings for moves that create multiple destination partitions or layers. Preserve replay compatibility for existing recorded single-entity allocations and exact historical names.
 - [x] Enforce handler ownership, sequential child calls and refusal of parent SQL while a child is active in opted-in execution scopes.
 - [x] Reserve child admission before caller-controlled input copying, path reads and ID allocation. Recheck scoped allocation ownership after source callbacks, roll back caught reentrant failures and verify fresh retries on native and Node WASM adapters. Require these checks in every capture gate while preserving provider-side allocations at other paths.
 - [x] Add a root failure latch that survives caught child errors and SQL savepoints, and check it before transaction commit.

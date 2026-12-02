@@ -19,6 +19,7 @@ export const captureSuites = Object.freeze([
   "packages/kozane/src/cli/lib/card-change-action.test.ts",
   "packages/kozane/src/cli/lib/resource-create-action.test.ts",
   "packages/kozane/src/cli/lib/card-glue-action.test.ts",
+  "packages/kozane/src/cli/lib/structure-action.test.ts",
   "packages/kozane/src/db/api/action-restoration.test.ts",
   "packages/kozane/src/db/api/action-restoration-receipts.test.ts",
   "packages/kozane/src/db/api/action-restoration-validation.test.ts",

@@ -103,6 +103,9 @@ describe("partition commands", () => {
     const partition = outputId(
       cli(root, "partition", "add", "Temporary", "--namespace", namespace),
     );
+    const duplicate = runCli(root, "partition", "add", "Temporary", "--namespace", namespace);
+    expect(duplicate.status).toBe(1);
+    expect(duplicate.stderr).toContain('A partition named "Temporary" already exists');
     const card = outputId(
       cli(root, "card", "add", "Bundled card", "--namespace", namespace, "--partition", partition),
     );

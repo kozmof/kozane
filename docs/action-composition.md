@@ -153,6 +153,33 @@ Native and Node WASM tests cover reference resolution, rollback, immutable reque
 and hook ownership, and replay after names and defaults change. The fixed adapter
 gate requires this suite, including browser execution in CI.
 
+## CLI layer and partition lifecycle
+
+`kozane layer add`, `layer rename`, `layer delete`, `partition add` and
+`partition delete` use `cli/lib/structure-action.ts`. The registered
+`structureTarget` reader selects the namespace and resolves existing targets.
+Layer references retain exact-name priority, case-insensitive name matching and
+short-ID lookup. Partition deletion retains short-ID lookup.
+
+Creation dispatches `layers.create` or `partitions.create` at `["create"]` with
+the trimmed name. Generated entity ID bindings retain the created identity for
+replay. Layer rename dispatches `layers.rename` at `["rename"]`. Deletion
+dispatches `layers.remove` or `partitions.remove` at `["delete"]`. Existing
+targets are recorded as full IDs, so changed names, prefixes and namespace
+defaults cannot redirect replay. Removal still moves cards to the namespace's
+current default layer or partition using the service's existing stacking rules.
+
+Blank and oversized names, duplicate-name errors, default deletion refusals and
+CLI output retain their existing behavior. Duplicate-name wording is restored
+after rollback without replacing capture-hook errors. Native and Node
+WASM tests cover exact card timestamps, local attachments, storage, glue,
+immutable requests and hooks, replay and SQL, capture and deferred commit
+rollback. The fixed capture gate requires the portable suite in browser CI.
+
+Ordinary workspaces use in-memory groups. Trusted recording adapters can supply
+fresh bindings and all persistence hooks. Production capture routing remains
+pending.
+
 ## CLI scope changes
 
 `kozane scope delete`, `scope add-cards` and `scope remove-cards` use

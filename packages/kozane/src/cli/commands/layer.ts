@@ -1,12 +1,11 @@
 import { moveLayerWithActions } from "../lib/layer-move-action.js";
-import * as service from "../../services/layers.js";
 import { createServiceContext } from "../../services/context.js";
 import { getUiConfigForRoot } from "../../db/internal/config.js";
 import { cardTable } from "../../db/schema.js";
 import { getAllLayers } from "../../db/api/layer.js";
 import { resolveNamespaceId } from "../lib/namespace-selection.js";
 import { shortId } from "../lib/short-id.js";
-import { resolveLayerRef } from "../lib/layer-ref.js";
+import { changeStructureWithActions } from "../lib/structure-action.js";
 import { runWorkspaceCommand } from "../lib/workspace-command.js";
 import { inArray } from "drizzle-orm";
 
@@ -16,13 +15,18 @@ export async function layerAdd(name: string, options: LayerOptions = {}): Promis
   await runWorkspaceCommand(async ({ db, root }) => {
     const trimmedName = name.trim();
     if (!trimmedName) throw new Error("Layer name cannot be empty.");
-    const namespaceId = await resolveNamespaceId(db, options.namespace);
-    const { id, position } = await service.create(
-      db,
-      createServiceContext(getUiConfigForRoot(root)),
+    const {
       namespaceId,
-      { name: trimmedName },
-    );
+      targetId: id,
+      position,
+    } = await changeStructureWithActions({
+      db,
+      context: createServiceContext(getUiConfigForRoot(root)),
+      kind: "layer",
+      operation: "create",
+      namespace: options.namespace,
+      name: trimmedName,
+    });
     const layerIds = (await getAllLayers({ db, namespaceId })).map((layer) => layer.id);
     console.log("Layer added.");
     console.log(`  id      : ${shortId(id, layerIds)}`);
@@ -63,23 +67,17 @@ export async function layerRename(
   await runWorkspaceCommand(async ({ db, root }) => {
     const trimmedName = name.trim();
     if (!trimmedName) throw new Error("Layer name cannot be empty.");
-    const namespaceId = await resolveNamespaceId(db, options.namespace);
-    const layers = await getAllLayers({ db, namespaceId });
-    const resolvedId = resolveLayerRef(layers, layerId);
-    await service.rename(
+    const { targetId: resolvedId, ids } = await changeStructureWithActions({
       db,
-      createServiceContext(getUiConfigForRoot(root)),
-      namespaceId,
-      resolvedId,
-      { name: trimmedName },
-    );
+      context: createServiceContext(getUiConfigForRoot(root)),
+      kind: "layer",
+      operation: "rename",
+      namespace: options.namespace,
+      target: layerId,
+      name: trimmedName,
+    });
     console.log("Layer renamed.");
-    console.log(
-      `  id  : ${shortId(
-        resolvedId,
-        layers.map((layer) => layer.id),
-      )}`,
-    );
+    console.log(`  id  : ${shortId(resolvedId, ids)}`);
     console.log(`  name: ${trimmedName}`);
   });
 }
@@ -108,16 +106,14 @@ export async function layerMove(
 
 export async function layerDelete(layerId: string, options: LayerOptions = {}): Promise<void> {
   await runWorkspaceCommand(async ({ db, root }) => {
-    const namespaceId = await resolveNamespaceId(db, options.namespace);
-    const layers = await getAllLayers({ db, namespaceId });
-    const layerIds = layers.map((layer) => layer.id);
-    const resolvedId = resolveLayerRef(layers, layerId);
-    await service.remove(
+    const { targetId: resolvedId, ids: layerIds } = await changeStructureWithActions({
       db,
-      createServiceContext(getUiConfigForRoot(root)),
-      namespaceId,
-      resolvedId,
-    );
+      context: createServiceContext(getUiConfigForRoot(root)),
+      kind: "layer",
+      operation: "delete",
+      namespace: options.namespace,
+      target: layerId,
+    });
     console.log("Layer deleted.");
     console.log(`  id: ${shortId(resolvedId, layerIds)}`);
     console.log("Cards on this layer moved to the namespace's default layer.");
