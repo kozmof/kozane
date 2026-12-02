@@ -209,6 +209,22 @@ pending.
 
 ## CLI scope changes
 
+`kozane scope add` uses `createScopeWithActions` in
+`cli/lib/scope-action.ts`. It records one `scopes.create` child at `["create"]`
+with the trimmed name and a generated scope ID binding. The existing envelope
+keeps its unused `namespaceId` argument as `""`. Creation remains workspace-wide
+and works without any namespace. Replay retains the recorded scope identity
+after namespace defaults change and refuses conflicting names without reusing
+another scope's ID.
+
+Blank names, name limits, case-sensitive uniqueness and the duplicate-name
+message retain their CLI behavior. Duplicate-name wording is restored after
+rollback. Capture-hook failures keep their own errors, including conflicts and
+SQL uniqueness failures. Native and Node WASM tests cover owned inputs and
+hooks, complete capture requirements, exact shared timestamps, retained local
+metadata and SQL, allocation, capture and deferred commit rollback with fresh
+retries. The existing portable scope suite is required in browser CI.
+
 `kozane scope delete`, `scope add-cards` and `scope remove-cards` use
 `cli/lib/scope-action.ts`. Its registered reader resolves workspace scope and
 card references and selects the namespace for membership changes. The callback

@@ -1,6 +1,6 @@
-/** Resolve scope and card references through a reader before dispatching a version 3 child. */
+/** Record workspace scope creation and resolve references before scope changes. */
 import { eq } from "drizzle-orm";
-import { ValidationError } from "@kozane/core";
+import { ConflictError, UnavailableError, ValidationError } from "@kozane/core";
 import {
   composeActionsV3,
   defineCompositionReader,
@@ -12,6 +12,7 @@ import { pickNamespaceId } from "./namespace-selection.js";
 import { resolveShortId } from "./short-id.js";
 import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
 import { ownCardReferences } from "./card-reference-input.js";
+import { isUniqueConstraintError } from "../../db/api/utils.js";
 
 type Operation = "delete" | "add" | "remove";
 type Request = { operation: Operation; scope: string; namespace?: string; cards: string[] };
@@ -72,6 +73,69 @@ const readers = {
     },
   }),
 };
+
+export async function createScopeWithActions(options: {
+  readonly db: DB;
+  readonly context: ServiceContext;
+  readonly name: string;
+  readonly recording?: CliActionRecording;
+}): Promise<{ readonly id: string; readonly name: string; readonly group: ActionGroupResult }> {
+  const { db, context, name: suppliedName, recording } = options;
+  if (typeof suppliedName !== "string") throw Error("Invalid scope name");
+  const name = suppliedName.trim();
+  if (!name) throw Error("Scope name cannot be empty.");
+  const runtime = prepareCliReferenceAction(context, recording);
+  const conflictMessage = `A scope named "${name}" already exists`;
+  let created: { id: string } | undefined;
+  let nameConflict = false,
+    captureFailed = false;
+  function protect<Args extends unknown[]>(hook: ((...args: Args) => Promise<void>) | undefined) {
+    return (
+      hook &&
+      (async (...args: Args) => {
+        try {
+          await hook(...args);
+        } catch (error) {
+          captureFailed = true;
+          throw error;
+        }
+      })
+    );
+  }
+  const group = await composeActionsV3({
+    db,
+    ...runtime,
+    enter: protect(runtime.enter),
+    leave: protect(runtime.leave),
+    complete: protect(runtime.complete),
+    readers: {},
+    operation: async (actions) => {
+      try {
+        created = (await actions.dispatch(["create"], "scopes.create", {
+          // The legacy routing field is unused by workspace-wide scope creation.
+          args: { namespaceId: "" },
+          body: { name },
+        })) as { id: string };
+      } catch (error) {
+        nameConflict =
+          isUniqueConstraintError(error) &&
+          (!(error instanceof ConflictError) || error.message === conflictMessage);
+        throw error;
+      }
+    },
+  }).catch((error: unknown) => {
+    // Restore service wording only after rollback, keeping capture and rollback failures intact.
+    if (
+      nameConflict &&
+      !captureFailed &&
+      !(error instanceof UnavailableError) &&
+      isUniqueConstraintError(error)
+    )
+      throw new ConflictError(conflictMessage, { cause: error });
+    throw error;
+  });
+  return { id: created!.id, name, group };
+}
 
 export async function changeScopeWithActions(options: {
   readonly db: DB;

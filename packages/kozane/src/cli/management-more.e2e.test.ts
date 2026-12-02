@@ -197,6 +197,26 @@ describe("partition commands", () => {
 });
 
 describe("scope membership commands", () => {
+  it("normalizes new scope names and retains creation errors without changing rows", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const added = cli(root, "scope", "add", "  Review  ");
+    expect(added).toContain("Scope added.\n");
+    expect(added).toContain("  name: Review\n");
+    expect(cli(root, "scope", "list")).toMatch(/Review\s+\(unused\)/);
+    const before = JSON.parse(cli(root, "db", "export")).tables;
+    for (const [name, message] of [
+      ["  Review  ", 'A scope named "Review" already exists'],
+      ["  ", "Scope name cannot be empty."],
+      ["x".repeat(256), "name must be 255 characters or fewer"],
+    ]) {
+      const refused = runCli(root, "scope", "add", name);
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain(message);
+    }
+    expect(JSON.parse(cli(root, "db", "export")).tables).toEqual(before);
+  }, 30_000);
+
   it("adds and removes cards from a scope", () => {
     const root = tempWorkspace();
     cli(root, "init");

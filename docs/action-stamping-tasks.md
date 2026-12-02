@@ -128,6 +128,14 @@ allocation, SQL, capture and deferred commit failures. Browser execution is
 required in CI. Production capture routing and namespace deletion's
 managed-image integration remain pending.
 
+Live scope creation now records a version 3 child with a generated scope ID.
+It stays workspace-wide and works without namespaces. Native and Node WASM
+tests cover name validation and uniqueness, exact duplicate-name wording,
+identity replay after defaults change, owned inputs and hooks, exact timestamps,
+retained local metadata and rollback with fresh retries. Capture conflicts and
+SQL failures keep their own errors. The existing portable scope suite remains
+required in browser CI. Production capture routing remains pending.
+
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
 repeat setup before handlers and verify again after completion. Libsql and Node
@@ -1262,6 +1270,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Migrate live CLI layer add, rename and delete and partition add and delete to a registered namespace and target reader and version 3 children. Bind created entity IDs and record full existing target IDs. Preserve name validation, exact duplicate-name errors, default deletion refusals, current-default card reassignment and output. Verify owned requests and hooks, replay after changed references and defaults, exact timestamps, retained local metadata and SQL, capture and deferred commit rollback on native and Node WASM. Require the portable suite in browser CI and keep production capture routing separate.
 - [x] Migrate CLI card namespace moves to a registered reader and a version 3 child with full card and namespace IDs. Give multiple missing destination partition and layer names distinct stable bindings and deterministic creation order while preserving literal single-name paths in contracts 1, 2 and 3 and exact historical names. Verify exact shared state after reversed reads, ambiguous replay references, storage release, glue cleanup, taskspace ownership, scope memberships, exact timestamps, local metadata, owned inputs and hooks, service limits and SQL, allocation, capture and deferred commit rollback with fresh retries on native and Node WASM. Require the portable suite in browser CI and keep production capture routing separate.
 - [x] Migrate live CLI namespace creation and default selection to version 3 children. Bind the namespace, default partition and default layer IDs atomically. Resolve default references through a registered reader and record the full ID. Preserve stored-name validation and trimming, supplied-name output, duplicate names, existing defaults and no-op default selection. Verify replay after changed defaults, names and ambiguous prefixes, exact shared timestamps, retained local metadata, owned inputs and hooks, complete capture requirements, and SQL, allocation, capture and deferred commit rollback with fresh retries on native and Node WASM. Require the portable suite in browser CI and keep production capture routing and managed-image deletion integration separate.
+- [x] Migrate live CLI scope creation to one version 3 child with a generated scope ID binding. Preserve workspace-wide creation without namespaces, trimmed names, blank and oversized name errors, case-sensitive uniqueness, exact duplicate-name wording and output. Verify identity replay after defaults change, name-conflict replay refusal, complete capture requirements, owned inputs and hooks, exact timestamps, retained local metadata and SQL, allocation, capture and deferred commit rollback with fresh retries on native and Node WASM. Keep capture-hook conflicts and SQL uniqueness failures separate from application name errors. Require the existing portable scope suite in browser CI and keep production capture routing separate.
 - [x] Enforce handler ownership, sequential child calls and refusal of parent SQL while a child is active in opted-in execution scopes.
 - [x] Reserve child admission before caller-controlled input copying, path reads and ID allocation. Recheck scoped allocation ownership after source callbacks, roll back caught reentrant failures and verify fresh retries on native and Node WASM adapters. Require these checks in every capture gate while preserving provider-side allocations at other paths.
 - [x] Add a root failure latch that survives caught child errors and SQL savepoints, and check it before transaction commit.

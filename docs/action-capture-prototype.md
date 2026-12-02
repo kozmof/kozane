@@ -43,7 +43,7 @@ local snapshot capture, isolated validation, recovery catalog publication and
 reentrant child admission, transaction-bound shared imports and version 3 import
 registry compatibility. They also require the portable CLI composition suites
 for namespace creation and default selection, layer movement, layer and
-partition lifecycle, scope changes, warp and
+partition lifecycle, scope creation and changes, warp and
 inventory creation, warp deletion, inventory rename and deletion,
 inventory storage transfers, card layer and partition assignment, and card
 position and text changes, namespace moves, and glue with optional list
@@ -57,6 +57,9 @@ single-name ID bindings and distinct multiple-name bindings in contracts 1, 2
 and 3, including reversed read order and exact historical names. Namespace
 creation also verifies atomic replay of the namespace, default partition and
 default layer identities.
+Scope creation verifies workspace-wide behavior without namespaces, generated
+identity replay and preservation of capture-hook errors even when their SQL
+failures report uniqueness conflicts.
 The registry suite also executes public prepared inputs and checks that local
 metadata and unrelated export fields stay outside recorded shared envelopes.
 Import checks also retain replaced and intermediate images, transfer staging

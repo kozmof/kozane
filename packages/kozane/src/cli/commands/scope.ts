@@ -1,4 +1,3 @@
-import * as service from "../../services/scopes.js";
 import { createServiceContext } from "../../services/context.js";
 import { getUiConfigForRoot } from "../../db/internal/config.js";
 import { getAllScopes, getScopeNamespaceUsage, getScopesInNamespace } from "../../db/api/scope.js";
@@ -6,17 +5,17 @@ import { getAllNamespaces } from "../../db/api/namespace.js";
 import { resolveNamespaceId } from "../lib/namespace-selection.js";
 import { shortId } from "../lib/short-id.js";
 import { runWorkspaceCommand } from "../lib/workspace-command.js";
-import { changeScopeWithActions } from "../lib/scope-action.js";
+import { changeScopeWithActions, createScopeWithActions } from "../lib/scope-action.js";
 
 export async function scopeAdd(name: string): Promise<void> {
   await runWorkspaceCommand(async ({ db, root }) => {
     const trimmedName = name.trim();
     if (!trimmedName) throw new Error("Scope name cannot be empty.");
-    const { id: scopeId } = await service.create(
+    const { id: scopeId } = await createScopeWithActions({
       db,
-      createServiceContext(getUiConfigForRoot(root)),
-      { name: trimmedName },
-    );
+      context: createServiceContext(getUiConfigForRoot(root)),
+      name: trimmedName,
+    });
     const scopeIds = (await getAllScopes({ db })).map((scope) => scope.id);
     console.log("Scope added.");
     console.log(`  id  : ${shortId(scopeId, scopeIds)}`);
