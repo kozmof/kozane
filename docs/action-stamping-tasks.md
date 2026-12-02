@@ -51,6 +51,15 @@ cover changed replay state, name limits, no-op renames, local evidence, request
 and hook ownership, and SQL, capture and commit rollback. The portable suite is
 required in browser CI. Creation and production capture routing remain pending.
 
+Live inventory put and take commands now use registered readers and version 3
+storage children. They derive the namespace from the selected cards, preserve
+CLI refusals and placement output, and record full IDs and explicit clamped
+coordinates. Native and Node WASM tests cover displaced cards, glue cleanup,
+exact timestamps, no-op storage, owned inputs and hooks, ambiguous replay
+references, retained local metadata and atomic SQL, capture and commit rollback.
+The portable suite is required in browser CI. Inventory creation and production
+capture routing remain pending.
+
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
 repeat setup before handlers and verify again after completion. Libsql and Node
@@ -1177,6 +1186,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Migrate live CLI layer movement to a registered read helper and one version 3 `layers.reorder` child at a stable path. Preserve name, case-folded name and short-ID resolution, existing ordering and output, request and hook ownership, and rollback. Verify replay uses recorded full IDs after names and defaults change on native and Node WASM, require browser execution in the CI capture gate, and keep production capture routing separate.
 - [x] Migrate live CLI scope deletion and membership changes to a registered read helper and version 3 children with resolved full IDs. Preserve namespace checks, CLI output, workspace cascades and local attachments. Verify no-op capture, immutable requests and hooks, replay after ambiguous references and changed defaults, and rollback after SQL, capture and deferred commit failure on native and Node WASM. Require the portable suite in browser CI and keep production capture routing separate.
 - [x] Migrate live CLI warp deletion and inventory rename and deletion to registered read helpers and version 3 children with resolved full IDs. Preserve namespace checks, reference and output ordering, name validation and released card output. Verify exact card timestamps and positions, retained local evidence, no-op rename capture, request and hook ownership, replay after ambiguous references and changed defaults, and SQL, capture and deferred commit rollback on native and Node WASM. Require the portable suite in browser CI and keep creation and production capture routing separate.
+- [x] Migrate live CLI inventory put and take to registered readers and version 3 storage children. Preserve workspace-wide card references, selected-card namespace checks, placement output, glue cleanup, slot validation and CLI refusals. Record full IDs and explicit clamped take coordinates. Verify displaced cards, exact timestamps, no-op storage, owned arrays, options, context and hooks, ambiguous replay references, retained local metadata and SQL, capture and deferred commit rollback on native and Node WASM. Require the portable suite in browser CI and keep inventory creation and production capture routing separate.
 - [x] Enforce handler ownership, sequential child calls and refusal of parent SQL while a child is active in opted-in execution scopes.
 - [x] Reserve child admission before caller-controlled input copying, path reads and ID allocation. Recheck scoped allocation ownership after source callbacks, roll back caught reentrant failures and verify fresh retries on native and Node WASM adapters. Require these checks in every capture gate while preserving provider-side allocations at other paths.
 - [x] Add a root failure latch that survives caught child errors and SQL savepoints, and check it before transaction commit.

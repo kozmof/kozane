@@ -94,4 +94,24 @@ describe("inventory service CLI integration", () => {
       pos_y: 400,
     });
   }, 30000);
+
+  it("preserves CLI refusals and leaves mixed-namespace selections unchanged", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const namespace = outputId(cli(root, "namespace", "create", "Owned"));
+    const other = outputId(cli(root, "namespace", "create", "Other"));
+    const ownedCard = outputId(cli(root, "card", "add", "Owned card", "--namespace", namespace));
+    const foreignCard = outputId(cli(root, "card", "add", "Foreign card", "--namespace", other));
+    const inventory = outputId(
+      cli(root, "inventory", "add", "--namespace", namespace, "--x", "10", "--y", "20"),
+    );
+    const before = JSON.parse(cli(root, "db", "export")).tables;
+    const put = runCli(root, "inventory", "put", inventory, ownedCard, foreignCard);
+    expect(put.status).not.toBe(0);
+    expect(put.stderr).toContain("Cards must belong to the same namespace as the inventory.");
+    const take = runCli(root, "inventory", "take", ownedCard, foreignCard);
+    expect(take.status).not.toBe(0);
+    expect(take.stderr).toContain("Cards must belong to the same namespace.");
+    expect(JSON.parse(cli(root, "db", "export")).tables).toEqual(before);
+  }, 30000);
 });

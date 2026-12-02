@@ -2,25 +2,22 @@ import * as service from "../../services/inventories.js";
 import { createServiceContext } from "../../services/context.js";
 import { getUiConfigForRoot } from "../../db/internal/config.js";
 import { composeWrite, type AnyDB } from "../../db/database.js";
-import { BatchValidationError } from "../../services/rejection.js";
 import {
   getAllInventories,
   getInventoryCardCounts,
   getInventoryCards,
   type InventoryRepair,
-  type StowResult,
-  type TakeResult,
 } from "../../db/api/inventory.js";
 import type { Inventory } from "../../db/api/types.js";
 import { INVENTORY_COLUMNS } from "../../lib/constants.js";
 import { cardSpan, slotCell } from "../../lib/inventory.js";
-import { canvasBoundsForRoot, clampToBounds } from "../../lib/server/canvas.js";
 import { allCardIds, resolveCardGroup } from "../lib/card-refs.js";
 import { resolveNamespaceId } from "../lib/namespace-selection.js";
 import { plural } from "../lib/plural.js";
 import { resolveShortId, shortId } from "../lib/short-id.js";
 import { runWorkspaceCommand } from "../lib/workspace-command.js";
 import { changeInventoryWithActions, checkedInventoryName } from "../lib/inventory-action.js";
+import { transferInventoryWithActions } from "../lib/inventory-transfer-action.js";
 
 type InventoryOptions = { namespace?: string };
 type InventoryAddOptions = InventoryOptions & { name?: string; x: number; y: number };
@@ -29,19 +26,6 @@ type InventoryTakeOptions = { x?: number; y?: number };
 
 /** The longest card text `inventory show` prints on one line. */
 const PREVIEW_CHARS = 60;
-
-/** What `inventory put` says for each refusal. */
-const PUT_REFUSAL: Record<Extract<StowResult, { ok: false }>["reason"], string> = {
-  "foreign-cards": "Cards must belong to the same namespace as the inventory.",
-  "foreign-inventory": "Inventory does not belong to the cards' namespace.",
-  "inventory-full": "Those cards do not fit from that slot.",
-};
-
-/** What `inventory take` says for each refusal. */
-const TAKE_REFUSAL: Record<Extract<TakeResult, { ok: false }>["reason"], string> = {
-  "foreign-cards": "Cards must belong to the same namespace.",
-  "unstored-cards": "Only stored cards can be taken out. One of these is already on the canvas.",
-};
 
 /** A namespace's inventories and the requested one among them, by full or short ID. */
 async function resolveInventory(
@@ -178,20 +162,13 @@ export async function inventoryPut(
 ): Promise<void> {
   await runWorkspaceCommand(async ({ db, root }) => {
     const context = createServiceContext(getUiConfigForRoot(root));
-    const { allIds, cardIds, inventory, ids, result } = await composeWrite(db, async (tx) => {
-      const { allIds, cardIds, namespaceId } = await resolveCardGroup(tx, requestedCardIds);
-      const { inventory, ids } = await resolveInventory(tx, namespaceId, requestedId);
-      try {
-        const result = await service.stowInTx(tx, context, namespaceId, inventory.id, {
-          cardIds,
-          slot,
-        });
-        return { allIds, cardIds, inventory, ids, result };
-      } catch (error) {
-        if (error instanceof BatchValidationError && error.reason in PUT_REFUSAL)
-          throw new Error(PUT_REFUSAL[error.reason as keyof typeof PUT_REFUSAL], { cause: error });
-        throw error;
-      }
+    const { allIds, cardIds, inventory, ids, result } = await transferInventoryWithActions({
+      db,
+      context,
+      operation: "put",
+      inventory: requestedId,
+      cards: requestedCardIds,
+      slot,
     });
     console.log(`${plural(cardIds.length, "card")} stored.`);
     console.log(`  inventory: ${shortId(inventory.id, ids)}`);
@@ -240,29 +217,14 @@ export async function inventoryTake(
   { x, y }: InventoryTakeOptions = {},
 ): Promise<void> {
   await runWorkspaceCommand(async ({ db, root }) => {
-    if ((x === undefined) !== (y === undefined))
-      throw new Error("inventory take needs both --x and --y, or neither.");
-    if (x !== undefined && requestedCardIds.length > 1)
-      throw new Error("--x and --y place one card. Take several without them.");
     const context = createServiceContext(getUiConfigForRoot(root));
-    const { allIds, cardIds, position } = await composeWrite(db, async (tx) => {
-      const { allIds, cardIds, namespaceId } = await resolveCardGroup(tx, requestedCardIds);
-      const position =
-        x === undefined || y === undefined
-          ? undefined
-          : clampToBounds(x, y, canvasBoundsForRoot(root));
-      try {
-        await service.takeInTx(tx, context, namespaceId, {
-          cards: cardIds.map((cardId) => ({ cardId, ...position })),
-        });
-      } catch (error) {
-        if (error instanceof BatchValidationError && error.reason in TAKE_REFUSAL)
-          throw new Error(TAKE_REFUSAL[error.reason as keyof typeof TAKE_REFUSAL], {
-            cause: error,
-          });
-        throw error;
-      }
-      return { allIds, cardIds, position };
+    const { allIds, cardIds, position } = await transferInventoryWithActions({
+      db,
+      context,
+      operation: "take",
+      cards: requestedCardIds,
+      x,
+      y,
     });
     console.log(`${plural(cardIds.length, "card")} returned to the canvas.`);
     for (const cardId of cardIds) console.log(`  id: ${shortId(cardId, allIds)}`);

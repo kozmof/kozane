@@ -199,6 +199,34 @@ commands. Ordinary workspaces use in-memory groups. Prototype capture requires
 a recording ID, fresh bindings and all three persistence hooks. Warp and
 inventory creation and production capture routing remain separate work.
 
+## CLI inventory transfers
+
+`kozane inventory put` and `inventory take` use
+`cli/lib/inventory-transfer-action.ts`. A registered reader resolves card
+references against workspace-wide IDs and selects the first requested card's
+namespace. Put resolves the destination inventory within that namespace through
+a second registered reader. The service checks ownership of the complete batch.
+
+Put records `inventories.stow` at `["stow"]` with full card and inventory IDs and
+the optional slot. It returns actual placements, including displaced cards, and
+retains glue cleanup in the same child. Take records `inventories.take` at
+`["take"]` with full card IDs. Explicit coordinates are rounded and clamped to
+the workspace bounds before recording. Without coordinates, cards retain their
+previous canvas positions. Transfers preserve both shared card timestamps.
+
+Replay uses the recorded IDs without repeating CLI reference lookup. The helper
+copies card arrays, options, context and capture hooks before entering the root.
+Malformed card arrays, unresolved IDs and invalid coordinate combinations refuse
+without child allocation. Service refusals retain the existing CLI messages
+after rollback.
+SQL, capture completion and deferred commit failures leave shared rows, local
+metadata and captured history unchanged.
+
+Native and Node WASM tests cover these paths, no-op storage, ambiguous replay
+references, glue cleanup and placement results. The fixed capture gate includes
+this portable suite in browser CI. Ordinary workspaces use in-memory groups.
+Production capture routing and inventory creation remain pending.
+
 ## Verify composition
 
 The shared fixture covers recorded read arguments, callback-free replay, named
