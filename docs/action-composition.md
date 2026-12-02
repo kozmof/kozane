@@ -174,6 +174,31 @@ bindings and all three persistence hooks enables prototype capture. Production
 capture routing remains pending. Native and Node WASM tests cover these paths,
 and the fixed capture gate requires the portable scope suite in browser CI.
 
+## CLI warp and inventory changes
+
+`kozane warp delete` uses `cli/lib/warp-delete-action.ts` to resolve the selected
+namespace and warp through a registered reader. It records a `warps.remove`
+child at `["delete"]`. Warp IDs retain their existing ordering for CLI output.
+
+`kozane inventory rename` and `inventory delete` use
+`cli/lib/inventory-action.ts`. Their reader resolves the selected namespace and
+inventory before dispatching `inventories.update` at `["rename"]` or
+`inventories.remove` at `["delete"]`. Renaming preserves trimming, blank names
+and name limits. Deletion returns the released card IDs for CLI output and
+clears their storage assignments without changing canvas positions or timestamps.
+
+These children record full namespace and entity IDs. Replay uses the recorded
+targets after short references become ambiguous or the default namespace changes.
+SQL, capture completion and deferred commit failures roll back shared rows and
+history together. Local metadata stays unchanged. Native and Node WASM tests
+cover these paths, and the fixed capture gate requires the portable suite in
+browser CI.
+
+The helpers share `cli/lib/reference-action.ts` setup with layer and scope
+commands. Ordinary workspaces use in-memory groups. Prototype capture requires
+a recording ID, fresh bindings and all three persistence hooks. Warp and
+inventory creation and production capture routing remain separate work.
+
 ## Verify composition
 
 The shared fixture covers recorded read arguments, callback-free replay, named

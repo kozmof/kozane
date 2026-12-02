@@ -81,8 +81,17 @@ describe("inventory service CLI integration", () => {
     expect(refused.status).not.toBe(0);
     expect(refused.stderr).toContain("Only stored cards can be taken out.");
     expect(cli(root, "inventory", "repair")).toContain("Inventories already consistent.");
-    expect(cli(root, "inventory", "delete", inventory, "--namespace", namespace)).toContain(
-      "Inventory deleted.",
-    );
+    cli(root, "inventory", "put", inventory, card);
+    const deleted = cli(root, "inventory", "delete", inventory, "--namespace", namespace);
+    expect(deleted).toContain("Inventory deleted.");
+    expect(deleted).toContain("1 card returned to the canvas.");
+    const exported = JSON.parse(cli(root, "db", "export"));
+    expect(exported.tables.inventory).toHaveLength(0);
+    expect(exported.tables.card[0]).toMatchObject({
+      inventory_id: null,
+      inventory_slot: null,
+      pos_x: 300,
+      pos_y: 400,
+    });
   }, 30000);
 });

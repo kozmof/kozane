@@ -12,9 +12,10 @@ import {
 
 test("all adapters retain the complete capture, restoration, asset and epoch gate", () => {
   assert.ok(Object.isFrozen(captureSuites));
-  assert.equal(new Set(captureSuites).size, 23);
+  assert.equal(new Set(captureSuites).size, 24);
   assert.ok(captureSuites.includes("packages/kozane/src/cli/lib/layer-move-action.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/cli/lib/scope-action.test.ts"));
+  assert.ok(captureSuites.includes("packages/kozane/src/cli/lib/record-management-action.test.ts"));
   for (const file of [
     "local-recovery",
     "local-recovery-validation",

@@ -12,7 +12,7 @@ import {
   type TakeResult,
 } from "../../db/api/inventory.js";
 import type { Inventory } from "../../db/api/types.js";
-import { INVENTORY_COLUMNS, NAME_MAX } from "../../lib/constants.js";
+import { INVENTORY_COLUMNS } from "../../lib/constants.js";
 import { cardSpan, slotCell } from "../../lib/inventory.js";
 import { canvasBoundsForRoot, clampToBounds } from "../../lib/server/canvas.js";
 import { allCardIds, resolveCardGroup } from "../lib/card-refs.js";
@@ -20,6 +20,7 @@ import { resolveNamespaceId } from "../lib/namespace-selection.js";
 import { plural } from "../lib/plural.js";
 import { resolveShortId, shortId } from "../lib/short-id.js";
 import { runWorkspaceCommand } from "../lib/workspace-command.js";
+import { changeInventoryWithActions, checkedInventoryName } from "../lib/inventory-action.js";
 
 type InventoryOptions = { namespace?: string };
 type InventoryAddOptions = InventoryOptions & { name?: string; x: number; y: number };
@@ -58,13 +59,6 @@ function nameOf(inventory: Inventory): string {
   return inventory.name || "(unnamed)";
 }
 
-function checkedName(name: string): string {
-  const trimmed = name.trim();
-  if (trimmed.length > NAME_MAX)
-    throw new Error(`Inventory name must be ${NAME_MAX} characters or fewer.`);
-  return trimmed;
-}
-
 function preview(content: string): string {
   const line = content.split("\n", 1)[0].trim();
   if (!line) return content.trim() ? "…" : "(empty)";
@@ -96,7 +90,7 @@ export async function inventoryAdd({ namespace, name, x, y }: InventoryAddOption
     const { namespaceId, inventory } = await composeWrite(db, async (tx) => {
       const namespaceId = await resolveNamespaceId(tx, namespace);
       const inventory = await service.createInTx(tx, context, namespaceId, {
-        name: name === undefined ? undefined : checkedName(name),
+        name: name === undefined ? undefined : checkedInventoryName(name),
         posX: x,
         posY: y,
       });
@@ -117,13 +111,13 @@ export async function inventoryRename(
 ): Promise<void> {
   await runWorkspaceCommand(async ({ db, root }) => {
     const context = createServiceContext(getUiConfigForRoot(root));
-    const { renamed, ids } = await composeWrite(db, async (tx) => {
-      const namespaceId = await resolveNamespaceId(tx, options.namespace);
-      const { inventory, ids } = await resolveInventory(tx, namespaceId, requestedId);
-      const renamed = await service.updateInTx(tx, context, namespaceId, inventory.id, {
-        name: checkedName(name),
-      });
-      return { renamed, ids };
+    const { inventory: renamed, ids } = await changeInventoryWithActions({
+      db,
+      context,
+      inventory: requestedId,
+      namespace: options.namespace,
+      operation: "rename",
+      name,
     });
     console.log("Inventory renamed.");
     console.log(`  id  : ${shortId(renamed.id, ids)}`);
@@ -137,11 +131,12 @@ export async function inventoryDelete(
 ): Promise<void> {
   await runWorkspaceCommand(async ({ db, root }) => {
     const context = createServiceContext(getUiConfigForRoot(root));
-    const { inventory, ids, releasedCardIds } = await composeWrite(db, async (tx) => {
-      const namespaceId = await resolveNamespaceId(tx, options.namespace);
-      const { inventory, ids } = await resolveInventory(tx, namespaceId, requestedId);
-      const { releasedCardIds } = await service.removeInTx(tx, context, namespaceId, inventory.id);
-      return { inventory, ids, releasedCardIds };
+    const { inventory, ids, releasedCardIds } = await changeInventoryWithActions({
+      db,
+      context,
+      inventory: requestedId,
+      namespace: options.namespace,
+      operation: "delete",
     });
     console.log("Inventory deleted.");
     console.log(`  id: ${shortId(inventory.id, ids)}`);
