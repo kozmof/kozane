@@ -5,12 +5,16 @@ import { createServiceContext } from "../../services/context.js";
 import { getUiConfigForRoot } from "../../db/internal/config.js";
 import { resolveShortId, shortId } from "../lib/short-id.js";
 import { runWorkspaceCommand } from "../lib/workspace-command.js";
+import { changeNamespaceWithActions } from "../lib/namespace-action.js";
 
 export async function namespaceCreate(name: string): Promise<void> {
   await runWorkspaceCommand(async ({ db, root }) => {
-    const namespaceId = (
-      await namespaceService.create(db, createServiceContext(getUiConfigForRoot(root)), { name })
-    ).id;
+    const { id: namespaceId } = await changeNamespaceWithActions({
+      db,
+      context: createServiceContext(getUiConfigForRoot(root)),
+      operation: "create",
+      name,
+    });
     const namespaceIds = (
       await namespaceService.list(db, createServiceContext(getUiConfigForRoot(root)))
     ).map((namespace) => namespace.id);
@@ -41,20 +45,19 @@ export async function namespaceList(): Promise<void> {
 
 export async function namespaceDefault(namespaceId: string): Promise<void> {
   await runWorkspaceCommand(async ({ db, root }) => {
-    const namespaces = await namespaceService.list(
+    const {
+      id: resolvedId,
+      ids: namespaceIds,
+      name,
+    } = await changeNamespaceWithActions({
       db,
-      createServiceContext(getUiConfigForRoot(root)),
-    );
-    const namespaceIds = namespaces.map((namespace) => namespace.id);
-    const resolvedId = resolveShortId(namespaceId, namespaceIds, "Namespace");
-    await namespaceService.setDefault(
-      db,
-      createServiceContext(getUiConfigForRoot(root)),
-      resolvedId,
-    );
+      context: createServiceContext(getUiConfigForRoot(root)),
+      operation: "default",
+      target: namespaceId,
+    });
     console.log("Default namespace changed.");
     console.log(`  id  : ${shortId(resolvedId, namespaceIds)}`);
-    console.log(`  name: ${namespaces.find((namespace) => namespace.id === resolvedId)?.name}`);
+    console.log(`  name: ${name}`);
   });
 }
 

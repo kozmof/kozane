@@ -79,7 +79,9 @@ describe("namespace, status, and doctor CLI flow", () => {
   it("changes the default namespace and uses it for subsequent card commands", () => {
     const root = tempWorkspace();
     cli(root, "init");
-    const namespaceId = outputId(cli(root, "namespace", "create", "New default"));
+    const created = cli(root, "namespace", "create", "  New default  ");
+    const namespaceId = outputId(created);
+    expect(created).toContain("  name:   New default  \n");
 
     expect(cli(root, "namespace", "default", namespaceId)).toContain("Default namespace changed.");
     const namespaces = cli(root, "namespace", "list");
@@ -92,6 +94,41 @@ describe("namespace, status, and doctor CLI flow", () => {
     const missing = runCli(root, "namespace", "default", "ffff");
     expect(missing.status).not.toBe(0);
     expect(missing.stderr).toContain("Namespace not found: ffff");
+  }, 30_000);
+
+  it("creates complete namespaces with duplicate names and preserves the existing default", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const before = JSON.parse(cli(root, "db", "export")).tables;
+    const original = before.namespace.find((row: { is_default: number }) => row.is_default === 1);
+    cli(root, "namespace", "create", original.name);
+    const after = JSON.parse(cli(root, "db", "export")).tables;
+    expect(
+      after.namespace.filter((row: { name: string }) => row.name === original.name),
+    ).toHaveLength(2);
+    expect(after.namespace.filter((row: { is_default: number }) => row.is_default === 1)).toEqual([
+      original,
+    ]);
+    const created = after.namespace.find((row: { id: string }) => row.id !== original.id);
+    expect(
+      after.partition.filter(
+        (row: { namespace_id: string; is_default: number }) =>
+          row.namespace_id === created.id && row.is_default === 1,
+      ),
+    ).toHaveLength(1);
+    expect(
+      after.layer.filter(
+        (row: { namespace_id: string; is_default: number; position: number }) =>
+          row.namespace_id === created.id && row.is_default === 1 && row.position === 0,
+      ),
+    ).toHaveLength(1);
+    const blank = runCli(root, "namespace", "create", "  ");
+    expect(blank.status).toBe(1);
+    expect(blank.stderr).toContain("name is required");
+    const long = runCli(root, "namespace", "create", "x".repeat(256));
+    expect(long.status).toBe(1);
+    expect(long.stderr).toContain("name must be 255 characters or fewer");
+    expect(JSON.parse(cli(root, "db", "export")).tables).toEqual(after);
   }, 30_000);
 
   it("reports workspace entity counts and healthy diagnostics", () => {

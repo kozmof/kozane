@@ -128,6 +128,33 @@ It does not undo an origin's existing materialized rows. Authoritative and rebas
 history selection, baseline restoration and production reconciliation remain
 separate integration work.
 
+## CLI namespace creation and defaults
+
+`kozane namespace create` and `namespace default` use
+`cli/lib/namespace-action.ts`. Creation records one `namespaces.create` child
+at `["create"]`. Its generated bindings retain the namespace, default partition
+and default layer IDs together. The service validates and trims the stored
+name. The CLI still prints the supplied name and allows duplicate namespace
+names. Creation preserves the existing default and does not automatically set
+a default when the workspace has no namespace.
+
+Default selection resolves full or short IDs through the registered
+`defaultNamespace` reader. One `namespaces.setDefault` child at `["default"]`
+records the full ID. Replay retains that target after a rename or an ambiguous
+printed prefix. Selecting the existing default still records the action while
+retaining the final shared state.
+
+Native and Node WASM tests cover all three creation IDs, namespace validation,
+unchanged timestamps and local metadata, owned inputs and hooks, and atomic
+rollback after allocation, SQL, capture and deferred commit failures. Failed
+partition or layer insertion leaves no partial namespace. Fresh retries use
+fresh bindings. The fixed capture gate requires the portable suite in browser
+CI.
+
+Ordinary workspaces use in-memory groups. Trusted capture adapters can supply
+fresh bindings and all persistence hooks. Production capture routing and
+namespace deletion's managed-image integration remain pending.
+
 ## CLI layer movement
 
 `kozane layer move` now uses `cli/lib/layer-move-action.ts` to record a version 3
