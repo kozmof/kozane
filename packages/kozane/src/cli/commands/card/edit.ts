@@ -1,15 +1,14 @@
 import { withImageDeletion } from "../../../lib/server/image-assets.js";
-import { removeInTx, moveInTx } from "../../../services/cards.js";
+import { removeInTx } from "../../../services/cards.js";
 import { createServiceContext } from "../../../services/context.js";
-import { composeWrite } from "../../../db/database.js";
 import { ValidationError } from "../../../services/errors.js";
 /** Card edits: text, position, layer, partition, namespace, and deletion. */
 import { runWorkspaceCommand } from "../../lib/workspace-command.js";
-import { resolveShortId, shortId } from "../../lib/short-id.js";
+import { shortId } from "../../lib/short-id.js";
 import { resolveCardGroup } from "../../lib/card-refs.js";
 import { canvasBoundsForRoot } from "../../../lib/server/canvas.js";
 import { contentMaxForRoot } from "../../../lib/server/content-limit.js";
-import { getAllNamespaces } from "../../../db/api/namespace.js";
+import { moveCardsWithActions } from "../../lib/card-namespace-action.js";
 import { assignCardsWithActions } from "../../lib/card-assignment-action.js";
 import { editCardWithActions, moveCardWithActions } from "../../lib/card-change-action.js";
 import { type CardMoveOptions } from "./options.js";
@@ -129,39 +128,13 @@ export async function cardSetNamespace(
       contentMax: contentMaxForRoot(root),
       ...canvasBoundsForRoot(root),
     });
-    const { cardIds, namespaces, targetNamespaceId } = await composeWrite(db, async (tx) => {
-      const { cardIds, namespaceId: sourceNamespaceId } = await resolveCardGroup(
-        tx,
-        requestedCardIds,
-      );
-      const namespaces = await getAllNamespaces({ db: tx });
-      const targetNamespaceId = resolveShortId(
-        requestedNamespaceId,
-        namespaces.map(({ id }) => id),
-        "Namespace",
-      );
-      try {
-        await moveInTx(tx, context, sourceNamespaceId, { cardIds, targetNamespaceId });
-      } catch (error) {
-        if (error instanceof ValidationError)
-          throw new Error(
-            error.message === "Target namespace not found"
-              ? "Target namespace not found."
-              : error.message === "Target namespace must differ from source"
-                ? error.message
-                : "Cards must belong to the same source namespace.",
-            { cause: error },
-          );
-        throw error;
-      }
-      return { cardIds, namespaces, targetNamespaceId };
+    const { cardIds, namespaceIds, targetNamespaceId } = await moveCardsWithActions({
+      db,
+      context,
+      cards: requestedCardIds,
+      target: requestedNamespaceId,
     });
     console.log(`${cardIds.length} ${cardIds.length === 1 ? "card" : "cards"} moved to namespace.`);
-    console.log(
-      `  namespace: ${shortId(
-        targetNamespaceId,
-        namespaces.map(({ id }) => id),
-      )}`,
-    );
+    console.log(`  namespace: ${shortId(targetNamespaceId, namespaceIds)}`);
   });
 }

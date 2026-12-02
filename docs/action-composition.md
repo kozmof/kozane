@@ -334,6 +334,37 @@ gate requires the portable suite in browser CI. Ordinary workspaces use
 in-memory groups. Production capture and managed-image retention routing remain
 separate integration work.
 
+## CLI card namespace moves
+
+`kozane card namespace` uses `cli/lib/card-namespace-action.ts`. Its registered
+reader resolves workspace-wide card references, the source namespace and the
+destination namespace. One `cards.move` child at `["move"]` records their full
+IDs. Replay bypasses CLI reference lookup, so changed defaults or ambiguous
+printed prefixes cannot redirect the selected cards or destination.
+
+The service still matches partitions and layers by their current exact names.
+Missing destinations retain historical names verbatim, including whitespace or
+empty names. For each table, creating one missing name retains the existing
+unkeyed entity binding. Creating several missing names uses separate paths
+containing `"move"` and the JSON-encoded name. These paths preserve distinct IDs
+regardless of read order. Multiple-name creation follows card-ID order so new
+layer positions also replay consistently. Successful single-name recordings
+from contracts 1, 2 and 3 retain their existing paths. Replay refuses and rolls
+back if a changed destination requires an allocation path absent from the recording.
+
+Moves retain the existing destination stacking rules, release inventory storage
+and remove selected cards from glue groups. Links to taskspaces placed outside
+the destination are cleared. Unplaced and destination taskspace links, scope
+memberships, canvas positions, exact shared timestamps and local metadata stay
+intact. CLI output, batch limits and service refusals retain their existing
+behavior. Capture-hook errors keep their own messages.
+
+Native and Node WASM tests cover legacy bindings, multiple-name creation,
+reference-independent replay, owned inputs and hooks, and SQL, allocation,
+capture and deferred commit rollback with fresh retries. The portable suite is
+required in browser CI. Ordinary workspaces use in-memory groups. Production
+capture routing remains pending.
+
 ## CLI glue and list alignment
 
 `kozane card glue` and `card unglue` use `cli/lib/card-glue-action.ts`.

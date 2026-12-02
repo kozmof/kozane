@@ -45,6 +45,81 @@ afterEach(() => {
 });
 
 describe("additional card lifecycle commands", () => {
+  it("creates distinct destination partitions and layers for a namespace move", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const source = outputId(cli(root, "namespace", "create", "Source"));
+    const target = outputId(cli(root, "namespace", "create", "Target"));
+    const alpha = outputId(cli(root, "partition", "add", "Alpha", "--namespace", source));
+    const beta = outputId(cli(root, "partition", "add", "Beta", "--namespace", source));
+    cli(root, "layer", "add", "Draft", "--namespace", source);
+    cli(root, "layer", "add", "Review", "--namespace", source);
+    const first = outputId(
+      cli(
+        root,
+        "card",
+        "add",
+        "First",
+        "--namespace",
+        source,
+        "--partition",
+        alpha,
+        "--layer",
+        "Draft",
+      ),
+    );
+    const second = outputId(
+      cli(
+        root,
+        "card",
+        "add",
+        "Second",
+        "--namespace",
+        source,
+        "--partition",
+        beta,
+        "--layer",
+        "Review",
+      ),
+    );
+    expect(cli(root, "card", "namespace", target, first, second)).toContain(
+      "2 cards moved to namespace.",
+    );
+    const tables = JSON.parse(cli(root, "db", "export")).tables;
+    const destination = tables.namespace.find((row: { name: string }) => row.name === "Target").id;
+    const partitions = tables.partition.filter(
+      (row: { namespace_id: string }) => row.namespace_id === destination,
+    );
+    const layers = tables.layer.filter(
+      (row: { namespace_id: string }) => row.namespace_id === destination,
+    );
+    expect(partitions.map((row: { name: string }) => row.name).sort()).toEqual([
+      "Alpha",
+      "Beta",
+      "General",
+    ]);
+    expect(layers.map((row: { name: string }) => row.name).sort()).toEqual([
+      "Base",
+      "Draft",
+      "Review",
+    ]);
+    for (const [content, partition, layer] of [
+      ["First", "Alpha", "Draft"],
+      ["Second", "Beta", "Review"],
+    ]) {
+      expect(tables.card.find((row: { content: string }) => row.content === content)).toMatchObject(
+        {
+          partition_id: partitions.find((row: { name: string }) => row.name === partition).id,
+          layer_id: layers.find((row: { name: string }) => row.name === layer).id,
+        },
+      );
+    }
+    const refused = runCli(root, "card", "namespace", target, first);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("Target namespace must differ from source");
+    expect(JSON.parse(cli(root, "db", "export")).tables).toEqual(tables);
+  }, 30_000);
+
   it("reassigns a partition batch and refuses mixed namespaces without changing rows", () => {
     const root = tempWorkspace();
     cli(root, "init");

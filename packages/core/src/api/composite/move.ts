@@ -30,7 +30,7 @@ type RemapCardsByName = {
   current: { cardId: string; name: string }[];
   /** Target partitions or layers matched against `current` by name. */
   targets: { id: string; name: string }[];
-  create: (name: string) => Promise<string>;
+  create: (name: string, allocationPath: readonly string[]) => Promise<string>;
   assign: (targetId: string, cardIds: string[]) => Promise<void>;
 };
 
@@ -47,11 +47,24 @@ async function remapCardsByName({
   // Group cards by the resolved target ID in one pass to avoid a second lookup.
   // Index targets once so each card needs one map lookup.
   const targetIdByName = new Map(targets.map(({ id, name }) => [name, id]));
+  const missingNames = new Set(
+    current.map(({ name }) => name).filter((name) => !targetIdByName.has(name)),
+  );
+  // New layers append in creation order. Stabilize that order as well as their IDs
+  // for the multiple-name case, which previously collided under action bindings.
+  const ordered =
+    missingNames.size > 1
+      ? current.toSorted((left, right) =>
+          left.cardId < right.cardId ? -1 : left.cardId > right.cardId ? 1 : 0,
+        )
+      : current;
   const groups = new Map<string, string[]>();
-  for (const { cardId, name } of current) {
+  for (const { cardId, name } of ordered) {
     let targetId = targetIdByName.get(name);
     if (targetId === undefined) {
-      targetId = await create(name);
+      // Single-name moves retain their historical binding path. Multiple names need
+      // distinct keys independent of row order. JSON also supports empty historical names.
+      targetId = await create(name, missingNames.size > 1 ? ["move", JSON.stringify(name)] : []);
       targetIdByName.set(name, targetId);
     }
     const group = groups.get(targetId) ?? [];
@@ -104,7 +117,8 @@ export async function moveCardsToNamespaceInTx({
     await remapCardsByName({
       current: cardPartitions.map(({ cardId, partitionName }) => ({ cardId, name: partitionName })),
       targets: await getAllPartitions({ db: tx, namespaceId: targetNamespaceId }),
-      create: (name) => addPartition({ db: tx, namespaceId: targetNamespaceId, name }),
+      create: (name, allocationPath) =>
+        addPartition({ db: tx, namespaceId: targetNamespaceId, name, allocationPath }),
       assign: async (partitionId, ids) => {
         for (const batch of chunked(ids, { size: BATCH_MAX }))
           await tx.update(cardTable).set({ partitionId }).where(inArray(cardTable.id, batch));
@@ -115,7 +129,8 @@ export async function moveCardsToNamespaceInTx({
     await remapCardsByName({
       current: cardLayers.map(({ cardId, layerName }) => ({ cardId, name: layerName })),
       targets: await getAllLayers({ db: tx, namespaceId: targetNamespaceId }),
-      create: async (name) => (await addLayer({ db: tx, namespaceId: targetNamespaceId, name })).id,
+      create: async (name, allocationPath) =>
+        (await addLayer({ db: tx, namespaceId: targetNamespaceId, name, allocationPath })).id,
       // Partitions were remapped above, so the cards already belong to the target namespace
       // and the layer move's ownership check holds.
       assign: async (layerId, ids) => {
