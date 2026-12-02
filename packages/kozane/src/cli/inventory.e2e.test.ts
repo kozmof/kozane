@@ -45,6 +45,34 @@ afterEach(() => {
 });
 
 describe("inventory service CLI integration", () => {
+  it("reports refitted text edits and preserves timestamps when normalized text is unchanged", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const edited = outputId(cli(root, "card", "add", "Small"));
+    const neighbor = outputId(cli(root, "card", "add", "Neighbor"));
+    const inventory = outputId(cli(root, "inventory", "add", "--x", "10", "--y", "20"));
+    cli(root, "inventory", "put", inventory, edited, "--slot", "0");
+    cli(root, "inventory", "put", inventory, neighbor, "--slot", "6");
+    const before = JSON.parse(cli(root, "db", "export")).tables;
+    const long = "Line\n".repeat(30).trim();
+    expect(cli(root, "card", "edit", edited, long)).toContain(
+      "moved to inventory slot 1 to fit its text",
+    );
+    const after = JSON.parse(cli(root, "db", "export")).tables;
+    const saved = after.card.find((row: { content: string }) => row.content === long);
+    expect(saved.inventory_slot).toBe(1);
+    expect(saved.created_at).toBe(
+      before.card.find((row: { content: string }) => row.content === "Small").created_at,
+    );
+    expect(after.card.find((row: { content: string }) => row.content === "Neighbor")).toEqual(
+      before.card.find((row: { content: string }) => row.content === "Neighbor"),
+    );
+    const unchanged = cli(root, "card", "edit", edited, "  " + long + "  ");
+    expect(unchanged).toContain("Card updated.");
+    expect(unchanged).not.toContain("moved to inventory slot");
+    expect(JSON.parse(cli(root, "db", "export")).tables).toEqual(after);
+  }, 30000);
+
   it("creates renames stores takes repairs and deletes through short IDs", () => {
     const root = tempWorkspace();
     cli(root, "init");

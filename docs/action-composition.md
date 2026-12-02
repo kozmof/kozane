@@ -253,6 +253,34 @@ Native and Node WASM tests cover these paths and no-op capture. The fixed captur
 gate requires the portable assignment suite in browser CI. Ordinary workspaces
 use in-memory groups. Production capture routing remains pending.
 
+## CLI card position and text changes
+
+`kozane card move` and `card edit` use `cli/lib/card-change-action.ts`. Registered
+readers resolve workspace-wide card references and the owning namespace. Moves
+read only the selected card's position. They preserve relative offsets and
+untouched axes, round and clamp coordinates to the workspace bounds, and record
+`cards.updatePositions` at `["move"]` with concrete coordinates. Replay does not
+apply relative offsets again to the destination's current position.
+
+Text edits record `cards.update` at `["edit"]` with the full namespace and card
+IDs and requested text. The service validates and normalizes content, binds its
+clock, and performs inventory refits within the same child. CLI output uses the
+actual refit result. Changed text uses the recorded timestamp. Normalized text
+that matches the stored content preserves the existing timestamp exactly.
+Position changes allocate no clocks and preserve both shared timestamps.
+
+The helpers own request fields, context and capture hooks before entering the
+root. Replay uses recorded IDs, coordinates and clock bindings after references,
+defaults or current card state change. SQL, clock allocation, capture completion
+and deferred commit failures leave rows and history unchanged. Capture validation
+errors retain their own messages. Inventory refit refusals keep the existing CLI
+message and roll back the text change.
+
+Native and Node WASM tests cover these paths and no-op capture. The fixed capture
+gate requires the portable suite in browser CI. Ordinary workspaces use
+in-memory groups. Production capture and managed-image retention routing remain
+separate integration work.
+
 ## Verify composition
 
 The shared fixture covers recorded read arguments, callback-free replay, named

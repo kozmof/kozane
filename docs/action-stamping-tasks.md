@@ -69,6 +69,15 @@ and SQL, capture and deferred commit rollback. Scope, inventory transfer and
 assignment helpers now share card-array copying. The portable assignment suite
 is required in browser CI. Production capture routing remains pending.
 
+Live card move and edit commands now use registered readers and version 3
+children. Moves record concrete positions after relative offset resolution and
+workspace clamping. Text edits retain service validation, normalization, recorded
+clocks and inventory refits. Native and Node WASM tests cover exact unchanged
+timestamps, no-op capture, changed replay state, owned fields, context and hooks,
+clock refusal, and SQL, capture and deferred commit rollback. The portable suite
+is required in browser CI. Production capture and managed-image retention
+routing remain pending.
+
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
 repeat setup before handlers and verify again after completion. Libsql and Node
@@ -1197,6 +1206,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Migrate live CLI warp deletion and inventory rename and deletion to registered read helpers and version 3 children with resolved full IDs. Preserve namespace checks, reference and output ordering, name validation and released card output. Verify exact card timestamps and positions, retained local evidence, no-op rename capture, request and hook ownership, replay after ambiguous references and changed defaults, and SQL, capture and deferred commit rollback on native and Node WASM. Require the portable suite in browser CI and keep creation and production capture routing separate.
 - [x] Migrate live CLI inventory put and take to registered readers and version 3 storage children. Preserve workspace-wide card references, selected-card namespace checks, placement output, glue cleanup, slot validation and CLI refusals. Record full IDs and explicit clamped take coordinates. Verify displaced cards, exact timestamps, no-op storage, owned arrays, options, context and hooks, ambiguous replay references, retained local metadata and SQL, capture and deferred commit rollback on native and Node WASM. Require the portable suite in browser CI and keep inventory creation and production capture routing separate.
 - [x] Migrate live CLI card layer and partition assignment to a registered reader and version 3 children with full resolved IDs. Preserve workspace-wide card references, card-derived namespaces, layer name matching, target and output ordering, stacking rules and CLI refusals. Share card-array copying with scope and inventory transfers. Verify exact timestamps, retained storage, glue and attachments, no-op capture, owned references and hooks, replay after changed names, defaults and prefixes, and SQL, capture and deferred commit rollback on native and Node WASM. Require the portable suite in browser CI and keep production capture routing separate.
+- [x] Migrate live CLI card move and text edit to registered readers and version 3 children. Record full IDs, concrete positions and text clocks. Preserve relative offsets, untouched axes, workspace bounds, text validation and normalization, exact unchanged timestamps, inventory refits and CLI output. Verify no-op capture, owned fields, context and hooks, changed replay state, clock refusal, retained local metadata and SQL, capture and deferred commit rollback on native and Node WASM. Require the portable suite in browser CI and keep production capture and managed-image retention routing separate.
 - [x] Enforce handler ownership, sequential child calls and refusal of parent SQL while a child is active in opted-in execution scopes.
 - [x] Reserve child admission before caller-controlled input copying, path reads and ID allocation. Recheck scoped allocation ownership after source callbacks, roll back caught reentrant failures and verify fresh retries on native and Node WASM adapters. Require these checks in every capture gate while preserving provider-side allocations at other paths.
 - [x] Add a root failure latch that survives caught child errors and SQL savepoints, and check it before transaction commit.
