@@ -45,6 +45,33 @@ afterEach(() => {
 });
 
 describe("additional card lifecycle commands", () => {
+  it("reassigns a partition batch and refuses mixed namespaces without changing rows", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const source = outputId(cli(root, "namespace", "create", "Source"));
+    const other = outputId(cli(root, "namespace", "create", "Other"));
+    const target = outputId(cli(root, "partition", "add", "Archive", "--namespace", source));
+    const first = outputId(cli(root, "card", "add", "First", "--namespace", source));
+    const second = outputId(cli(root, "card", "add", "Second", "--namespace", source));
+    const foreign = outputId(cli(root, "card", "add", "Foreign", "--namespace", other));
+    const before = JSON.parse(cli(root, "db", "export")).tables;
+    const refused = runCli(root, "card", "partition", target, first, foreign);
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toContain("Cards must belong to the same namespace.");
+    expect(JSON.parse(cli(root, "db", "export")).tables).toEqual(before);
+    expect(cli(root, "card", "partition", target, first, second)).toContain(
+      "2 cards moved to partition.",
+    );
+    const tables = JSON.parse(cli(root, "db", "export")).tables;
+    const partition = tables.partition.find((row: { name: string }) => row.name === "Archive");
+    expect(
+      tables.card.filter((row: { partition_id: string }) => row.partition_id === partition.id),
+    ).toHaveLength(2);
+    expect(tables.card.find((row: { content: string }) => row.content === "Foreign")).toMatchObject(
+      before.card.find((row: { content: string }) => row.content === "Foreign"),
+    );
+  }, 30000);
+
   it("edits, re-partitions, moves between namespaces, and deletes cards by short ID", () => {
     const root = tempWorkspace();
     cli(root, "init");

@@ -227,6 +227,32 @@ references, glue cleanup and placement results. The fixed capture gate includes
 this portable suite in browser CI. Ordinary workspaces use in-memory groups.
 Production capture routing and inventory creation remain pending.
 
+## CLI card layer and partition assignment
+
+`kozane card layer` and `card partition` use
+`cli/lib/card-assignment-action.ts`. Its registered reader resolves card
+references against workspace-wide IDs and derives the namespace from the first
+selected card. Layer targets retain exact-name, case-insensitive name and ID
+matching in position and ID order. Partition targets retain namespace-scoped
+ID lookup and ID ordering for output.
+
+The callback records `cards.setLayer` or `cards.setPartition` at `["assign"]`
+with full card, namespace and target IDs. Layer assignment retains the service's
+stacking rules. Partition assignment retains batch ownership checks. Both
+preserve storage, glue, taskspace attachments, canvas positions and shared card
+timestamps. Replay uses the recorded targets after names, defaults or short-ID
+ambiguity change.
+
+Scope, inventory transfer and assignment helpers share dense card-array copying
+in `cli/lib/card-reference-input.ts`. The helpers own references and hooks before
+boundary entry and reject sparse arrays, accessors and extra fields without
+invoking getters. SQL, capture completion and deferred commit failures roll back
+rows and history together. Service failures retain the existing CLI messages.
+
+Native and Node WASM tests cover these paths and no-op capture. The fixed capture
+gate requires the portable assignment suite in browser CI. Ordinary workspaces
+use in-memory groups. Production capture routing remains pending.
+
 ## Verify composition
 
 The shared fixture covers recorded read arguments, callback-free replay, named

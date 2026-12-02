@@ -11,6 +11,7 @@ import { namespaceTable, scopeTable, cardTable, partitionTable } from "../../db/
 import { pickNamespaceId } from "./namespace-selection.js";
 import { resolveShortId } from "./short-id.js";
 import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import { ownCardReferences } from "./card-reference-input.js";
 
 type Operation = "delete" | "add" | "remove";
 type Request = { operation: Operation; scope: string; namespace?: string; cards: string[] };
@@ -30,26 +31,10 @@ function ownRequest(input: unknown): Request {
     (value.namespace !== undefined && typeof value.namespace !== "string")
   )
     throw Error("Invalid scope action request");
-  const cards: string[] = [];
-  if (value.operation !== "delete") {
-    if (!Array.isArray(value.cards)) throw Error("Invalid scope card references");
-    const fields = Object.getOwnPropertyDescriptors(value.cards as object);
-    const length = fields.length.value;
-    if (
-      typeof length !== "number" ||
-      !Number.isSafeInteger(length) ||
-      length < 0 ||
-      length > 100_000 ||
-      Reflect.ownKeys(fields).length !== length + 1
-    )
-      throw Error("Invalid scope card references");
-    for (let index = 0; index < length; index++) {
-      const field = fields[index];
-      if (!field || !("value" in field) || typeof field.value !== "string")
-        throw Error("Invalid scope card references");
-      cards.push(field.value);
-    }
-  }
+  const cards =
+    value.operation === "delete"
+      ? []
+      : ownCardReferences(value.cards, "Invalid scope card references");
   return {
     operation: value.operation,
     scope: value.scope,

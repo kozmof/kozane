@@ -1,27 +1,16 @@
 import { withImageDeletion } from "../../../lib/server/image-assets.js";
-import {
-  updateInTx,
-  updatePositionsInTx,
-  setLayerInTx,
-  removeInTx,
-  setPartitionInTx,
-  moveInTx,
-} from "../../../services/cards.js";
+import { updateInTx, updatePositionsInTx, removeInTx, moveInTx } from "../../../services/cards.js";
 import { createServiceContext } from "../../../services/context.js";
 import { composeWrite } from "../../../db/database.js";
 import { ValidationError } from "../../../services/errors.js";
 /** Card edits: text, position, layer, partition, namespace, and deletion. */
-import { eq } from "drizzle-orm";
 import { runWorkspaceCommand } from "../../lib/workspace-command.js";
-import { partitionTable, cardTable } from "../../../db/schema.js";
-import { getAllLayers } from "../../../db/api/layer.js";
 import { findById, resolveShortId, shortId } from "../../lib/short-id.js";
 import { loadCards, movedCoordinate, resolveCardGroup } from "../../lib/card-refs.js";
-import { resolveLayerRef } from "../../lib/layer-ref.js";
 import { canvasBoundsForRoot, clampToBounds } from "../../../lib/server/canvas.js";
 import { contentMaxForRoot } from "../../../lib/server/content-limit.js";
 import { getAllNamespaces } from "../../../db/api/namespace.js";
-import { getAllPartitions } from "../../../db/api/partition.js";
+import { assignCardsWithActions } from "../../lib/card-assignment-action.js";
 import { type CardMoveOptions } from "./options.js";
 
 /**
@@ -34,38 +23,16 @@ export async function cardSetLayer(requestedCardId: string, requestedLayer: stri
       contentMax: contentMaxForRoot(root),
       ...canvasBoundsForRoot(root),
     });
-    const { cards, cardId, layer } = await composeWrite(db, async (tx) => {
-      const cards = await tx
-        .select({ id: cardTable.id, namespaceId: partitionTable.namespaceId })
-        .from(cardTable)
-        .innerJoin(partitionTable, eq(cardTable.partitionId, partitionTable.id));
-      const cardId = resolveShortId(
-        requestedCardId,
-        cards.map(({ id }) => id),
-        "Card",
-      );
-      const { namespaceId } = findById(cards, cardId, "Card");
-      const layers = await getAllLayers({ db: tx, namespaceId });
-      const layerId = resolveLayerRef(layers, requestedLayer);
-
-      try {
-        await setLayerInTx(tx, context, namespaceId, { cardIds: [cardId], layerId });
-      } catch (error) {
-        if (error instanceof ValidationError)
-          throw new Error("Card and layer do not belong to the same namespace.", { cause: error });
-        throw error;
-      }
-      const layer = findById(layers, layerId, "Layer");
-      return { cards, cardId, layer };
+    const { allIds, cardIds, targetName } = await assignCardsWithActions({
+      db,
+      context,
+      operation: "layer",
+      cards: [requestedCardId],
+      target: requestedLayer,
     });
     console.log("Card moved to another layer.");
-    console.log(
-      `  id   : ${shortId(
-        cardId,
-        cards.map(({ id }) => id),
-      )}`,
-    );
-    console.log(`  layer: ${layer.name}`);
+    console.log(`  id   : ${shortId(cardIds[0], allIds)}`);
+    console.log(`  layer: ${targetName}`);
   });
 }
 
@@ -164,35 +131,15 @@ export async function cardSetPartition(
       contentMax: contentMaxForRoot(root),
       ...canvasBoundsForRoot(root),
     });
-    const { cardIds, partitions, partitionId } = await composeWrite(db, async (tx) => {
-      const { cardIds, namespaceId } = await resolveCardGroup(tx, requestedCardIds);
-      const partitions = await getAllPartitions({ db: tx, namespaceId });
-      const partitionId = resolveShortId(
-        requestedPartitionId,
-        partitions.map(({ id }) => id),
-        "Partition",
-      );
-      try {
-        await setPartitionInTx(tx, context, namespaceId, { cardIds, partitionId });
-      } catch (error) {
-        if (error instanceof ValidationError)
-          throw new Error(
-            error.message === "Some cards do not belong to this namespace"
-              ? "Cards must belong to the same namespace."
-              : "Partition does not belong to the cards' namespace.",
-            { cause: error },
-          );
-        throw error;
-      }
-      return { cardIds, partitions, partitionId };
+    const { cardIds, targetIds, targetId } = await assignCardsWithActions({
+      db,
+      context,
+      operation: "partition",
+      cards: requestedCardIds,
+      target: requestedPartitionId,
     });
     console.log(`${cardIds.length} ${cardIds.length === 1 ? "card" : "cards"} moved to partition.`);
-    console.log(
-      `  partition: ${shortId(
-        partitionId,
-        partitions.map(({ id }) => id),
-      )}`,
-    );
+    console.log(`  partition: ${shortId(targetId, targetIds)}`);
   });
 }
 

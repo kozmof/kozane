@@ -35,6 +35,7 @@ export default defineConfig({
       "packages/kozane/src/cli/lib/scope-action.test.ts",
       "packages/kozane/src/cli/lib/record-management-action.test.ts",
       "packages/kozane/src/cli/lib/inventory-transfer-action.test.ts",
+      "packages/kozane/src/cli/lib/card-assignment-action.test.ts",
       "scripts/database-parity/*.test.ts",
     ],
     environment: "node",

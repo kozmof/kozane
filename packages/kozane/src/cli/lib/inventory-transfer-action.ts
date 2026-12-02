@@ -14,6 +14,7 @@ import { cardTable, partitionTable, inventoryTable } from "../../db/schema.js";
 import { clamp } from "../../lib/constants.js";
 import { findById, resolveShortId } from "./short-id.js";
 import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import { ownCardReferences } from "./card-reference-input.js";
 
 type PutRequest = { operation: "put"; inventory: string; slot?: number };
 type TakeRequest = { operation: "take"; x?: number; y?: number };
@@ -40,25 +41,7 @@ const TAKE_REFUSAL: Record<Extract<TakeResult, { ok: false }>["reason"], string>
 };
 
 function ownCards(input: unknown): string[] {
-  if (!Array.isArray(input)) throw Error("Invalid inventory card references");
-  const fields = Object.getOwnPropertyDescriptors(input as object),
-    length = fields.length.value;
-  if (
-    typeof length !== "number" ||
-    !Number.isSafeInteger(length) ||
-    length < 0 ||
-    length > 100_000 ||
-    Reflect.ownKeys(fields).length !== length + 1
-  )
-    throw Error("Invalid inventory card references");
-  const cards: string[] = [];
-  for (let index = 0; index < length; index++) {
-    const field = fields[index];
-    if (!field || !("value" in field) || typeof field.value !== "string")
-      throw Error("Invalid inventory card references");
-    cards.push(field.value);
-  }
-  return cards;
+  return ownCardReferences(input, "Invalid inventory card references");
 }
 
 function ownRequest(options: CommonOptions & (PutRequest | TakeRequest)) {
