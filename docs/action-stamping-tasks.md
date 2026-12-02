@@ -146,8 +146,20 @@ execution is required in CI. Image upload and cleanup keep their existing host
 workflow. Creation and text edits complete referenced local uploads atomically
 through an owned host callback before capture publication. Replay leaves local
 upload records unchanged. SQL, callback, publication and commit failures roll
-back both shared changes and local completion. Production capture,
-managed-image history integration and batch creation remain pending.
+back both shared changes and local completion. Production capture and
+managed-image history integration remain pending.
+
+Live CLI card squash now records one version 4 `cards.createBatch` child after
+the shared creation reader resolves full targets. Parsed fragments and coordinates
+are recorded, with generated inventory and card IDs and one timestamp across
+insert chunks. Splitting, namespace inventory numbering, layout, scope membership
+and output stay in place. Contracts 1, 2 and 3 reject the new intent. Version 4
+initially supports schema 39 without changing the database schema or export
+format. Native and Node WASM tests cover replay under reversed reads, changed
+defaults and names, nested composition, exact retained metadata, owned requests,
+validation and rollback after allocation, SQL, capture and commit failures.
+Packed consumers check the public API on both adapters. Browser execution remains
+assigned to CI, and production capture routing remains pending.
 
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
@@ -178,15 +190,16 @@ The opt-in service registry now installs real handlers for every declared
 syncable database kind and `system.compose`. Version 1 supports schemas 19–39.
 Versions 2 and 3 support schemas 20–39 and require explicit host recovery
 registrations for the five local-only file kinds. Version 3 registers
-`system.import` and supports imports as composition children. Application and CLI
-import routing, durable recovery and persistence remain pending.
+`system.import` and supports imports as composition children. Version 4 adds
+`cards.createBatch` on schema 39 with the same recovery requirements. Application
+and CLI import routing, durable recovery and persistence remain pending.
 
-The public `@kozane/core/actions` entry now exposes opt-in version 3 service
+The public `@kozane/core/actions` entry now exposes opt-in version 3 and 4 service
 execution, binding providers, composition and replay sessions. Portable capture
 tests use the same scope and provider ownership through the public entry. Packed
-libsql and Node WASM consumers cover imports, explicit repair, replay and failed
-publication. This entry does not install production capture tables or activate
-guards. Live CLI routing remains pending.
+libsql and Node WASM consumers cover imports, batch creation, explicit repair,
+replay and failed publication. This entry does not install production capture tables or activate
+guards. Production CLI capture routing remains pending.
 
 `system.repair` now accepts the explicit `inventories` target and runs the real
 workspace-wide repair service in its action transaction. Replay can resolve
@@ -1286,7 +1299,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Migrate live CLI scope creation to one version 3 child with a generated scope ID binding. Preserve workspace-wide creation without namespaces, trimmed names, blank and oversized name errors, case-sensitive uniqueness, exact duplicate-name wording and output. Verify identity replay after defaults change, name-conflict replay refusal, complete capture requirements, owned inputs and hooks, exact timestamps, retained local metadata and SQL, allocation, capture and deferred commit rollback with fresh retries on native and Node WASM. Keep capture-hook conflicts and SQL uniqueness failures separate from application name errors. Require the existing portable scope suite in browser CI and keep production capture routing separate.
 - [x] Migrate live CLI single-card database creation to a registered reader and one version 3 child with full namespace, partition, layer and optional scope IDs. Reuse reference helpers through a select-only capability. Preserve lookup order, defaults, layer-name matching, content validation and normalization, bounds, stacking, scope membership and output. Bind the new card ID and one clock for both creation timestamps. Verify replay after changed defaults, names and prefixes, owned inputs and hooks, exact existing timestamps, retained local metadata and SQL, membership, capture, deferred commit and allocation rollback with fresh retries on native and Node WASM. Require the portable suite in browser CI and keep production capture and managed-image history integration separate.
 - [x] Preserve atomic local image-upload completion for action-dispatched CLI card creation and text edits through an owned host callback before capture publication. Keep completion out of recorded child inputs and shared replay. Verify exact imported pin timestamps, unchanged unrelated pins, completion and shared-write rollback after SQL, local callback, capture and deferred commit failures, fresh retries and replay with unchanged destination-local bookkeeping on native and Node WASM. Retain successful image deletion after local completion and installed pin protection when creation fails.
-- [ ] Migrate CLI card squash through a versioned batch-creation boundary while preserving splitting, inventory naming, layout, generated IDs, one shared timestamp, scoped membership and rollback.
+- [x] Migrate CLI card squash through a version 4 batch-creation boundary while preserving splitting, inventory naming, layout, generated IDs, one shared timestamp across insert chunks, scoped membership and rollback. Keep contracts 1, 2 and 3 unchanged. Verify replay, owned requests, validation, retained exact metadata and SQL, allocation, capture and deferred commit rollback on native and Node WASM. Check packed public consumers and require the portable suite in browser CI. Keep production capture routing separate.
 - [x] Enforce handler ownership, sequential child calls and refusal of parent SQL while a child is active in opted-in execution scopes.
 - [x] Reserve child admission before caller-controlled input copying, path reads and ID allocation. Recheck scoped allocation ownership after source callbacks, roll back caught reentrant failures and verify fresh retries on native and Node WASM adapters. Require these checks in every capture gate while preserving provider-side allocations at other paths.
 - [x] Add a root failure latch that survives caught child errors and SQL savepoints, and check it before transaction commit.

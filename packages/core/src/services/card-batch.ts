@@ -1,4 +1,5 @@
 import { withActionService } from "../actions/service-frame.js";
+export type { CardBatchCreateInput } from "./inputs.js";
 import { and, eq } from "drizzle-orm";
 import type { Tx } from "../database.js";
 import { partitionTable, cardTable } from "../schema.js";

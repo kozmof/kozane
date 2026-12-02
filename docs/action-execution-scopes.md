@@ -13,6 +13,17 @@ public context, result, binding and error types. `CompositionOptionsV3` and
 `CompositionAccessV3` pin typed composition dispatch to version 3 inputs and
 syncable kinds.
 
+Contract version 4 adds `cards.createBatch` on schema 39. Use
+`createServiceActionRegistryV4` and `composeActionsV4` with `ActionInputsV4`,
+`CompositionOptionsV4`, `CompositionAccessV4` and `LocalRecoveryHandlersV4`.
+It inherits version 3 intents and uses the same binding providers, root runner
+and replay sessions. Earlier contracts reject the new kind. The handler accepts
+full namespace, partition, layer and optional scope IDs, parsed string fragments
+and optional coordinates. It creates an inventory and the complete card batch
+atomically, with bound IDs and one creation timestamp across insert chunks.
+See [CLI batch creation](action-composition.md#cli-batch-card-creation) for the
+adapter boundary and replay rules.
+
 Register all five local recovery handlers when creating the service registry.
 Each handler belongs to the host's explicit file recovery workflow. Local-only
 operations remain unavailable through normal root execution and composition

@@ -3,9 +3,11 @@ import { v7 as uuidv7 } from "uuid";
 import {
   createActionBindings,
   createServiceActionRegistryV3,
+  createServiceActionRegistryV4,
   type ActionBindings,
   type CompositionPersistence,
   type CompositionOptionsV3,
+  type CompositionOptionsV4,
   type CompositionReaders,
   type ActionGroupResult,
 } from "@kozane/core/actions";
@@ -22,12 +24,49 @@ type CliReferenceAction = Pick<
   CompositionOptionsV3<ServiceContext, CompositionReaders>,
   "id" | "bindings" | "registry" | "value" | "schemaVersion" | "enter" | "leave" | "complete"
 >;
+type CliReferenceActionV4 = Pick<
+  CompositionOptionsV4<ServiceContext, CompositionReaders>,
+  keyof CliReferenceAction
+>;
+
+function localRecoveryHandlers() {
+  const recover = async () => {
+    throw Error("CLI database actions do not perform filesystem recovery");
+  };
+  return {
+    "taskspaces.createFile": { recover },
+    "taskspaces.saveFile": { recover },
+    "taskspaces.createDirectory": { recover },
+    "taskspaces.renameEntry": { recover },
+    "taskspaces.removeEntry": { recover },
+  };
+}
 
 export function prepareCliReferenceAction(
   context: ServiceContext,
   recording?: CliActionRecording,
   completeLocal?: (tx: Tx) => Promise<void>,
 ): CliReferenceAction {
+  return prepareCliAction(context, recording, completeLocal, () =>
+    createServiceActionRegistryV3(localRecoveryHandlers()),
+  );
+}
+
+export function prepareCliReferenceActionV4(
+  context: ServiceContext,
+  recording?: CliActionRecording,
+): CliReferenceActionV4 {
+  return prepareCliAction(context, recording, undefined, () =>
+    createServiceActionRegistryV4(localRecoveryHandlers()),
+  );
+}
+
+function prepareCliAction<R>(
+  context: ServiceContext,
+  recording: CliActionRecording | undefined,
+  completeLocal: ((tx: Tx) => Promise<void>) | undefined,
+  makeRegistry: () => R,
+): Omit<CliReferenceAction, "registry"> & { readonly registry: R } {
   if (completeLocal !== undefined && typeof completeLocal !== "function")
     throw Error("Invalid local card completion hook");
   const hooks: CompositionPersistence = recording ? { ...recording.persistence } : {};
@@ -39,16 +78,7 @@ export function prepareCliReferenceAction(
   const suppliedId = recording?.id,
     suppliedBindings = recording?.bindings;
   const value = createServiceContext(context);
-  const recover = async () => {
-    throw Error("CLI database actions do not perform filesystem recovery");
-  };
-  const registry = createServiceActionRegistryV3({
-    "taskspaces.createFile": { recover },
-    "taskspaces.saveFile": { recover },
-    "taskspaces.createDirectory": { recover },
-    "taskspaces.renameEntry": { recover },
-    "taskspaces.removeEntry": { recover },
-  });
+  const registry = makeRegistry();
   const allocate = recording ? undefined : uuidv7;
   const id = recording ? suppliedId! : allocate!();
   const bindings = recording

@@ -9,13 +9,23 @@ import { resolvePartitionId, resolveLayerId, resolveScopeId } from "./card-refs.
 import { resolveNamespaceId } from "./namespace-selection.js";
 import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
 
-type References = { namespace?: string; partition?: string; layer?: string; scope?: string };
-type Resolution = { namespaceId: string; partitionId: string; layerId: string; scopeId?: string };
+export type CardCreationReferences = {
+  namespace?: string;
+  partition?: string;
+  layer?: string;
+  scope?: string;
+};
+export type CardCreationTargets = {
+  namespaceId: string;
+  partitionId: string;
+  layerId: string;
+  scopeId?: string;
+};
 
-function ownReferences(input: unknown): References {
-  const value = input as References;
+export function ownCardCreationReferences(input: unknown): CardCreationReferences {
+  const value = input as CardCreationReferences;
   if (!value || typeof value !== "object") throw Error("Invalid card creation references");
-  const result: References = {};
+  const result: CardCreationReferences = {};
   for (const key of ["namespace", "partition", "layer", "scope"] as const) {
     const reference = value[key];
     if (reference !== undefined) {
@@ -26,10 +36,10 @@ function ownReferences(input: unknown): References {
   return result;
 }
 
-const readers = {
+export const cardCreationReaders = {
   creationTargets: defineCompositionReader({
-    prepare: ownReferences,
-    async read(db, request: References): Promise<Resolution> {
+    prepare: ownCardCreationReferences,
+    async read(db, request: CardCreationReferences): Promise<CardCreationTargets> {
       const namespaceId = await resolveNamespaceId(db, request.namespace);
       const partitionId = await resolvePartitionId(db, namespaceId, request.partition);
       const layerId = await resolveLayerId(db, namespaceId, request.layer);
@@ -40,7 +50,7 @@ const readers = {
 };
 
 export async function createCardWithActions(
-  options: References & {
+  options: CardCreationReferences & {
     readonly db: DB;
     readonly context: ServiceContext;
     readonly content: string;
@@ -50,18 +60,18 @@ export async function createCardWithActions(
     /** Trusted host-local bookkeeping before capture publication, outside recorded replay. */
     readonly completeLocal?: (tx: Tx) => Promise<void>;
   },
-): Promise<Resolution & { readonly id: string; readonly group: ActionGroupResult }> {
+): Promise<CardCreationTargets & { readonly id: string; readonly group: ActionGroupResult }> {
   const { db, context, content, x = 0, y = 0, recording, completeLocal } = options;
-  const references = ownReferences(options);
+  const references = ownCardCreationReferences(options);
   if (typeof content !== "string") throw Error("Invalid card content");
   if (![x, y].every((value) => typeof value === "number" && Number.isFinite(value)))
     throw Error("Invalid card position");
   const runtime = prepareCliReferenceAction(context, recording, completeLocal);
-  let resolved: Resolution | undefined, id: string | undefined;
+  let resolved: CardCreationTargets | undefined, id: string | undefined;
   const group = await composeActionsV3({
     db,
     ...runtime,
-    readers,
+    readers: cardCreationReaders,
     operation: async (actions) => {
       resolved = await actions.read("creationTargets", references);
       const created = (await actions.dispatch(["create"], "cards.create", {

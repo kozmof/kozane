@@ -1,5 +1,6 @@
 import type {
   CardCreateInput,
+  CardBatchCreateInput,
   Namespace,
   ValidationError,
   CardPositionUpdate,
@@ -40,13 +41,19 @@ import { cards, namespaces, taskspaces } from "@kozane/core/services";
 import {
   createActionBindings,
   createServiceActionRegistryV3,
+  createServiceActionRegistryV4,
   runActionGroup,
   composeActionsV3,
+  composeActionsV4,
   withActionReplayTransaction,
   type ActionInputsV3,
   type CompositionAccessV3,
   type CompositionOptionsV3,
   type LocalRecoveryHandlersV3,
+  type ActionInputsV4,
+  type CompositionAccessV4,
+  type CompositionOptionsV4,
+  type LocalRecoveryHandlersV4,
   type ActionGroupResult,
   type ServiceActionContext,
 } from "@kozane/core/actions";
@@ -1190,9 +1197,31 @@ const actionComposition: CompositionOptionsV3<typeof context, {}> = {
       args: {},
       body: { target: "inventories" },
     });
+    // @ts-expect-error Batch creation is available starting with contract version 4.
+    await access.dispatch(["batch"], "cards.createBatch", {});
     // @ts-expect-error Local-only methods cannot become syncable composition children.
     await access.dispatch(["local"], "taskspaces.saveFile", {});
   },
 };
 void composeActionsV3(actionComposition);
 void withActionReplayTransaction(db, (session) => session.replay(actionOptions));
+
+declare const batchRecovery: LocalRecoveryHandlersV4;
+declare const batchBody: CardBatchCreateInput;
+const batchInput: ActionInputsV4["cards.createBatch"] = {
+  args: { namespaceId: "namespace" },
+  body: batchBody,
+};
+// @ts-expect-error Batch contents are immutable caller input.
+batchBody.contents.push("extra");
+const batchComposition: CompositionOptionsV4<typeof context, {}> = {
+  ...actionComposition,
+  registry: createServiceActionRegistryV4(batchRecovery),
+  operation: async (access: CompositionAccessV4<{}>) => {
+    await access.dispatch(["batch"], "cards.createBatch", batchInput);
+    await access.dispatch(["import"], "system.import", importInput);
+    // @ts-expect-error Local-only methods cannot become version 4 composition children.
+    await access.dispatch(["local"], "taskspaces.saveFile", {});
+  },
+};
+void composeActionsV4(batchComposition);

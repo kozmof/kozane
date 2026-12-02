@@ -17,6 +17,14 @@ export type CardCreateInput = {
   scopeId?: string;
   inventoryId?: string;
 };
+export type CardBatchCreateInput = {
+  partitionId: string;
+  layerId: string;
+  scopeId?: string;
+  contents: readonly string[];
+  posX?: number;
+  posY?: number;
+};
 export type CardUpdateFields = {
   content?: string;
   partitionId?: string;

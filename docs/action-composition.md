@@ -356,8 +356,39 @@ together. Other local timestamps and unrelated upload pins remain unchanged.
 Ordinary workspaces use in-memory groups. Image commands retain their existing
 upload and cleanup workflows around this database step, including upload
 completion before later deletion can remove image bytes. Production capture
-and managed-image history integration remain pending. `card squash` still uses
-its existing batch service pending a versioned batch-creation boundary.
+and managed-image history integration remain pending.
+
+## CLI batch card creation
+
+`kozane card squash` uses `cli/lib/card-batch-action.ts` and the shared creation
+reference reader. Sentence splitting, custom patterns and standard input stay
+in the command adapter. One `cards.createBatch` child at `["create"]` records
+the parsed fragments, full namespace, partition, layer and optional scope IDs,
+and requested coordinates.
+
+This intent starts with contract version 4. The public `@kozane/core/actions`
+entry exposes `createServiceActionRegistryV4`, `composeActionsV4` and their input,
+composition and recovery-handler types. Supply the same five explicit local
+file recovery handlers as version 3. Version 4 initially supports schema 39.
+Contracts 1, 2 and 3 retain their existing declarations and reject batch creation.
+The database schema and export format do not change.
+
+The handler calls the existing batch service once. It validates and trims every
+fragment before creating the next `Squash N` inventory in the resolved namespace.
+Placement uses the current namespace's occupied canvas positions, destination
+layer stacking and inventory slot rules. Generated bindings retain the inventory
+ID, each card ID in input order and one timestamp shared by every card, including
+batches spanning multiple SQL inserts. Scope memberships commit in the same
+transaction. Replay uses the recorded targets and allocations while deriving
+names and layout from the replay database.
+
+Native and Node WASM tests cover complete shared-state replay under reversed
+reads, changed defaults and layer names, exact existing timestamps, retained
+local metadata, owned inputs and hooks, and nested composition. Invalid fragments,
+inventory overflow, failed allocations, SQL, scope membership, capture and deferred
+commit failures roll back the whole batch. Browser execution of the portable
+suite is required in CI. Ordinary CLI calls use in-memory groups. Production
+capture routing remains pending.
 
 ## CLI card layer and partition assignment
 

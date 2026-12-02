@@ -15,6 +15,15 @@ import {
 } from "./contracts-v3.js";
 import type { ActionHandlersV3 } from "./registry-v3.js";
 import { createCompositionRegistryV3 } from "./composition-v3.js";
+import {
+  actionContractsV4,
+  type ActionInputsV4,
+  type ActionKindV4,
+  type SyncableActionKindV4,
+} from "./contracts-v4.js";
+import type { ActionHandlersV4 } from "./registry-v4.js";
+import { createCompositionRegistryV4 } from "./composition-v4.js";
+import * as cardBatch from "../services/card-batch.js";
 import { importSharedRowsInTx } from "./import-shared.js";
 import * as cards from "../services/cards.js";
 import * as glues from "../services/glues.js";
@@ -349,4 +358,34 @@ export function createServiceActionRegistryV3<C extends ServiceContext = Service
     },
   });
   return scopedServiceRegistry<C, ActionInputsV3>(registry);
+}
+
+export type LocalRecoveryHandlersV4<C extends ServiceContext = ServiceContext> = Pick<
+  ActionHandlersV4<ServiceActionContext<C>>,
+  Exclude<ActionKindV4, SyncableActionKindV4>
+>;
+/** Version 4 adds the atomic parsed-card batch service on schema 39. */
+export function createServiceActionRegistryV4<C extends ServiceContext = ServiceContext>(
+  recoveryHandlers: LocalRecoveryHandlersV4<C>,
+) {
+  for (const kind of Object.keys(recoveryHandlers))
+    if (
+      !Object.hasOwn(actionContractsV4, kind) ||
+      actionContractsV4[kind as ActionKindV4] !== "local-only"
+    )
+      throw new TypeError("Unexpected local recovery handler: " + kind);
+  const registry = createCompositionRegistryV4<C>({
+    ...recoveryHandlers,
+    ...databaseHandlers<C>(),
+    ...sharedTaskspaceHandlers<C>(),
+    "system.import": {
+      replay: ({ body }, { context, bindings }) =>
+        importSharedRowsInTx(context.db, bindings, body.tables),
+    },
+    "cards.createBatch": {
+      replay: ({ args, body }, { context }) =>
+        cardBatch.createInTx(context.db, context.value, args.namespaceId, body),
+    },
+  });
+  return scopedServiceRegistry<C, ActionInputsV4>(registry);
 }

@@ -11,7 +11,9 @@ import { prepareSharedImportInput } from "@kozane/core";
 import {
   createActionBindings,
   createServiceActionRegistryV3,
+  createServiceActionRegistryV4,
   composeActionsV3,
+  composeActionsV4,
   runActionGroup,
   withActionReplayTransaction,
 } from "@kozane/core/actions";
@@ -339,10 +341,72 @@ for (const driver of ["libsql", "wasm"]) {
     );
     assert.deepEqual(await db.select().from(schema.cardTable).get(), imported);
     assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), local);
+    const batchRegistry = createServiceActionRegistryV4({
+      "taskspaces.createFile": { recover },
+      "taskspaces.saveFile": { recover },
+      "taskspaces.createDirectory": { recover },
+      "taskspaces.renameEntry": { recover },
+      "taskspaces.removeEntry": { recover },
+    });
+    assert.throws(() => registry.assertSyncable("cards.createBatch"));
+    const batchGroup = await composeActionsV4({
+      db,
+      id: "public-batch-composition",
+      schemaVersion,
+      registry: batchRegistry,
+      bindings: bindings(),
+      value: context,
+      readers: {},
+      operation: async (access) => {
+        const batch = await access.dispatch(["create"], "cards.createBatch", {
+          args: { namespaceId: ns.id },
+          body: {
+            partitionId,
+            layerId: initial.snapshot.layers[0].id,
+            contents: [" First batch card ", "Second batch card"],
+          },
+        });
+        assert.equal(batch.ids.length, 2);
+        assert.equal(batch.inventory.name, "Squash 1");
+      },
+    });
+    assert.equal(batchGroup.invocation.contractVersion, 4);
+    assert.deepEqual(
+      batchGroup.executions.map(({ kind }) => kind),
+      ["system.compose", "cards.createBatch"],
+    );
+    const batchCards = await db.select().from(schema.cardTable).orderBy(schema.cardTable.id);
+    assert.equal(batchCards.length, 3);
+    for (const card of batchCards) {
+      assert.equal(card.createdAt.getTime(), 12345000);
+      assert.equal(card.updatedAt.getTime(), card.createdAt.getTime());
+    }
+    await runActionGroup({
+      db,
+      schemaVersion,
+      registry,
+      invocation: { id: "restore-import", kind: "system.import", contractVersion: 3, input },
+      bindings: bindings(),
+      createContext,
+    });
+    await withActionReplayTransaction(db, (session) =>
+      session.replay({
+        schemaVersion,
+        registry: batchRegistry,
+        invocation: batchGroup.invocation,
+        bindings: createActionBindings({ mode: "replay", bindings: batchGroup.generated }),
+        createContext,
+      }),
+    );
+    assert.deepEqual(
+      await db.select().from(schema.cardTable).orderBy(schema.cardTable.id),
+      batchCards,
+    );
+    assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), local);
   } finally {
     engine.close();
   }
 }
 console.log(
-  "Packed public libsql and wasm adapters passed migrations, services, version 3 action imports, composition, replay and rollback checks.",
+  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, composition, replay and rollback checks.",
 );

@@ -1,13 +1,13 @@
 import { prepareInput } from "../services/prepare-input.js";
 import { ValidationError } from "../errors.js";
 import { actionContractsV1, type ActionKindV1 } from "./contracts.js";
-import type { ActionInputsV3, ActionKindV3 } from "./contracts-v3.js";
+import type { ActionInputsV4, ActionKindV4 } from "./contracts-v4.js";
 import { validateSharedImportTables } from "./import-shared.js";
 
 type InputShapes = {
-  [K in ActionKindV3]: {
-    args: { [P in keyof ActionInputsV3[K]["args"]]: true };
-    body: "body" extends keyof ActionInputsV3[K] ? true : false;
+  [K in ActionKindV4]: {
+    args: { [P in keyof ActionInputsV4[K]["args"]]: true };
+    body: "body" extends keyof ActionInputsV4[K] ? true : false;
   };
 };
 const namespace = { namespaceId: true } as const;
@@ -26,6 +26,7 @@ const inputShapes = {
   "system.repair": { args: {}, body: true },
   "system.import": { args: {}, body: true },
   "cards.create": { args: namespace, body: true },
+  "cards.createBatch": { args: namespace, body: true },
   "cards.update": { args: card, body: true },
   "cards.updatePositions": { args: namespace, body: true },
   "cards.remove": { args: namespace, body: true },
@@ -81,7 +82,7 @@ const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
 function validateEnvelope(
-  kind: ActionKindV3,
+  kind: ActionKindV4,
   prepared: unknown,
   childIds: Set<string>,
   contracts: Readonly<Record<string, "syncable" | "local-only">>,
@@ -103,6 +104,28 @@ function validateEnvelope(
     Object.keys(prepared).some((key) => key !== "args" && key !== "body")
   )
     throw new ValidationError(`Invalid invocation envelope for ${kind}`);
+  if (kind === "cards.createBatch") {
+    const body = prepared.body;
+    if (
+      !object(body) ||
+      typeof body.partitionId !== "string" ||
+      typeof body.layerId !== "string" ||
+      !Array.isArray(body.contents) ||
+      body.contents.some((value) => typeof value !== "string") ||
+      (body.scopeId !== undefined && typeof body.scopeId !== "string") ||
+      ["posX", "posY"].some(
+        (key) =>
+          body[key] !== undefined && (typeof body[key] !== "number" || !Number.isFinite(body[key])),
+      ) ||
+      Object.keys(body).some(
+        (key) => !["partitionId", "layerId", "scopeId", "contents", "posX", "posY"].includes(key),
+      )
+    )
+      throw new ValidationError(
+        "Batch creation requires partitionId, layerId and a string contents array",
+      );
+    return;
+  }
   if (kind === "system.import") {
     if (
       !object(prepared.body) ||
@@ -133,7 +156,7 @@ function validateEnvelope(
       child.path.some((key: unknown) => typeof key !== "string" || !key)
     )
       throw new ValidationError("Invalid recorded composition child");
-    const childKind = child.kind as ActionKindV3;
+    const childKind = child.kind as ActionKindV4;
     if (contracts[childKind] !== "syncable")
       throw new ValidationError(`Composition child is local-only: ${childKind}`);
     const path = JSON.stringify([childKind, ...child.path]);
@@ -152,7 +175,7 @@ export function prepareActionInputV1(kind: ActionKindV1, input: unknown): Prepar
 
 /** Shared envelope shapes with a version-pinned eligibility map for recursive compositions. */
 export function prepareActionInputForContracts(
-  kind: ActionKindV3,
+  kind: ActionKindV4,
   input: unknown,
   contracts: Readonly<Record<string, "syncable" | "local-only">>,
 ): PreparedActionInput {
