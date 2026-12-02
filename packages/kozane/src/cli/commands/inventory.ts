@@ -1,7 +1,7 @@
 import * as service from "../../services/inventories.js";
 import { createServiceContext } from "../../services/context.js";
 import { getUiConfigForRoot } from "../../db/internal/config.js";
-import { composeWrite, type AnyDB } from "../../db/database.js";
+import type { AnyDB } from "../../db/database.js";
 import {
   getAllInventories,
   getInventoryCardCounts,
@@ -16,8 +16,9 @@ import { resolveNamespaceId } from "../lib/namespace-selection.js";
 import { plural } from "../lib/plural.js";
 import { resolveShortId, shortId } from "../lib/short-id.js";
 import { runWorkspaceCommand } from "../lib/workspace-command.js";
-import { changeInventoryWithActions, checkedInventoryName } from "../lib/inventory-action.js";
+import { changeInventoryWithActions } from "../lib/inventory-action.js";
 import { transferInventoryWithActions } from "../lib/inventory-transfer-action.js";
+import { createInventoryWithActions } from "../lib/resource-create-action.js";
 
 type InventoryOptions = { namespace?: string };
 type InventoryAddOptions = InventoryOptions & { name?: string; x: number; y: number };
@@ -71,14 +72,13 @@ export async function inventoryList(options: InventoryOptions = {}): Promise<voi
 export async function inventoryAdd({ namespace, name, x, y }: InventoryAddOptions): Promise<void> {
   await runWorkspaceCommand(async ({ db, root }) => {
     const context = createServiceContext(getUiConfigForRoot(root));
-    const { namespaceId, inventory } = await composeWrite(db, async (tx) => {
-      const namespaceId = await resolveNamespaceId(tx, namespace);
-      const inventory = await service.createInTx(tx, context, namespaceId, {
-        name: name === undefined ? undefined : checkedInventoryName(name),
-        posX: x,
-        posY: y,
-      });
-      return { namespaceId, inventory };
+    const { namespaceId, inventory } = await createInventoryWithActions({
+      db,
+      context,
+      namespace,
+      name,
+      x,
+      y,
     });
     const ids = (await getAllInventories({ db, namespaceId })).map(({ id }) => id);
     console.log("Inventory added.");

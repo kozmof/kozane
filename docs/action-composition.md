@@ -174,6 +174,32 @@ bindings and all three persistence hooks enables prototype capture. Production
 capture routing remains pending. Native and Node WASM tests cover these paths,
 and the fixed capture gate requires the portable scope suite in browser CI.
 
+## CLI warp and inventory creation
+
+`kozane warp add` and `inventory add` use `cli/lib/resource-create-action.ts`.
+Their registered reader resolves the namespace from its full or short ID, the
+default or the only namespace. The callback records `warps.create` or
+`inventories.create` at `["create"]` with the full namespace ID. Services retain
+position clamping and inventory name normalization and limits. CLI output uses
+the created row and keeps the existing listing order.
+
+The entity ID is stored in the group's generated bindings. Replay recreates
+that ID after baseline restoration without repeating namespace selection or
+allocating a new ID. Failed allocation, SQL, capture completion or deferred
+commit rolls back created rows and history. Fresh recording bindings support
+retries after rollback. Local metadata and unrelated shared rows stay unchanged.
+
+Default bindings in `cli/lib/reference-action.ts` now use UUIDv7 for root, child
+and entity IDs. Kozane pins the same `uuid` version as core so action creation
+retains the ID order used by warp numbering and inventory listings. Hosts can
+still supply their own recording bindings and all three persistence hooks.
+
+Native and Node WASM tests cover creation, replay, rollback, owned request fields,
+context and hooks, and ordering alongside legacy record writes under a fixed
+clock. The fixed capture gate requires this portable suite in browser CI.
+Ordinary workspaces use in-memory groups. Production capture routing remains
+pending.
+
 ## CLI warp and inventory changes
 
 `kozane warp delete` uses `cli/lib/warp-delete-action.ts` to resolve the selected
@@ -196,8 +222,8 @@ browser CI.
 
 The helpers share `cli/lib/reference-action.ts` setup with layer and scope
 commands. Ordinary workspaces use in-memory groups. Prototype capture requires
-a recording ID, fresh bindings and all three persistence hooks. Warp and
-inventory creation and production capture routing remain separate work.
+a recording ID, fresh bindings and all three persistence hooks. Production
+capture routing remains separate work.
 
 ## CLI inventory transfers
 
@@ -225,7 +251,7 @@ metadata and captured history unchanged.
 Native and Node WASM tests cover these paths, no-op storage, ambiguous replay
 references, glue cleanup and placement results. The fixed capture gate includes
 this portable suite in browser CI. Ordinary workspaces use in-memory groups.
-Production capture routing and inventory creation remain pending.
+Production capture routing remains pending.
 
 ## CLI card layer and partition assignment
 

@@ -36,18 +36,20 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 27 suite files from
+All three commands use the same 28 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
 reentrant child admission, transaction-bound shared imports and version 3 import
 registry compatibility. They also require the portable CLI composition suites
-for layer movement, scope changes, warp deletion, inventory rename and deletion,
+for layer movement, scope changes, warp and inventory creation, warp deletion,
+inventory rename and deletion,
 inventory storage transfers, card layer and partition assignment, and card
 position and text changes. These cover
 resolved-reference replay, namespace checks, workspace scope cascades, released
 inventory cards, storage placements, glue cleanup, assignment stacking, concrete
-position replay, text clocks, inventory refits and guarded rollback.
+position replay, text clocks, inventory refits, generated entity ID replay,
+UUIDv7 creation order and guarded rollback.
 The registry suite also executes public prepared inputs and checks that local
 metadata and unrelated export fields stay outside recorded shared envelopes.
 Import checks also retain replaced and intermediate images, transfer staging

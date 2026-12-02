@@ -148,11 +148,20 @@ describe("warp commands", () => {
     const warp = outputId(
       cli(root, "warp", "add", "--namespace", namespace, "--x", "120", "--y", "340"),
     );
+    const second = outputId(
+      cli(root, "warp", "add", "--namespace", namespace, "--x", "560", "--y", "780"),
+    );
 
     const listed = cli(root, "warp", "list", "--namespace", namespace);
-    expect(listed).toContain(warp);
-    expect(listed).toContain("(120, 340)");
+    expect(listed.trim().split("\n")).toEqual([
+      `${warp}  1  (120, 340)`,
+      `${second}  2  (560, 780)`,
+    ]);
     expect(cli(root, "warp", "delete", warp, "--namespace", namespace)).toContain("Warp deleted.");
+    expect(cli(root, "warp", "list", "--namespace", namespace).trim()).toBe(
+      `${second}  1  (560, 780)`,
+    );
+    cli(root, "warp", "delete", second, "--namespace", namespace);
     expect(cli(root, "warp", "list", "--namespace", namespace)).toContain("No warps found.");
   }, 30_000);
 });

@@ -1,12 +1,11 @@
-import * as service from "../../services/warps.js";
 import { createServiceContext } from "../../services/context.js";
 import { getUiConfigForRoot } from "../../db/internal/config.js";
-import { composeWrite } from "../../db/database.js";
 import { getAllWarps } from "../../db/api/warp.js";
 import { resolveNamespaceId } from "../lib/namespace-selection.js";
 import { shortId } from "../lib/short-id.js";
 import { runWorkspaceCommand } from "../lib/workspace-command.js";
 import { deleteWarpWithActions } from "../lib/warp-delete-action.js";
+import { createWarpWithActions } from "../lib/resource-create-action.js";
 
 type WarpOptions = { namespace?: string };
 type WarpAddOptions = WarpOptions & { x: number; y: number };
@@ -28,10 +27,12 @@ export async function warpList(options: WarpOptions = {}): Promise<void> {
 export async function warpAdd({ namespace, x, y }: WarpAddOptions): Promise<void> {
   await runWorkspaceCommand(async ({ db, root }) => {
     const context = createServiceContext(getUiConfigForRoot(root));
-    const { namespaceId, warp } = await composeWrite(db, async (tx) => {
-      const namespaceId = await resolveNamespaceId(tx, namespace);
-      const warp = await service.createInTx(tx, context, namespaceId, { posX: x, posY: y });
-      return { namespaceId, warp };
+    const { namespaceId, warp } = await createWarpWithActions({
+      db,
+      context,
+      namespace,
+      x,
+      y,
     });
     const ids = (await getAllWarps({ db, namespaceId })).map(({ id }) => id);
     console.log("Warp added.");

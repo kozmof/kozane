@@ -1,4 +1,5 @@
-/** Shared setup for CLI actions that change existing entities. UUIDs identify groups and children. */
+/** Shared CLI action setup with UUIDv7 allocations for groups, children and created entities. */
+import { v7 as uuidv7 } from "uuid";
 import {
   createActionBindings,
   createServiceActionRegistryV3,
@@ -44,7 +45,7 @@ export function prepareCliReferenceAction(
     "taskspaces.renameEntry": { recover },
     "taskspaces.removeEntry": { recover },
   });
-  const allocate = recording ? undefined : globalThis.crypto.randomUUID.bind(globalThis.crypto);
+  const allocate = recording ? undefined : uuidv7;
   const id = recording ? suppliedId! : allocate!();
   const bindings = recording
     ? suppliedBindings!
