@@ -104,6 +104,22 @@ describe("card glue CLI", () => {
     expect(
       new Set(exported.tables.glue_rel.map((rel: { glue_id: string }) => rel.glue_id)).size,
     ).toBe(1);
+
+    const aligned = cli(root, "card", "glue", ids[1], ids[2], "--add", "--align-list");
+    expect(aligned).toContain("4 cards glued.");
+    expect(aligned).toContain("mode: additive");
+    expect(aligned).toContain("layout: vertical list");
+    const result = JSON.parse(cli(root, "db", "export"));
+    expect(result.tables.glue).toHaveLength(1);
+    expect(result.tables.glue_rel).toHaveLength(4);
+    expect(new Set(result.tables.card.map((card: { pos_x: number }) => card.pos_x))).toEqual(
+      new Set([0]),
+    );
+    expect(
+      result.tables.card
+        .map((card: { pos_y: number }) => card.pos_y)
+        .sort((a: number, b: number) => a - b),
+    ).toEqual([0, 96, 192, 288]);
   }, 30_000);
 
   it("rejects cards from different namespaces without changing glue data", () => {

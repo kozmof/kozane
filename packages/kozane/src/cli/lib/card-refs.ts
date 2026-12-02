@@ -35,7 +35,7 @@ export function movedCoordinate(value: number | string, current: number): number
  * after a card moves between namespaces. Read only the ID and namespace here. {@link
  * loadCards} fetches other columns for the selected cards.
  */
-export async function resolveCardGroup(db: AnyDB, requestedIds: string[]) {
+export async function resolveCardGroup(db: Pick<AnyDB, "select">, requestedIds: string[]) {
   const index = await db
     .select({ id: cardTable.id, namespaceId: partitionTable.namespaceId })
     .from(cardTable)
@@ -59,7 +59,10 @@ export type LoadedCard = {
  * Load full rows for resolved IDs in bounded batches. Glue expansion can produce a selection
  * larger than one statement's parameter budget.
  */
-export async function loadCards(db: AnyDB, cardIds: string[]): Promise<LoadedCard[]> {
+export async function loadCards(
+  db: Pick<AnyDB, "select">,
+  cardIds: string[],
+): Promise<LoadedCard[]> {
   const rows: LoadedCard[] = [];
   for (const batch of chunked(cardIds, { size: STATEMENT_PARAMS_MAX })) {
     const found = await db

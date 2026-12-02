@@ -307,6 +307,38 @@ gate requires the portable suite in browser CI. Ordinary workspaces use
 in-memory groups. Production capture and managed-image retention routing remain
 separate integration work.
 
+## CLI glue and list alignment
+
+`kozane card glue` and `card unglue` use `cli/lib/card-glue-action.ts`.
+The registered `glueTargets` reader resolves workspace-wide card references and
+the first card's namespace. Glue checks the selected namespaces before dispatch.
+With `--add`, it expands existing groups in workspace index order and removes
+duplicate members. This preserves the CLI's member order and anchor selection.
+
+Glue records `glues.create` at `["glue"]` with the full expanded card IDs. The
+new group ID is retained in generated bindings. Unglue records `glues.remove`
+at `["unglue"]` with the selected IDs. Both retain the service's orphan-group
+cleanup, namespace checks and refusal messages. Ungluing an ungrouped card still
+records a child execution without changing rows.
+
+With `--align-list`, `listPositions` reads card text, pinned widths and positions
+after the glue child and its triggers finish. It uses the owned UI metrics,
+24-pixel grid and workspace bounds to plan the vertical list. The callback then
+records `cards.updatePositions` at `["align"]` with concrete coordinates. Replay
+uses the recorded membership, group ID and positions after references, current
+groups or positions change. It does not repeat expansion or layout calculation.
+
+The helpers copy references, options, metrics, context and capture hooks before
+root entry. SQL, entity or alignment-ID allocation, capture completion and
+deferred commit failures roll back both children and their history. Position
+updates preserve exact card timestamps and local attachments. The existing
+2,000-card service limit also applies to expanded groups. Oversized requests
+refuse atomically, while aligned writes at the limit use bounded statements.
+
+Native and Node WASM tests cover these paths. The fixed capture gate includes
+the portable glue suite in browser CI. Ordinary workspaces use in-memory groups.
+Production capture routing remains pending.
+
 ## Verify composition
 
 The shared fixture covers recorded read arguments, callback-free replay, named
