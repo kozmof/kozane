@@ -79,6 +79,12 @@ retain their card, slot and glue semantics in the owning transaction. Original
 nested inputs remain available for replay, which uses the destination context's
 position limits. See [HTTP inventory writes](action-composition.md#http-inventory-writes).
 
+Application glue services use prepared version 3 creation and removal roots.
+Creation binds the group ID and keeps the explicit card selection. Both methods
+retain orphan cleanup and cleared-card replies while preserving card fields.
+See [HTTP glue writes](action-composition.md#http-glue-writes) for group survival,
+replay and rollback behavior.
+
 ```ts
 import {
   createActionBindings,

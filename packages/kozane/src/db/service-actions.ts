@@ -15,6 +15,7 @@ import {
   partitions,
   warps,
   inventories,
+  glues,
   prepareInput,
 } from "@kozane/core/services";
 import { isUniqueConstraintError } from "./api/utils.js";
@@ -36,6 +37,8 @@ export type ServiceActionResults = {
   "inventories.remove": Awaited<ReturnType<typeof inventories.remove>>;
   "inventories.stow": Awaited<ReturnType<typeof inventories.stow>>;
   "inventories.take": Awaited<ReturnType<typeof inventories.take>>;
+  "glues.create": Awaited<ReturnType<typeof glues.create>>;
+  "glues.remove": Awaited<ReturnType<typeof glues.remove>>;
 };
 export type ServiceActionRecording = {
   readonly id: string;
@@ -80,6 +83,8 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
       "inventories.remove",
       "inventories.stow",
       "inventories.take",
+      "glues.create",
+      "glues.remove",
     ].includes(kind)
   )
     throw Error("Invalid service action kind");
@@ -88,6 +93,7 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
     partitions: "Partition",
     warps: "Warp",
     inventories: "Inventory",
+    glues: "Glue",
   } as const;
   const family = families[kind.split(".")[0] as keyof typeof families];
   const request = prepareInput(input);

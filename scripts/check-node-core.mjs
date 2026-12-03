@@ -208,7 +208,8 @@ if (!process.execArgv.includes(flag)) {
         (name === "layers" && ["create", "rename", "remove", "reorder"].includes(key)) ||
         (name === "partitions" && ["create", "rename", "remove"].includes(key)) ||
         (name === "warps" && ["create", "update", "remove"].includes(key)) ||
-        (name === "inventories" && ["create", "update", "remove", "stow", "take"].includes(key))
+        (name === "inventories" && ["create", "update", "remove", "stow", "take"].includes(key)) ||
+        (name === "glues" && ["create", "remove"].includes(key))
       ) {
         // HTTP resource adapters prepare roots through the public action registry.
         assert.equal(typeof value, "function");
@@ -257,6 +258,7 @@ if (!process.execArgv.includes(flag)) {
     ["Partition", ["create", "rename", "remove"]],
     ["Warp", ["create", "update", "remove"]],
     ["Inventory", ["create", "update", "remove", "stow", "take"]],
+    ["Glue", ["create", "remove"]],
   ]) {
     const resource = family === "Inventory" ? "inventories" : `${family.toLowerCase()}s`;
     const nodeServices = await legacy(`services/${resource}.js`);
@@ -264,6 +266,7 @@ if (!process.execArgv.includes(flag)) {
       let body = { name: "Draft" };
       if (method === "reorder") body = { layerIds: ["layer"] };
       else if (family === "Warp") body = { posX: 10, posY: 20 };
+      else if (family === "Glue") body = { cardIds: ["card", "other-card"] };
       else if (family === "Inventory")
         body =
           method === "stow"
@@ -275,8 +278,10 @@ if (!process.execArgv.includes(flag)) {
         cardProbeDb,
         database.createServiceContext(),
         "namespace",
-        ...(["rename", "update", "remove", "stow"].includes(method) ? [family.toLowerCase()] : []),
-        ...(method === "remove" ? [] : [body]),
+        ...(family !== "Glue" && ["rename", "update", "remove", "stow"].includes(method)
+          ? [family.toLowerCase()]
+          : []),
+        ...(method === "remove" && family !== "Glue" ? [] : [body]),
         { id: "probe-root", bindings: undefined, persistence: {} },
       ];
       await assert.rejects(

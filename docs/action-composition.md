@@ -132,7 +132,7 @@ separate integration work.
 
 The layer HTTP endpoints use `services/layers.ts` and
 `db/layer-actions.ts` to prepare one version 3 root per request. Shared preparation
-in `db/service-actions.ts` serves layer, partition, warp and inventory roots.
+in `db/service-actions.ts` serves layer, partition, warp, inventory and glue roots.
 Creation, rename, removal and reordering dispatch their existing `layers.*` kinds with
 the original body and full route IDs. Preparation owns database routing,
 context, input arrays, binding providers and capture hooks before execution.
@@ -269,6 +269,39 @@ resource and storage suites verify the shared preparation change. The portable
 suite is required in browser CI. Request bodies do not select recording hooks.
 Schema and contracts remain unchanged. Ordinary requests use in-memory groups.
 Production capture and durable history remain pending.
+
+## HTTP glue writes
+
+The glue HTTP endpoints use `services/glues.ts` and `db/glue-actions.ts` to
+prepare one version 3 `glues.create` or `glues.remove` root per request. They
+share input, context, binding and capture-hook ownership with the other resource
+adapters. The invocation retains the namespace route ID and original card array
+in caller order. Service results remain the HTTP replies.
+
+Creation binds one new glue ID and groups exactly the selected cards. It removes
+their earlier memberships, dissolves groups left with fewer than two members and
+reports cleared leftovers. Groups with at least two surviving members retain
+their existing identity. Grouping a whole existing selection still creates a
+new bound identity. Creation retains the stored-card refusal, and both methods
+retain namespace, minimum selection, uniqueness and batch-limit checks.
+
+Removal returns selected and cleared leftover card IDs. A selected card with no
+group still records one execution without row effects. Removing a stored
+ungrouped card leaves its inventory and slot intact. Card widths, positions,
+stacking, exact historical timestamps, scope memberships, taskspace links and
+local authorities retain their values. These operations allocate no clocks.
+Ordinary roots and new groups use UUIDv7 IDs.
+
+Native and Node WASM tests cover explicit selections, group replacement and
+survival, orphan cleanup, full-ID replay, owned arrays and hooks, getter reads,
+exact rows and local metadata, no-effect history and SQL, publication, commit
+and allocation rollback with fresh attempts. Allocation failures after earlier
+group removals restore the original memberships. Separate endpoint tests verify
+captured requests, cleared-card replies and HTTP compatibility. Existing resource,
+grouping and storage suites remain required. The portable suite is required in
+browser CI. Request bodies do not select recording hooks. Schema and contracts
+remain unchanged. Ordinary requests use in-memory groups. Production capture
+and durable history remain pending.
 
 ## HTTP taskspace labels
 

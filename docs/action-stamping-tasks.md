@@ -263,6 +263,18 @@ and storage suites verify the shared preparation change. Native endpoint tests
 cover actual captured requests and HTTP compatibility. Browser execution remains
 assigned to CI. Production capture and durable history remain pending.
 
+Live HTTP glue creation and removal now use prepared version 3 roots through
+the shared service boundary. The original card selection and order, namespace,
+context, bindings and capture hooks are owned before entry. Creation binds the
+new group ID. Existing membership replacement, surviving groups, orphan cleanup,
+stored-card refusals and cleared-card replies remain intact. Native and Node WASM
+tests cover exact retained card fields and local authorities, full-ID replay,
+getter reads, no-effect removal history and SQL, publication, commit and allocation
+rollback with fresh attempts. Native endpoint tests verify captured requests and
+HTTP compatibility. Existing resource, grouping and storage suites verify the
+shared preparation change. Browser execution remains assigned to CI. Production
+capture and durable history remain pending.
+
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
 repeat setup before handlers and verify again after completion. Libsql and Node
@@ -1447,6 +1459,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Migrate live HTTP partition creation, rename and removal through prepared version 3 roots with original bodies and full route IDs. Share preparation with layer roots while preserving their recording requirements and error identity. Bind created partition IDs and retain name validation, duplicate-name wording, namespace checks, default deletion refusals and atomic current-default card reassignment. Verify exact retained card fields, shared replay after default changes, local authorities, no-change updates, owned requests and hooks, getter reads and SQL, card reassignment, publication, commit and allocation rollback with fresh attempts on native and Node WASM. Verify actual endpoint recording, HTTP compatibility and the existing layer suites. Require the portable suite in browser CI and keep production capture and durable history separate.
 - [x] Migrate live HTTP warp creation, position updates and removal through prepared version 3 roots with original bodies and full route IDs. Share service preparation with layer and partition roots while preserving recording requirements and capture-error identity. Bind created warp IDs and retain configured clamping, whole-pixel rounding, complete row replies, namespace checks and marker ordering. Verify exact retained shared rows and local authorities, full-ID replay with destination context, no-change updates, owned inputs, limits and hooks, getter reads and SQL, publication, commit and allocation rollback with fresh attempts on native and Node WASM. Verify actual endpoint recording, HTTP compatibility and the existing layer and partition suites. Require the portable suite in browser CI and keep production capture and durable history separate.
 - [x] Migrate live HTTP inventory creation, updates, removal, stowing and taking through prepared version 3 roots with original nested bodies and full route IDs. Share service preparation with the other resource adapters, bind created inventory IDs and preserve name and position validation, explicit and automatic slot planning, displaced placements, glue cleanup, card release and stored replies. Verify exact retained timestamps, card fields and local authorities, full-ID replay with destination context, no-change update effects and no-effect same-slot stow history, owned routing, nested inputs, limits and hooks, getter reads and SQL, publication, commit and allocation rollback with fresh attempts on native and Node WASM. Verify actual endpoint recording, HTTP compatibility and existing resource and storage suites. Require the portable suite in browser CI and keep production capture and durable history separate.
+- [x] Migrate live HTTP glue creation and removal through prepared version 3 roots with original card selections and full namespace IDs. Share service preparation with other resource adapters, bind new group IDs and preserve caller order, explicit membership replacement, surviving groups, orphan cleanup, stored-card refusals and cleared-card replies. Verify exact retained widths, positions, timestamps, other card fields and local authorities, full-ID replay, no-effect removal history, owned routing, arrays and hooks, getter reads and SQL, publication, commit and allocation rollback with fresh attempts on native and Node WASM. Verify actual endpoint recording, HTTP compatibility and existing grouping and storage suites. Require the portable suite in browser CI and keep production capture and durable history separate.
 - [ ] Verify write coverage, caught failures, overlapping calls, outstanding children, nested execution order and serialized composition replay.
 - [x] Verify all five taskspace file methods remain local-only and cannot mutate shared application rows.
 - [ ] Verify shared restoration preserves local taskspace metadata and installs no remote directory attachments.
