@@ -246,5 +246,6 @@ export type { ActionInputsV2, ActionKindV2 } from "./actions/contracts-v2.js";
 export type { ActionInputsV3, ActionKindV3 } from "./actions/contracts-v3.js";
 export type { ActionInputsV4, ActionKindV4 } from "./actions/contracts-v4.js";
 export type { ActionInputsV5, ActionKindV5 } from "./actions/contracts-v5.js";
+export type { ActionInputsV6, ActionKindV6 } from "./actions/contracts-v6.js";
 export { prepareSharedImportInput, sharedImportAssetNames } from "./actions/import-input.js";
 export type { SharedTaskspace } from "./database-types.js";

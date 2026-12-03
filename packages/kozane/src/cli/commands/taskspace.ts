@@ -15,7 +15,7 @@ import { TaskspaceFilesError } from "../../lib/server/taskspace-files.js";
 import { storedLocation } from "../../lib/server/taskspace-path.js";
 import { runWorkspaceCommand } from "../lib/workspace-command.js";
 import type { WorkspaceConfig } from "../lib/config.js";
-import { withTx, type DB } from "../../db/tx.js";
+import type { DB } from "../../db/tx.js";
 import {
   scanTaskspaces,
   diffTaskspaces,
@@ -39,6 +39,7 @@ import { getAllScopes } from "../../db/api/scope.js";
 import { taskspaceNameIssue } from "../../lib/constants.js";
 import { createServiceContext } from "../../services/context.js";
 import { pruneTaskspaceWithActions } from "../lib/taskspace-prune-action.js";
+import { reattachTaskspaceWithActions } from "../lib/taskspace-reattach-action.js";
 
 // ─── taskspace scan ────────────────────────────────────────────────────────────────
 
@@ -156,19 +157,20 @@ async function scanWithin(
           workspaceDefault,
         });
         const { pathKind, storedPath } = storedLocation(root, taskspace.path);
-        await withTx(db, async (tx) => {
-          await tx.insert(taskspaceTable).values({
-            id: taskspace.taskspaceId,
-            namespaceId: placement.namespaceId,
-            name: basename(taskspace.path),
-          });
-          await updateTaskspaceLocationInTx({
-            db: tx,
-            taskspaceId: taskspace.taskspaceId,
-            path: storedPath,
-            pathKind,
-            lastSeenAt: new Date(),
-          });
+        await reattachTaskspaceWithActions({
+          db,
+          context: createServiceContext(),
+          taskspaceId: taskspace.taskspaceId,
+          input: { namespaceId: placement.namespaceId ?? null, name: basename(taskspace.path) },
+          completeLocal: async (tx) => {
+            await updateTaskspaceLocationInTx({
+              db: tx,
+              taskspaceId: taskspace.taskspaceId,
+              path: storedPath,
+              pathKind,
+              lastSeenAt: new Date(),
+            });
+          },
         });
         if (
           placement.namespaceId === taskspace.namespaceId ||

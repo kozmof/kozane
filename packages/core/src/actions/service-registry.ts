@@ -31,6 +31,14 @@ import {
 } from "./contracts-v5.js";
 import type { ActionHandlersV5 } from "./registry-v5.js";
 import { createCompositionRegistryV5 } from "./composition-v5.js";
+import {
+  actionContractsV6,
+  type ActionInputsV6,
+  type ActionKindV6,
+  type SyncableActionKindV6,
+} from "./contracts-v6.js";
+import type { ActionHandlersV6 } from "./registry-v6.js";
+import { createCompositionRegistryV6 } from "./composition-v6.js";
 import * as cardBatch from "../services/card-batch.js";
 import { importSharedRowsInTx } from "./import-shared.js";
 import * as cards from "../services/cards.js";
@@ -430,4 +438,42 @@ export function createServiceActionRegistryV5<C extends ServiceContext = Service
     },
   });
   return scopedServiceRegistry<C, ActionInputsV5>(registry);
+}
+
+export type LocalRecoveryHandlersV6<C extends ServiceContext = ServiceContext> = Pick<
+  ActionHandlersV6<ServiceActionContext<C>>,
+  Exclude<ActionKindV6, SyncableActionKindV6>
+>;
+/** Version 6 recreates a host-selected shared taskspace identity without local attachment work. */
+export function createServiceActionRegistryV6<C extends ServiceContext = ServiceContext>(
+  recoveryHandlers: LocalRecoveryHandlersV6<C>,
+) {
+  for (const kind of Object.keys(recoveryHandlers))
+    if (
+      !Object.hasOwn(actionContractsV6, kind) ||
+      actionContractsV6[kind as ActionKindV6] !== "local-only"
+    )
+      throw new TypeError("Unexpected local recovery handler: " + kind);
+  const registry = createCompositionRegistryV6<C>({
+    ...recoveryHandlers,
+    ...databaseHandlers<C>(),
+    ...sharedTaskspaceHandlers<C>(),
+    "system.import": {
+      replay: ({ body }, { context, bindings }) =>
+        importSharedRowsInTx(context.db, bindings, body.tables),
+    },
+    "cards.createBatch": {
+      replay: ({ args, body }, { context }) =>
+        cardBatch.createInTx(context.db, context.value, args.namespaceId, body),
+    },
+    "taskspaces.prune": {
+      replay: ({ args }, { context }) =>
+        taskspaces.pruneInTx(context.db, context.value, args.taskspaceId),
+    },
+    "taskspaces.reattach": {
+      replay: ({ args, body }, { context }) =>
+        taskspaces.reattachInTx(context.db, context.value, args.taskspaceId, body),
+    },
+  });
+  return scopedServiceRegistry<C, ActionInputsV6>(registry);
 }

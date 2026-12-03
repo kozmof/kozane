@@ -9,11 +9,16 @@ import {
   deleteTaskspaceInTx,
 } from "../api/taskspace.js";
 import { withActionService } from "../actions/service-frame.js";
+import { boundTaskspaceTimestamp } from "../actions/allocations.js";
 import type { ServiceContext } from "./context.js";
 import { prepareInput } from "./prepare-input.js";
 import { requireBoundedName, requireString } from "./validation.js";
 import { NotFoundError, ValidationError } from "./errors.js";
-export type { TaskspaceCreateInput, TaskspaceRenameInput } from "./inputs.js";
+export type {
+  TaskspaceCreateInput,
+  TaskspaceRenameInput,
+  TaskspaceReattachInput,
+} from "./inputs.js";
 
 function body(input: Record<string, unknown>, fields: readonly string[]) {
   const copy = prepareInput(input);
@@ -134,6 +139,41 @@ export function pruneInTx(db: Tx, _context: ServiceContext, taskspaceId: string)
   return withActionService(db, async () => {
     const id = requireString({ taskspaceId }, "taskspaceId");
     await db.delete(taskspaceTable).where(eq(taskspaceTable.id, id));
+    return { ok: true as const };
+  });
+}
+
+/** Recreate shared identity without installing a directory attachment from the originating host. */
+export function reattach(
+  db: DB,
+  context: ServiceContext,
+  taskspaceId: string,
+  input: Record<string, unknown>,
+) {
+  const copy = prepareInput(input);
+  return withTx(db, (tx) => reattachInTx(tx, context, taskspaceId, copy));
+}
+export function reattachInTx(
+  db: Tx,
+  _context: ServiceContext,
+  taskspaceId: string,
+  input: Record<string, unknown>,
+) {
+  return withActionService(db, async () => {
+    const id = requireString({ taskspaceId }, "taskspaceId");
+    const copy = body(input, ["namespaceId", "name"]);
+    const namespaceId = copy.namespaceId === null ? null : requireString(copy, "namespaceId");
+    if (typeof copy.name !== "string") throw new ValidationError("name must be a string");
+    if (namespaceId !== null) await requireNamespace(db, namespaceId);
+    const timestamp =
+      boundTaskspaceTimestamp(db, "reattach", id) ?? new Date(Math.floor(Date.now() / 1000) * 1000);
+    await db.insert(taskspaceTable).values({
+      id,
+      namespaceId,
+      name: copy.name,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
     return { ok: true as const };
   });
 }

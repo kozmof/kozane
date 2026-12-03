@@ -43,10 +43,12 @@ import {
   createServiceActionRegistryV3,
   createServiceActionRegistryV4,
   createServiceActionRegistryV5,
+  createServiceActionRegistryV6,
   runActionGroup,
   composeActionsV3,
   composeActionsV4,
   composeActionsV5,
+  composeActionsV6,
   withActionReplayTransaction,
   type ActionInputsV3,
   type CompositionAccessV3,
@@ -60,6 +62,10 @@ import {
   type CompositionAccessV5,
   type CompositionOptionsV5,
   type LocalRecoveryHandlersV5,
+  type ActionInputsV6,
+  type CompositionAccessV6,
+  type CompositionOptionsV6,
+  type LocalRecoveryHandlersV6,
   type ActionGroupResult,
   type ServiceActionContext,
 } from "@kozane/core/actions";
@@ -1247,6 +1253,11 @@ const pruneComposition: CompositionOptionsV5<typeof context, {}> = {
   registry: createServiceActionRegistryV5(pruneRecovery),
   operation: async (access: CompositionAccessV5<{}>) => {
     await access.dispatch(["prune"], "taskspaces.prune", pruneInput);
+    // @ts-expect-error Discovered identity reattachment starts with version 6.
+    await access.dispatch(["reattach"], "taskspaces.reattach", {
+      args: { taskspaceId: "global" },
+      body: { namespaceId: null, name: "Exact" },
+    });
     await access.dispatch(["batch"], "cards.createBatch", batchInput);
     // @ts-expect-error Local-only file operations remain unavailable in version 5 compositions.
     await access.dispatch(["local"], "taskspaces.saveFile", {});
@@ -1254,3 +1265,29 @@ const pruneComposition: CompositionOptionsV5<typeof context, {}> = {
 };
 void composeActionsV5(pruneComposition);
 void withTx(db, (tx) => taskspaces.pruneInTx(tx, context, "global"));
+
+declare const reattachRecovery: LocalRecoveryHandlersV6;
+const reattachInput: ActionInputsV6["taskspaces.reattach"] = {
+  args: { taskspaceId: "global" },
+  body: { namespaceId: null, name: "Exact" },
+};
+const invalidReattach: ActionInputsV6["taskspaces.reattach"] = {
+  args: { taskspaceId: "global" },
+  // @ts-expect-error Reattachment requires an explicit namespace or null.
+  body: { name: "Exact" },
+};
+void invalidReattach;
+const reattachComposition: CompositionOptionsV6<typeof context, {}> = {
+  ...pruneComposition,
+  registry: createServiceActionRegistryV6(reattachRecovery),
+  operation: async (access: CompositionAccessV6<{}>) => {
+    await access.dispatch(["reattach"], "taskspaces.reattach", reattachInput);
+    await access.dispatch(["prune"], "taskspaces.prune", pruneInput);
+    // @ts-expect-error File recovery remains local-only in version 6.
+    await access.dispatch(["local"], "taskspaces.saveFile", {});
+  },
+};
+void composeActionsV6(reattachComposition);
+void withTx(db, (tx) =>
+  taskspaces.reattachInTx(tx, context, "global", { namespaceId: null, name: "Exact" }),
+);

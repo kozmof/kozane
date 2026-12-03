@@ -49,6 +49,119 @@ afterEach(() => {
 });
 
 describe("taskspace CLI flow", () => {
+  it("reattaches an unplaced marker without namespaces and keeps its exact name and files", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const dir = join(root, " Exact name ");
+    mkdirSync(dir);
+    const marker =
+      JSON.stringify(
+        {
+          kind: "kozane.taskspace",
+          version: 2,
+          taskspaceId: "unplaced-marker",
+          namespaceId: "",
+          ownsDirectory: true,
+        },
+        null,
+        2,
+      ) + "\n";
+    writeFileSync(join(dir, ".taskspace.json"), marker);
+    writeFileSync(join(dir, "notes.md"), "Preserved notes");
+    const db = new DatabaseSync(join(root, ".kozane", "kozane.db"));
+    try {
+      db.exec("PRAGMA foreign_keys=ON; DELETE FROM namespace");
+      db.exec(
+        "INSERT INTO taskspace_local VALUES('unplaced-marker','old/path','absolute',9223372036854775807)",
+      );
+    } finally {
+      db.close();
+    }
+    const output = cli(root, "taskspace", "scan", "--apply", "--reattach");
+    expect(output).toContain("→ reattached");
+    expect(output).toContain("1 updated");
+    const after = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      expect(
+        after
+          .prepare(
+            "SELECT id,namespace_id,scope_id,name,created_at=updated_at AS matching_clock FROM taskspace",
+          )
+          .get(),
+      ).toEqual({
+        id: "unplaced-marker",
+        namespace_id: null,
+        scope_id: null,
+        name: " Exact name ",
+        matching_clock: 1,
+      });
+      expect(
+        after
+          .prepare(
+            "SELECT path,path_kind,last_seen_at FROM taskspace_local WHERE taskspace_id='unplaced-marker'",
+          )
+          .get(),
+      ).toEqual({
+        path: " Exact name ",
+        path_kind: "workspace_relative",
+        last_seen_at: expect.any(Number),
+      });
+    } finally {
+      after.close();
+    }
+    expect(readFileSync(join(dir, ".taskspace.json"), "utf8")).toBe(marker);
+    expect(readFileSync(join(dir, "notes.md"), "utf8")).toBe("Preserved notes");
+    expect(cli(root, "taskspace", "scan")).toContain("Nothing to apply");
+  }, 30_000);
+
+  it("rolls back a failed local reattachment and continues with other orphans", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    for (const id of ["bad", "good"]) {
+      const dir = join(root, id);
+      mkdirSync(dir);
+      writeFileSync(
+        join(dir, ".taskspace.json"),
+        JSON.stringify({ kind: "kozane.taskspace", version: 2, taskspaceId: id, namespaceId: "" }) +
+          "\n",
+      );
+    }
+    const db = new DatabaseSync(join(root, ".kozane", "kozane.db"));
+    try {
+      db.exec(
+        "INSERT INTO taskspace_local VALUES('bad','old/bad','absolute',9223372036854775807),('good','old/good','absolute',9007199254740993)",
+      );
+      db.exec(
+        "CREATE TRIGGER refuse_local_reattach BEFORE UPDATE ON taskspace_local WHEN OLD.taskspace_id='bad' BEGIN SELECT RAISE(ABORT,'refused local reattachment'); END",
+      );
+    } finally {
+      db.close();
+    }
+    const failed = runCli(root, "taskspace", "scan", "--apply", "--reattach");
+    expect(failed.status).toBe(1);
+    expect(failed.stdout).toContain("not reattached:");
+    expect(failed.stdout).toContain("1 updated, 1 failed");
+    const after = new DatabaseSync(join(root, ".kozane", "kozane.db"));
+    try {
+      expect(after.prepare("SELECT id FROM taskspace ORDER BY id").all()).toEqual([{ id: "good" }]);
+      expect(
+        after
+          .prepare(
+            "SELECT path,path_kind,CAST(last_seen_at AS TEXT) AS seen FROM taskspace_local WHERE taskspace_id='bad'",
+          )
+          .get(),
+      ).toEqual({ path: "old/bad", path_kind: "absolute", seen: "9223372036854775807" });
+      expect(
+        after.prepare("SELECT path,path_kind FROM taskspace_local WHERE taskspace_id='good'").get(),
+      ).toEqual({ path: "good", path_kind: "workspace_relative" });
+      after.exec("DROP TRIGGER refuse_local_reattach");
+    } finally {
+      after.close();
+    }
+    expect(cli(root, "taskspace", "scan", "--apply", "--reattach")).toContain("1 updated");
+    expect(cli(root, "taskspace", "scan")).toContain("Nothing to apply");
+  }, 30_000);
+
   it("cleans unplaced records without namespaces while retaining their local directory and observations", () => {
     const root = tempWorkspace();
     cli(root, "init");

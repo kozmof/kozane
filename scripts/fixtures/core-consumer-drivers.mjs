@@ -13,9 +13,11 @@ import {
   createServiceActionRegistryV3,
   createServiceActionRegistryV4,
   createServiceActionRegistryV5,
+  createServiceActionRegistryV6,
   composeActionsV3,
   composeActionsV4,
   composeActionsV5,
+  composeActionsV6,
   runActionGroup,
   withActionReplayTransaction,
 } from "@kozane/core/actions";
@@ -513,10 +515,91 @@ for (const driver of ["libsql", "wasm"]) {
     );
     assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), retainedLocal);
     assert.deepEqual(await taskspaces.prune(db, context, "already-absent"), { ok: true });
+    const reattachRegistry = createServiceActionRegistryV6({
+      "taskspaces.createFile": { recover },
+      "taskspaces.saveFile": { recover },
+      "taskspaces.createDirectory": { recover },
+      "taskspaces.renameEntry": { recover },
+      "taskspaces.removeEntry": { recover },
+    });
+    assert.throws(() => pruneRegistry.assertSyncable("taskspaces.reattach"));
+    const reattachInput = {
+      args: { taskspaceId: prunable.id },
+      body: { namespaceId: null, name: " Exact discovered name " },
+    };
+    await assert.rejects(
+      runActionGroup({
+        db,
+        schemaVersion,
+        registry: reattachRegistry,
+        invocation: {
+          id: "refused-reattach",
+          kind: "taskspaces.reattach",
+          contractVersion: 6,
+          input: reattachInput,
+        },
+        bindings: bindings(),
+        createContext,
+        complete: async () => {
+          throw failure;
+        },
+      }),
+      (error) => error === failure,
+    );
+    assert.equal(
+      await db
+        .select()
+        .from(schema.taskspaceTable)
+        .where(sql`${schema.taskspaceTable.id}=${prunable.id}`)
+        .get(),
+      undefined,
+    );
+    const reattachGroup = await composeActionsV6({
+      db,
+      schemaVersion,
+      id: "public-reattach-composition",
+      registry: reattachRegistry,
+      bindings: bindings(),
+      value: context,
+      readers: {},
+      operation: async (access) => {
+        await access.dispatch(["reattach"], "taskspaces.reattach", reattachInput);
+      },
+    });
+    assert.equal(reattachGroup.invocation.contractVersion, 6);
+    const restored = await db
+      .select()
+      .from(schema.taskspaceTable)
+      .where(sql`${schema.taskspaceTable.id}=${prunable.id}`)
+      .get();
+    assert.equal(restored.namespaceId, null);
+    assert.equal(restored.scopeId, null);
+    assert.equal(restored.name, " Exact discovered name ");
+    assert.equal(restored.createdAt.getTime(), restored.updatedAt.getTime());
+    assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), retainedLocal);
+    await taskspaces.prune(db, context, prunable.id);
+    await withActionReplayTransaction(db, (session) =>
+      session.replay({
+        schemaVersion,
+        registry: reattachRegistry,
+        invocation: reattachGroup.invocation,
+        bindings: createActionBindings({ mode: "replay", bindings: reattachGroup.generated }),
+        createContext,
+      }),
+    );
+    assert.deepEqual(
+      await db
+        .select()
+        .from(schema.taskspaceTable)
+        .where(sql`${schema.taskspaceTable.id}=${prunable.id}`)
+        .get(),
+      restored,
+    );
+    assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), retainedLocal);
   } finally {
     engine.close();
   }
 }
 console.log(
-  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, composition, replay and rollback checks.",
+  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, composition, replay and rollback checks.",
 );

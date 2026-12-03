@@ -184,8 +184,8 @@ in-memory group.
 Each prune commits separately, preserving the scan's existing partial-progress
 behavior. A later failure leaves earlier cleanup commits in place. SQL, capture
 and commit failures roll back the failed record and its card-link changes.
-Scan observations, reattachment and directory creation retain their existing
-host workflows and still need separate action integration.
+Scan observations and directory creation retain their existing host workflows
+and still need separate integration. Reattachment uses the boundary below.
 
 Native and Node WASM tests cover exact shared timestamps and local authorities,
 no-op history, replay, nested composition, contract compatibility, owned inputs
@@ -194,6 +194,44 @@ The portable suite is required in browser CI. CLI subprocess tests verify
 unplaced cleanup without namespaces, retained directories and observations,
 card-link cleanup, partial progress and reattachment. Production capture remains
 pending.
+
+## CLI taskspace scan reattachment
+
+`kozane taskspace scan --apply --reattach` uses
+`cli/lib/taskspace-reattach-action.ts` to record one version 6
+`taskspaces.reattach` root for each discovered orphan. The host resolves marker
+placement before entry. The closed envelope contains the full taskspace ID and
+a body with the selected `namespaceId` and exact directory-derived `name`.
+An explicit null namespace preserves an unplaced taskspace, even in a workspace
+without namespaces. Names retain whitespace and may be empty.
+
+The shared service inserts the supplied identity with no scope and binds one
+creation clock for both timestamps. Epoch zero is valid. It allocates no entity
+or child IDs. Existing identities fail rather than replace shared data. Replay
+requires the recorded namespace when nonnull and does not choose a new default
+when that namespace disappears. It recreates only shared identity and leaves
+destination paths, observations and files untouched.
+
+The CLI supplies an owned local completion callback to update the discovered
+path and observation in the same transaction before capture publication. The
+shared envelope contains no local path or observation. SQL, clock, local work,
+capture and deferred commit failures roll back the identity and local update
+together. The scan reports a failed orphan and continues with others. Successful
+reattachments commit separately. Marker namespace rewrites still occur after
+commit, and a failed rewrite reports a warning while retaining the saved record.
+
+Version 6 initially supports schema 39 and inherits the earlier intents.
+Contracts 1–5 retain their existing meanings and reject reattachment. The public
+action entry exposes version 6 service and composition factories and their types.
+The schema and dump format remain unchanged. Ordinary CLI calls use UUIDv7 roots
+and in-memory groups. Production capture remains pending.
+
+Native and Node WASM tests cover exact identity, shared clocks, owned inputs and
+callbacks, local authorities, replay, nested composition, contract compatibility
+and failure rollback with fresh attempts. The portable suite is required in
+browser CI. Packed consumers exercise both public adapters. CLI subprocess tests
+cover unplaced markers without namespaces, exact names, retained files, atomic
+local failure, continued scanning, namespace fallback and marker rewrites.
 
 ## CLI namespace creation and defaults
 

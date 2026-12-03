@@ -5,11 +5,13 @@ import {
   createServiceActionRegistryV3,
   createServiceActionRegistryV4,
   createServiceActionRegistryV5,
+  createServiceActionRegistryV6,
   type ActionBindings,
   type CompositionPersistence,
   type CompositionOptionsV3,
   type CompositionOptionsV4,
   type CompositionOptionsV5,
+  type CompositionOptionsV6,
   type CompositionReaders,
   type ActionGroupResult,
 } from "@kozane/core/actions";
@@ -72,6 +74,16 @@ export function prepareCliReferenceActionV5(
   );
 }
 
+export function prepareCliReferenceActionV6(
+  context: ServiceContext,
+  recording?: CliActionRecording,
+  completeLocal?: (tx: Tx) => Promise<void>,
+): Pick<CompositionOptionsV6<ServiceContext, CompositionReaders>, keyof CliReferenceAction> {
+  return prepareCliAction(context, recording, completeLocal, () =>
+    createServiceActionRegistryV6(localRecoveryHandlers()),
+  );
+}
+
 function prepareCliAction<R>(
   context: ServiceContext,
   recording: CliActionRecording | undefined,
@@ -79,7 +91,7 @@ function prepareCliAction<R>(
   makeRegistry: () => R,
 ): Omit<CliReferenceAction, "registry"> & { readonly registry: R } {
   if (completeLocal !== undefined && typeof completeLocal !== "function")
-    throw Error("Invalid local card completion hook");
+    throw Error("Invalid local completion hook");
   const hooks: CompositionPersistence = recording ? { ...recording.persistence } : {};
   if (
     recording &&

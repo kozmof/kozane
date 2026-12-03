@@ -201,7 +201,21 @@ and hooks, compatibility and SQL, capture and commit rollback with fresh
 attempts. Packed consumers check the public API on libsql and WASM. CLI tests
 cover retained local files, observations, card timestamps, partial failure and
 reattachment. Browser execution remains assigned to CI. Production capture and
-the remaining scan, reattachment and creation integration remain pending.
+the remaining scan observation and creation integration remain pending.
+
+Live taskspace scan reattachment now records one version 6
+`taskspaces.reattach` root per discovered orphan. The envelope contains the full
+marker identity, exact name and selected namespace or explicit null. One bound
+creation clock supplies both shared timestamps without allocating entity IDs.
+An owned host callback updates local attachment metadata in the same transaction
+before capture publication. Shared replay leaves destination attachments untouched
+and refuses a missing selected namespace without choosing a fallback. Native and
+Node WASM tests cover exact rows, epoch zero, compatibility, nested replay, owned
+requests and callbacks, and SQL, clock, local work, capture and commit rollback.
+Packed consumers check the public version 6 API on both drivers. CLI tests cover
+unplaced markers without namespaces, exact names, retained files, per-orphan
+rollback, continued scanning and namespace marker rewrites. Browser execution
+remains assigned to CI. Production capture remains pending.
 
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
@@ -237,8 +251,10 @@ registrations for the five local-only file kinds. Version 3 registers
 and CLI import routing, durable recovery and persistence remain pending.
 Version 5 adds workspace-wide `taskspaces.prune` on schema 39 while retaining
 the earlier contracts and the same five file recovery registrations.
+Version 6 adds discovered shared identity reattachment on schema 39 with the same
+recovery requirements and earlier contracts unchanged.
 
-The public `@kozane/core/actions` entry now exposes opt-in version 3–5 service
+The public `@kozane/core/actions` entry now exposes opt-in version 3–6 service
 execution, binding providers, composition and replay sessions. Portable capture
 tests use the same scope and provider ownership through the public entry. Packed
 libsql and Node WASM consumers cover imports, batch creation, explicit repair,
@@ -1368,6 +1384,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Migrate live CLI card deletion to a registered reader and one version 3 child with full namespace and card IDs in caller order. Preserve duplicate, namespace and service-limit refusals, scope cascades, glue cleanup, exact retained timestamps, local metadata and output. Keep image reference capture and queue publication in owned host callbacks before capture publication, and run cleanup only after commit. Verify shared replay leaves local image work untouched, capture-hook errors keep their identity, and SQL, local work, capture, commit and allocation failures roll back with fresh retries on native and Node WASM. Require the portable suite in browser CI and verify filesystem cleanup, retained protection and memory mode in native host tests. Keep production capture and managed-image history integration separate.
 - [x] Migrate live CLI namespace deletion to a registered reader and one version 3 child with the full namespace ID. Preserve cascades, surviving cross-namespace glue, global scopes, unplaced taskspaces, retained local attachments, exact timestamps, current-default replacement, final-namespace deletion and output. Keep image capture and queue publication in owned host callbacks before capture publication and run cleanup after commit. Verify full-ID replay after changed references, shared-only replay, owned inputs and hooks, and SQL, local work, capture, allocation and deferred commit rollback with fresh retries on native and Node WASM. Require the portable suite in browser CI and verify partition-wide image capture, foreign references, archives, retained protection, memory mode and queue failures in native host tests. Keep production capture and managed-image history integration separate.
 - [x] Migrate live taskspace scan cleanup to version 5 `taskspaces.prune` roots with full taskspace IDs. Preserve namespace-independent and unplaced cleanup, already-absent no-ops, foreign-key card unlinking, local metadata, files, timestamps and per-record partial progress. Keep filesystem discovery outside the shared intent and contracts 1–4 unchanged. Verify closed envelopes, supported schemas, replay, nested composition, owned requests and hooks, exact rows and SQL, capture and deferred commit rollback with fresh attempts on native and Node WASM. Check packed public consumers and require the portable suite in browser CI. Keep production capture and the remaining scan, reattachment and creation integration separate.
+- [x] Migrate live taskspace scan reattachment to version 6 `taskspaces.reattach` roots with the discovered full ID, exact name and explicit selected namespace or null. Bind one creation clock without allocating entity IDs. Keep paths and observations in an owned host callback before capture publication in the same transaction. Preserve unplaced creation without namespaces, namespace selection, marker rewrites, per-orphan failure reporting and continued scanning. Verify shared-only replay, exact local authorities, epoch zero, nested composition, contracts 1–5 compatibility and SQL, clock, local work, capture and commit rollback with fresh attempts on native and Node WASM. Check packed public consumers and require the portable suite in browser CI. Keep production capture, scan observations and filesystem creation integration separate.
 - [x] Enforce handler ownership, sequential child calls and refusal of parent SQL while a child is active in opted-in execution scopes.
 - [x] Reserve child admission before caller-controlled input copying, path reads and ID allocation. Recheck scoped allocation ownership after source callbacks, roll back caught reentrant failures and verify fresh retries on native and Node WASM adapters. Require these checks in every capture gate while preserving provider-side allocations at other paths.
 - [x] Add a root failure latch that survives caught child errors and SQL savepoints, and check it before transaction commit.

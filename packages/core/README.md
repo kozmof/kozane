@@ -46,20 +46,22 @@ Import from these seven entry points. Private module paths are unsupported and m
 | `@kozane/core/database`   | Adapter registration, transactions, service context, and low-level records |
 | `@kozane/core/schema`     | Drizzle tables and relations                                               |
 | `@kozane/core/services`   | Resource operations and domain input validation                            |
-| `@kozane/core/actions` | Opt-in version 3–5 service groups, bindings, composition and replay savepoints |
+| `@kozane/core/actions` | Opt-in version 3–6 service groups, bindings, composition and replay savepoints |
 | `@kozane/core/migrations` | Migration application, history checks, and schema comparison               |
 | `@kozane/core/recovery` | Shared reconstruction, content binding and projection validation, local snapshot capture, descriptor storage and asset requirements |
 
-The actions entry exposes version 3–5 service execution for trusted hosts.
+The actions entry exposes version 3–6 service execution for trusted hosts.
 Version 4 adds atomic parsed-card batch creation on schema 39. Use
 `createServiceActionRegistryV4` and `composeActionsV4` for this intent. Version 5
 adds workspace-wide taskspace pruning on schema 39 through
-`createServiceActionRegistryV5` and `composeActionsV5`. Earlier contracts retain
-their existing meanings. Supply
-fresh bindings for each root attempt and register the five local file recovery
-handlers explicitly. Use persistence hooks to publish captured history in the
-owning transaction. This entry does not install history tables, activate capture
-guards or provide sync queues. Production routing remains pending. See
+`createServiceActionRegistryV5` and `composeActionsV5`. Version 6 adds discovered
+taskspace identity reattachment on schema 39 through
+`createServiceActionRegistryV6` and `composeActionsV6`. Earlier contracts retain
+their existing meanings. Supply fresh bindings for each root attempt and register
+the five local file recovery handlers explicitly. Use persistence hooks to publish
+captured history in the owning transaction. This entry does not install history
+tables, activate capture guards or provide sync queues. Production routing
+remains pending. See
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 
 The recovery entry prepares shared projections and local checkpoints for trusted

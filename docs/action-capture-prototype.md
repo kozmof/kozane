@@ -36,7 +36,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 39 suite files from
+All three commands use the same 40 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -81,6 +81,12 @@ unplaced and absent records, workspaces without namespaces, exact historical
 rows and local metadata, card-link cleanup, nested replay and refusal of extra
 local or namespace fields. SQL, capture and commit failures roll back with fresh
 attempts. Separate CLI tests verify retained files and per-record partial progress.
+Taskspace reattachment verifies version 6 with contracts 1–5 unchanged. It covers
+exact discovered IDs and names, explicit null placement, one creation clock,
+epoch zero, local completion before publication, destination-local preservation,
+nested replay and refusal of local payloads. SQL, clock, local work, capture and
+commit failures roll back with fresh attempts. CLI tests separately cover marker
+rewrites, retained files and continued scanning after a failed local update.
 Scope creation verifies workspace-wide behavior without namespaces, generated
 identity replay and preservation of capture-hook errors even when their SQL
 failures report uniqueness conflicts.

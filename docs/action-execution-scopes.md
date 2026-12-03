@@ -36,6 +36,17 @@ inherits batch creation, shared imports and the other earlier intents.
 Filesystem discovery belongs to the host. See
 [CLI scan cleanup](action-composition.md#cli-taskspace-scan-cleanup).
 
+Contract version 6 adds `taskspaces.reattach` on schema 39. Use
+`createServiceActionRegistryV6` and `composeActionsV6` with `ActionInputsV6`,
+`CompositionOptionsV6`, `CompositionAccessV6` and `LocalRecoveryHandlersV6`.
+Its arguments contain the full `taskspaceId`. Its body contains an exact `name`
+and an explicit `namespaceId` string or null. The service inserts the discovered
+identity with one bound creation timestamp and no local attachment. Existing
+identities fail, and a missing recorded namespace does not select a fallback.
+Contracts 1–5 reject the new kind. See
+[CLI scan reattachment](action-composition.md#cli-taskspace-scan-reattachment)
+for host selection, atomic local updates and marker publication.
+
 Register all five local recovery handlers when creating the service registry.
 Each handler belongs to the host's explicit file recovery workflow. Local-only
 operations remain unavailable through normal root execution and composition

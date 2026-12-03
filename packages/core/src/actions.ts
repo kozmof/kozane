@@ -2,6 +2,7 @@
 import type { ActionInputsV3, SyncableActionKindV3 } from "./actions/contracts-v3.js";
 import type { ActionInputsV4, SyncableActionKindV4 } from "./actions/contracts-v4.js";
 import type { ActionInputsV5, SyncableActionKindV5 } from "./actions/contracts-v5.js";
+import type { ActionInputsV6, SyncableActionKindV6 } from "./actions/contracts-v6.js";
 import type {
   CompositionAccess,
   CompositionOptions,
@@ -59,6 +60,29 @@ export type CompositionOptionsV5<C, R extends CompositionReaders> = CompositionO
   R,
   ActionInputsV5,
   SyncableActionKindV5
+>;
+export {
+  ACTION_CONTRACT_VERSION_V6,
+  actionContractsV6,
+  type ActionInputsV6,
+  type ActionKindV6,
+  type SyncableActionKindV6,
+} from "./actions/contracts-v6.js";
+export {
+  createServiceActionRegistryV6,
+  type LocalRecoveryHandlersV6,
+} from "./actions/service-registry.js";
+export { composeActionsV6 } from "./actions/composition-v6.js";
+export type CompositionAccessV6<R extends CompositionReaders> = CompositionAccess<
+  R,
+  ActionInputsV6,
+  SyncableActionKindV6
+>;
+export type CompositionOptionsV6<C, R extends CompositionReaders> = CompositionOptions<
+  C,
+  R,
+  ActionInputsV6,
+  SyncableActionKindV6
 >;
 export {
   createActionBindings,
