@@ -1,4 +1,4 @@
-/** Prepare HTTP layer and partition writes as shared service actions with owned routing and capture hooks. */
+/** Prepare HTTP resource writes with owned routing, inputs and capture hooks. */
 import { v7 as uuidv7 } from "uuid";
 import {
   createActionBindings,
@@ -13,12 +13,13 @@ import {
   UnavailableError,
   layers,
   partitions,
+  warps,
   prepareInput,
 } from "@kozane/core/services";
 import { isUniqueConstraintError } from "./api/utils.js";
 import { createServiceContext, type DB, type ServiceContext } from "./database.js";
 
-export type StructureActionResults = {
+export type ServiceActionResults = {
   "layers.create": Awaited<ReturnType<typeof layers.create>>;
   "layers.rename": Awaited<ReturnType<typeof layers.rename>>;
   "layers.remove": Awaited<ReturnType<typeof layers.remove>>;
@@ -26,8 +27,11 @@ export type StructureActionResults = {
   "partitions.create": Awaited<ReturnType<typeof partitions.create>>;
   "partitions.rename": Awaited<ReturnType<typeof partitions.rename>>;
   "partitions.remove": Awaited<ReturnType<typeof partitions.remove>>;
+  "warps.create": Awaited<ReturnType<typeof warps.create>>;
+  "warps.update": Awaited<ReturnType<typeof warps.update>>;
+  "warps.remove": Awaited<ReturnType<typeof warps.remove>>;
 };
-export type StructureActionRecording = {
+export type ServiceActionRecording = {
   readonly id: string;
   readonly bindings: ActionBindings;
   readonly persistence: Required<CompositionPersistence>;
@@ -45,12 +49,12 @@ function causedBy(error: unknown, original: unknown): boolean {
 }
 
 /** Prepare each attempt before yielding to caller code. Invoke the returned operation once. */
-export function prepareStructureAction<K extends keyof StructureActionResults>(options: {
+export function prepareServiceAction<K extends keyof ServiceActionResults>(options: {
   readonly db: DB;
   readonly context: ServiceContext;
   readonly kind: K;
   readonly input: unknown;
-  readonly recording?: StructureActionRecording;
+  readonly recording?: ServiceActionRecording;
 }) {
   const { db, context, kind, input, recording } = options;
   if (
@@ -62,10 +66,17 @@ export function prepareStructureAction<K extends keyof StructureActionResults>(o
       "partitions.create",
       "partitions.rename",
       "partitions.remove",
+      "warps.create",
+      "warps.update",
+      "warps.remove",
     ].includes(kind)
   )
-    throw Error("Invalid structure action kind");
-  const family = kind.startsWith("layers.") ? "Layer" : "Partition";
+    throw Error("Invalid service action kind");
+  const family = kind.startsWith("layers.")
+    ? "Layer"
+    : kind.startsWith("partitions.")
+      ? "Partition"
+      : "Warp";
   const request = prepareInput(input);
   const hooks: CompositionPersistence = recording ? { ...recording.persistence } : {};
   if (
@@ -93,7 +104,7 @@ export function prepareStructureAction<K extends keyof StructureActionResults>(o
   };
   const value = createServiceContext(context);
   const recover = async () => {
-    throw Error("Structure actions do not perform filesystem recovery");
+    throw Error("Shared service actions do not perform filesystem recovery");
   };
   const serviceRegistry = createServiceActionRegistryV3({
     "taskspaces.createFile": { recover },
@@ -113,7 +124,9 @@ export function prepareStructureAction<K extends keyof StructureActionResults>(o
       } catch (cause) {
         // Remember only failures from the handler. Capture hooks keep their own errors.
         if (
-          (kind.endsWith(".create") || kind.endsWith(".rename")) &&
+          ["layers.create", "layers.rename", "partitions.create", "partitions.rename"].includes(
+            kind,
+          ) &&
           !(cause instanceof UnavailableError) &&
           isUniqueConstraintError(cause)
         )
@@ -151,6 +164,6 @@ export function prepareStructureAction<K extends keyof StructureActionResults>(o
         });
       throw cause;
     });
-    return { result: group.result as StructureActionResults[K], group };
+    return { result: group.result as ServiceActionResults[K], group };
   };
 }

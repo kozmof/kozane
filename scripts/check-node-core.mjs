@@ -206,9 +206,10 @@ if (!process.execArgv.includes(flag)) {
         assert.notEqual(value, services[name][key]);
       } else if (
         (name === "layers" && ["create", "rename", "remove", "reorder"].includes(key)) ||
-        (name === "partitions" && ["create", "rename", "remove"].includes(key))
+        (name === "partitions" && ["create", "rename", "remove"].includes(key)) ||
+        (name === "warps" && ["create", "update", "remove"].includes(key))
       ) {
-        // HTTP structure adapters prepare roots through the public action registry.
+        // HTTP resource adapters prepare roots through the public action registry.
         assert.equal(typeof value, "function");
         assert.notEqual(value, services[name][key]);
       } else assert.equal(value, services[name][key]);
@@ -253,6 +254,7 @@ if (!process.execArgv.includes(flag)) {
   for (const [family, methods] of [
     ["Layer", ["create", "rename", "remove", "reorder"]],
     ["Partition", ["create", "rename", "remove"]],
+    ["Warp", ["create", "update", "remove"]],
   ]) {
     const nodeServices = await legacy(`services/${family.toLowerCase()}s.js`);
     for (const method of methods) {
@@ -260,10 +262,16 @@ if (!process.execArgv.includes(flag)) {
         cardProbeDb,
         database.createServiceContext(),
         "namespace",
-        ...(["rename", "remove"].includes(method) ? [family.toLowerCase()] : []),
+        ...(["rename", "update", "remove"].includes(method) ? [family.toLowerCase()] : []),
         ...(method === "remove"
           ? []
-          : [method === "reorder" ? { layerIds: ["layer"] } : { name: "Draft" }]),
+          : [
+              method === "reorder"
+                ? { layerIds: ["layer"] }
+                : family === "Warp"
+                  ? { posX: 10, posY: 20 }
+                  : { name: "Draft" },
+            ]),
         { id: "probe-root", bindings: undefined, persistence: {} },
       ];
       await assert.rejects(

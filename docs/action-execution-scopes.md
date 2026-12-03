@@ -67,6 +67,12 @@ the existing current-default reassignment semantics. See
 [HTTP partition writes](action-composition.md#http-partition-writes) for replay,
 retained card fields and endpoint compatibility.
 
+Application warp services use prepared version 3 creation, position update and
+removal roots through the same service preparation code. Creation binds its ID.
+Position handling retains the service context's configured canvas limits and
+rounding rules. Replay uses the destination's context without rewriting original
+inputs. See [HTTP warp writes](action-composition.md#http-warp-writes).
+
 ```ts
 import {
   createActionBindings,

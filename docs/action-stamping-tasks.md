@@ -239,6 +239,18 @@ shared preparation refactor. Native endpoint tests cover actual captured
 requests and unchanged replies and errors. Browser execution remains assigned
 to CI. Production capture and durable history remain pending.
 
+Live HTTP warp creation, position updates and removal now use prepared version 3
+roots through the application adapters. Warp, layer and partition roots share
+input, context, binding and capture-hook ownership. Creation binds the warp ID.
+Validation, configured clamping, whole-pixel rounding, complete row replies,
+namespace checks and marker ordering remain intact. Native and Node WASM tests
+cover original inputs, destination-context replay, exact retained rows, local
+authorities, no-change updates, getter reads and SQL, publication, commit and
+allocation rollback with fresh attempts. Existing layer and partition suites
+verify the preparation refactor. Native endpoint tests cover actual captured
+requests and unchanged replies and HTTP errors. Browser execution remains
+assigned to CI. Production capture and durable history remain pending.
+
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
 repeat setup before handlers and verify again after completion. Libsql and Node
@@ -1421,6 +1433,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Route the live taskspace label endpoint through a prepared version 3 `taskspaces.rename` root. Own routing, raw input, context, bindings, capture hooks and reply reader before the taskspace queue. Record the label clock and keep the existing attachment reply in the same transaction before publication. Preserve visibility, normalization, no-op timestamps, local metadata, file bytes and editor-write ordering. Verify shared-only replay and SQL, reply, capture, clock and deferred commit rollback with fresh attempts on native and Node WASM. Require the portable suite in browser CI and verify actual endpoint recording and queued hook ownership in native tests. Keep production capture and durable history separate.
 - [x] Migrate live HTTP layer creation, rename, removal and reordering through prepared version 3 roots with original bodies and full route IDs. Bind created layer IDs and preserve current positions, name validation, duplicate-name errors, default deletion refusals, card reassignment, stacking replies and complete-order validation. Verify shared replay, owned routing, inputs, context and hooks, no-change update effects, exact timestamps, local authorities and SQL, capture, allocation and deferred commit rollback with fresh attempts on native and Node WASM. Preserve capture-hook error identity through adapter normalization, verify actual endpoint recording and HTTP compatibility, and require the portable suite in browser CI. Keep production capture and durable history separate.
 - [x] Migrate live HTTP partition creation, rename and removal through prepared version 3 roots with original bodies and full route IDs. Share preparation with layer roots while preserving their recording requirements and error identity. Bind created partition IDs and retain name validation, duplicate-name wording, namespace checks, default deletion refusals and atomic current-default card reassignment. Verify exact retained card fields, shared replay after default changes, local authorities, no-change updates, owned requests and hooks, getter reads and SQL, card reassignment, publication, commit and allocation rollback with fresh attempts on native and Node WASM. Verify actual endpoint recording, HTTP compatibility and the existing layer suites. Require the portable suite in browser CI and keep production capture and durable history separate.
+- [x] Migrate live HTTP warp creation, position updates and removal through prepared version 3 roots with original bodies and full route IDs. Share service preparation with layer and partition roots while preserving recording requirements and capture-error identity. Bind created warp IDs and retain configured clamping, whole-pixel rounding, complete row replies, namespace checks and marker ordering. Verify exact retained shared rows and local authorities, full-ID replay with destination context, no-change updates, owned inputs, limits and hooks, getter reads and SQL, publication, commit and allocation rollback with fresh attempts on native and Node WASM. Verify actual endpoint recording, HTTP compatibility and the existing layer and partition suites. Require the portable suite in browser CI and keep production capture and durable history separate.
 - [ ] Verify write coverage, caught failures, overlapping calls, outstanding children, nested execution order and serialized composition replay.
 - [x] Verify all five taskspace file methods remain local-only and cannot mutate shared application rows.
 - [ ] Verify shared restoration preserves local taskspace metadata and installs no remote directory attachments.

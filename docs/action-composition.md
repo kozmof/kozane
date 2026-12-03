@@ -132,7 +132,7 @@ separate integration work.
 
 The layer HTTP endpoints use `services/layers.ts` and
 `db/layer-actions.ts` to prepare one version 3 root per request. Layers and
-partitions share preparation in `db/structure-actions.ts`. Creation,
+partitions and warps share preparation in `db/service-actions.ts`. Creation,
 rename, removal and reordering dispatch their existing `layers.*` kinds with
 the original body and full route IDs. Preparation owns database routing,
 context, input arrays, binding providers and capture hooks before execution.
@@ -193,6 +193,40 @@ retries. Separate endpoint tests verify captured requests and existing replies a
 portable suite is required in browser CI. The schema and contracts remain
 unchanged. Ordinary requests use in-memory groups. Production capture and durable
 history remain pending.
+
+## HTTP warp writes
+
+The warp HTTP endpoints use `services/warps.ts` and `db/warp-actions.ts` to
+prepare one version 3 `warps.create`, `warps.update` or `warps.remove` root per
+request. They share input, context, binding and capture-hook ownership with layer
+and partition actions. The original body and full route IDs remain in the
+invocation. Creation and position updates return the whole stored warp row.
+Removal retains its existing reply and namespace checks.
+
+Creation binds one warp ID. Ordinary calls use UUIDv7 IDs to preserve creation
+ordering and marker numbering. These operations allocate no clocks. Position
+validation, configured canvas limits and whole-pixel rounding remain in the
+existing shared service. Preparation snapshots the request's service context
+before entry. Version 3 replay applies the destination's service context to the
+original coordinates, so different canvas limits can produce different stored
+positions. The recorded invocation remains unchanged.
+
+Only the selected warp rows change. Shared historical timestamps, card state,
+taskspace attachments and other local authorities retain their values. A repeated
+position update retains one execution and the existing no-change SQL update
+effect. Capture-hook errors keep their identity through adapter normalization.
+Warp failures do not use the duplicate-name wording reserved for layers and
+partitions.
+
+Native and Node WASM tests cover all three operations, full-ID replay, context
+ownership, changed destination limits, exact retained rows, local metadata,
+getter reads, no-change updates and SQL, publication, commit and allocation
+rollback with fresh attempts. Existing layer and partition suites verify the
+shared preparation change. Separate endpoint tests cover trusted recording,
+configured limits, replies and HTTP errors. The portable suite is required in
+browser CI. Request bodies do not select recording hooks. Schema and contracts
+remain unchanged. Ordinary requests use in-memory groups. Production capture
+and durable history remain pending.
 
 ## HTTP taskspace labels
 
