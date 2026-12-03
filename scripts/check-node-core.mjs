@@ -204,8 +204,11 @@ if (!process.execArgv.includes(flag)) {
         // Node adapters complete local upload pins after the public shared-row service succeeds.
         assert.equal(typeof value, "function");
         assert.notEqual(value, services[name][key]);
-      } else if (name === "layers" && ["create", "rename", "remove", "reorder"].includes(key)) {
-        // HTTP layer adapters prepare roots through the public action registry.
+      } else if (
+        (name === "layers" && ["create", "rename", "remove", "reorder"].includes(key)) ||
+        (name === "partitions" && ["create", "rename", "remove"].includes(key))
+      ) {
+        // HTTP structure adapters prepare roots through the public action registry.
         assert.equal(typeof value, "function");
         assert.notEqual(value, services[name][key]);
       } else assert.equal(value, services[name][key]);
@@ -247,23 +250,28 @@ if (!process.execArgv.includes(flag)) {
       `Node card adapter must preserve public core validation identity: ${method}`,
     );
   }
-  const nodeLayers = await legacy("services/layers.js");
-  for (const method of ["create", "rename", "remove", "reorder"]) {
-    const args = [
-      cardProbeDb,
-      database.createServiceContext(),
-      "namespace",
-      ...(["rename", "remove"].includes(method) ? ["layer"] : []),
-      ...(method === "remove"
-        ? []
-        : [method === "reorder" ? { layerIds: ["layer"] } : { name: "Draft" }]),
-      { id: "probe-root", bindings: undefined, persistence: {} },
-    ];
-    await assert.rejects(
-      () => nodeLayers[method](...args),
-      /Layer recording requires enter, leave and complete hooks/,
-      `Node layer adapter must require complete recording before SQL: ${method}`,
-    );
+  for (const [family, methods] of [
+    ["Layer", ["create", "rename", "remove", "reorder"]],
+    ["Partition", ["create", "rename", "remove"]],
+  ]) {
+    const nodeServices = await legacy(`services/${family.toLowerCase()}s.js`);
+    for (const method of methods) {
+      const args = [
+        cardProbeDb,
+        database.createServiceContext(),
+        "namespace",
+        ...(["rename", "remove"].includes(method) ? [family.toLowerCase()] : []),
+        ...(method === "remove"
+          ? []
+          : [method === "reorder" ? { layerIds: ["layer"] } : { name: "Draft" }]),
+        { id: "probe-root", bindings: undefined, persistence: {} },
+      ];
+      await assert.rejects(
+        () => nodeServices[method](...args),
+        new RegExp(`${family} recording requires enter, leave and complete hooks`),
+        `Node ${family.toLowerCase()} adapter must require complete recording before SQL: ${method}`,
+      );
+    }
   }
   assert.equal(
     (await legacy("services/context.js")).createServiceContext,

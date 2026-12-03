@@ -131,7 +131,8 @@ separate integration work.
 ## HTTP layer writes
 
 The layer HTTP endpoints use `services/layers.ts` and
-`db/layer-actions.ts` to prepare one version 3 root per request. Creation,
+`db/layer-actions.ts` to prepare one version 3 root per request. Layers and
+partitions share preparation in `db/structure-actions.ts`. Creation,
 rename, removal and reordering dispatch their existing `layers.*` kinds with
 the original body and full route IDs. Preparation owns database routing,
 context, input arrays, binding providers and capture hooks before execution.
@@ -159,6 +160,39 @@ rollback. The portable suite is required in browser CI. Separate endpoint tests
 exercise trusted recording hooks and the existing response and error contracts.
 Request body fields cannot supply recording hooks. Ordinary requests use UUIDv7
 roots and in-memory groups. Production capture and durable history remain pending.
+
+## HTTP partition writes
+
+The partition HTTP endpoints use `services/partitions.ts` and
+`db/partition-actions.ts` to prepare one version 3 `partitions.create`,
+`partitions.rename` or `partitions.remove` root per request. They share the
+owned preparation and error handling used by layer actions. The original body
+and full route IDs remain in the invocation. Service results remain the HTTP
+replies. Trusted recording requires complete capture hooks supplied separately
+from request bodies.
+
+Creation binds one partition ID. Ordinary calls use UUIDv7 IDs, preserving
+creation-based ordering and palette assignment. Rename retains name trimming,
+limits, duplicate-name wording and namespace checks. Removal refuses the default
+partition and moves its cards to the namespace's current default in the same
+transaction. Only the affected cards' partition IDs change. Their layers,
+stacking, positions, inventory slots, glue, scope memberships, taskspace links
+and exact historical timestamps remain intact.
+
+Replay uses the recorded full target IDs and creation bindings. Removal still
+uses the destination's current default, as the existing contract specifies.
+Shared replay leaves local attachments and observations untouched. These
+operations allocate no clocks. A repeated rename retains one execution and
+the existing no-change SQL update effect.
+
+Native and Node WASM tests cover all three operations, replay after default
+changes, exact rows, local authorities, owned inputs and hooks, required recording
+capabilities, getter reads and rollback after SQL, card reassignment, publication,
+commit or allocation failures. Failures preserve earlier state and permit fresh
+retries. Separate endpoint tests verify captured requests and existing replies and errors. The
+portable suite is required in browser CI. The schema and contracts remain
+unchanged. Ordinary requests use in-memory groups. Production capture and durable
+history remain pending.
 
 ## HTTP taskspace labels
 

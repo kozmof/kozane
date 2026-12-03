@@ -228,6 +228,17 @@ timestamps and local authorities. Native endpoint tests exercise actual captured
 requests and unchanged replies and errors. Browser execution remains assigned
 to CI. Production capture and durable history remain pending.
 
+Live HTTP partition creation, rename and removal now use prepared version 3
+roots through the application adapters. Layer and partition roots share input,
+context, binding and capture-hook ownership. Creation binds the partition ID,
+and removal preserves current-default card reassignment with exact retained
+fields. Native and Node WASM checks cover shared replay, changed defaults,
+local authorities, no-change updates, getter reads and SQL, publication, commit
+and allocation rollback with fresh attempts. Existing layer tests verify the
+shared preparation refactor. Native endpoint tests cover actual captured
+requests and unchanged replies and errors. Browser execution remains assigned
+to CI. Production capture and durable history remain pending.
+
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
 repeat setup before handlers and verify again after completion. Libsql and Node
@@ -1409,6 +1420,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Assemble shared-label replies without decoding local observations. Preserve exact SQL values, capture database context and request inputs before waiting for the taskspace queue, and verify concurrent file writes and reply-read rollback.
 - [x] Route the live taskspace label endpoint through a prepared version 3 `taskspaces.rename` root. Own routing, raw input, context, bindings, capture hooks and reply reader before the taskspace queue. Record the label clock and keep the existing attachment reply in the same transaction before publication. Preserve visibility, normalization, no-op timestamps, local metadata, file bytes and editor-write ordering. Verify shared-only replay and SQL, reply, capture, clock and deferred commit rollback with fresh attempts on native and Node WASM. Require the portable suite in browser CI and verify actual endpoint recording and queued hook ownership in native tests. Keep production capture and durable history separate.
 - [x] Migrate live HTTP layer creation, rename, removal and reordering through prepared version 3 roots with original bodies and full route IDs. Bind created layer IDs and preserve current positions, name validation, duplicate-name errors, default deletion refusals, card reassignment, stacking replies and complete-order validation. Verify shared replay, owned routing, inputs, context and hooks, no-change update effects, exact timestamps, local authorities and SQL, capture, allocation and deferred commit rollback with fresh attempts on native and Node WASM. Preserve capture-hook error identity through adapter normalization, verify actual endpoint recording and HTTP compatibility, and require the portable suite in browser CI. Keep production capture and durable history separate.
+- [x] Migrate live HTTP partition creation, rename and removal through prepared version 3 roots with original bodies and full route IDs. Share preparation with layer roots while preserving their recording requirements and error identity. Bind created partition IDs and retain name validation, duplicate-name wording, namespace checks, default deletion refusals and atomic current-default card reassignment. Verify exact retained card fields, shared replay after default changes, local authorities, no-change updates, owned requests and hooks, getter reads and SQL, card reassignment, publication, commit and allocation rollback with fresh attempts on native and Node WASM. Verify actual endpoint recording, HTTP compatibility and the existing layer suites. Require the portable suite in browser CI and keep production capture and durable history separate.
 - [ ] Verify write coverage, caught failures, overlapping calls, outstanding children, nested execution order and serialized composition replay.
 - [x] Verify all five taskspace file methods remain local-only and cannot mutate shared application rows.
 - [ ] Verify shared restoration preserves local taskspace metadata and installs no remote directory attachments.

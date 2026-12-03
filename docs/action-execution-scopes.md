@@ -61,6 +61,12 @@ service adapter's optional recording argument. Request body fields do not select
 the recording provider. See [HTTP layer writes](action-composition.md#http-layer-writes)
 for response compatibility, capture errors and replay behavior.
 
+Application partition services use the same prepared boundary for version 3
+creation, rename and removal roots. Creation binds its ID, while removal keeps
+the existing current-default reassignment semantics. See
+[HTTP partition writes](action-composition.md#http-partition-writes) for replay,
+retained card fields and endpoint compatibility.
+
 ```ts
 import {
   createActionBindings,
