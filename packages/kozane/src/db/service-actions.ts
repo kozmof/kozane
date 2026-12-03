@@ -14,6 +14,7 @@ import {
   layers,
   partitions,
   warps,
+  inventories,
   prepareInput,
 } from "@kozane/core/services";
 import { isUniqueConstraintError } from "./api/utils.js";
@@ -30,6 +31,11 @@ export type ServiceActionResults = {
   "warps.create": Awaited<ReturnType<typeof warps.create>>;
   "warps.update": Awaited<ReturnType<typeof warps.update>>;
   "warps.remove": Awaited<ReturnType<typeof warps.remove>>;
+  "inventories.create": Awaited<ReturnType<typeof inventories.create>>;
+  "inventories.update": Awaited<ReturnType<typeof inventories.update>>;
+  "inventories.remove": Awaited<ReturnType<typeof inventories.remove>>;
+  "inventories.stow": Awaited<ReturnType<typeof inventories.stow>>;
+  "inventories.take": Awaited<ReturnType<typeof inventories.take>>;
 };
 export type ServiceActionRecording = {
   readonly id: string;
@@ -69,14 +75,21 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
       "warps.create",
       "warps.update",
       "warps.remove",
+      "inventories.create",
+      "inventories.update",
+      "inventories.remove",
+      "inventories.stow",
+      "inventories.take",
     ].includes(kind)
   )
     throw Error("Invalid service action kind");
-  const family = kind.startsWith("layers.")
-    ? "Layer"
-    : kind.startsWith("partitions.")
-      ? "Partition"
-      : "Warp";
+  const families = {
+    layers: "Layer",
+    partitions: "Partition",
+    warps: "Warp",
+    inventories: "Inventory",
+  } as const;
+  const family = families[kind.split(".")[0] as keyof typeof families];
   const request = prepareInput(input);
   const hooks: CompositionPersistence = recording ? { ...recording.persistence } : {};
   if (

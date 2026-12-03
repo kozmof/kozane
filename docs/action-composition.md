@@ -131,9 +131,9 @@ separate integration work.
 ## HTTP layer writes
 
 The layer HTTP endpoints use `services/layers.ts` and
-`db/layer-actions.ts` to prepare one version 3 root per request. Layers and
-partitions and warps share preparation in `db/service-actions.ts`. Creation,
-rename, removal and reordering dispatch their existing `layers.*` kinds with
+`db/layer-actions.ts` to prepare one version 3 root per request. Shared preparation
+in `db/service-actions.ts` serves layer, partition, warp and inventory roots.
+Creation, rename, removal and reordering dispatch their existing `layers.*` kinds with
 the original body and full route IDs. Preparation owns database routing,
 context, input arrays, binding providers and capture hooks before execution.
 Service results remain the HTTP replies.
@@ -227,6 +227,48 @@ configured limits, replies and HTTP errors. The portable suite is required in
 browser CI. Request bodies do not select recording hooks. Schema and contracts
 remain unchanged. Ordinary requests use in-memory groups. Production capture
 and durable history remain pending.
+
+## HTTP inventory writes
+
+The inventory HTTP endpoints use `services/inventories.ts` and
+`db/inventory-actions.ts` to prepare one version 3 root per request. They dispatch
+the existing `inventories.create`, `inventories.update`, `inventories.remove`,
+`inventories.stow` and `inventories.take` kinds through shared service preparation.
+The original body, nested card arrays and full route IDs remain in the invocation.
+Preparation owns those inputs, database routing, context, bindings and capture
+hooks before entry. Service results remain the HTTP replies.
+
+Creation binds one inventory ID. Ordinary calls use UUIDv7 IDs and retain
+creation-based ordering. Names keep their existing trimming and length checks.
+Empty and duplicate inventory names remain valid. Creation and updates return
+the whole stored inventory row. Position changes keep configured canvas limits
+and whole-pixel rounding. Version 3 replay applies the destination service context
+to original coordinates without rewriting the invocation.
+
+Stowing preserves caller order, explicit and automatic slot planning, displaced
+card placements, slot limits and glue cleanup. Taking cards clears both storage
+fields and applies supplied clamped positions or keeps previous canvas positions.
+Removal releases held cards in the same transaction and retains their canvas
+coordinates. The existing placement, cleared-card, released-card and take replies
+remain intact. These operations allocate no clocks. Card timestamps, other retained
+fields, scope memberships, taskspace attachments and local authorities keep their
+exact values.
+
+A same-slot stow still records one execution with no row effects. Repeated name
+or position updates retain their existing no-change SQL effects. SQL, storage,
+publication, commit and allocation failures roll back rows and history together.
+Fresh retries require new bindings. Capture-hook errors retain their identity
+through adapter normalization. Inventory failures do not use duplicate-name
+wording reserved for layers and partitions.
+
+Native and Node WASM tests cover all five operations, full-ID replay, destination
+context, owned nested inputs and hooks, getter reads, exact historical rows,
+local metadata, no-change history and rollback with fresh attempts. Separate
+endpoint tests verify actual captured requests, replies and HTTP errors. Existing
+resource and storage suites verify the shared preparation change. The portable
+suite is required in browser CI. Request bodies do not select recording hooks.
+Schema and contracts remain unchanged. Ordinary requests use in-memory groups.
+Production capture and durable history remain pending.
 
 ## HTTP taskspace labels
 

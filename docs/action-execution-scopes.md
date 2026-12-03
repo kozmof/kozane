@@ -73,6 +73,12 @@ Position handling retains the service context's configured canvas limits and
 rounding rules. Replay uses the destination's context without rewriting original
 inputs. See [HTTP warp writes](action-composition.md#http-warp-writes).
 
+Application inventory services use prepared version 3 roots for creation,
+updates, removal, stowing and taking. Creation binds its ID, and storage changes
+retain their card, slot and glue semantics in the owning transaction. Original
+nested inputs remain available for replay, which uses the destination context's
+position limits. See [HTTP inventory writes](action-composition.md#http-inventory-writes).
+
 ```ts
 import {
   createActionBindings,
