@@ -1,10 +1,10 @@
-/** Record namespace creation and resolved default selection as version 3 children. */
+/** Record namespace creation, default selection and deletion as version 3 children. */
 import {
   composeActionsV3,
   defineCompositionReader,
   type ActionGroupResult,
 } from "@kozane/core/actions";
-import type { DB, ServiceContext } from "../../db/database.js";
+import type { DB, Tx, ServiceContext } from "../../db/database.js";
 import { namespaceTable } from "../../db/schema.js";
 import { resolveShortId, findById } from "./short-id.js";
 import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
@@ -67,6 +67,46 @@ export async function changeNamespaceWithActions(
           args: { namespaceId: resolved.id },
         });
       }
+    },
+  });
+  return { ...resolved!, group };
+}
+
+export type NamespaceDeletionLocalWork = {
+  readonly before: (tx: Tx, scope: Readonly<{ namespaceId: string }>) => Promise<void>;
+  readonly complete: (tx: Tx) => Promise<void>;
+};
+
+/** Resolve one namespace and keep host-local image cleanup outside shared replay. */
+export async function deleteNamespaceWithActions(options: {
+  readonly db: DB;
+  readonly context: ServiceContext;
+  readonly target: string;
+  readonly recording?: CliActionRecording;
+  readonly local?: NamespaceDeletionLocalWork;
+}): Promise<Resolution & { readonly group: ActionGroupResult }> {
+  const { db, context, target, recording, local } = options;
+  if (typeof target !== "string") throw Error("Invalid namespace reference");
+  const before = local?.before,
+    complete = local?.complete;
+  if (local !== undefined && (typeof before !== "function" || typeof complete !== "function"))
+    throw Error("Namespace deletion requires before and complete local hooks");
+  const runtime = prepareCliReferenceAction(context, recording, complete);
+  let resolved: Resolution | undefined;
+  const group = await composeActionsV3({
+    db,
+    ...runtime,
+    enter: async (tx, entry) => {
+      await runtime.enter?.(tx, entry);
+      if (before && entry.parentId === runtime.id && entry.kind === "namespaces.remove")
+        await before(tx, Object.freeze({ namespaceId: resolved!.id }));
+    },
+    readers,
+    operation: async (actions) => {
+      resolved = await actions.read("defaultNamespace", target);
+      await actions.dispatch(["delete"], "namespaces.remove", {
+        args: { namespaceId: resolved.id },
+      });
     },
   });
   return { ...resolved!, group };

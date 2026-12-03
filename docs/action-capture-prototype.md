@@ -36,13 +36,13 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 35 suite files from
+All three commands use the same 36 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
 reentrant child admission, transaction-bound shared imports and version 3 import
 registry compatibility. They also require the portable CLI composition suites
-for namespace creation and default selection, layer movement, layer and
+for namespace creation, default selection and deletion, layer movement, layer and
 partition lifecycle, scope creation and changes, warp and
 inventory creation, warp deletion, inventory rename and deletion,
 inventory storage transfers, card creation, card layer and partition assignment, and card
@@ -57,6 +57,12 @@ single-name ID bindings and distinct multiple-name bindings in contracts 1, 2
 and 3, including reversed read order and exact historical names. Namespace
 creation also verifies atomic replay of the namespace, default partition and
 default layer identities.
+Namespace deletion verifies complete cascades, surviving cross-namespace glue,
+global scopes, detached local attachments and exact retained timestamps. Replay
+uses full IDs after references change and retains current-default replacement
+rules. SQL, local work, capture, allocation and commit failures roll back with
+fresh attempts. Native host tests separately verify cleanup across partitions,
+foreign image references, archives, retained protection and memory mode.
 Scope creation verifies workspace-wide behavior without namespaces, generated
 identity replay and preservation of capture-hook errors even when their SQL
 failures report uniqueness conflicts.

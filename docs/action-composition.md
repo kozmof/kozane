@@ -153,7 +153,40 @@ CI.
 
 Ordinary workspaces use in-memory groups. Trusted capture adapters can supply
 fresh bindings and all persistence hooks. Production capture routing and
-namespace deletion's managed-image integration remain pending.
+managed-image history integration remain pending.
+
+## CLI namespace deletion
+
+`kozane namespace delete` uses `deleteNamespaceWithActions` in
+`cli/lib/namespace-action.ts`. The registered namespace reader resolves full or
+short IDs inside the write transaction. One version 3 `namespaces.remove` child
+at `["delete"]` records the full namespace ID. Output uses the complete ID set
+read before deletion. The action allocates a child ID without entity IDs or clocks.
+
+The existing service cascades to the namespace's partitions, layers, cards,
+inventories, warps, scope areas and linked taskspaces. Global scopes, unplaced
+taskspaces and local attachments remain. Cross-namespace glue groups retain
+surviving members and dissolve when fewer than two remain. Deleting a default
+selects the lowest surviving namespace ID. Replay uses the current database for
+that choice. Deleting the final namespace remains allowed.
+
+Owned host callbacks from `prepareImageDeletion` capture image references across
+all namespace partitions at child entry and queue removed references before
+capture publication. Cleanup runs after commit and honors remaining card
+references, upload pins and retained manifests. Failed capture or commit can
+leave pending requests while database cascades roll back. Cleanup rechecks live
+references before removing bytes. Local callbacks and filesystem paths stay
+outside recorded inputs and shared replay.
+
+Native and Node WASM tests cover exact cascades, global scopes, surviving glue,
+signed 64-bit timestamps, all local tables and destination authorities, changed
+names and ambiguous prefixes, current-default replacement and reversed reads.
+SQL, local work, capture, allocation and deferred commit failures roll back with
+fresh retries. Native filesystem tests cover images across partitions, foreign
+references, archived images, retained protection, queue failures, memory mode and
+shared replay with unchanged image bytes and requests. The portable suite is
+required in browser CI. Ordinary calls use in-memory groups. Production capture
+and managed-image history integration remain pending.
 
 ## CLI layer movement
 
