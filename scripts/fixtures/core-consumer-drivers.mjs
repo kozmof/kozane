@@ -12,8 +12,10 @@ import {
   createActionBindings,
   createServiceActionRegistryV3,
   createServiceActionRegistryV4,
+  createServiceActionRegistryV5,
   composeActionsV3,
   composeActionsV4,
+  composeActionsV5,
   runActionGroup,
   withActionReplayTransaction,
 } from "@kozane/core/actions";
@@ -403,10 +405,118 @@ for (const driver of ["libsql", "wasm"]) {
       batchCards,
     );
     assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), local);
+    const prunable = await taskspaces.create(db, context, ns.id, { name: "Prunable", scopeId });
+    await records.taskspace.updateTaskspaceLocation({
+      db,
+      taskspaceId: prunable.id,
+      path: "local/retained-prune",
+      lastSeenAt: new Date(2000),
+    });
+    await withTx(db, (tx) =>
+      tx
+        .update(schema.cardTable)
+        .set({ taskspaceId: prunable.id })
+        .where(sql`${schema.cardTable.id}='public-import-card'`),
+    );
+    const retainedLocal = await records.taskspace.getAllTaskspaceLocalMetadata({ db });
+    const pruneRegistry = createServiceActionRegistryV5({
+      "taskspaces.createFile": { recover },
+      "taskspaces.saveFile": { recover },
+      "taskspaces.createDirectory": { recover },
+      "taskspaces.renameEntry": { recover },
+      "taskspaces.removeEntry": { recover },
+    });
+    assert.throws(() => batchRegistry.assertSyncable("taskspaces.prune"));
+    await assert.rejects(
+      runActionGroup({
+        db,
+        schemaVersion,
+        registry: pruneRegistry,
+        invocation: {
+          id: "refused-prune",
+          kind: "taskspaces.prune",
+          contractVersion: 5,
+          input: { args: { taskspaceId: prunable.id } },
+        },
+        bindings: bindings(),
+        createContext,
+        complete: async () => {
+          throw failure;
+        },
+      }),
+      (error) => error === failure,
+    );
+    assert.ok(
+      await db
+        .select()
+        .from(schema.taskspaceTable)
+        .where(sql`${schema.taskspaceTable.id}=${prunable.id}`)
+        .get(),
+    );
+    const pruneGroup = await composeActionsV5({
+      db,
+      id: "public-prune-composition",
+      schemaVersion,
+      registry: pruneRegistry,
+      bindings: bindings(),
+      value: context,
+      readers: {},
+      operation: async (access) => {
+        await access.dispatch(["prune"], "taskspaces.prune", {
+          args: { taskspaceId: prunable.id },
+        });
+      },
+    });
+    assert.equal(pruneGroup.invocation.contractVersion, 5);
+    assert.deepEqual(
+      pruneGroup.executions.map(({ kind }) => kind),
+      ["system.compose", "taskspaces.prune"],
+    );
+    assert.equal(
+      await db
+        .select()
+        .from(schema.taskspaceTable)
+        .where(sql`${schema.taskspaceTable.id}=${prunable.id}`)
+        .get(),
+      undefined,
+    );
+    const unlinked = await db
+      .select()
+      .from(schema.cardTable)
+      .where(sql`${schema.cardTable.id}='public-import-card'`)
+      .get();
+    assert.equal(unlinked.taskspaceId, null);
+    assert.equal(unlinked.updatedAt.getTime(), imported.updatedAt.getTime());
+    await withTx(db, async (tx) => {
+      await tx.insert(schema.taskspaceTable).values(prunable);
+      await tx
+        .update(schema.cardTable)
+        .set({ taskspaceId: prunable.id })
+        .where(sql`${schema.cardTable.id}='public-import-card'`);
+    });
+    await withActionReplayTransaction(db, (session) =>
+      session.replay({
+        schemaVersion,
+        registry: pruneRegistry,
+        invocation: pruneGroup.invocation,
+        bindings: createActionBindings({ mode: "replay", bindings: pruneGroup.generated }),
+        createContext,
+      }),
+    );
+    assert.equal(
+      await db
+        .select()
+        .from(schema.taskspaceTable)
+        .where(sql`${schema.taskspaceTable.id}=${prunable.id}`)
+        .get(),
+      undefined,
+    );
+    assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), retainedLocal);
+    assert.deepEqual(await taskspaces.prune(db, context, "already-absent"), { ok: true });
   } finally {
     engine.close();
   }
 }
 console.log(
-  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, composition, replay and rollback checks.",
+  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, composition, replay and rollback checks.",
 );

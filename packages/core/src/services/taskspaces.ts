@@ -125,3 +125,15 @@ export function removeInTx(
     return { ok: true as const };
   });
 }
+
+/** Workspace cleanup retains local attachment evidence and permits already-absent records. */
+export function prune(db: DB, context: ServiceContext, taskspaceId: string) {
+  return withTx(db, (tx) => pruneInTx(tx, context, taskspaceId));
+}
+export function pruneInTx(db: Tx, _context: ServiceContext, taskspaceId: string) {
+  return withActionService(db, async () => {
+    const id = requireString({ taskspaceId }, "taskspaceId");
+    await db.delete(taskspaceTable).where(eq(taskspaceTable.id, id));
+    return { ok: true as const };
+  });
+}

@@ -24,6 +24,18 @@ atomically, with bound IDs and one creation timestamp across insert chunks.
 See [CLI batch creation](action-composition.md#cli-batch-card-creation) for the
 adapter boundary and replay rules.
 
+Contract version 5 adds `taskspaces.prune` on schema 39. Use
+`createServiceActionRegistryV5` and `composeActionsV5` with `ActionInputsV5`,
+`CompositionOptionsV5`, `CompositionAccessV5` and `LocalRecoveryHandlersV5`.
+Its envelope is `{args: {taskspaceId}}` without a body or namespace argument.
+The shared service clears card links and removes the selected record while
+retaining local attachments. An already-absent record succeeds without row
+effects. It works for unplaced taskspaces even when no namespace exists.
+Contracts 1–4 reject pruning and retain their existing meanings. Version 5
+inherits batch creation, shared imports and the other earlier intents.
+Filesystem discovery belongs to the host. See
+[CLI scan cleanup](action-composition.md#cli-taskspace-scan-cleanup).
+
 Register all five local recovery handlers when creating the service registry.
 Each handler belongs to the host's explicit file recovery workflow. Local-only
 operations remain unavailable through normal root execution and composition

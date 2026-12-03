@@ -42,9 +42,11 @@ import {
   createActionBindings,
   createServiceActionRegistryV3,
   createServiceActionRegistryV4,
+  createServiceActionRegistryV5,
   runActionGroup,
   composeActionsV3,
   composeActionsV4,
+  composeActionsV5,
   withActionReplayTransaction,
   type ActionInputsV3,
   type CompositionAccessV3,
@@ -54,6 +56,10 @@ import {
   type CompositionAccessV4,
   type CompositionOptionsV4,
   type LocalRecoveryHandlersV4,
+  type ActionInputsV5,
+  type CompositionAccessV5,
+  type CompositionOptionsV5,
+  type LocalRecoveryHandlersV5,
   type ActionGroupResult,
   type ServiceActionContext,
 } from "@kozane/core/actions";
@@ -1219,9 +1225,32 @@ const batchComposition: CompositionOptionsV4<typeof context, {}> = {
   registry: createServiceActionRegistryV4(batchRecovery),
   operation: async (access: CompositionAccessV4<{}>) => {
     await access.dispatch(["batch"], "cards.createBatch", batchInput);
+    // @ts-expect-error Workspace pruning starts with version 5.
+    await access.dispatch(["prune"], "taskspaces.prune", { args: { taskspaceId: "global" } });
     await access.dispatch(["import"], "system.import", importInput);
     // @ts-expect-error Local-only methods cannot become version 4 composition children.
     await access.dispatch(["local"], "taskspaces.saveFile", {});
   },
 };
 void composeActionsV4(batchComposition);
+
+declare const pruneRecovery: LocalRecoveryHandlersV5;
+const pruneInput: ActionInputsV5["taskspaces.prune"] = { args: { taskspaceId: "global" } };
+const badPruneInput: ActionInputsV5["taskspaces.prune"] = {
+  args: { taskspaceId: "global" },
+  // @ts-expect-error Pruning has no local path or body payload.
+  body: { path: "local" },
+};
+void badPruneInput;
+const pruneComposition: CompositionOptionsV5<typeof context, {}> = {
+  ...batchComposition,
+  registry: createServiceActionRegistryV5(pruneRecovery),
+  operation: async (access: CompositionAccessV5<{}>) => {
+    await access.dispatch(["prune"], "taskspaces.prune", pruneInput);
+    await access.dispatch(["batch"], "cards.createBatch", batchInput);
+    // @ts-expect-error Local-only file operations remain unavailable in version 5 compositions.
+    await access.dispatch(["local"], "taskspaces.saveFile", {});
+  },
+};
+void composeActionsV5(pruneComposition);
+void withTx(db, (tx) => taskspaces.pruneInTx(tx, context, "global"));

@@ -13,7 +13,6 @@ import {
 } from "../../lib/server/taskspace-directory.js";
 import { TaskspaceFilesError } from "../../lib/server/taskspace-files.js";
 import { storedLocation } from "../../lib/server/taskspace-path.js";
-import { eq } from "drizzle-orm";
 import { runWorkspaceCommand } from "../lib/workspace-command.js";
 import type { WorkspaceConfig } from "../lib/config.js";
 import { withTx, type DB } from "../../db/tx.js";
@@ -38,6 +37,8 @@ import { taskspaceParentDir } from "../../lib/taskspace-location.js";
 import { isStrictlyInside } from "../../lib/server/fs-paths.js";
 import { getAllScopes } from "../../db/api/scope.js";
 import { taskspaceNameIssue } from "../../lib/constants.js";
+import { createServiceContext } from "../../services/context.js";
+import { pruneTaskspaceWithActions } from "../lib/taskspace-prune-action.js";
 
 // ─── taskspace scan ────────────────────────────────────────────────────────────────
 
@@ -207,7 +208,11 @@ async function scanWithin(
       : "(no path)";
     console.log(`  missing ${shortId(record.id, taskspaceIds)}  ${absolutePath}`);
     if (options.apply && options.cleanup) {
-      await db.delete(taskspaceTable).where(eq(taskspaceTable.id, record.id));
+      await pruneTaskspaceWithActions({
+        db,
+        context: createServiceContext(),
+        taskspaceId: record.id,
+      });
       console.log(`    → deleted`);
       deleted++;
     }

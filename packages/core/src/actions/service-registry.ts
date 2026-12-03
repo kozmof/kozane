@@ -23,6 +23,14 @@ import {
 } from "./contracts-v4.js";
 import type { ActionHandlersV4 } from "./registry-v4.js";
 import { createCompositionRegistryV4 } from "./composition-v4.js";
+import {
+  actionContractsV5,
+  type ActionInputsV5,
+  type ActionKindV5,
+  type SyncableActionKindV5,
+} from "./contracts-v5.js";
+import type { ActionHandlersV5 } from "./registry-v5.js";
+import { createCompositionRegistryV5 } from "./composition-v5.js";
 import * as cardBatch from "../services/card-batch.js";
 import { importSharedRowsInTx } from "./import-shared.js";
 import * as cards from "../services/cards.js";
@@ -388,4 +396,38 @@ export function createServiceActionRegistryV4<C extends ServiceContext = Service
     },
   });
   return scopedServiceRegistry<C, ActionInputsV4>(registry);
+}
+
+export type LocalRecoveryHandlersV5<C extends ServiceContext = ServiceContext> = Pick<
+  ActionHandlersV5<ServiceActionContext<C>>,
+  Exclude<ActionKindV5, SyncableActionKindV5>
+>;
+/** Version 5 adds workspace-wide pruning, including unplaced and absent taskspaces. */
+export function createServiceActionRegistryV5<C extends ServiceContext = ServiceContext>(
+  recoveryHandlers: LocalRecoveryHandlersV5<C>,
+) {
+  for (const kind of Object.keys(recoveryHandlers))
+    if (
+      !Object.hasOwn(actionContractsV5, kind) ||
+      actionContractsV5[kind as ActionKindV5] !== "local-only"
+    )
+      throw new TypeError("Unexpected local recovery handler: " + kind);
+  const registry = createCompositionRegistryV5<C>({
+    ...recoveryHandlers,
+    ...databaseHandlers<C>(),
+    ...sharedTaskspaceHandlers<C>(),
+    "system.import": {
+      replay: ({ body }, { context, bindings }) =>
+        importSharedRowsInTx(context.db, bindings, body.tables),
+    },
+    "cards.createBatch": {
+      replay: ({ args, body }, { context }) =>
+        cardBatch.createInTx(context.db, context.value, args.namespaceId, body),
+    },
+    "taskspaces.prune": {
+      replay: ({ args }, { context }) =>
+        taskspaces.pruneInTx(context.db, context.value, args.taskspaceId),
+    },
+  });
+  return scopedServiceRegistry<C, ActionInputsV5>(registry);
 }

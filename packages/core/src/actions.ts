@@ -1,6 +1,7 @@
 /** Opt-in service action execution. Trusted hosts own persistent capture and activation. */
 import type { ActionInputsV3, SyncableActionKindV3 } from "./actions/contracts-v3.js";
 import type { ActionInputsV4, SyncableActionKindV4 } from "./actions/contracts-v4.js";
+import type { ActionInputsV5, SyncableActionKindV5 } from "./actions/contracts-v5.js";
 import type {
   CompositionAccess,
   CompositionOptions,
@@ -35,6 +36,29 @@ export type CompositionOptionsV4<C, R extends CompositionReaders> = CompositionO
   R,
   ActionInputsV4,
   SyncableActionKindV4
+>;
+export {
+  ACTION_CONTRACT_VERSION_V5,
+  actionContractsV5,
+  type ActionInputsV5,
+  type ActionKindV5,
+  type SyncableActionKindV5,
+} from "./actions/contracts-v5.js";
+export {
+  createServiceActionRegistryV5,
+  type LocalRecoveryHandlersV5,
+} from "./actions/service-registry.js";
+export { composeActionsV5 } from "./actions/composition-v5.js";
+export type CompositionAccessV5<R extends CompositionReaders> = CompositionAccess<
+  R,
+  ActionInputsV5,
+  SyncableActionKindV5
+>;
+export type CompositionOptionsV5<C, R extends CompositionReaders> = CompositionOptions<
+  C,
+  R,
+  ActionInputsV5,
+  SyncableActionKindV5
 >;
 export {
   createActionBindings,
