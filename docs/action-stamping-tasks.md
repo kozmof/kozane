@@ -402,9 +402,19 @@ its local-only lifecycle meanings. Version 2 compositions can record and replay
 shared taskspace children while the five file methods remain local-only.
 Application lifecycle routing and durable filesystem recovery remain pending.
 
-The board's taskspace rename now uses a dedicated label endpoint backed by the
-shared service. It preserves directory paths, marker bytes and local observation
-timestamps, including while an editor file remains open. Response assembly shares
+The board's taskspace rename now uses a dedicated label endpoint backed by one
+version 3 `taskspaces.rename` root. The prepared operation owns database routing,
+original input, context, bindings, capture hooks and reply reader before the
+taskspace queue. It records full IDs and one clock without entity or child ID
+bindings. Shared replay uses that clock and leaves destination attachments
+unchanged. Native and Node WASM tests verify visibility, normalization, no-op
+labels, Unix epoch clocks, exact local metadata, unrelated historical rows and
+SQL, reply, capture, clock and deferred commit rollback with fresh attempts.
+The portable suite is required in browser CI. Native endpoint tests also verify
+queued recording ownership and atomic reply-read rollback with captured history.
+Ordinary requests use in-memory groups. The endpoint preserves directory paths,
+marker bytes and local observation timestamps, including while an editor file
+remains open. Response assembly shares
 the label transaction and reads only identity and attachment fields. Local
 observations retain their exact SQL storage class and value, including integers
 outside JavaScript's safe range. Database context, routing and label input are
@@ -1353,6 +1363,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Move taskspace paths and observations into local metadata storage before baseline capture. Preserve metadata for absent taskspaces without cascading deletion.
 - [x] Keep shared taskspace rename independent of directory movement and local observation timestamps.
 - [x] Assemble shared-label replies without decoding local observations. Preserve exact SQL values, capture database context and request inputs before waiting for the taskspace queue, and verify concurrent file writes and reply-read rollback.
+- [x] Route the live taskspace label endpoint through a prepared version 3 `taskspaces.rename` root. Own routing, raw input, context, bindings, capture hooks and reply reader before the taskspace queue. Record the label clock and keep the existing attachment reply in the same transaction before publication. Preserve visibility, normalization, no-op timestamps, local metadata, file bytes and editor-write ordering. Verify shared-only replay and SQL, reply, capture, clock and deferred commit rollback with fresh attempts on native and Node WASM. Require the portable suite in browser CI and verify actual endpoint recording and queued hook ownership in native tests. Keep production capture and durable history separate.
 - [ ] Verify write coverage, caught failures, overlapping calls, outstanding children, nested execution order and serialized composition replay.
 - [x] Verify all five taskspace file methods remain local-only and cannot mutate shared application rows.
 - [ ] Verify shared restoration preserves local taskspace metadata and installs no remote directory attachments.

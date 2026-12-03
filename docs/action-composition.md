@@ -128,6 +128,37 @@ It does not undo an origin's existing materialized rows. Authoritative and rebas
 history selection, baseline restoration and production reconciliation remain
 separate integration work.
 
+## HTTP taskspace labels
+
+The taskspace `/label` endpoint uses `db/taskspace-label-action.ts` to prepare
+one version 3 `taskspaces.rename` root. It owns the database, namespace and
+taskspace IDs, original label input, context, recording hooks and reply reader
+before waiting in the existing taskspace queue. File operations continue to use
+that queue, so a label change and an editor write retain their ordering.
+
+The recorded envelope contains full routing IDs and the supplied name. The
+existing shared service validates namespace visibility and trims the name. One
+clock binding supplies the label timestamp without allocating entity or child
+IDs. An unchanged normalized name retains its stored timestamp while recording
+the clock. A recorded Unix epoch clock remains valid for taskspaces.
+
+After the shared handler finishes, an owned host callback reads the existing
+attachment reply in the same transaction before capture publication. It reads
+identity, path and path kind without decoding local observations. Failed reply
+reads, capture publication and commits roll back the label and captured history.
+The HTTP reply retains its existing fields. Local paths, observations, markers
+and file operations stay outside the recorded input. Shared replay updates the
+label with its recorded clock and leaves destination attachments unchanged.
+
+Native and Node WASM tests cover original inputs, visibility, normalization,
+clock binding, no-op labels, exact local metadata and unrelated historical rows,
+owned preparation and rollback with fresh attempts. Native endpoint tests also
+cover queued recording ownership, unchanged marker and file bytes, concurrent
+editor writes and failed reply reads with captured history. The portable suite
+is required in browser CI. Ordinary requests use a UUIDv7 root and an in-memory
+group. Trusted hosts can supply complete recording hooks. Production capture
+and durable history remain pending.
+
 ## CLI namespace creation and defaults
 
 `kozane namespace create` and `namespace default` use
