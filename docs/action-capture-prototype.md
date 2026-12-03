@@ -36,7 +36,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 36 suite files from
+All three commands use the same 37 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -63,6 +63,13 @@ uses full IDs after references change and retains current-default replacement
 rules. SQL, local work, capture, allocation and commit failures roll back with
 fresh attempts. Native host tests separately verify cleanup across partitions,
 foreign image references, archives, retained protection and memory mode.
+CLI inventory repair verifies a single version 3 `system.repair` root, including
+empty and consistent workspaces. It checks global overlap repair, glue cleanup,
+legacy half placements, exact timestamps and local metadata, reversed-read
+replay and rollback after SQL, capture and commit failures. It allocates no
+entity IDs, child IDs or clock bindings. CLI subprocess tests separately cover
+the post-import repair transaction and preservation of committed imports after
+repair failure.
 Scope creation verifies workspace-wide behavior without namespaces, generated
 identity replay and preservation of capture-hook errors even when their SQL
 failures report uniqueness conflicts.

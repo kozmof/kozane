@@ -11,6 +11,7 @@ import { join, resolve } from "node:path";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 
 const cliEntry = resolve("packages/kozane/src/cli/index.ts");
 const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
@@ -53,6 +54,86 @@ afterEach(() => {
 });
 
 describe("database CLI flow", () => {
+  it("repairs imported inventories separately and preserves imported rows after a failed repair", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const dump = join(root, "repair.json");
+    cli(root, "db", "export", dump);
+    const parsed = JSON.parse(readFileSync(dump, "utf8"));
+    const partition = parsed.tables.partition[0],
+      layer = parsed.tables.layer[0];
+    parsed.tables.inventory.push({
+      id: "repair-box",
+      namespace_id: partition.namespace_id,
+      name: "Repair box",
+      pos_x: 0,
+      pos_y: 0,
+    });
+    const emptyCard = {
+      id: "",
+      partition_id: partition.id,
+      layer_id: layer.id,
+      content: "",
+      pos_x: 0,
+      pos_y: 0,
+      z_index: 0,
+      width: null,
+      inventory_id: "repair-box",
+      inventory_slot: 0,
+      taskspace_id: null,
+      created_at: 1600000000,
+      updated_at: 1600000001,
+    };
+    parsed.tables.card.push(
+      { ...emptyCard, id: "long-card", content: "word ".repeat(40) },
+      { ...emptyCard, id: "overlap-card", content: "Below", inventory_slot: 6 },
+    );
+    writeFileSync(dump, JSON.stringify(parsed));
+    const output = cli(root, "db", "import", dump, "--force");
+    expect(output).toContain(`Database imported: ${dump}`);
+    expect(output).toContain("card: 2");
+    expect(output).toContain("Inventories repaired:");
+    expect(output).toMatch(/overlap.*moved to slot/);
+    const after = JSON.parse(cli(root, "db", "export")).tables;
+    expect(
+      after.card.find((card: { id: string }) => card.id === "overlap-card").inventory_slot,
+    ).not.toBe(6);
+    for (const card of after.card) {
+      expect(card.created_at).toBe(1600000000);
+      expect(card.updated_at).toBe(1600000001);
+    }
+    const database = new DatabaseSync(join(root, ".kozane", "kozane.db"));
+    try {
+      database.exec(
+        "CREATE TRIGGER refuse_post_import_repair BEFORE UPDATE OF inventory_id,inventory_slot ON card BEGIN SELECT RAISE(ABORT,'repair refused'); END",
+      );
+    } finally {
+      database.close();
+    }
+    const failed = runCli(root, "db", "import", dump, "--force");
+    expect(failed.status).toBe(1);
+    expect(failed.stdout).toContain(`Database imported: ${dump}`);
+    expect(failed.stderr).toContain("Import failed.");
+    expect(failed.stderr).toContain("Backup remains at:");
+    const retained = new DatabaseSync(join(root, ".kozane", "kozane.db"));
+    try {
+      expect(
+        retained
+          .prepare("SELECT id,inventory_slot,created_at,updated_at FROM card ORDER BY id")
+          .all(),
+      ).toEqual([
+        { id: "long-card", inventory_slot: 0, created_at: 1600000000, updated_at: 1600000001 },
+        { id: "overlap-card", inventory_slot: 6, created_at: 1600000000, updated_at: 1600000001 },
+      ]);
+      retained.exec("DROP TRIGGER refuse_post_import_repair");
+    } finally {
+      retained.close();
+    }
+    expect(cli(root, "inventory", "repair")).toContain("Inventories repaired.");
+    expect(JSON.parse(cli(root, "db", "export")).tables).toEqual(after);
+    expect(cli(root, "inventory", "repair")).toContain("Inventories already consistent.");
+  }, 30_000);
+
   /**
    * Verify that `.kozane/` stays out of Git, including credentials, runtime state, and tag
    * excerpts from taskspaces outside the repository.

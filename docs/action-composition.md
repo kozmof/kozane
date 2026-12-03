@@ -356,6 +356,36 @@ references, glue cleanup and placement results. The fixed capture gate includes
 this portable suite in browser CI. Ordinary workspaces use in-memory groups.
 Production capture routing remains pending.
 
+## CLI inventory repair
+
+`kozane inventory repair` uses `cli/lib/inventory-repair-action.ts` to record one
+version 3 `system.repair` root. Its envelope is
+`{args: {}, body: {target: "inventories"}}`. The request remains workspace-wide
+and uses the existing repair service. It clears legacy half placements, moves
+overlapping cards and removes stored cards from glue groups while preserving
+card timestamps and local metadata.
+
+The root allocates no entity IDs, child IDs or clock bindings. Ordinary calls
+use a UUIDv7 root and return an in-memory group. A no-op still executes the root
+with the same request and an empty generated map. Trusted adapters can supply
+fresh bindings and all capture hooks. Replay runs the explicit repair against
+current rows, so it may repair a different set or find nothing to change.
+
+The existing post-import repair uses the same helper in its own transaction
+after the JSON import commits. Import counts, limit warnings, backup reporting
+and repair output retain their existing order. A failed repair rolls back its
+changes while preserving the committed import and backup.
+
+Native and Node WASM tests cover global repair, no-op execution, reversed-read
+replay, legacy half placements, exact signed 64-bit timestamps, retained local
+authorities, owned routing and hooks, and SQL, publication and deferred commit
+rollback with fresh attempts. The portable suite is required in browser CI.
+CLI subprocess tests cover repair output, no-op output and imported rows after
+failed post-import repair. Production capture, durable history and managed-image
+retention integration remain pending. The separate
+[captured repair runner](action-execution-scopes.md#run-standalone-inventory-repair-through-capture)
+continues to require trusted image publication.
+
 ## CLI card creation
 
 `kozane card add` uses `cli/lib/card-create-action.ts` for its database step.

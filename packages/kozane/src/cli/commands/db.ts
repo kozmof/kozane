@@ -23,9 +23,10 @@ import { canvasBoundsForRoot } from "../../lib/server/canvas.js";
 import { contentMaxForRoot } from "../../lib/server/content-limit.js";
 import { activeServerProcess } from "../../lib/server/runtime-state.js";
 import { openDb } from "../../db/client.js";
-import { repairInventories } from "../../db/api/inventory.js";
+import { repairInventoriesWithActions } from "../lib/inventory-repair-action.js";
 import { printInventoryRepair, repairChanged } from "./inventory.js";
 import { allCardIds } from "../lib/card-refs.js";
+import { createServiceContext } from "../../services/context.js";
 
 // Use `dbUrl` for the persistent workspace database. Migrations, backups, and restores must
 // target that file even while a `kozane open --memory` session is running.
@@ -196,7 +197,10 @@ export async function dbImport(file: string, options: DbImportOptions = {}): Pro
     // layout. Repair them now rather than on each inventory's next write.
     const { db, close } = await openDb(url);
     try {
-      const repair = await repairInventories({ db });
+      const { repair } = await repairInventoriesWithActions({
+        db,
+        context: createServiceContext(),
+      });
       if (repairChanged(repair)) {
         console.log("Inventories repaired:");
         printInventoryRepair(repair, await allCardIds(db));

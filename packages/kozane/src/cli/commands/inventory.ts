@@ -1,4 +1,3 @@
-import * as service from "../../services/inventories.js";
 import { createServiceContext } from "../../services/context.js";
 import { getUiConfigForRoot } from "../../db/internal/config.js";
 import type { AnyDB } from "../../db/database.js";
@@ -19,6 +18,7 @@ import { runWorkspaceCommand } from "../lib/workspace-command.js";
 import { changeInventoryWithActions } from "../lib/inventory-action.js";
 import { transferInventoryWithActions } from "../lib/inventory-transfer-action.js";
 import { createInventoryWithActions } from "../lib/resource-create-action.js";
+import { repairInventoriesWithActions } from "../lib/inventory-repair-action.js";
 
 type InventoryOptions = { namespace?: string };
 type InventoryAddOptions = InventoryOptions & { name?: string; x: number; y: number };
@@ -202,7 +202,7 @@ export function printInventoryRepair(repair: InventoryRepair, allIds: string[]):
  */
 export async function inventoryRepair(): Promise<void> {
   await runWorkspaceCommand(async ({ db }) => {
-    const repair = await service.repair(db, createServiceContext());
+    const { repair } = await repairInventoriesWithActions({ db, context: createServiceContext() });
     if (!repairChanged(repair)) {
       console.log("Inventories already consistent.");
       return;

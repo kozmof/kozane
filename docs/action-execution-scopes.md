@@ -179,8 +179,12 @@ and preserves card timestamps. It can run as a named composition child or inside
 a root replay savepoint.
 
 Exact restoration does not invoke this handler. Keep requested repair separate
-from loading recorded row images. CLI repair calls and the CLI's post-import
-repair still need production action routing and persistent history.
+from loading recorded row images. Live `inventory repair` and the separate
+post-import repair now use version 3 `system.repair` roots through
+`cli/lib/inventory-repair-action.ts`. Ordinary calls use in-memory groups.
+Production capture routing and persistent history remain pending. See
+[CLI inventory repair](action-composition.md#cli-inventory-repair) for transaction
+and output behavior.
 
 ## Import shared rows inside an action
 

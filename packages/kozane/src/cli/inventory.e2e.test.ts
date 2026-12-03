@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 
 const cliEntry = resolve("packages/kozane/src/cli/index.ts");
 const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
@@ -45,6 +46,62 @@ afterEach(() => {
 });
 
 describe("inventory service CLI integration", () => {
+  it("repairs overlapping stored cards and orphaned glue without changing card timestamps", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const database = new DatabaseSync(join(root, ".kozane", "kozane.db"));
+    try {
+      const partition = database.prepare("SELECT id FROM partition LIMIT 1").get()!.id;
+      const layer = database.prepare("SELECT id FROM layer LIMIT 1").get()!.id;
+      const namespace = database
+        .prepare("SELECT namespace_id FROM partition LIMIT 1")
+        .get()!.namespace_id;
+      database
+        .prepare("INSERT INTO inventory(id,namespace_id,name) VALUES('repair-box',?,'Repair box')")
+        .run(namespace);
+      const insert = database.prepare(
+        "INSERT INTO card(id,partition_id,layer_id,content,inventory_id,inventory_slot,created_at,updated_at) VALUES(?,?,?,?,?,?,9007199254740993,9223372036854775807)",
+      );
+      insert.run("long-card", partition, layer, "word ".repeat(40), "repair-box", 0);
+      insert.run("overlap-card", partition, layer, "Below", "repair-box", 6);
+      insert.run("glued-card", partition, layer, "Glued", "repair-box", 1);
+      insert.run("canvas-partner", partition, layer, "Partner", null, null);
+      database.exec("INSERT INTO glue VALUES('repair-group')");
+      database.exec(
+        "INSERT INTO glue_rel VALUES('repair-group','glued-card'),('repair-group','canvas-partner')",
+      );
+    } finally {
+      database.close();
+    }
+    const output = cli(root, "inventory", "repair");
+    expect(output).toContain("Inventories repaired.");
+    expect(output).toMatch(/overlap.*moved to slot/);
+    expect(output).toMatch(/glued.*unglued/);
+    const repaired = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      expect(
+        repaired.prepare("SELECT inventory_slot FROM card WHERE id='overlap-card'").get()!
+          .inventory_slot,
+      ).not.toBe(6);
+      expect(repaired.prepare("SELECT id FROM glue").all()).toEqual([]);
+      expect(
+        repaired
+          .prepare(
+            "SELECT CAST(created_at AS TEXT) AS created,CAST(updated_at AS TEXT) AS updated FROM card",
+          )
+          .all(),
+      ).toEqual(
+        Array.from({ length: 4 }, () => ({
+          created: "9007199254740993",
+          updated: "9223372036854775807",
+        })),
+      );
+    } finally {
+      repaired.close();
+    }
+    expect(cli(root, "inventory", "repair")).toContain("Inventories already consistent.");
+  }, 30_000);
+
   it("reports refitted text edits and preserves timestamps when normalized text is unchanged", () => {
     const root = tempWorkspace();
     cli(root, "init");

@@ -233,15 +233,25 @@ guards. Production CLI capture routing remains pending.
 `system.repair` now accepts the explicit `inventories` target and runs the real
 workspace-wide repair service in its action transaction. Replay can resolve
 changed rows or a no-op while preserving the original request and timestamps.
-CLI repair routing, including the separate post-import repair, remains pending.
+Live CLI inventory repair and the separate post-import repair now use version 3
+`system.repair` roots through the shared CLI action setup. Each root records the
+explicit workspace-wide inventory target, including no-op execution, without
+entity, child or clock bindings. Ordinary calls use in-memory groups. Repair
+retains timestamps, local metadata and CLI output. Post-import repair still runs
+after the legacy import commits. Failed repair preserves imported rows and the
+backup. Native and Node WASM tests cover global repair, legacy half placements,
+reversed-read replay, exact signed 64-bit timestamps, owned routing and hooks,
+and SQL, capture and commit rollback with fresh retries. Browser execution is
+required in CI. Production capture, persistent history, managed-image retention
+and live import routing remain pending.
 
 An opt-in standalone repair runner now connects that action to required trusted
 capture hooks and atomic image ownership. It shares import's publication guard,
 binds the workspace directory, drains pending publication before rollback and
 preserves exact local protection. Native tests cover actual repair, no-op
 execution, unchanged card timestamps, all 17 protected local tables and image,
-SQL, publication and commit failures with fresh retries. Live CLI routing remains
-pending.
+SQL, publication and commit failures with fresh retries. Production CLI capture
+routing remains pending.
 
 Standalone repair now has native process verification at six acknowledged
 boundaries through commit. Reopened databases preserve exact schema, rows, local
@@ -1297,6 +1307,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Add an opt-in standalone inventory repair runner with required trusted capture hooks and atomic effect-set image retention. Share guarded publication with staged imports, verify actual repair and no-op history, preserve card timestamps and exact local evidence, reject malformed capture and publication, and roll back rows, history and ownership after image, SQL, publication or commit failure. Keep production capture and live CLI routing pending.
 - [x] Verify standalone captured repair across native process death at root entry, handler completion, image retention, capture completion and both sides of commit. Compare exact durable schema and rows after reopen, preserve signed 64-bit card timestamps and opaque local authorities, retain queued image files, refuse competing cleanup under the writer lock and retry in fresh processes without duplicating completed capture identities. Keep durable outcome lookup and live CLI routing pending.
 - [ ] Add stamped import and route CLI repair operations through persistent action boundaries.
+- [x] Route live CLI inventory repair and the separate post-import repair through version 3 `system.repair` roots with the explicit workspace-wide target. Preserve results, no-op output, card timestamps and local metadata without entity, child or clock bindings. Keep post-import repair in a separate transaction after the legacy import commits and preserve imported rows and the backup after repair failure. Verify global repair, legacy half placements, exact timestamps, owned routing and hooks, reversed-read replay and SQL, capture and deferred commit rollback with fresh attempts on native and Node WASM. Require the portable suite in browser CI and retain production capture, managed-image retention and live import routing as separate work.
 - [x] Add an internal transaction-bound shared import executor with complete table and column coverage, stable card timestamp bindings and bounded inserts. Preserve local metadata, IDs, supplied historical times and original envelopes, keep repair explicit, verify rollback and reordered replay on native and Node WASM, and require the suite in every capture gate. CLI routing remains pending.
 - [x] Register `system.import` in contract 3 with a closed shared-table envelope and a pinned service and composition registry. Preserve versions 1 and 2, reject malformed payloads without clock allocation, verify nested replay and atomic import, edit, shared lifecycle and repair workflows, and require the suite in every adapter capture gate.
 - [x] Add public shared-envelope preparation and a read-only CLI dump preparation bridge. Validate format versions, references and captured path permissions, separate legacy local metadata from shared SQL columns, preserve timestamp omissions and freeze owned plans. Verify public prepared-input execution on native and Node WASM while retaining the existing CLI import path.
