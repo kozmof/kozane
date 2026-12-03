@@ -44,6 +44,7 @@ export default defineConfig({
       "packages/kozane/src/cli/lib/namespace-action.test.ts",
       "packages/kozane/src/cli/lib/card-create-action.test.ts",
       "packages/kozane/src/cli/lib/card-batch-action.test.ts",
+      "packages/kozane/src/cli/lib/card-delete-action.test.ts",
       "scripts/database-parity/*.test.ts",
     ],
     environment: "node",

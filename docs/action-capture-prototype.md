@@ -36,7 +36,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 34 suite files from
+All three commands use the same 35 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -70,6 +70,12 @@ It checks full target and generated ID replay, inventory numbering, layout,
 scope memberships and one shared timestamp across SQL insert chunks. Invalid
 fragments, inventory overflow, failed allocations, SQL, capture and commit failures
 leave no partial batch. Nested compositions and reversed reads preserve replay.
+Card deletion verifies full-ID replay, caller order, glue and scope cleanup,
+exact retained timestamps and local metadata. It preserves duplicate, namespace
+and size refusals and checks rollback after SQL, local callbacks, capture and
+commit failures. Shared replay does not invoke host-local image callbacks.
+Separate native host tests cover queued deletion, retained image protection,
+last-reference cleanup, memory mode and filesystem failures.
 The registry suite also executes public prepared inputs and checks that local
 metadata and unrelated export fields stay outside recorded shared envelopes.
 Import checks also retain replaced and intermediate images, transfer staging

@@ -1,12 +1,10 @@
-import { withImageDeletion } from "../../../lib/server/image-assets.js";
+import { prepareImageDeletion } from "../../../lib/server/image-assets.js";
 import { completeImageUploadsInTx } from "../../../db/api/image-upload.js";
-import { removeInTx } from "../../../services/cards.js";
 import { createServiceContext } from "../../../services/context.js";
-import { ValidationError } from "../../../services/errors.js";
 /** Card edits: text, position, layer, partition, namespace, and deletion. */
 import { runWorkspaceCommand } from "../../lib/workspace-command.js";
 import { shortId } from "../../lib/short-id.js";
-import { resolveCardGroup } from "../../lib/card-refs.js";
+import { deleteCardsWithActions } from "../../lib/card-delete-action.js";
 import { canvasBoundsForRoot } from "../../../lib/server/canvas.js";
 import { contentMaxForRoot } from "../../../lib/server/content-limit.js";
 import { moveCardsWithActions } from "../../lib/card-namespace-action.js";
@@ -83,18 +81,14 @@ export async function cardDelete(requestedIds: string[]): Promise<void> {
       contentMax: contentMaxForRoot(root),
       ...canvasBoundsForRoot(root),
     });
-    const { allIds, cardIds } = await withImageDeletion(root, db, async (tx, capture) => {
-      const { allIds, cardIds, namespaceId } = await resolveCardGroup(tx, requestedIds);
-      await capture({ namespaceId, cardIds });
-      try {
-        await removeInTx(tx, context, namespaceId, { cardIds });
-      } catch (error) {
-        if (error instanceof ValidationError)
-          throw new Error("Cards must belong to the same namespace.", { cause: error });
-        throw error;
-      }
-      return { allIds, cardIds };
+    const images = prepareImageDeletion(root, db);
+    const { allIds, cardIds } = await deleteCardsWithActions({
+      db,
+      context,
+      cards: requestedIds,
+      local: { before: images.capture, complete: images.complete },
     });
+    await images.committed();
     console.log(`${cardIds.length} ${cardIds.length === 1 ? "card" : "cards"} deleted.`);
     for (const cardId of cardIds) console.log(`  card: ${shortId(cardId, allIds)}`);
   });

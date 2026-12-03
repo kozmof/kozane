@@ -390,6 +390,39 @@ commit failures roll back the whole batch. Browser execution of the portable
 suite is required in CI. Ordinary CLI calls use in-memory groups. Production
 capture routing remains pending.
 
+## CLI card deletion
+
+`kozane card delete` uses `cli/lib/card-delete-action.ts`. Its registered reader
+resolves workspace-wide card references before one version 3 `cards.remove`
+child at `["delete"]`. The child records the full namespace and card IDs in
+argument order. Existing duplicate, namespace and 2,000-card service refusals
+retain their CLI wording. Deletion removes scope memberships and cleans orphaned
+glue groups while preserving retained cards, inventory rows and local attachments.
+It allocates a child ID without allocating entity IDs or clocks.
+
+The command supplies owned `before` and `complete` host callbacks from
+`prepareImageDeletion`. The first captures image references at child entry in
+the same write transaction. Completion queues requests for removed references
+before capture publication. After commit, cleanup checks remaining references,
+upload pins and retained manifests before removing live or archived bytes.
+Legacy `withImageDeletion` callers share this image workflow. Memory workspaces
+skip filesystem cleanup.
+
+SQL, callback, queue publication, capture and commit failures roll back shared
+deletion. A failed capture or commit can leave a pending filesystem request.
+Cleanup rechecks live references and protection, so it preserves bytes for
+restored cards. Local callbacks and image paths stay outside recorded inputs.
+Shared replay removes the recorded cards without queuing or deleting local
+images.
+
+Native and Node WASM tests cover full-ID replay after ambiguous prefixes and
+changed defaults, reversed reads, exact retained timestamps, local metadata,
+owned inputs and callbacks, and rollback with fresh attempts. Native host tests
+also cover last-reference deletion, archived images, retained manifests, memory
+mode, queue failures and replay with unchanged local image bytes and requests.
+The portable suite is required in browser CI. Ordinary CLI calls use in-memory
+groups. Production capture and managed-image history integration remain pending.
+
 ## CLI card layer and partition assignment
 
 `kozane card layer` and `card partition` use

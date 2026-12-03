@@ -199,51 +199,46 @@ export async function maintainImageAssets(root: string, db: DB, now = Date.now()
   }
 }
 
-/** Capture deleted references under the same writer lock as the deletion. */
-export async function withImageDeletion<T>(
-  root: string | null,
-  db: DB,
-  removeCards: (
-    tx: Tx,
-    capture: (scope: { namespaceId: string; cardIds?: unknown }) => Promise<void>,
-  ) => Promise<T>,
-): Promise<T> {
+/** Own one host-local deletion attempt outside serialized shared action inputs. */
+export function prepareImageDeletion(root: string | null, db: DB) {
   const persistent =
     root && process.env.KOZANE_MEMORY_MODE !== "1" && !activeServerProcess(root)?.memory;
-  const result = await composeWrite(db, async (tx) => {
-    const before: { id: string; content: string }[] = [];
-    const capture = async ({
+  const before: { id: string; content: string }[] = [];
+  const capture = async (
+    tx: Tx,
+    {
       namespaceId,
       cardIds,
     }: {
       namespaceId: string;
       cardIds?: unknown;
-    }) => {
-      if (!persistent) return;
-      if (
-        cardIds !== undefined &&
-        (!Array.isArray(cardIds) || !cardIds.every((id) => typeof id === "string"))
-      )
-        return;
-      const ids = cardIds as string[] | undefined;
-      if (ids?.length === 0) return;
-      for (let offset = 0; offset < (ids?.length ?? 1); offset += 400) {
-        before.push(
-          ...(await tx
-            .select({ id: cardTable.id, content: cardTable.content })
-            .from(cardTable)
-            .innerJoin(partitionTable, eq(cardTable.partitionId, partitionTable.id))
-            .where(
-              and(
-                eq(partitionTable.namespaceId, namespaceId),
-                like(cardTable.content, "kozane-image:/api/images/%"),
-                ids ? inArray(cardTable.id, ids.slice(offset, offset + 400)) : undefined,
-              ),
-            )),
-        );
-      }
-    };
-    const result = await removeCards(tx, capture);
+    },
+  ) => {
+    if (!persistent) return;
+    if (
+      cardIds !== undefined &&
+      (!Array.isArray(cardIds) || !cardIds.every((id) => typeof id === "string"))
+    )
+      return;
+    const ids = cardIds as string[] | undefined;
+    if (ids?.length === 0) return;
+    for (let offset = 0; offset < (ids?.length ?? 1); offset += 400) {
+      before.push(
+        ...(await tx
+          .select({ id: cardTable.id, content: cardTable.content })
+          .from(cardTable)
+          .innerJoin(partitionTable, eq(cardTable.partitionId, partitionTable.id))
+          .where(
+            and(
+              eq(partitionTable.namespaceId, namespaceId),
+              like(cardTable.content, "kozane-image:/api/images/%"),
+              ids ? inArray(cardTable.id, ids.slice(offset, offset + 400)) : undefined,
+            ),
+          )),
+      );
+    }
+  };
+  const complete = async (tx: Tx) => {
     if (persistent) {
       const remaining = new Set<string>();
       for (let offset = 0; offset < before.length; offset += 400) {
@@ -263,12 +258,32 @@ export async function withImageDeletion<T>(
       );
       for (const path of paths) if (path) await queueImageDeletion(root, path.split("/").pop()!);
     }
+  };
+  const committed = async () => {
+    if (persistent)
+      await retryImageDeletions(root, db).catch((cause) =>
+        console.warn("Image cleanup after card deletion failed:", cause),
+      );
+  };
+  return Object.freeze({ capture, complete, committed });
+}
+
+/** Capture deleted references under the same writer lock as the deletion. */
+export async function withImageDeletion<T>(
+  root: string | null,
+  db: DB,
+  removeCards: (
+    tx: Tx,
+    capture: (scope: { namespaceId: string; cardIds?: unknown }) => Promise<void>,
+  ) => Promise<T>,
+): Promise<T> {
+  const deletion = prepareImageDeletion(root, db);
+  const result = await composeWrite(db, async (tx) => {
+    const result = await removeCards(tx, (scope) => deletion.capture(tx, scope));
+    await deletion.complete(tx);
     return result;
   });
-  if (persistent)
-    await retryImageDeletions(root, db).catch((cause) =>
-      console.warn("Image cleanup after card deletion failed:", cause),
-    );
+  await deletion.committed();
   return result;
 }
 
