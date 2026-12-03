@@ -55,6 +55,12 @@ dispatch.
 Pass a registered adapter, service context and trusted capture hooks to the
 boundary. Allocate a fresh binding provider for each root attempt.
 
+Application layer services now use prepared version 3 roots for the existing
+HTTP endpoints. Trusted hosts can supply complete capture hooks through the
+service adapter's optional recording argument. Request body fields do not select
+the recording provider. See [HTTP layer writes](action-composition.md#http-layer-writes)
+for response compatibility, capture errors and replay behavior.
+
 ```ts
 import {
   createActionBindings,

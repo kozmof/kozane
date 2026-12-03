@@ -36,7 +36,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 40 suite files from
+All three commands use the same 41 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -70,6 +70,12 @@ replay and rollback after SQL, capture and commit failures. It allocates no
 entity IDs, child IDs or clock bindings. CLI subprocess tests separately cover
 the post-import repair transaction and preservation of committed imports after
 repair failure.
+The portable layer suite verifies version 3 creation, rename, removal and
+reordering roots through the application service adapters. It covers bound IDs,
+full-ID replay, exact timestamps, local metadata, no-change update effects,
+owned preparation and SQL, capture, allocation and commit rollback. Capture-hook
+errors retain their identity even when adapters normalize unique or transient
+failures. Native endpoint tests separately verify recording, replies and errors.
 The portable taskspace label suite verifies one version 3 rename root with a
 bound clock and original input. It checks visibility, no-op timestamps, Unix
 epoch clocks, exact local observations, unrelated historical rows, atomic reply

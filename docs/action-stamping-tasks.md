@@ -217,6 +217,17 @@ unplaced markers without namespaces, exact names, retained files, per-orphan
 rollback, continued scanning and namespace marker rewrites. Browser execution
 remains assigned to CI. Production capture remains pending.
 
+Live HTTP layer creation, rename, removal and reordering now use prepared
+version 3 roots through the application service adapters. Preparation owns full
+route IDs, original bodies, context, bindings and capture hooks. Creation binds
+the layer ID. Existing duplicate-name errors, default deletion refusals, card
+reassignment, stacking replies and full-order validation remain intact. SQL,
+capture, allocation and deferred commit failures roll back with fresh attempts.
+Native and Node WASM tests cover shared replay, no-change update effects, exact
+timestamps and local authorities. Native endpoint tests exercise actual captured
+requests and unchanged replies and errors. Browser execution remains assigned
+to CI. Production capture and durable history remain pending.
+
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
 repeat setup before handlers and verify again after completion. Libsql and Node
@@ -1397,6 +1408,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Keep shared taskspace rename independent of directory movement and local observation timestamps.
 - [x] Assemble shared-label replies without decoding local observations. Preserve exact SQL values, capture database context and request inputs before waiting for the taskspace queue, and verify concurrent file writes and reply-read rollback.
 - [x] Route the live taskspace label endpoint through a prepared version 3 `taskspaces.rename` root. Own routing, raw input, context, bindings, capture hooks and reply reader before the taskspace queue. Record the label clock and keep the existing attachment reply in the same transaction before publication. Preserve visibility, normalization, no-op timestamps, local metadata, file bytes and editor-write ordering. Verify shared-only replay and SQL, reply, capture, clock and deferred commit rollback with fresh attempts on native and Node WASM. Require the portable suite in browser CI and verify actual endpoint recording and queued hook ownership in native tests. Keep production capture and durable history separate.
+- [x] Migrate live HTTP layer creation, rename, removal and reordering through prepared version 3 roots with original bodies and full route IDs. Bind created layer IDs and preserve current positions, name validation, duplicate-name errors, default deletion refusals, card reassignment, stacking replies and complete-order validation. Verify shared replay, owned routing, inputs, context and hooks, no-change update effects, exact timestamps, local authorities and SQL, capture, allocation and deferred commit rollback with fresh attempts on native and Node WASM. Preserve capture-hook error identity through adapter normalization, verify actual endpoint recording and HTTP compatibility, and require the portable suite in browser CI. Keep production capture and durable history separate.
 - [ ] Verify write coverage, caught failures, overlapping calls, outstanding children, nested execution order and serialized composition replay.
 - [x] Verify all five taskspace file methods remain local-only and cannot mutate shared application rows.
 - [ ] Verify shared restoration preserves local taskspace metadata and installs no remote directory attachments.

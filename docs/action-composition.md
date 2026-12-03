@@ -128,6 +128,38 @@ It does not undo an origin's existing materialized rows. Authoritative and rebas
 history selection, baseline restoration and production reconciliation remain
 separate integration work.
 
+## HTTP layer writes
+
+The layer HTTP endpoints use `services/layers.ts` and
+`db/layer-actions.ts` to prepare one version 3 root per request. Creation,
+rename, removal and reordering dispatch their existing `layers.*` kinds with
+the original body and full route IDs. Preparation owns database routing,
+context, input arrays, binding providers and capture hooks before execution.
+Service results remain the HTTP replies.
+
+Creation binds its layer ID and appends above the namespace's current maximum
+position. Rename preserves trimming and duplicate-name errors. Removal refuses
+the default layer and moves cards to the current default layer with the existing
+stacking reply. Reordering requires every namespace layer exactly once. These
+operations allocate no clocks. Existing card timestamps, local attachments and
+other shared state retain their values. Repeating a rename or a contiguous
+ordering retains one execution and the existing SQL update effects even when
+the final rows do not change.
+
+The application boundary restores duplicate-name wording after rollback only
+when the layer handler failed with a matching unique constraint. Capture-hook
+failures retain their original identity through adapter normalization. A failed
+rollback retains its unavailable-connection error. SQL, capture, entity allocation
+and deferred commit failures roll back shared changes and publication together.
+Each retry requires fresh bindings.
+
+Native and Node WASM tests cover all four operations, shared replay, no-change
+history, exact timestamps, local authorities, owned preparation and failure
+rollback. The portable suite is required in browser CI. Separate endpoint tests
+exercise trusted recording hooks and the existing response and error contracts.
+Request body fields cannot supply recording hooks. Ordinary requests use UUIDv7
+roots and in-memory groups. Production capture and durable history remain pending.
+
 ## HTTP taskspace labels
 
 The taskspace `/label` endpoint uses `db/taskspace-label-action.ts` to prepare

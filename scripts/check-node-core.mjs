@@ -204,6 +204,10 @@ if (!process.execArgv.includes(flag)) {
         // Node adapters complete local upload pins after the public shared-row service succeeds.
         assert.equal(typeof value, "function");
         assert.notEqual(value, services[name][key]);
+      } else if (name === "layers" && ["create", "rename", "remove", "reorder"].includes(key)) {
+        // HTTP layer adapters prepare roots through the public action registry.
+        assert.equal(typeof value, "function");
+        assert.notEqual(value, services[name][key]);
       } else assert.equal(value, services[name][key]);
     }
   }
@@ -241,6 +245,24 @@ if (!process.execArgv.includes(flag)) {
           : nodeCards[method](cardProbeDb, ...args),
       (error) => error instanceof core.ValidationError,
       `Node card adapter must preserve public core validation identity: ${method}`,
+    );
+  }
+  const nodeLayers = await legacy("services/layers.js");
+  for (const method of ["create", "rename", "remove", "reorder"]) {
+    const args = [
+      cardProbeDb,
+      database.createServiceContext(),
+      "namespace",
+      ...(["rename", "remove"].includes(method) ? ["layer"] : []),
+      ...(method === "remove"
+        ? []
+        : [method === "reorder" ? { layerIds: ["layer"] } : { name: "Draft" }]),
+      { id: "probe-root", bindings: undefined, persistence: {} },
+    ];
+    await assert.rejects(
+      () => nodeLayers[method](...args),
+      /Layer recording requires enter, leave and complete hooks/,
+      `Node layer adapter must require complete recording before SQL: ${method}`,
     );
   }
   assert.equal(
