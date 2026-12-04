@@ -105,6 +105,12 @@ and current-stack rules. See
 [HTTP card positions, assignments and stacking](action-composition.md#http-card-positions-assignments-and-stacking)
 for replay, no-op history, replies and rollback behavior.
 
+Application card namespace moves use one prepared version 3 root through the
+same boundary. Exact name remapping binds missing partitions and layers while
+retaining storage release, glue cleanup, taskspace ownership and timestamps. See
+[HTTP card namespace moves](action-composition.md#http-card-namespace-moves)
+for allocation paths, replay and rollback behavior.
+
 ```ts
 import {
   createActionBindings,

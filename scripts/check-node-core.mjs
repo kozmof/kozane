@@ -206,7 +206,7 @@ if (!process.execArgv.includes(flag)) {
         assert.notEqual(value, services[name][key]);
       } else if (
         (name === "cards" &&
-          ["updatePositions", "setLayer", "setPartition", "setStacking"].includes(key)) ||
+          ["updatePositions", "setLayer", "setPartition", "setStacking", "move"].includes(key)) ||
         (name === "namespaces" && key === "create") ||
         (name === "layers" && ["create", "rename", "remove", "reorder"].includes(key)) ||
         (name === "partitions" && ["create", "rename", "remove"].includes(key)) ||
@@ -274,7 +274,7 @@ if (!process.execArgv.includes(flag)) {
     ["Inventory", ["create", "update", "remove", "stow", "take"]],
     ["Glue", ["create", "remove"]],
     ["Namespace", ["create"]],
-    ["Card", ["updatePositions", "setLayer", "setPartition", "setStacking"]],
+    ["Card", ["updatePositions", "setLayer", "setPartition", "setStacking", "move"]],
     [
       "Scope",
       [
@@ -305,13 +305,15 @@ if (!process.execArgv.includes(flag)) {
               : { name: "Draft", posX: 10, posY: 20 };
       if (family === "Card") {
         body =
-          method === "updatePositions"
-            ? { positions: [{ cardId: "card", posX: 10, posY: 20 }] }
-            : method === "setLayer"
-              ? { cardIds: ["card"], layerId: "layer" }
-              : method === "setPartition"
-                ? { cardIds: ["card"], partitionId: "partition" }
-                : { cardIds: ["card"], direction: "front" };
+          method === "move"
+            ? { cardIds: ["card"], targetNamespaceId: "other-namespace" }
+            : method === "updatePositions"
+              ? { positions: [{ cardId: "card", posX: 10, posY: 20 }] }
+              : method === "setLayer"
+                ? { cardIds: ["card"], layerId: "layer" }
+                : method === "setPartition"
+                  ? { cardIds: ["card"], partitionId: "partition" }
+                  : { cardIds: ["card"], direction: "front" };
       }
       if (family === "Scope") {
         if (method.endsWith("Members")) body = { cardIds: ["card"] };

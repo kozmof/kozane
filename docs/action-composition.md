@@ -407,6 +407,40 @@ The portable suite is required in browser CI. Request bodies do not select
 recording hooks. Schema and contracts remain unchanged. Ordinary requests use
 in-memory groups. Production capture and durable history remain pending.
 
+## HTTP card namespace moves
+
+The card namespace move endpoint uses `services/cards.ts` and
+`db/card-placement-actions.ts` to prepare one version 3 `cards.move` root.
+It retains the full source namespace ID, destination ID and original card array.
+The shared service boundary owns routing, input, context, bindings and capture
+hooks before execution. The existing `{ok: true}` result remains the HTTP reply.
+
+The move matches destination partitions and layers by their exact source names.
+Missing names create bound identities, including blank and padded historical
+names. Multiple missing names receive distinct stable bindings and deterministic
+creation order. Each table decides its allocation paths independently. A single
+missing name retains the legacy path. Replay uses those recorded identities and
+the destination's current stack bounds. A changed set of matching names that
+requires an unrecorded allocation path refuses replay and rolls back.
+
+Cards leave their inventories at their retained canvas positions. Selected cards
+leave glue groups, groups with at least two surviving members retain their
+identity, and orphan memberships are removed. Taskspace links placed outside
+the destination are cleared. Unplaced and destination taskspace links remain. Scope memberships,
+pinned widths, content, exact historical timestamps, unrelated shared rows and
+local authorities retain their values. The move allocates no clocks.
+
+Native and Node WASM tests cover exact name remapping, matching targets, legacy
+and multiple-name bindings, full-ID replay after reversed reads, current stacks,
+owned inputs and hooks, getter reads and validation. SQL refusals during remapping,
+ungluing and storage release restore earlier changes. Allocation, publication,
+deferred commit and later-batch failures roll back with fresh attempts. Native
+endpoint tests separately verify actual captured requests, bound IDs, matching
+targets, replies and HTTP compatibility. The portable suite is required in browser
+CI. Request bodies do not select recording hooks. Schema and contracts remain
+unchanged. Ordinary requests use in-memory groups. Production capture and durable
+history remain pending.
+
 ## HTTP taskspace labels
 
 The taskspace `/label` endpoint uses `db/taskspace-label-action.ts` to prepare

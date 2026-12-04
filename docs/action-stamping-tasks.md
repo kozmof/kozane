@@ -316,6 +316,20 @@ record and CLI assignment and position suites cover the shared preparation
 change. Browser execution remains assigned to CI. Production capture and durable
 history remain pending.
 
+Live HTTP card namespace moves now use a prepared version 3 root through the
+shared service boundary. Source and destination IDs, original card arrays,
+context, bindings and capture hooks are owned before entry. Missing partition
+and layer names receive stable bound IDs while single-name paths retain their
+legacy behavior. Exact historical names, current destination stacking, storage
+release, glue cleanup, taskspace ownership, scope memberships, retained card
+fields and replies remain intact. Native and Node WASM tests cover full-ID
+replay, reversed reads, matching targets, changed allocation layouts, local
+authorities, getter reads and SQL, allocation, later-batch, publication and
+deferred commit rollback with fresh attempts. Native endpoint tests verify
+captured requests and HTTP compatibility. Existing resource and CLI namespace
+move suites cover the shared preparation change. Browser execution remains
+assigned to CI. Production capture and durable history remain pending.
+
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
 repeat setup before handlers and verify again after completion. Libsql and Node
@@ -1504,6 +1518,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Migrate live HTTP scope creation, rename, board removal, membership changes and area changes through prepared version 3 roots with original bodies and full route IDs. Preserve global creation without namespaces, global rename, board-local cleanup, retained card, area and taskspace references, stored-card membership, ownership checks, configured rectangle limits and replies. Bind created scope and area IDs without clocks. Verify exact retained shared rows and local authorities, full-ID replay with destination context, no-effect membership history and no-change SQL effects, owned routing, arrays, rectangles and hooks, getter reads and SQL, publication, commit and allocation rollback with fresh attempts on native and Node WASM. Verify actual endpoint recording, HTTP compatibility and existing resource and scope suites. Require the portable suite in browser CI and keep production capture and durable history separate.
 - [x] Migrate live HTTP namespace creation through a prepared version 3 root with empty routing arguments and the original body. Own database routing, context, bindings and hooks before entry. Bind namespace, default partition and default layer IDs in one transaction without clocks. Preserve duplicate names, name validation, initial structure, default namespace selection and complete replies. Verify exact retained shared rows and local authorities, owned inputs and hooks, getter reads, bound-ID replay, missing replay bindings, identity collisions and SQL, allocation, publication and deferred commit rollback with fresh attempts on native and Node WASM. Verify actual endpoint recording, HTTP compatibility and existing resource, CLI namespace, revision and refresh suites. Require the portable suite in browser CI and keep production capture and durable history separate.
 - [x] Migrate live HTTP card position, layer, partition and front/back stacking writes through prepared version 3 roots with original nested bodies and full namespace IDs. Own context, arrays, bindings and hooks before entry. Preserve configured clamping, rounding, relative stacking, destination bounds, already assigned cards, per-layer front/back ordering, namespace and target checks, stored-card behavior and replies without allocating entity IDs or clocks. Verify exact retained card fields, historical timestamps and local authorities, full-ID replay with destination context and stacks, owned nested inputs and hooks, getter reads, no-effect layer and edge history, no-change position and partition effects and SQL, later-batch, publication and deferred commit rollback with fresh attempts on native and Node WASM. Verify actual endpoint recording, HTTP compatibility and existing resource, card record and CLI suites. Require the portable suite in browser CI and keep production capture and durable history separate.
+- [x] Migrate live HTTP card namespace moves through one prepared version 3 root with full source and destination IDs and original card arrays. Own routing, context, bindings and hooks before entry. Preserve exact name remapping, matching target reuse, stable multiple-name allocations and legacy single-name paths, current destination stacking, storage release, glue survival and orphan cleanup, taskspace ownership, scope memberships, exact timestamps and replies. Verify full-ID replay after reversed reads, refusal of unrecorded allocation paths, owned inputs and hooks, getter reads, exact retained shared rows and local authorities and SQL, allocation, later-batch, publication and deferred commit rollback with fresh attempts on native and Node WASM. Verify actual endpoint recording, HTTP compatibility and existing resource and CLI namespace move suites. Require the portable suite in browser CI and keep production capture and durable history separate.
 - [ ] Verify write coverage, caught failures, overlapping calls, outstanding children, nested execution order and serialized composition replay.
 - [x] Verify all five taskspace file methods remain local-only and cannot mutate shared application rows.
 - [ ] Verify shared restoration preserves local taskspace metadata and installs no remote directory attachments.

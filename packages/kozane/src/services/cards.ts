@@ -78,7 +78,23 @@ export async function setLayer(
   ).result;
 }
 export const remove: typeof service.remove = service.remove;
-export const move: typeof service.move = service.move;
+export async function move(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+  recording?: CardPlacementActionRecording,
+): ReturnType<typeof service.move> {
+  return (
+    await prepareCardPlacementAction({
+      db,
+      context,
+      kind: "cards.move",
+      input: { args: { namespaceId }, body },
+      recording,
+    })()
+  ).result;
+}
 export async function setPartition(
   db: DB,
   context: ServiceContext,

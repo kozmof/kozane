@@ -1,4 +1,4 @@
-/** Prepare HTTP card position, assignment and stacking writes. */
+/** Prepare HTTP card position, assignment, stacking and namespace moves. */
 import {
   prepareServiceAction,
   type ServiceActionRecording,
@@ -19,6 +19,7 @@ export function prepareCardPlacementAction<K extends CardPlacementActionKind>(op
   const { db, context, kind, input, recording } = options;
   if (
     ![
+      "cards.move",
       "cards.updatePositions",
       "cards.setLayer",
       "cards.setPartition",
