@@ -85,6 +85,13 @@ retain orphan cleanup and cleared-card replies while preserving card fields.
 See [HTTP glue writes](action-composition.md#http-glue-writes) for group survival,
 replay and rollback behavior.
 
+Application scope services use prepared version 3 roots for creation, rename,
+board removal, membership changes and area changes. Creation and rename remain
+global, board removal retains other references, and area writes keep configured
+limits and ownership checks. See
+[HTTP scope writes](action-composition.md#http-scope-writes) for invocation routing,
+replay, replies and rollback behavior.
+
 ```ts
 import {
   createActionBindings,

@@ -132,7 +132,7 @@ separate integration work.
 
 The layer HTTP endpoints use `services/layers.ts` and
 `db/layer-actions.ts` to prepare one version 3 root per request. Shared preparation
-in `db/service-actions.ts` serves layer, partition, warp, inventory and glue roots.
+in `db/service-actions.ts` serves layer, partition, warp, inventory, glue and scope roots.
 Creation, rename, removal and reordering dispatch their existing `layers.*` kinds with
 the original body and full route IDs. Preparation owns database routing,
 context, input arrays, binding providers and capture hooks before execution.
@@ -302,6 +302,44 @@ grouping and storage suites remain required. The portable suite is required in
 browser CI. Request bodies do not select recording hooks. Schema and contracts
 remain unchanged. Ordinary requests use in-memory groups. Production capture
 and durable history remain pending.
+
+## HTTP scope writes
+
+The scope HTTP endpoints use `services/scopes.ts` and `db/scope-actions.ts` to
+prepare one version 3 root for creation, rename, board removal, membership
+changes or area changes. The shared service boundary owns original bodies,
+card arrays, rectangles, full route IDs, context, bindings and capture hooks.
+Service results remain the HTTP replies.
+
+Creation remains workspace-wide and works without namespaces. Its invocation
+uses an explicit empty `namespaceId` routing argument, as the existing version 3
+handler ignores that argument. Rename also remains global and does not require
+the routing namespace to exist. Both retain trimmed names and exact duplicate-name
+errors. Creation binds the scope ID, and area creation binds the area ID.
+These operations allocate no clocks.
+
+Board removal clears only the scope's card memberships and areas in the selected
+namespace. It keeps the scope while any card, area or taskspace still references
+it, including unplaced taskspaces. It deletes an otherwise unused scope.
+Membership changes preserve namespace checks, stored-card eligibility, selection
+order, uniqueness and batch limits. Adding existing members or removing absent
+members retains an execution without row effects.
+
+Area updates and removal require matching namespace, scope and area IDs.
+Creation and updates retain configured canvas limits, minimum sizes and integer
+rounding. Replay uses the destination context's limits with the original
+rectangle. Repeated rename and area updates retain existing SQL effects even
+when their final rows do not change. Card fields, exact historical timestamps,
+unrelated scopes and areas, and local authorities retain their values.
+
+Native and Node WASM tests cover every operation, global creation without
+namespaces, retained references, full-ID replay, owned inputs, limits and hooks,
+getter reads, no-op history and SQL, publication, commit and allocation rollback
+with fresh attempts. Separate endpoint tests verify actual captured requests,
+area replies and HTTP compatibility. The portable suite is required in browser
+CI. Request bodies do not select recording hooks. Schema and contracts remain
+unchanged. Ordinary requests use in-memory groups. Production capture and durable
+history remain pending.
 
 ## HTTP taskspace labels
 

@@ -16,6 +16,7 @@ import {
   warps,
   inventories,
   glues,
+  scopes,
   prepareInput,
 } from "@kozane/core/services";
 import { isUniqueConstraintError } from "./api/utils.js";
@@ -39,6 +40,14 @@ export type ServiceActionResults = {
   "inventories.take": Awaited<ReturnType<typeof inventories.take>>;
   "glues.create": Awaited<ReturnType<typeof glues.create>>;
   "glues.remove": Awaited<ReturnType<typeof glues.remove>>;
+  "scopes.create": Awaited<ReturnType<typeof scopes.create>>;
+  "scopes.rename": Awaited<ReturnType<typeof scopes.rename>>;
+  "scopes.remove": Awaited<ReturnType<typeof scopes.remove>>;
+  "scopes.addMembers": Awaited<ReturnType<typeof scopes.addMembers>>;
+  "scopes.removeMembers": Awaited<ReturnType<typeof scopes.removeMembers>>;
+  "scopes.createArea": Awaited<ReturnType<typeof scopes.createArea>>;
+  "scopes.updateArea": Awaited<ReturnType<typeof scopes.updateArea>>;
+  "scopes.removeArea": Awaited<ReturnType<typeof scopes.removeArea>>;
 };
 export type ServiceActionRecording = {
   readonly id: string;
@@ -85,6 +94,14 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
       "inventories.take",
       "glues.create",
       "glues.remove",
+      "scopes.create",
+      "scopes.rename",
+      "scopes.remove",
+      "scopes.addMembers",
+      "scopes.removeMembers",
+      "scopes.createArea",
+      "scopes.updateArea",
+      "scopes.removeArea",
     ].includes(kind)
   )
     throw Error("Invalid service action kind");
@@ -94,6 +111,7 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
     warps: "Warp",
     inventories: "Inventory",
     glues: "Glue",
+    scopes: "Scope",
   } as const;
   const family = families[kind.split(".")[0] as keyof typeof families];
   const request = prepareInput(input);
@@ -143,9 +161,14 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
       } catch (cause) {
         // Remember only failures from the handler. Capture hooks keep their own errors.
         if (
-          ["layers.create", "layers.rename", "partitions.create", "partitions.rename"].includes(
-            kind,
-          ) &&
+          [
+            "layers.create",
+            "layers.rename",
+            "partitions.create",
+            "partitions.rename",
+            "scopes.create",
+            "scopes.rename",
+          ].includes(kind) &&
           !(cause instanceof UnavailableError) &&
           isUniqueConstraintError(cause)
         )

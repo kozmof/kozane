@@ -209,7 +209,18 @@ if (!process.execArgv.includes(flag)) {
         (name === "partitions" && ["create", "rename", "remove"].includes(key)) ||
         (name === "warps" && ["create", "update", "remove"].includes(key)) ||
         (name === "inventories" && ["create", "update", "remove", "stow", "take"].includes(key)) ||
-        (name === "glues" && ["create", "remove"].includes(key))
+        (name === "glues" && ["create", "remove"].includes(key)) ||
+        (name === "scopes" &&
+          [
+            "create",
+            "rename",
+            "remove",
+            "addMembers",
+            "removeMembers",
+            "createArea",
+            "updateArea",
+            "removeArea",
+          ].includes(key))
       ) {
         // HTTP resource adapters prepare roots through the public action registry.
         assert.equal(typeof value, "function");
@@ -259,6 +270,19 @@ if (!process.execArgv.includes(flag)) {
     ["Warp", ["create", "update", "remove"]],
     ["Inventory", ["create", "update", "remove", "stow", "take"]],
     ["Glue", ["create", "remove"]],
+    [
+      "Scope",
+      [
+        "create",
+        "rename",
+        "remove",
+        "addMembers",
+        "removeMembers",
+        "createArea",
+        "updateArea",
+        "removeArea",
+      ],
+    ],
   ]) {
     const resource = family === "Inventory" ? "inventories" : `${family.toLowerCase()}s`;
     const nodeServices = await legacy(`services/${resource}.js`);
@@ -274,14 +298,30 @@ if (!process.execArgv.includes(flag)) {
             : method === "take"
               ? { cards: [{ cardId: "card" }] }
               : { name: "Draft", posX: 10, posY: 20 };
+      if (family === "Scope") {
+        if (method.endsWith("Members")) body = { cardIds: ["card"] };
+        else if (method.endsWith("Area")) body = { posX: 10, posY: 20, width: 300, height: 400 };
+      }
+      const routeArgs =
+        family === "Scope"
+          ? method === "create"
+            ? []
+            : [
+                "namespace",
+                "scope",
+                ...(["updateArea", "removeArea"].includes(method) ? ["area"] : []),
+              ]
+          : [
+              "namespace",
+              ...(family !== "Glue" && ["rename", "update", "remove", "stow"].includes(method)
+                ? [family.toLowerCase()]
+                : []),
+            ];
       const args = [
         cardProbeDb,
         database.createServiceContext(),
-        "namespace",
-        ...(family !== "Glue" && ["rename", "update", "remove", "stow"].includes(method)
-          ? [family.toLowerCase()]
-          : []),
-        ...(method === "remove" && family !== "Glue" ? [] : [body]),
+        ...routeArgs,
+        ...((method === "remove" && family !== "Glue") || method === "removeArea" ? [] : [body]),
         { id: "probe-root", bindings: undefined, persistence: {} },
       ];
       await assert.rejects(
