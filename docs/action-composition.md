@@ -611,6 +611,35 @@ browser CI. Request bodies do not select recording hooks or clocks. Schema and
 contracts remain unchanged. Ordinary requests use in-memory groups. Production
 capture and durable history remain pending.
 
+## Reviewed taskspace removal recovery
+
+Applying reviewed recovery for a completed managed directory removal uses one
+prepared version 3 `taskspaces.remove` root. The shared invocation contains only
+full namespace and taskspace IDs. The journal, original snapshot, attachment and
+disk evidence remain host-local. Recovery never repeats directory deletion.
+
+Read-only preflight checks the reviewed receipt and disk state before action
+preparation. The owning writer transaction repeats those checks before the shared
+handler. Local completion confirms the receipt, checks shared absence and cleared
+card links, preserves the exact attachment and rechecks the disk outcome before
+capture publication. Shared deletion and local confirmation commit together.
+SQL, attachment, publication and commit failures preserve pending evidence and
+permit a fresh attempt.
+
+Preview and already-confirmed retries stay read-only and publish no new root.
+When an identical confirmation commits between preflight and writer admission,
+the attempt rolls back its own capture entry and returns the existing confirmation
+without publishing twice. Changed reviewed evidence remains a refusal. Shared
+replay performs only shared removal and leaves destination journals, attachments
+and files untouched.
+
+Native recovery tests verify captured success, read-only retries, exact retained
+rows and large local observations, changed disk evidence, publication and commit
+rollback, fresh attempts and concurrent confirmation. Existing portable managed
+removal tests cover the shared action and callback boundary on native and Node
+WASM and remain required in browser CI. Recovery for moves and layout, managed
+moves, directory creation and production capture attribution remain pending.
+
 ## HTTP managed taskspace deletion
 
 Managed taskspace DELETE requests retain their directory journal. The host commits
@@ -640,9 +669,9 @@ owned routing and callbacks, exact retained rows, shared replay and rollback wit
 fresh attempts. Native endpoint tests capture success, publication failure and
 failed commit after real disk deletion and verify read-only recovery inspection.
 Existing journal, directory, recovery and layout suites cover retained host
-behavior. The portable suite is required in browser CI. Managed moves, reviewed
-recovery writes, directory creation and production capture attribution remain
-pending.
+behavior. The portable suite is required in browser CI. Removal confirmation also supports [reviewed recovery](#reviewed-taskspace-removal-recovery).
+Managed moves, other recovery writes, directory creation and production capture
+attribution remain pending.
 
 ## HTTP taskspace labels with retained directories
 

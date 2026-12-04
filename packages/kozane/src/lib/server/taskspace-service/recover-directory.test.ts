@@ -1,3 +1,10 @@
+import { createActionBindings } from "@kozane/core/actions";
+import * as removalActions from "../../../db/managed-taskspace-removal-action.js";
+import {
+  installCapturePrototype,
+  captureApplicationRows,
+} from "../../../test-utils/action-capture.js";
+import type { DB as SourceDB, Tx as SourceTx } from "../../../../../core/src/database.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   existsSync,
@@ -499,4 +506,213 @@ it("rejects a changed REAL observation even when SQLite text formatting is uncha
     1.0000000000000002,
   );
   expect(await rows()).toEqual([pending]);
+});
+async function capturedRemovalRecovery(
+  stage: "success" | "publication" | "commit" | "sql" | "attachment" = "success",
+) {
+  const pending = await interrupted("remove");
+  await db.run(
+    sql`UPDATE taskspace_local SET last_seen_at=9007199254740993 WHERE taskspace_id=${taskspaceId}`,
+  );
+  if (stage === "commit") {
+    await db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
+    await db.run(
+      sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+    );
+  }
+  if (stage === "sql")
+    await db.run(
+      sql`CREATE TRIGGER refuse_recovery BEFORE DELETE ON taskspace BEGIN SELECT RAISE(ABORT,'refused'); END`,
+    );
+  if (stage === "attachment")
+    await db.run(
+      sql`CREATE TRIGGER refuse_recovery AFTER UPDATE ON local_file_operation BEGIN UPDATE taskspace_local SET path='changed' WHERE taskspace_id=NEW.taskspace_id; END`,
+    );
+  const source = db as unknown as SourceDB,
+    history = await installCapturePrototype(source),
+    hooks = history.hooks("recovery"),
+    original = removalActions.prepareManagedTaskspaceRemovalAction;
+  const allocate = vi.fn(() => {
+      throw Error("Unexpected allocation");
+    }),
+    now = vi.fn(() => {
+      throw Error("Unexpected clock");
+    });
+  const recording = {
+    id: "recovery-root",
+    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
+    persistence: {
+      enter: (tx: SourceTx, entry: Parameters<typeof hooks.enter>[1]) => hooks.enter(tx, entry),
+      leave: hooks.leave,
+      complete: async (tx: SourceTx, group: Parameters<typeof hooks.complete>[1]) => {
+        expect(
+          (
+            await tx.values(sql`SELECT state FROM local_file_operation WHERE id=${pending.id}`)
+          )[0][0],
+        ).toBe("confirmed");
+        await hooks.complete(tx, group);
+        if (stage === "publication") throw Error("Refused recovery publication");
+        if (stage === "commit") await tx.run(sql`INSERT INTO deferred_child VALUES('absent')`);
+      },
+    },
+  };
+  const spy = vi
+    .spyOn(removalActions, "prepareManagedTaskspaceRemovalAction")
+    .mockImplementation((options) =>
+      original({
+        ...options,
+        recording: recording as unknown as removalActions.ManagedTaskspaceRemovalRecording,
+      }),
+    );
+  const callbacks = [
+    vi.spyOn(disk, "removeTaskspaceDirectory"),
+    vi.spyOn(disk, "renameTaskspaceDirectory"),
+    vi.spyOn(disk, "moveTaskspaceDirectory"),
+  ];
+  return { pending, source, history, hooks, original, spy, callbacks, allocate, now };
+}
+it("captures reviewed removal once and keeps preview and confirmed retries read-only", async () => {
+  const f = await capturedRemovalRecovery(),
+    before = await captureApplicationRows(f.source);
+  expect((await recover(f.pending.id)).status).toBe("confirmable");
+  expect(f.spy).not.toHaveBeenCalled();
+  expect(await f.history.runs()).toEqual([]);
+  expect((await recover(f.pending.id, true)).status).toBe("confirmed");
+  const runs = await f.history.runs();
+  expect(runs).toHaveLength(1);
+  expect(JSON.parse(runs[0].invocation!)).toEqual({
+    id: "recovery-root",
+    kind: "taskspaces.remove",
+    contractVersion: 3,
+    input: { args: { namespaceId, taskspaceId } },
+  });
+  expect(await captureApplicationRows(f.source)).toEqual(
+    before
+      .filter((row) => !(row.table === "taskspace" && row.row.id[1] === taskspaceId))
+      .map((row) =>
+        row.table === "card" && row.row.taskspace_id[1] === taskspaceId
+          ? { ...row, row: { ...row.row, taskspace_id: ["null"] } }
+          : row,
+      ),
+  );
+  expect(
+    (
+      await db.values(
+        sql`SELECT CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+      )
+    )[0][0],
+  ).toBe("9007199254740993");
+  f.spy.mockClear();
+  expect((await recover(f.pending.id, true)).status).toBe("already-confirmed");
+  expect(f.spy).not.toHaveBeenCalled();
+  expect(await f.history.runs()).toEqual(runs);
+  f.callbacks.forEach((callback) => expect(callback).not.toHaveBeenCalled());
+  expect(f.allocate).not.toHaveBeenCalled();
+  expect(f.now).not.toHaveBeenCalled();
+  await f.history.verify();
+});
+it.each(["publication", "commit", "sql", "attachment"] as const)(
+  "preserves reviewed pending evidence after captured %s failure",
+  async (stage) => {
+    const f = await capturedRemovalRecovery(stage),
+      before = await captureApplicationRows(f.source);
+    await expect(recover(f.pending.id, true)).rejects.toThrow();
+    expect(await captureApplicationRows(f.source)).toEqual(before);
+    expect(await rows()).toEqual([f.pending]);
+    expect(await f.history.runs()).toEqual([]);
+    expect(existsSync(join(root, path))).toBe(false);
+    expect(
+      (
+        await db.values(
+          sql`SELECT path,CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+        )
+      )[0][0],
+    ).toBe(path);
+    expect(
+      (
+        await db.values(
+          sql`SELECT CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+        )
+      )[0][0],
+    ).toBe("9007199254740993");
+    f.callbacks.forEach((callback) => expect(callback).not.toHaveBeenCalled());
+    if (stage === "sql" || stage === "attachment") await db.run(sql`DROP TRIGGER refuse_recovery`);
+    f.spy.mockImplementation((options) =>
+      f.original({
+        ...options,
+        recording: {
+          id: "recovery-retry",
+          bindings: createActionBindings({ mode: "record", allocateId: f.allocate, now: f.now }),
+          persistence: f.history.hooks("retry"),
+        } as unknown as removalActions.ManagedTaskspaceRemovalRecording,
+      }),
+    );
+    expect((await recover(f.pending.id, true)).status).toBe("confirmed");
+    await f.history.verify();
+  },
+);
+it("refuses changed disk evidence after preflight without repeating removal", async () => {
+  const f = await capturedRemovalRecovery(),
+    inspect = evidence.inspectTaskspaceDirectoryOperation;
+  let observations = 0;
+  vi.spyOn(evidence, "inspectTaskspaceDirectoryOperation").mockImplementation((...args) => {
+    const result = inspect(...args);
+    if (++observations === 2) {
+      mkdirSync(join(root, path));
+      writeFileSync(join(root, path, "newer.txt"), "Newer bytes");
+    }
+    return result;
+  });
+  await expect(recover(f.pending.id, true)).rejects.toThrow("cannot be confirmed");
+  expect(await rows()).toEqual([f.pending]);
+  expect(await db.values(sql`SELECT id FROM taskspace WHERE id=${taskspaceId}`)).toHaveLength(1);
+  expect(readFileSync(join(root, path, "newer.txt"), "utf8")).toBe("Newer bytes");
+  expect(await f.history.runs()).toEqual([]);
+  f.callbacks.forEach((callback) => expect(callback).not.toHaveBeenCalled());
+  await f.history.verify();
+});
+it("returns an identical concurrent confirmation without publishing a second root", async () => {
+  const f = await capturedRemovalRecovery(),
+    outerHooks = f.history.hooks("outer"),
+    otherHooks = f.history.hooks("other");
+  let competing = false;
+  f.spy.mockImplementation((options) => {
+    const outer = f.original({
+      ...options,
+      recording: {
+        id: "outer",
+        bindings: createActionBindings({ mode: "record", allocateId: f.allocate, now: f.now }),
+        persistence: outerHooks,
+      } as unknown as removalActions.ManagedTaskspaceRemovalRecording,
+    });
+    return async () => {
+      if (!competing) {
+        competing = true;
+        await f.original({
+          db,
+          context: options.context,
+          namespaceId,
+          taskspaceId,
+          before: async () => {},
+          complete: async (tx) => {
+            await tx.run(
+              sql`UPDATE local_file_operation SET state='confirmed',confirmed_at=123 WHERE id=${f.pending.id}`,
+            );
+          },
+          recording: {
+            id: "other",
+            bindings: createActionBindings({ mode: "record", allocateId: f.allocate, now: f.now }),
+            persistence: otherHooks,
+          } as unknown as removalActions.ManagedTaskspaceRemovalRecording,
+        })();
+      }
+      return outer();
+    };
+  });
+  expect((await recover(f.pending.id, true)).status).toBe("already-confirmed");
+  const runs = await f.history.runs();
+  expect(runs).toHaveLength(1);
+  expect(JSON.parse(runs[0].invocation!).id).toBe("other");
+  f.callbacks.forEach((callback) => expect(callback).not.toHaveBeenCalled());
+  await f.history.verify();
 });

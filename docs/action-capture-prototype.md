@@ -485,3 +485,8 @@ for bindings, replay and failure boundaries.
 The managed taskspace removal suite covers shared deletion and local confirmation
 in one action transaction. See [HTTP managed taskspace deletion](action-composition.md#http-managed-taskspace-deletion)
 for disk ordering, recovery evidence and shared-only replay.
+
+Reviewed managed removal recovery uses the same portable shared action boundary.
+Native host tests cover captured recovery, idempotent retries and competing
+confirmation. See [reviewed taskspace removal recovery](action-composition.md#reviewed-taskspace-removal-recovery)
+for receipt and disk checks.

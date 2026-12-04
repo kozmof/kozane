@@ -1,5 +1,5 @@
 import { and, eq, isNull, or } from "drizzle-orm";
-import type { Tx } from "../../../db/database.js";
+import type { Tx, ReadTx } from "../../../db/database.js";
 import { localFileOperationTable } from "../../../db/schema.js";
 
 type Operation = typeof localFileOperationTable.$inferSelect;
@@ -29,7 +29,7 @@ export function reviewedOperationIdentity(operation: Operation) {
 }
 
 /** Check evidence before reading disk. An identical concurrent confirmation stays idempotent. */
-export async function requireReviewedRecovery(tx: Tx, operation: Operation) {
+export async function requireReviewedRecovery(tx: Tx | ReadTx, operation: Operation) {
   const reviewed = await tx
     .select({ id: localFileOperationTable.id })
     .from(localFileOperationTable)

@@ -1,12 +1,10 @@
+import { prepareManagedTaskspaceRemovalAction } from "../../../db/managed-taskspace-removal-action.js";
+import { createServiceContext } from "../../../db/database.js";
 /** Finish verified database publication after completed directory work. Never repeat disk work. */
 import { and, eq, isNull } from "drizzle-orm";
 import { withReadTx, withTx, type DB, type ReadTx, type Tx } from "../../../db/database.js";
 import { getNamespace } from "../../../db/api/namespace.js";
-import {
-  updateTaskspace,
-  updateTaskspaceLocationInTx,
-  deleteTaskspaceInTx,
-} from "../../../db/api/taskspace.js";
+import { updateTaskspace, updateTaskspaceLocationInTx } from "../../../db/api/taskspace.js";
 import { localFileOperationTable, taskspaceTable } from "../../../db/schema.js";
 import { inspectTaskspaceDirectoryOperation } from "../taskspace-directory-operations.js";
 import {
@@ -15,6 +13,7 @@ import {
   sameDirectorySnapshot,
   verifyDirectoryPublication,
   type DirectorySnapshot,
+  type DirectoryAttachment,
 } from "./directory-state.js";
 import { oneAtATime } from "./queue.js";
 import { requireReviewedRecovery } from "./reviewed-operation.js";
@@ -128,6 +127,109 @@ async function inspect(db: ReadTx | Tx, root: string, operationId: string) {
   return { operation, status: "confirmable" as const, reason: null, intent };
 }
 
+async function publishRecovery(
+  tx: Tx,
+  root: string,
+  operation: Operation,
+  intent: Intent,
+  expectedShared: DirectorySnapshot,
+  expectedAttachment: DirectoryAttachment,
+) {
+  const now = new Date();
+  const [confirmed] = await tx
+    .update(localFileOperationTable)
+    .set({ state: "confirmed", confirmedAt: now })
+    .where(
+      and(
+        intentIdentity(operation),
+        eq(localFileOperationTable.state, "pending"),
+        isNull(localFileOperationTable.error),
+      ),
+    )
+    .returning();
+  if (!confirmed) throw new Error("Directory operation intent changed or is missing");
+  // RETURNING precedes AFTER triggers. Verify the receipt and published state before commit.
+  const receipt = await tx
+    .select({ id: localFileOperationTable.id })
+    .from(localFileOperationTable)
+    .where(
+      and(
+        intentIdentity(operation),
+        eq(localFileOperationTable.state, "confirmed"),
+        eq(localFileOperationTable.confirmedAt, now),
+        isNull(localFileOperationTable.error),
+      ),
+    )
+    .get();
+  if (!receipt) throw new Error("Directory operation confirmation changed or is missing");
+  await verifyDirectoryPublication(
+    tx,
+    operation.namespaceId,
+    intent.operation,
+    expectedShared,
+    expectedAttachment,
+  );
+  const issue = diskIssue(operation, intent, root);
+  if (issue !== null) throw new Error(`Directory operation cannot be confirmed: ${issue}`);
+  return { operation: confirmed, status: "confirmed" as const, reason: null, intent };
+}
+async function recoverRemoval(db: DB, root: string, operationId: string, reviewed: Operation) {
+  const preview = await withReadTx(db, async (tx) => {
+    await requireReviewedRecovery(tx, reviewed);
+    return inspect(tx, root, operationId);
+  });
+  if (preview.status === "already-confirmed") return preview;
+  if (preview.status === "blocked")
+    throw Error(`Directory operation cannot be confirmed: ${preview.reason}`);
+  const concurrentConfirmation = Error("Directory removal was concurrently confirmed");
+  let alreadyConfirmed:
+    | Extract<Awaited<ReturnType<typeof inspect>>, { status: "already-confirmed" }>
+    | undefined;
+  let prepared:
+    | { operation: Operation; intent: Intent; attachment: DirectoryAttachment }
+    | undefined;
+  let response: Awaited<ReturnType<typeof publishRecovery>> | undefined;
+  try {
+    await prepareManagedTaskspaceRemovalAction({
+      db,
+      context: createServiceContext(),
+      namespaceId: reviewed.namespaceId,
+      taskspaceId: reviewed.taskspaceId,
+      before: async (tx) => {
+        await requireReviewedRecovery(tx, reviewed);
+        const current = await inspect(tx, root, operationId);
+        // A competing writer may have confirmed after preflight. Roll back this root
+        // and its capture entry before returning the existing receipt.
+        if (current.status === "already-confirmed") {
+          alreadyConfirmed = current;
+          throw concurrentConfirmation;
+        }
+        if (current.status === "blocked")
+          throw Error(`Directory operation cannot be confirmed: ${current.reason}`);
+        if (current.intent.operation !== "remove") throw Error("Directory removal intent changed");
+        const attachment = await readDirectoryAttachment(tx, current.operation.taskspaceId);
+        if (!attachment) throw Error("Directory attachment is missing");
+        prepared = { operation: current.operation, intent: current.intent, attachment };
+      },
+      complete: async (tx) => {
+        const { operation, intent, attachment } = prepared!;
+        response = await publishRecovery(
+          tx,
+          root,
+          operation,
+          intent,
+          { ...intent.before },
+          { ...attachment },
+        );
+      },
+    })();
+  } catch (cause) {
+    if (cause === concurrentConfirmation && alreadyConfirmed) return alreadyConfirmed;
+    throw cause;
+  }
+  return response!;
+}
+
 export async function recoverDirectoryOperation(
   db: DB,
   root: string,
@@ -143,8 +245,10 @@ export async function recoverDirectoryOperation(
       .get(),
   );
   if (!reviewed) throw new Error("Local directory operation not found");
-  return oneAtATime(reviewed.taskspaceId, () =>
-    withTx(db, async (tx) => {
+  return oneAtATime(reviewed.taskspaceId, () => {
+    if (reviewed.kind === "taskspace.directory" && recoveryIntent(reviewed)?.operation === "remove")
+      return recoverRemoval(db, root, operationId, reviewed);
+    return withTx(db, async (tx) => {
       await requireReviewedRecovery(tx, reviewed);
       const current = await inspect(tx, root, operationId);
       if (current.status === "already-confirmed") return current;
@@ -186,45 +290,9 @@ export async function recoverDirectoryOperation(
           expectedAttachment.path = intent.targetPath;
           break;
         case "remove":
-          await deleteTaskspaceInTx({ db: tx, taskspaceId: operation.taskspaceId });
+          throw Error("Removal recovery requires its prepared action");
       }
-      const now = new Date();
-      const [confirmed] = await tx
-        .update(localFileOperationTable)
-        .set({ state: "confirmed", confirmedAt: now })
-        .where(
-          and(
-            intentIdentity(operation),
-            eq(localFileOperationTable.state, "pending"),
-            isNull(localFileOperationTable.error),
-          ),
-        )
-        .returning();
-      if (!confirmed) throw new Error("Directory operation intent changed or is missing");
-      // RETURNING precedes AFTER triggers. Verify the receipt and published state before commit.
-      const receipt = await tx
-        .select({ id: localFileOperationTable.id })
-        .from(localFileOperationTable)
-        .where(
-          and(
-            intentIdentity(operation),
-            eq(localFileOperationTable.state, "confirmed"),
-            eq(localFileOperationTable.confirmedAt, now),
-            isNull(localFileOperationTable.error),
-          ),
-        )
-        .get();
-      if (!receipt) throw new Error("Directory operation confirmation changed or is missing");
-      await verifyDirectoryPublication(
-        tx,
-        operation.namespaceId,
-        intent.operation,
-        expectedShared,
-        expectedAttachment,
-      );
-      const issue = diskIssue(operation, intent, root);
-      if (issue !== null) throw new Error(`Directory operation cannot be confirmed: ${issue}`);
-      return { operation: confirmed, status: "confirmed" as const, reason: null, intent };
-    }),
-  );
+      return publishRecovery(tx, root, operation, intent, expectedShared, expectedAttachment);
+    });
+  });
 }
