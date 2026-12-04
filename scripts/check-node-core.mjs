@@ -255,8 +255,8 @@ if (!process.execArgv.includes(flag)) {
   });
   for (const method of ["create", "createInTx", "update", "updateInTx"]) {
     const invalid = { partitionId: "partition", content: 7 };
-    if (method === "create")
-      // Prepared creation rejects accessors before opening an action boundary.
+    if (["create", "update"].includes(method))
+      // Prepared card writes reject accessors before opening an action boundary.
       Object.defineProperty(invalid, "content", {
         enumerable: true,
         get() {
@@ -287,7 +287,16 @@ if (!process.execArgv.includes(flag)) {
     ["Namespace", ["create"]],
     [
       "Card",
-      ["create", "updatePositions", "setLayer", "setPartition", "setStacking", "move", "squash"],
+      [
+        "create",
+        "update",
+        "updatePositions",
+        "setLayer",
+        "setPartition",
+        "setStacking",
+        "move",
+        "squash",
+      ],
     ],
     [
       "Scope",
@@ -321,17 +330,19 @@ if (!process.execArgv.includes(flag)) {
         body =
           method === "create"
             ? { partitionId: "partition", content: "Draft" }
-            : method === "squash"
-              ? { cardId: "card" }
-              : method === "move"
-                ? { cardIds: ["card"], targetNamespaceId: "other-namespace" }
-                : method === "updatePositions"
-                  ? { positions: [{ cardId: "card", posX: 10, posY: 20 }] }
-                  : method === "setLayer"
-                    ? { cardIds: ["card"], layerId: "layer" }
-                    : method === "setPartition"
-                      ? { cardIds: ["card"], partitionId: "partition" }
-                      : { cardIds: ["card"], direction: "front" };
+            : method === "update"
+              ? { content: "Draft" }
+              : method === "squash"
+                ? { cardId: "card" }
+                : method === "move"
+                  ? { cardIds: ["card"], targetNamespaceId: "other-namespace" }
+                  : method === "updatePositions"
+                    ? { positions: [{ cardId: "card", posX: 10, posY: 20 }] }
+                    : method === "setLayer"
+                      ? { cardIds: ["card"], layerId: "layer" }
+                      : method === "setPartition"
+                        ? { cardIds: ["card"], partitionId: "partition" }
+                        : { cardIds: ["card"], direction: "front" };
       }
       if (family === "Scope") {
         if (method.endsWith("Members")) body = { cardIds: ["card"] };

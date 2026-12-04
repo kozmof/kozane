@@ -1,4 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { sql } from "drizzle-orm";
+import { createActionBindings } from "@kozane/core/actions";
+import * as cardService from "../../../../../services/cards.js";
+import type { CardUpdateActionRecording } from "../../../../../db/card-update-actions.js";
+import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../../core/src/database.js";
+import { installCapturePrototype } from "../../../../../test-utils/action-capture.js";
+import { addInventory, stowCards } from "$db/api/inventory.js";
 import { addPartition } from "$db/api/partition.js";
 import { addCard, getCard } from "$db/api/card.js";
 import { addNamespace } from "$db/api/namespace.js";
@@ -291,4 +298,158 @@ describe("DELETE /[namespaceId]/api/cards/[cardId]", () => {
       "Card not found",
     );
   });
+});
+
+afterEach(() => vi.restoreAllMocks());
+async function updateCapture(db: DB, filename?: string) {
+  const history = await installCapturePrototype(db as unknown as SourceDB, {
+      version: 1,
+      entries: filename
+        ? [{ name: `.kozane/assets/images/${filename}`, byteLength: 3, sha256: "a".repeat(64) }]
+        : [],
+    }),
+    hooks = history.hooks("http-update"),
+    now = vi.fn(() => 1700000000);
+  const recording: CardUpdateActionRecording = {
+    id: "http-update-root",
+    bindings: createActionBindings({
+      mode: "record",
+      allocateId: () => {
+        throw Error("Unexpected entity allocation");
+      },
+      now,
+    }),
+    persistence: {
+      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
+      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
+      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
+    },
+  };
+  return { history, recording, now };
+}
+it.each(["text", "fields", "refit"] as const)(
+  "records the actual HTTP %s edit and complete reply",
+  async (kind) => {
+    const { db, namespaceId, partitionId, cardId } = await setup(),
+      targetLayer = (await addLayer({ db, namespaceId, name: "Draft" })).id,
+      targetPartition = await addPartition({ db, namespaceId, name: "Archive" }),
+      inventory = await addInventory({ db, namespaceId, posX: 10, posY: 20 });
+    await addCard({ db, partitionId, layerId: targetLayer, content: "Resident", zIndex: 7 });
+    if (kind === "refit") {
+      const neighbor = await addCard({ db, partitionId, content: "Neighbor" });
+      await stowCards({ db, namespaceId, inventoryId: inventory.id, cardIds: [cardId], slot: 0 });
+      await stowCards({ db, namespaceId, inventoryId: inventory.id, cardIds: [neighbor], slot: 6 });
+    }
+    const { history, recording, now } = await updateCapture(db),
+      original = cardService.update;
+    vi.spyOn(cardService, "update").mockImplementation((db, context, namespaceId, cardId, body) =>
+      original(db, context, namespaceId, cardId, body, recording),
+    );
+    const long = "Line\n".repeat(10).trim(),
+      body =
+        kind === "text"
+          ? { content: " Updated " }
+          : kind === "fields"
+            ? {
+                partitionId: targetPartition,
+                layerId: targetLayer,
+                zIndex: 2,
+                width: null,
+                posX: 99999.6,
+                posY: -20.6,
+              }
+            : { content: long },
+      response = await PATCH(event(db, namespaceId, cardId, jsonRequest(body)));
+    const expected =
+      kind === "text"
+        ? { ok: true, stacking: [], content: "Updated" }
+        : kind === "fields"
+          ? { ok: true, stacking: [{ cardId, zIndex: 2 }] }
+          : {
+              ok: true,
+              stacking: [],
+              content: long,
+              inventory: { id: inventory.id, slot: 1 },
+              placements: [{ cardId, inventoryId: inventory.id, slot: 1 }],
+            };
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(expected);
+    expect(now).toHaveBeenCalledTimes(kind === "fields" ? 0 : 1);
+    if (kind === "fields")
+      expect(await getCard({ db, partitionId: targetPartition, cardId })).toMatchObject({
+        layerId: targetLayer,
+        zIndex: 2,
+        width: null,
+        posX: 5600,
+        posY: 0,
+      });
+    const runs = await history.runs();
+    expect(runs).toHaveLength(1);
+    expect(JSON.parse(runs[0].invocation!)).toEqual({
+      id: "http-update-root",
+      kind: "cards.update",
+      contractVersion: 3,
+      input: { args: { namespaceId, cardId }, body },
+    });
+    expect(Object.values(JSON.parse(runs[0].generated!))).toEqual(
+      kind === "fields" ? [] : [{ type: "clock", value: 1700000000 }],
+    );
+    await history.verify();
+  },
+);
+it("completes an edited image upload before capture publication", async () => {
+  const { db, namespaceId, cardId } = await setup(),
+    filename = "01900000-0000-7000-8000-000000000010.svg";
+  await db.run(
+    sql`INSERT INTO local_image_upload(filename,byte_length,sha256,state,created_at,installed_at) VALUES(${filename},3,${"a".repeat(64)},'installed',9007199254740993,9223372036854775807)`,
+  );
+  const { history, recording } = await updateCapture(db, filename),
+    complete = recording.persistence.complete;
+  Object.assign(recording.persistence, {
+    complete: async (...args: Parameters<typeof complete>) => {
+      expect(
+        (
+          await args[0].values(sql`SELECT state FROM local_image_upload WHERE filename=${filename}`)
+        )[0][0],
+      ).toBe("completed");
+      await complete(...args);
+    },
+  });
+  const original = cardService.update;
+  vi.spyOn(cardService, "update").mockImplementation((db, context, namespaceId, cardId, body) =>
+    original(db, context, namespaceId, cardId, body, recording),
+  );
+  const content = "kozane-image:/api/images/" + filename,
+    response = await PATCH(event(db, namespaceId, cardId, jsonRequest({ content })));
+  expect(await response.json()).toEqual({ ok: true, stacking: [], content });
+  const pin = (
+    await db.values(
+      sql`SELECT state,CAST(created_at AS TEXT),CAST(installed_at AS TEXT),typeof(completed_at) FROM local_image_upload WHERE filename=${filename}`,
+    )
+  )[0];
+  expect([pin[0], pin[1], pin[2], pin[3]]).toEqual([
+    "completed",
+    "9007199254740993",
+    "9223372036854775807",
+    "integer",
+  ]);
+  await history.verify();
+});
+it("does not select update recording or clocks from request fields", async () => {
+  const { db, namespaceId, partitionId, cardId } = await setup(),
+    response = await PATCH(
+      event(
+        db,
+        namespaceId,
+        cardId,
+        jsonRequest({
+          content: "Changed",
+          recording: { id: "untrusted" },
+          clock: 0,
+          contractVersion: 99,
+        }),
+      ),
+    );
+  expect(await response.json()).toEqual({ ok: true, stacking: [], content: "Changed" });
+  expect(await getCard({ db, partitionId, cardId })).toMatchObject({ content: "Changed" });
 });

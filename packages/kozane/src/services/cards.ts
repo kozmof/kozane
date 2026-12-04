@@ -1,5 +1,5 @@
 import { cards as service } from "@kozane/core/services";
-import { composeWrite, type DB, type ServiceContext } from "../db/database.js";
+import type { DB, ServiceContext } from "../db/database.js";
 import {
   prepareCardPlacementAction,
   type CardPlacementActionRecording,
@@ -12,6 +12,10 @@ import {
   prepareCardCreationAction,
   type CardCreationActionRecording,
 } from "../db/card-creation-actions.js";
+import {
+  prepareCardUpdateAction,
+  type CardUpdateActionRecording,
+} from "../db/card-update-actions.js";
 import { completeImageUploadsInTx } from "../db/api/image-upload.js";
 export const createInTx: typeof service.createInTx = async (tx, ...args) => {
   const result = await service.createInTx(tx, ...args);
@@ -63,8 +67,25 @@ export const updateInTx: typeof service.updateInTx = async (tx, ...args) => {
   await completeImageUploadsInTx(tx);
   return result;
 };
-export const update: typeof service.update = (db, ...args) =>
-  composeWrite(db, (tx) => updateInTx(tx, ...args));
+export async function update(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  cardId: string,
+  body: Record<string, unknown>,
+  recording?: CardUpdateActionRecording,
+): ReturnType<typeof service.update> {
+  return (
+    await prepareCardUpdateAction({
+      db,
+      context,
+      kind: "cards.update",
+      input: { args: { namespaceId, cardId }, body },
+      recording,
+      completeLocal: completeImageUploadsInTx,
+    })()
+  ).result;
+}
 export const removeOne: typeof service.removeOne = service.removeOne;
 export async function squash(
   db: DB,

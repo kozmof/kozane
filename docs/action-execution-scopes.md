@@ -123,6 +123,12 @@ publication in the same transaction. Shared replay leaves destination pins
 untouched. See [HTTP card creation](action-composition.md#http-card-creation)
 for storage, replies, local completion and rollback behavior.
 
+Application card updates use a prepared version 3 root with full namespace and
+card IDs. Text requests bind a clock while field-only edits preserve historical
+timestamps without clocks. Upload completion remains local and runs before
+capture publication. See [HTTP card updates](action-composition.md#http-card-updates)
+for restacking, storage refits, replay, replies and rollback behavior.
+
 ```ts
 import {
   createActionBindings,

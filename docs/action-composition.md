@@ -480,6 +480,46 @@ do not select recording hooks, local callbacks or clocks. Schema and contracts
 remain unchanged. Ordinary requests use in-memory groups. Production capture,
 durable history and managed-image history integration remain pending.
 
+## HTTP card updates
+
+The card update endpoint uses `services/cards.ts` and
+`db/card-update-actions.ts` to prepare one version 3 `cards.update` root.
+It owns the full namespace and card IDs, original body, context, bindings, capture
+hooks and local completion callback before execution. The complete content,
+stacking, inventory and placement reply remains the HTTP result.
+
+Text requests bind one nonzero clock. Only changed normalized text replaces
+`updated_at`. Repeating the same text keeps the stored timestamp and still
+records its request clock and existing SQL effects. Field-only edits bind no
+clock and preserve both shared timestamps exactly. Updates allocate no entity
+IDs. An already assigned layer can retain one execution without row effects.
+
+Position edits keep configured clamping and integer rounding. Width validation
+and clearing with null remain unchanged. Layer edits restack against current
+destination rows, and explicit stacking values override that restack in both
+stored rows and replies. Partition and layer ownership checks stay inside the
+transaction. Scope memberships, glue, taskspace links and unrelated fields retain
+their values. Longer stored text retains inventory refitting and reports actual
+placements while preserving neighboring card timestamps.
+
+The owned host callback completes linked installed upload pins after shared
+changes and before capture publication in the same transaction. Original upload
+timestamps remain opaque, and other local authorities retain their values.
+Shared replay leaves destination upload bookkeeping untouched. It uses recorded
+text clocks, current destination stacks and the executing context's limits.
+
+Native and Node WASM tests cover exact retained rows, complete replies, text and
+field clocks, no-change effects, no-effect layer history, storage refits, replay,
+owned inputs and callbacks, getter reads and validation. SQL refusals after an
+earlier restack or text update roll back partial work. Clock, local completion,
+publication and deferred commit failures permit fresh attempts after rollback.
+Native endpoint tests separately verify captured requests, field edits, refit
+replies, real upload-pin completion and HTTP compatibility. The portable suite is
+required in browser CI. Request bodies do not select recording hooks, local
+callbacks or clocks. Schema and contracts remain unchanged. Ordinary requests
+use in-memory groups. Production capture, durable history and managed-image
+history integration remain pending.
+
 ## HTTP card splitting
 
 The card `squash` endpoint uses `services/cards.ts` and

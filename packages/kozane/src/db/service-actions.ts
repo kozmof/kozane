@@ -26,6 +26,7 @@ import { isUniqueConstraintError } from "./api/utils.js";
 import { createServiceContext, type DB, type Tx, type ServiceContext } from "./database.js";
 
 export type ServiceActionResults = {
+  "cards.update": Awaited<ReturnType<typeof cards.update>>;
   "cards.create": Awaited<ReturnType<typeof cards.create>>;
   "cards.squash": Awaited<ReturnType<typeof cards.squash>>;
   "cards.move": Awaited<ReturnType<typeof cards.move>>;
@@ -89,6 +90,7 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
   const { db, context, kind, input, recording, completeLocal } = options;
   if (
     ![
+      "cards.update",
       "cards.create",
       "cards.squash",
       "cards.move",
