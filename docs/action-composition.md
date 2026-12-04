@@ -132,7 +132,8 @@ separate integration work.
 
 The layer HTTP endpoints use `services/layers.ts` and
 `db/layer-actions.ts` to prepare one version 3 root per request. Shared preparation
-in `db/service-actions.ts` serves layer, partition, warp, inventory, glue and scope roots.
+in `db/service-actions.ts` serves layer, partition, warp, inventory, glue and scope roots,
+and namespace creation.
 Creation, rename, removal and reordering dispatch their existing `layers.*` kinds with
 the original body and full route IDs. Preparation owns database routing,
 context, input arrays, binding providers and capture hooks before execution.
@@ -340,6 +341,36 @@ area replies and HTTP compatibility. The portable suite is required in browser
 CI. Request bodies do not select recording hooks. Schema and contracts remain
 unchanged. Ordinary requests use in-memory groups. Production capture and durable
 history remain pending.
+
+## HTTP namespace creation
+
+The namespace creation endpoint uses `services/namespaces.ts` and
+`db/namespace-actions.ts` to prepare one version 3 `namespaces.create` root.
+The shared service boundary owns the original body, database, context, binding
+provider and capture hooks before execution. Its invocation uses empty routing
+arguments. The complete service result remains the HTTP reply.
+
+Creation binds three distinct entity IDs for the namespace, default partition
+and default layer. All three rows commit with capture publication in the same
+transaction. The service trims and validates the name, permits duplicate
+namespace names and leaves the existing default namespace selected. Even the
+first created namespace has `isDefault: false`. Its initial partition and layer
+use their existing default names and flags. Creation allocates no clocks and
+preserves unrelated shared rows, exact historical timestamps and local authorities.
+
+Native and Node WASM tests cover populated workspaces and workspaces without
+namespaces, original input ownership, getter reads, bound-ID replay, absent replay
+bindings, identity collisions and SQL failure at each insert. Allocation,
+publication and deferred commit failures restore earlier inserts and local work.
+Fresh attempts use new binding providers. Capture-hook errors retain their
+identity. Namespace identity conflicts do not receive duplicate-name wording.
+Native endpoint tests separately verify captured requests, all three IDs,
+complete replies, duplicate names, invalid input and ordinary requests.
+
+The portable suite is required in browser CI. Schema and contracts remain
+unchanged. Ordinary requests use in-memory groups. Production capture and durable
+history remain pending. Other namespace service aliases retain their existing
+boundaries, and namespace listing and lookup remain reads.
 
 ## HTTP taskspace labels
 

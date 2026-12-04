@@ -92,6 +92,12 @@ limits and ownership checks. See
 [HTTP scope writes](action-composition.md#http-scope-writes) for invocation routing,
 replay, replies and rollback behavior.
 
+Application namespace creation uses one prepared version 3 root with empty
+routing arguments. It binds namespace, default partition and default layer IDs
+and preserves duplicate names and default selection. See
+[HTTP namespace creation](action-composition.md#http-namespace-creation) for
+replay, atomic creation, capture requirements and endpoint compatibility.
+
 ```ts
 import {
   createActionBindings,

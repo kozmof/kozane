@@ -205,6 +205,7 @@ if (!process.execArgv.includes(flag)) {
         assert.equal(typeof value, "function");
         assert.notEqual(value, services[name][key]);
       } else if (
+        (name === "namespaces" && key === "create") ||
         (name === "layers" && ["create", "rename", "remove", "reorder"].includes(key)) ||
         (name === "partitions" && ["create", "rename", "remove"].includes(key)) ||
         (name === "warps" && ["create", "update", "remove"].includes(key)) ||
@@ -270,6 +271,7 @@ if (!process.execArgv.includes(flag)) {
     ["Warp", ["create", "update", "remove"]],
     ["Inventory", ["create", "update", "remove", "stow", "take"]],
     ["Glue", ["create", "remove"]],
+    ["Namespace", ["create"]],
     [
       "Scope",
       [
@@ -303,20 +305,22 @@ if (!process.execArgv.includes(flag)) {
         else if (method.endsWith("Area")) body = { posX: 10, posY: 20, width: 300, height: 400 };
       }
       const routeArgs =
-        family === "Scope"
-          ? method === "create"
-            ? []
+        family === "Namespace"
+          ? []
+          : family === "Scope"
+            ? method === "create"
+              ? []
+              : [
+                  "namespace",
+                  "scope",
+                  ...(["updateArea", "removeArea"].includes(method) ? ["area"] : []),
+                ]
             : [
                 "namespace",
-                "scope",
-                ...(["updateArea", "removeArea"].includes(method) ? ["area"] : []),
-              ]
-          : [
-              "namespace",
-              ...(family !== "Glue" && ["rename", "update", "remove", "stow"].includes(method)
-                ? [family.toLowerCase()]
-                : []),
-            ];
+                ...(family !== "Glue" && ["rename", "update", "remove", "stow"].includes(method)
+                  ? [family.toLowerCase()]
+                  : []),
+              ];
       const args = [
         cardProbeDb,
         database.createServiceContext(),
