@@ -611,6 +611,39 @@ browser CI. Request bodies do not select recording hooks or clocks. Schema and
 contracts remain unchanged. Ordinary requests use in-memory groups. Production
 capture and durable history remain pending.
 
+## HTTP managed taskspace deletion
+
+Managed taskspace DELETE requests retain their directory journal. The host commits
+a pending intent before removing the directory. After disk work, it uses
+`db/managed-taskspace-removal-action.ts` to prepare one version 3
+`taskspaces.remove` root with full namespace and taskspace IDs. The journal ID,
+paths, directory identity and callbacks stay outside the shared invocation.
+Removal allocates no entity IDs or shared clocks.
+
+The journal confirmation runner checks pending evidence, the original shared
+snapshot and the absent directory under the writer lock before the shared
+handler deletes identity and clears card links. Local completion assembles the
+existing reply, confirms the journal and rechecks the receipt, attachment and disk
+outcome before capture publication. Shared deletion and journal confirmation
+commit together. Retained attachment observations keep their exact SQL values and
+storage classes.
+
+A failed shared handler, local confirmation, publication or commit rolls back the
+confirmation transaction. Completed disk work remains absent, and the earlier
+shared record and pending journal remain available for reviewed recovery. The
+existing HTTP recovery message is retained. Shared replay performs only the
+recorded shared deletion without deleting files or confirming destination-local
+journals.
+
+Portable native and Node WASM tests verify callback ordering, complete capture,
+owned routing and callbacks, exact retained rows, shared replay and rollback with
+fresh attempts. Native endpoint tests capture success, publication failure and
+failed commit after real disk deletion and verify read-only recovery inspection.
+Existing journal, directory, recovery and layout suites cover retained host
+behavior. The portable suite is required in browser CI. Managed moves, reviewed
+recovery writes, directory creation and production capture attribution remain
+pending.
+
 ## HTTP taskspace labels with retained directories
 
 The compatibility PATCH endpoint uses a prepared version 3 `taskspaces.rename`
@@ -662,8 +695,8 @@ changes to attachments or resurrection of the shared record refuse publication.
 SQL, publication and deferred commit failures roll back the complete attempt and
 permit a fresh retry. Native endpoint tests record both directory outcomes and
 verify retained files. The portable suite is required in browser CI. Managed
-directory deletion retains its separate journal and still needs production
-action attribution. Production capture and durable history remain pending.
+directory deletion uses its [journaled confirmation action](#http-managed-taskspace-deletion).
+Production capture and durable history remain pending.
 
 ## Database-only taskspace services
 

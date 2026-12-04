@@ -30,7 +30,11 @@ export async function journalLocalOperation<T, R>(
   commit: (tx: Tx, result: T, operationId: string) => R | Promise<R>,
   beforeRecord?: (tx: Tx) => Promise<void>,
   verify?: (tx: Tx, response: R) => void | Promise<void>,
+  /** A trusted action runner awaits preparation and publication in the same transaction. */
+  confirm?: (prepare: (tx: Tx) => Promise<void>, publish: (tx: Tx) => Promise<R>) => Promise<R>,
 ): Promise<R> {
+  if (confirm !== undefined && typeof confirm !== "function")
+    throw Error("Invalid local confirmation runner");
   const owned = Object.freeze({
     kind: intent.kind,
     taskspaceId: intent.taskspaceId,
@@ -111,7 +115,7 @@ export async function journalLocalOperation<T, R>(
     throw new LocalOperationError(error, id, "change");
   }
   try {
-    return await withTx(db, async (tx) => {
+    const publish = async (tx: Tx) => {
       await requirePending(tx);
       const response = await commit(tx, result, id);
       const confirmedAt = new Date();
@@ -137,7 +141,8 @@ export async function journalLocalOperation<T, R>(
         .get();
       if (!receipt) throw new Error("Local filesystem confirmation changed or is missing");
       return response;
-    });
+    };
+    return await (confirm ? confirm(requirePending, publish) : withTx(db, publish));
   } catch (error) {
     throw new LocalOperationError(error, id, "confirm");
   }

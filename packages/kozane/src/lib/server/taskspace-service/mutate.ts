@@ -4,7 +4,7 @@ import { prepareTaskspaceRemovalAction } from "../../../db/taskspace-removal-act
 import { createServiceContext } from "../../../db/database.js";
 import type { DB } from "../../../db/database.js";
 import { TaskspaceServiceError } from "./errors.js";
-import { deleteTaskspace, updateTaskspace } from "../../../db/api/taskspace.js";
+import { updateTaskspace } from "../../../db/api/taskspace.js";
 import { getAllNamespaces, getNamespace } from "../../../db/api/namespace.js";
 import { getTaskspacePlacementConfig, getWorkspaceRoot } from "../../../db/internal/config.js";
 import { taskspaceNameIssue, type PathKind } from "../../constants.js";
@@ -186,13 +186,11 @@ async function remove(locals: { db: DB }, params: TaskspaceParams) {
           root: managed.workspaceRoot,
           original: taskspace,
           request: { operation: "remove" },
+          sharedRemoval: true,
           recheck: () => recheckManagedDirectory(db, taskspace, managed),
         },
         () => removeTaskspaceDirectory(managed),
-        async (tx, outcome) => {
-          await deleteTaskspace({ db: tx, taskspaceId: taskspace.id });
-          return { ok: true, directory: outcome };
-        },
+        async (_tx, outcome) => ({ ok: true, directory: outcome }),
       );
     } catch (error) {
       rethrowDirectoryChange(error, "Failed to delete taskspace directory");

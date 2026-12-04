@@ -36,7 +36,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 56 suite files from
+All three commands use the same 57 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -481,3 +481,7 @@ for exact local preservation and rollback checks.
 The retained-directory taskspace label suite covers unchanged text, atomic replies
 and exact local observations. See [HTTP taskspace labels with retained directories](action-composition.md#http-taskspace-labels-with-retained-directories)
 for bindings, replay and failure boundaries.
+
+The managed taskspace removal suite covers shared deletion and local confirmation
+in one action transaction. See [HTTP managed taskspace deletion](action-composition.md#http-managed-taskspace-deletion)
+for disk ordering, recovery evidence and shared-only replay.

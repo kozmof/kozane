@@ -1,3 +1,5 @@
+import { prepareManagedTaskspaceRemovalAction } from "../../../db/managed-taskspace-removal-action.js";
+import { createServiceContext } from "../../../db/database.js";
 import { join, dirname, resolve } from "node:path";
 import { withReadTx, type DB, type ReadTx, type Tx } from "../../../db/database.js";
 import { getNamespace } from "../../../db/api/namespace.js";
@@ -49,14 +51,18 @@ export async function journalTaskspaceDirectoryChange<T, R>(
       | { operation: "layout"; targetPath: string };
     recheck: () => Promise<void>;
     pendingOwnedByBatch?: ReadonlySet<string>;
+    /** The prepared root deletes shared identity. The commit callback publishes the host reply. */
+    sharedRemoval?: boolean;
   },
   change: (identity: Readonly<DirectoryIdentity>) => T | Promise<T>,
   commit: (tx: Tx, result: T) => R | Promise<R>,
 ): Promise<R> {
-  const { db, namespaceId, root, recheck } = input;
+  const { db, namespaceId, root, recheck, sharedRemoval } = input;
   const original = Object.freeze(taskspaceDirectorySnapshot(input.original));
   const request = Object.freeze({ ...input.request });
   const pendingOwnedByBatch = new Set(input.pendingOwnedByBatch);
+  if (sharedRemoval && request.operation !== "remove")
+    throw Error("Shared removal requires a directory removal request");
   const path = original.path;
   if (!path || original.pathKind !== "workspace_relative")
     throw new TaskspaceFilesError("invalid-path", "Taskspace directory is not managed");
@@ -98,6 +104,26 @@ export async function journalTaskspaceDirectoryChange<T, R>(
     pathKind: "workspace_relative" as const,
     intent,
   });
+  const preparePublication = async (tx: Tx) => {
+    await guard(tx, namespaceId, original);
+    const target =
+      request.operation === "layout"
+        ? request.targetPath
+        : request.operation === "move"
+          ? join(dirname(path), request.name)
+          : path;
+    const current = directoryEvidence(root, target, original.id);
+    if (
+      request.operation === "remove"
+        ? current.state !== "absent"
+        : current.state !== "owned" || JSON.stringify(current.identity) !== JSON.stringify(identity)
+    )
+      throw new TaskspaceFilesError("stale", "Taskspace directory changed before confirmation");
+    const attachment = await readDirectoryAttachment(tx, original.id);
+    if (!attachment) throw new TaskspaceFilesError("stale", "Directory attachment is missing");
+    return { target, attachment };
+  };
+  let preparedRemoval: Awaited<ReturnType<typeof preparePublication>> | undefined;
   const published = await journalLocalOperation(
     db,
     journal,
@@ -113,23 +139,9 @@ export async function journalTaskspaceDirectoryChange<T, R>(
       return change(identity);
     },
     async (tx, result) => {
-      await guard(tx, namespaceId, original);
-      const target =
-        request.operation === "layout"
-          ? request.targetPath
-          : request.operation === "move"
-            ? join(dirname(path), request.name)
-            : path;
-      const current = directoryEvidence(root, target, original.id);
-      if (
-        request.operation === "remove"
-          ? current.state !== "absent"
-          : current.state !== "owned" ||
-            JSON.stringify(current.identity) !== JSON.stringify(identity)
-      )
-        throw new TaskspaceFilesError("stale", "Taskspace directory changed before confirmation");
-      const attachment = await readDirectoryAttachment(tx, original.id);
-      if (!attachment) throw new TaskspaceFilesError("stale", "Directory attachment is missing");
+      const { target, attachment } = sharedRemoval
+        ? preparedRemoval!
+        : await preparePublication(tx);
       const response = await commit(tx, result);
       const expected = { ...original };
       const expectedAttachment = { ...attachment };
@@ -175,6 +187,25 @@ export async function journalTaskspaceDirectoryChange<T, R>(
           `Directory outcome changed before commit: ${observation}`,
         );
     },
+    sharedRemoval
+      ? async (prepare, publish) => {
+          let publication: Awaited<ReturnType<typeof publish>> | undefined;
+          await prepareManagedTaskspaceRemovalAction({
+            db,
+            context: createServiceContext(),
+            namespaceId,
+            taskspaceId: original.id,
+            before: async (tx) => {
+              await prepare(tx);
+              preparedRemoval = await preparePublication(tx);
+            },
+            complete: async (tx) => {
+              publication = await publish(tx);
+            },
+          })();
+          return publication!;
+        }
+      : undefined,
   );
   return published.response;
 }

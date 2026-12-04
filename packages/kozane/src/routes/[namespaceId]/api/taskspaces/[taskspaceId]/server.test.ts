@@ -1,3 +1,5 @@
+import * as managedRemoval from "../../../../../db/managed-taskspace-removal-action.js";
+import { recoverDirectoryOperation } from "../../../../../lib/server/taskspace-service/recover-directory.js";
 import * as keptLabels from "../../../../../db/taskspace-kept-label-action.js";
 import { createActionBindings } from "@kozane/core/actions";
 import * as removalActions from "../../../../../db/taskspace-removal-action.js";
@@ -557,6 +559,104 @@ describe("/[namespaceId]/api/taskspaces/[taskspaceId]", () => {
           outcome !== "missing",
         );
         expect(existsSync(join(tmpRoot, "tasks", "final"))).toBe(false);
+        await history.verify();
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it.each(["success", "publication", "commit"] as const)(
+    "captures managed HTTP deletion after disk work with %s",
+    async (stage) => {
+      await db.run(
+        sql`UPDATE taskspace_local SET last_seen_at=9007199254740993 WHERE taskspace_id=${taskspaceId}`,
+      );
+      if (stage === "commit") {
+        await db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
+        await db.run(
+          sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+        );
+      }
+      const history = await installCapturePrototype(db as unknown as SourceDB),
+        hooks = history.hooks("http-managed-remove"),
+        original = managedRemoval.prepareManagedTaskspaceRemovalAction;
+      const allocate = vi.fn(() => {
+          throw Error("Unexpected allocation");
+        }),
+        now = vi.fn(() => {
+          throw Error("Unexpected clock");
+        });
+      const recording = {
+        id: "http-managed-remove",
+        bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
+        persistence: {
+          enter: async (tx: SourceTx, entry: Parameters<typeof hooks.enter>[1]) => {
+            expect(existsSync(join(tmpRoot, "tasks", "draft"))).toBe(false);
+            expect((await tx.values(sql`SELECT state FROM local_file_operation`))[0][0]).toBe(
+              "pending",
+            );
+            await hooks.enter(tx, entry);
+          },
+          leave: hooks.leave,
+          complete: async (tx: SourceTx, group: Parameters<typeof hooks.complete>[1]) => {
+            expect((await tx.values(sql`SELECT state FROM local_file_operation`))[0][0]).toBe(
+              "confirmed",
+            );
+            await hooks.complete(tx, group);
+            if (stage === "publication") throw Error("Refused publication");
+            if (stage === "commit") await tx.run(sql`INSERT INTO deferred_child VALUES('absent')`);
+          },
+        },
+      };
+      const spy = vi
+        .spyOn(managedRemoval, "prepareManagedTaskspaceRemovalAction")
+        .mockImplementation((options) =>
+          original({
+            ...options,
+            recording: recording as unknown as managedRemoval.ManagedTaskspaceRemovalRecording,
+          }),
+        );
+      try {
+        const response = DELETE(event(db, namespaceId, taskspaceId, "DELETE"));
+        if (stage === "success") {
+          expect(await (await response).json()).toEqual({ ok: true, directory: "deleted" });
+          const runs = await history.runs();
+          expect(runs).toHaveLength(1);
+          expect(JSON.parse(runs[0].invocation!)).toEqual({
+            id: "http-managed-remove",
+            kind: "taskspaces.remove",
+            contractVersion: 3,
+            input: { args: { namespaceId, taskspaceId } },
+          });
+          expect(await getTaskspace({ db, taskspaceId })).toBeUndefined();
+        } else {
+          await expect(response).rejects.toMatchObject({ status: 500 });
+          expect(
+            await db.values(sql`SELECT id FROM taskspace WHERE id=${taskspaceId}`),
+          ).toHaveLength(1);
+          expect(await history.runs()).toEqual([]);
+        }
+        const journal = (
+          await db.values(sql`SELECT id,state,confirmed_at FROM local_file_operation`)
+        )[0];
+        expect(journal[1]).toBe(stage === "success" ? "confirmed" : "pending");
+        if (stage !== "success") {
+          expect(journal[2]).toBeNull();
+          expect((await recoverDirectoryOperation(db, tmpRoot, String(journal[0]))).status).toBe(
+            "confirmable",
+          );
+        }
+        expect(existsSync(join(tmpRoot, "tasks", "draft"))).toBe(false);
+        expect(
+          (
+            await db.values(
+              sql`SELECT CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+            )
+          )[0][0],
+        ).toBe("9007199254740993");
+        expect(allocate).not.toHaveBeenCalled();
+        expect(now).not.toHaveBeenCalled();
         await history.verify();
       } finally {
         spy.mockRestore();
