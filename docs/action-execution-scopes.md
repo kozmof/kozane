@@ -98,6 +98,13 @@ and preserves duplicate names and default selection. See
 [HTTP namespace creation](action-composition.md#http-namespace-creation) for
 replay, atomic creation, capture requirements and endpoint compatibility.
 
+Application card position, layer, partition and front/back stacking services use
+prepared version 3 roots with original arrays and namespace route IDs. They
+preserve card timestamps, storage and other links while retaining position limits
+and current-stack rules. See
+[HTTP card positions, assignments and stacking](action-composition.md#http-card-positions-assignments-and-stacking)
+for replay, no-op history, replies and rollback behavior.
+
 ```ts
 import {
   createActionBindings,

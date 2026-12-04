@@ -132,8 +132,7 @@ separate integration work.
 
 The layer HTTP endpoints use `services/layers.ts` and
 `db/layer-actions.ts` to prepare one version 3 root per request. Shared preparation
-in `db/service-actions.ts` serves layer, partition, warp, inventory, glue and scope roots,
-and namespace creation.
+in `db/service-actions.ts` serves the HTTP resource adapters.
 Creation, rename, removal and reordering dispatch their existing `layers.*` kinds with
 the original body and full route IDs. Preparation owns database routing,
 context, input arrays, binding providers and capture hooks before execution.
@@ -371,6 +370,42 @@ The portable suite is required in browser CI. Schema and contracts remain
 unchanged. Ordinary requests use in-memory groups. Production capture and durable
 history remain pending. Other namespace service aliases retain their existing
 boundaries, and namespace listing and lookup remain reads.
+
+## HTTP card positions, assignments and stacking
+
+The card position, layer, partition and stacking endpoints use
+`services/cards.ts` and `db/card-placement-actions.ts` to prepare version 3
+`cards.updatePositions`, `cards.setLayer`, `cards.setPartition` and
+`cards.setStacking` roots. Each request records its full namespace ID and
+original body. The shared service boundary owns nested position rows, card
+arrays, context, bindings and capture hooks before execution. Service results
+remain the HTTP replies.
+
+Positions retain canvas clamping and integer rounding, including return
+positions for stored cards. Replay uses the destination context's limits with
+the original coordinates. Layer assignment moves arriving cards above the
+destination's current stack in relative stacking and ID order. Cards already on
+that layer keep their values. Partition assignment changes only the partition
+ID. Front and back operations handle each layer separately and preserve relative
+order. Repeating a selection already at the requested edge does not drift.
+Layer and stacking replies retain the assigned stacking values.
+
+These operations allocate no entity IDs or clocks. Storage slots, glue groups, scope
+memberships, taskspace links, content, pinned widths, exact historical timestamps
+and local authorities retain their values. Already assigned layers and selections
+at a stack edge retain one execution without row effects. Repeated position and
+partition assignments retain the existing SQL effects even when rows do not
+change. Namespace, target, unique selection, batch-limit and direction checks
+remain in the service handlers.
+
+Native and Node WASM tests verify exact rows, full-ID replay, destination limits
+and stacks, caller-owned arrays, nested inputs, hooks and getter reads. They
+cover no-op history, SQL refusal, later-batch rollback, capture publication and
+deferred commit failure with fresh attempts. Separate endpoint tests verify
+captured requests, stored positions, stacking replies and HTTP compatibility.
+The portable suite is required in browser CI. Request bodies do not select
+recording hooks. Schema and contracts remain unchanged. Ordinary requests use
+in-memory groups. Production capture and durable history remain pending.
 
 ## HTTP taskspace labels
 

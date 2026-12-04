@@ -1,5 +1,9 @@
 import { cards as service } from "@kozane/core/services";
-import { composeWrite } from "../db/database.js";
+import { composeWrite, type DB, type ServiceContext } from "../db/database.js";
+import {
+  prepareCardPlacementAction,
+  type CardPlacementActionRecording,
+} from "../db/card-placement-actions.js";
 import { completeImageUploadsInTx } from "../db/api/image-upload.js";
 export const createInTx: typeof service.createInTx = async (tx, ...args) => {
   const result = await service.createInTx(tx, ...args);
@@ -13,7 +17,23 @@ export const removeInTx: typeof service.removeInTx = service.removeInTx;
 export const moveInTx: typeof service.moveInTx = service.moveInTx;
 export const setLayerInTx: typeof service.setLayerInTx = service.setLayerInTx;
 export const setPartitionInTx: typeof service.setPartitionInTx = service.setPartitionInTx;
-export const setStacking: typeof service.setStacking = service.setStacking;
+export async function setStacking(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+  recording?: CardPlacementActionRecording,
+): ReturnType<typeof service.setStacking> {
+  return (
+    await prepareCardPlacementAction({
+      db,
+      context,
+      kind: "cards.setStacking",
+      input: { args: { namespaceId }, body },
+      recording,
+    })()
+  ).result;
+}
 export const updateInTx: typeof service.updateInTx = async (tx, ...args) => {
   const result = await service.updateInTx(tx, ...args);
   await completeImageUploadsInTx(tx);
@@ -23,11 +43,59 @@ export const update: typeof service.update = (db, ...args) =>
   composeWrite(db, (tx) => updateInTx(tx, ...args));
 export const removeOne: typeof service.removeOne = service.removeOne;
 export const squash: typeof service.squash = service.squash;
-export const updatePositions: typeof service.updatePositions = service.updatePositions;
-export const setLayer: typeof service.setLayer = service.setLayer;
+export async function updatePositions(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+  recording?: CardPlacementActionRecording,
+): ReturnType<typeof service.updatePositions> {
+  return (
+    await prepareCardPlacementAction({
+      db,
+      context,
+      kind: "cards.updatePositions",
+      input: { args: { namespaceId }, body },
+      recording,
+    })()
+  ).result;
+}
+export async function setLayer(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+  recording?: CardPlacementActionRecording,
+): ReturnType<typeof service.setLayer> {
+  return (
+    await prepareCardPlacementAction({
+      db,
+      context,
+      kind: "cards.setLayer",
+      input: { args: { namespaceId }, body },
+      recording,
+    })()
+  ).result;
+}
 export const remove: typeof service.remove = service.remove;
 export const move: typeof service.move = service.move;
-export const setPartition: typeof service.setPartition = service.setPartition;
+export async function setPartition(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+  recording?: CardPlacementActionRecording,
+): ReturnType<typeof service.setPartition> {
+  return (
+    await prepareCardPlacementAction({
+      db,
+      context,
+      kind: "cards.setPartition",
+      input: { args: { namespaceId }, body },
+      recording,
+    })()
+  ).result;
+}
 export type CardCreateInput = service.CardCreateInput;
 export type CardUpdateFields = service.CardUpdateFields;
 export type CardUpdateInput = service.CardUpdateInput;

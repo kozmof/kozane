@@ -18,12 +18,17 @@ import {
   glues,
   scopes,
   namespaces,
+  cards,
   prepareInput,
 } from "@kozane/core/services";
 import { isUniqueConstraintError } from "./api/utils.js";
 import { createServiceContext, type DB, type ServiceContext } from "./database.js";
 
 export type ServiceActionResults = {
+  "cards.updatePositions": Awaited<ReturnType<typeof cards.updatePositions>>;
+  "cards.setLayer": Awaited<ReturnType<typeof cards.setLayer>>;
+  "cards.setPartition": Awaited<ReturnType<typeof cards.setPartition>>;
+  "cards.setStacking": Awaited<ReturnType<typeof cards.setStacking>>;
   "namespaces.create": Awaited<ReturnType<typeof namespaces.create>>;
   "layers.create": Awaited<ReturnType<typeof layers.create>>;
   "layers.rename": Awaited<ReturnType<typeof layers.rename>>;
@@ -79,6 +84,10 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
   const { db, context, kind, input, recording } = options;
   if (
     ![
+      "cards.updatePositions",
+      "cards.setLayer",
+      "cards.setPartition",
+      "cards.setStacking",
       "namespaces.create",
       "layers.create",
       "layers.rename",
@@ -116,6 +125,7 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
     glues: "Glue",
     scopes: "Scope",
     namespaces: "Namespace",
+    cards: "Card",
   } as const;
   const family = families[kind.split(".")[0] as keyof typeof families];
   const request = prepareInput(input);

@@ -36,7 +36,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 47 suite files from
+All three commands use the same 48 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -122,6 +122,15 @@ identity collisions and SQL or allocation failures restore earlier inserts.
 Publication and deferred commit failures also restore local work and history.
 Native endpoint tests separately verify captured requests, complete replies,
 validation and request fields that do not select recording or defaults.
+The portable HTTP card placement suite verifies version 3 position, layer,
+partition and front/back stacking roots. It checks clamping and rounding, stored
+return positions, destination stacks, tie ordering, exact timestamps, retained
+card fields and local authorities, full-ID replay and owned nested inputs and
+hooks. No-op layer and edge selections retain no-effect history. Repeated
+positions and partitions retain no-change SQL effects. SQL, later-batch,
+publication and deferred commit failures roll back with fresh attempts.
+Native endpoint tests separately verify captured requests, stored-card positions,
+stacking replies and HTTP compatibility.
 The portable taskspace label suite verifies one version 3 rename root with a
 bound clock and original input. It checks visibility, no-op timestamps, Unix
 epoch clocks, exact local observations, unrelated historical rows, atomic reply
