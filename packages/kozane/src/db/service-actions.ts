@@ -19,6 +19,7 @@ import {
   glues,
   scopes,
   namespaces,
+  taskspaces,
   cards,
   prepareInput,
 } from "@kozane/core/services";
@@ -26,6 +27,9 @@ import { isUniqueConstraintError } from "./api/utils.js";
 import { createServiceContext, type DB, type Tx, type ServiceContext } from "./database.js";
 
 export type ServiceActionResults = {
+  "taskspaces.create": Awaited<ReturnType<typeof taskspaces.create>>;
+  "taskspaces.rename": Awaited<ReturnType<typeof taskspaces.rename>>;
+  "taskspaces.remove": Awaited<ReturnType<typeof taskspaces.remove>>;
   "cards.remove": Awaited<ReturnType<typeof cards.remove>>;
   "cards.removeOne": Awaited<ReturnType<typeof cards.removeOne>>;
   "cards.update": Awaited<ReturnType<typeof cards.update>>;
@@ -96,6 +100,9 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
   const { db, context, kind, input, recording, beforeLocal, completeLocal } = options;
   if (
     ![
+      "taskspaces.create",
+      "taskspaces.rename",
+      "taskspaces.remove",
       "cards.remove",
       "cards.removeOne",
       "cards.update",
@@ -147,6 +154,7 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
     scopes: "Scope",
     namespaces: "Namespace",
     cards: "Card",
+    taskspaces: "Taskspace",
   } as const;
   const family = families[kind.split(".")[0] as keyof typeof families];
   if (beforeLocal !== undefined && typeof beforeLocal !== "function")

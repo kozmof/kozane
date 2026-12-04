@@ -12,6 +12,7 @@ export const captureSuites = Object.freeze([
   "packages/kozane/src/db/api/action-import-shared.test.ts",
   "packages/kozane/src/db/api/action-import-registry.test.ts",
   "packages/kozane/src/db/api/taskspace-label-action.test.ts",
+  "packages/kozane/src/db/api/taskspace-action.test.ts",
   "packages/kozane/src/db/api/layer-action.test.ts",
   "packages/kozane/src/db/api/partition-action.test.ts",
   "packages/kozane/src/db/api/warp-action.test.ts",

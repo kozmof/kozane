@@ -611,6 +611,32 @@ browser CI. Request bodies do not select recording hooks or clocks. Schema and
 contracts remain unchanged. Ordinary requests use in-memory groups. Production
 capture and durable history remain pending.
 
+## Database-only taskspace services
+
+The outer create, rename and remove methods in `services/taskspaces.ts` use
+prepared version 3 roots through `db/taskspace-actions.ts`. Preparation owns
+full routing IDs, original input, context, bindings and capture hooks. These
+methods return shared records or the existing removal reply. Local directory
+attachments and filesystem work stay outside these actions.
+
+Creation binds the taskspace ID and one clock for both timestamps. It retains
+namespace and scope validation, trimmed names and the closed input envelope.
+Renaming binds one clock and keeps the stored timestamp when normalized text is
+unchanged. Removal allocates no clocks or IDs, clears linked card references and
+preserves card timestamps. Unplaced taskspaces remain visible to existing
+namespaces. Foreign taskspaces are refused. All three operations preserve local
+attachments, including metadata for absent shared records, and other local
+authorities. A recorded epoch-zero taskspace clock remains valid.
+
+Native and Node WASM tests cover exact rows and replies, bindings, shared replay,
+owned requests, validation, local authorities and rollback after SQL, capture-hook,
+publication and deferred commit failures with fresh attempts. The portable suite
+is required in browser CI. Ordinary calls use in-memory groups. The separate HTTP
+label workflow retains its atomic local reply reader. Directory creation,
+confirmation, compensation and recovery retain their existing host journals and
+still need production action attribution. Production capture and durable history
+remain pending.
+
 ## HTTP taskspace labels
 
 The taskspace `/label` endpoint uses `db/taskspace-label-action.ts` to prepare

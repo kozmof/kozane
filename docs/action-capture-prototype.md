@@ -36,7 +36,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 53 suite files from
+All three commands use the same 54 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -469,3 +469,7 @@ pending.
 The namespace suite also covers prepared outer rename, removal and default
 selection. See [namespace administration services](action-composition.md#namespace-administration-services)
 for retained rows, replay and failure boundaries.
+
+The database-only taskspace suite covers prepared creation, rename and removal
+without host attachments. See [database-only taskspace services](action-composition.md#database-only-taskspace-services)
+for bindings, replay and failure boundaries.

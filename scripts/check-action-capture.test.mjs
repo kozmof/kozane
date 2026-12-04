@@ -12,7 +12,8 @@ import {
 
 test("all adapters retain the complete capture, restoration, asset and epoch gate", () => {
   assert.ok(Object.isFrozen(captureSuites));
-  assert.equal(new Set(captureSuites).size, 53);
+  assert.ok(captureSuites.includes("packages/kozane/src/db/api/taskspace-action.test.ts"));
+  assert.equal(new Set(captureSuites).size, 54);
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/card-deletion-action.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/cli/lib/layer-move-action.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/cli/lib/scope-action.test.ts"));

@@ -212,6 +212,7 @@ if (!process.execArgv.includes(flag)) {
           ["updatePositions", "setLayer", "setPartition", "setStacking", "move", "squash"].includes(
             key,
           )) ||
+        (name === "taskspaces" && ["create", "rename", "remove"].includes(key)) ||
         (name === "namespaces" && ["create", "rename", "remove", "setDefault"].includes(key)) ||
         (name === "layers" && ["create", "rename", "remove", "reorder"].includes(key)) ||
         (name === "partitions" && ["create", "rename", "remove"].includes(key)) ||
@@ -288,6 +289,7 @@ if (!process.execArgv.includes(flag)) {
     ["Inventory", ["create", "update", "remove", "stow", "take"]],
     ["Glue", ["create", "remove"]],
     ["Namespace", ["create", "rename", "remove", "setDefault"]],
+    ["Taskspace", ["create", "rename", "remove"]],
     [
       "Card",
       [
@@ -351,6 +353,7 @@ if (!process.execArgv.includes(flag)) {
                           ? { cardIds: ["card"], partitionId: "partition" }
                           : { cardIds: ["card"], direction: "front" };
       }
+      if (family === "Taskspace" && method === "create") body = { name: "Draft", scopeId: "scope" };
       if (family === "Scope") {
         if (method.endsWith("Members")) body = { cardIds: ["card"] };
         else if (method.endsWith("Area")) body = { posX: 10, posY: 20, width: 300, height: 400 };
