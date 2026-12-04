@@ -344,6 +344,22 @@ compatibility. Existing resource and composite suites cover the shared
 preparation change. Browser execution remains assigned to CI. Production capture
 and durable history remain pending.
 
+Live HTTP card creation now uses a prepared version 3 root through the shared
+service boundary. It owns routing, original input, context, bindings, capture
+hooks and local completion before entry. Creation binds the card ID and one
+nonzero shared clock while preserving normalization, configured positions,
+default and explicit layers, stacking, scopes, automatic storage and complete
+replies. Upload pins complete in the same transaction before capture publication.
+Shared replay leaves destination upload bookkeeping untouched. Native and Node
+WASM tests cover exact retained rows and local authorities, opaque pin timestamps,
+completion ordering, bound replay, owned inputs and callbacks, getter reads and
+SQL, allocation, clock, local work, publication and deferred commit rollback with
+fresh attempts. Native endpoint tests verify captured requests, storage, real pin
+completion and HTTP compatibility. Existing resource, CLI creation and upload
+completion suites cover the shared preparation change. Browser execution remains
+assigned to CI. Production capture, durable history and managed-image history
+integration remain pending.
+
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
 repeat setup before handlers and verify again after completion. Libsql and Node
@@ -1534,6 +1550,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Migrate live HTTP card position, layer, partition and front/back stacking writes through prepared version 3 roots with original nested bodies and full namespace IDs. Own context, arrays, bindings and hooks before entry. Preserve configured clamping, rounding, relative stacking, destination bounds, already assigned cards, per-layer front/back ordering, namespace and target checks, stored-card behavior and replies without allocating entity IDs or clocks. Verify exact retained card fields, historical timestamps and local authorities, full-ID replay with destination context and stacks, owned nested inputs and hooks, getter reads, no-effect layer and edge history, no-change position and partition effects and SQL, later-batch, publication and deferred commit rollback with fresh attempts on native and Node WASM. Verify actual endpoint recording, HTTP compatibility and existing resource, card record and CLI suites. Require the portable suite in browser CI and keep production capture and durable history separate.
 - [x] Migrate live HTTP card namespace moves through one prepared version 3 root with full source and destination IDs and original card arrays. Own routing, context, bindings and hooks before entry. Preserve exact name remapping, matching target reuse, stable multiple-name allocations and legacy single-name paths, current destination stacking, storage release, glue survival and orphan cleanup, taskspace ownership, scope memberships, exact timestamps and replies. Verify full-ID replay after reversed reads, refusal of unrecorded allocation paths, owned inputs and hooks, getter reads, exact retained shared rows and local authorities and SQL, allocation, later-batch, publication and deferred commit rollback with fresh attempts on native and Node WASM. Verify actual endpoint recording, HTTP compatibility and existing resource and CLI namespace move suites. Require the portable suite in browser CI and keep production capture and durable history separate.
 - [x] Migrate live HTTP card splitting through one prepared version 3 squash root with the original body and full namespace ID. Own context, bindings and hooks before entry. Bind the inventory and piece IDs and one nonzero creation clock across insert batches. Preserve inherited fields and scopes, stored pieces, layout, current inventory numbering, stacking, glue survival and orphan cleanup, source deletion, validation and complete replies. Verify exact retained shared rows, historical timestamps and local authorities, bound replay with destination context and rows, owned inputs and hooks, getter reads, invalid clocks and SQL, allocation, clock, later-batch, publication and deferred commit rollback with fresh attempts on native and Node WASM. Verify actual endpoint recording, IDs, the shared clock, HTTP compatibility and existing resource and composite suites. Require the portable suite in browser CI and keep production capture and durable history separate.
+- [x] Migrate live HTTP card creation through one prepared version 3 root with the original body and full namespace ID. Own context, bindings, capture hooks and local completion before entry. Bind the card ID and one nonzero shared clock while preserving content and position handling, default and explicit layers, current stacking, scopes, automatic storage and complete replies. Add optional owned local completion to the shared service boundary before capture publication. Complete real upload pins atomically while preserving opaque timestamps and other local authorities, and keep the callback outside shared replay. Verify exact retained shared rows, bound replay with destination context and stacking, owned inputs and callbacks, getter reads and SQL, allocation, clock, local work, publication and deferred commit rollback with fresh attempts on native and Node WASM. Verify actual endpoint recording, real pin completion, HTTP compatibility and existing resource, CLI creation and upload suites. Require the portable suite in browser CI and keep production capture, durable history and managed-image history integration separate.
 - [ ] Verify write coverage, caught failures, overlapping calls, outstanding children, nested execution order and serialized composition replay.
 - [x] Verify all five taskspace file methods remain local-only and cannot mutate shared application rows.
 - [ ] Verify shared restoration preserves local taskspace metadata and installs no remote directory attachments.

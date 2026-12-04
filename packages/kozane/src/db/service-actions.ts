@@ -5,6 +5,7 @@ import {
   createServiceActionRegistryV3,
   runActionGroup,
   type ActionBindings,
+  type ActionGroupResult,
   type CompositionPersistence,
 } from "@kozane/core/actions";
 import { migrations } from "@kozane/core/migrations";
@@ -22,9 +23,10 @@ import {
   prepareInput,
 } from "@kozane/core/services";
 import { isUniqueConstraintError } from "./api/utils.js";
-import { createServiceContext, type DB, type ServiceContext } from "./database.js";
+import { createServiceContext, type DB, type Tx, type ServiceContext } from "./database.js";
 
 export type ServiceActionResults = {
+  "cards.create": Awaited<ReturnType<typeof cards.create>>;
   "cards.squash": Awaited<ReturnType<typeof cards.squash>>;
   "cards.move": Awaited<ReturnType<typeof cards.move>>;
   "cards.updatePositions": Awaited<ReturnType<typeof cards.updatePositions>>;
@@ -82,10 +84,12 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
   readonly kind: K;
   readonly input: unknown;
   readonly recording?: ServiceActionRecording;
+  readonly completeLocal?: (tx: Tx) => Promise<void>;
 }) {
-  const { db, context, kind, input, recording } = options;
+  const { db, context, kind, input, recording, completeLocal } = options;
   if (
     ![
+      "cards.create",
       "cards.squash",
       "cards.move",
       "cards.updatePositions",
@@ -132,6 +136,8 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
     cards: "Card",
   } as const;
   const family = families[kind.split(".")[0] as keyof typeof families];
+  if (completeLocal !== undefined && typeof completeLocal !== "function")
+    throw Error("Invalid local completion hook");
   const request = prepareInput(input);
   const hooks: CompositionPersistence = recording ? { ...recording.persistence } : {};
   if (
@@ -152,10 +158,17 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
         throw cause;
       }
     };
+  const finishLocal = completeLocal && retainHookFailure(completeLocal),
+    complete = hooks.complete && retainHookFailure(hooks.complete);
   const persistence = {
     enter: hooks.enter && retainHookFailure(hooks.enter),
     leave: hooks.leave && retainHookFailure(hooks.leave),
-    complete: hooks.complete && retainHookFailure(hooks.complete),
+    complete: finishLocal
+      ? async (tx: Tx, group: ActionGroupResult) => {
+          await finishLocal(tx);
+          await complete?.(tx, group);
+        }
+      : complete,
   };
   const value = createServiceContext(context);
   const recover = async () => {

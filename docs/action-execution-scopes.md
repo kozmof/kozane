@@ -117,6 +117,12 @@ layout, stacking, scope transfer and source deletion in the same transaction. Se
 [HTTP card splitting](action-composition.md#http-card-splitting) for replay,
 complete replies and failure rollback.
 
+Application card creation uses a prepared version 3 root with a bound card ID
+and creation clock. An owned host callback completes upload pins before capture
+publication in the same transaction. Shared replay leaves destination pins
+untouched. See [HTTP card creation](action-composition.md#http-card-creation)
+for storage, replies, local completion and rollback behavior.
+
 ```ts
 import {
   createActionBindings,

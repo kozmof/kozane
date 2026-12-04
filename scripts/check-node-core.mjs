@@ -254,11 +254,20 @@ if (!process.execArgv.includes(flag)) {
     write: (operation) => operation(cardProbeHandle),
   });
   for (const method of ["create", "createInTx", "update", "updateInTx"]) {
+    const invalid = { partitionId: "partition", content: 7 };
+    if (method === "create")
+      // Prepared creation rejects accessors before opening an action boundary.
+      Object.defineProperty(invalid, "content", {
+        enumerable: true,
+        get() {
+          throw Error("Card input getter must not execute");
+        },
+      });
     const args = [
       database.createServiceContext(),
       "namespace",
       ...(method.startsWith("update") ? ["card"] : []),
-      { partitionId: "partition", content: 7 },
+      invalid,
     ];
     await assert.rejects(
       () =>
@@ -276,7 +285,10 @@ if (!process.execArgv.includes(flag)) {
     ["Inventory", ["create", "update", "remove", "stow", "take"]],
     ["Glue", ["create", "remove"]],
     ["Namespace", ["create"]],
-    ["Card", ["updatePositions", "setLayer", "setPartition", "setStacking", "move", "squash"]],
+    [
+      "Card",
+      ["create", "updatePositions", "setLayer", "setPartition", "setStacking", "move", "squash"],
+    ],
     [
       "Scope",
       [
@@ -307,17 +319,19 @@ if (!process.execArgv.includes(flag)) {
               : { name: "Draft", posX: 10, posY: 20 };
       if (family === "Card") {
         body =
-          method === "squash"
-            ? { cardId: "card" }
-            : method === "move"
-              ? { cardIds: ["card"], targetNamespaceId: "other-namespace" }
-              : method === "updatePositions"
-                ? { positions: [{ cardId: "card", posX: 10, posY: 20 }] }
-                : method === "setLayer"
-                  ? { cardIds: ["card"], layerId: "layer" }
-                  : method === "setPartition"
-                    ? { cardIds: ["card"], partitionId: "partition" }
-                    : { cardIds: ["card"], direction: "front" };
+          method === "create"
+            ? { partitionId: "partition", content: "Draft" }
+            : method === "squash"
+              ? { cardId: "card" }
+              : method === "move"
+                ? { cardIds: ["card"], targetNamespaceId: "other-namespace" }
+                : method === "updatePositions"
+                  ? { positions: [{ cardId: "card", posX: 10, posY: 20 }] }
+                  : method === "setLayer"
+                    ? { cardIds: ["card"], layerId: "layer" }
+                    : method === "setPartition"
+                      ? { cardIds: ["card"], partitionId: "partition" }
+                      : { cardIds: ["card"], direction: "front" };
       }
       if (family === "Scope") {
         if (method.endsWith("Members")) body = { cardIds: ["card"] };

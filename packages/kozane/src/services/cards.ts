@@ -8,14 +8,34 @@ import {
   prepareCardSquashAction,
   type CardSquashActionRecording,
 } from "../db/card-squash-actions.js";
+import {
+  prepareCardCreationAction,
+  type CardCreationActionRecording,
+} from "../db/card-creation-actions.js";
 import { completeImageUploadsInTx } from "../db/api/image-upload.js";
 export const createInTx: typeof service.createInTx = async (tx, ...args) => {
   const result = await service.createInTx(tx, ...args);
   await completeImageUploadsInTx(tx);
   return result;
 };
-export const create: typeof service.create = (db, ...args) =>
-  composeWrite(db, (tx) => createInTx(tx, ...args));
+export async function create(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+  recording?: CardCreationActionRecording,
+): ReturnType<typeof service.create> {
+  return (
+    await prepareCardCreationAction({
+      db,
+      context,
+      kind: "cards.create",
+      input: { args: { namespaceId }, body },
+      recording,
+      completeLocal: completeImageUploadsInTx,
+    })()
+  ).result;
+}
 export const updatePositionsInTx: typeof service.updatePositionsInTx = service.updatePositionsInTx;
 export const removeInTx: typeof service.removeInTx = service.removeInTx;
 export const moveInTx: typeof service.moveInTx = service.moveInTx;

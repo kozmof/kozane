@@ -441,6 +441,45 @@ CI. Request bodies do not select recording hooks. Schema and contracts remain
 unchanged. Ordinary requests use in-memory groups. Production capture and durable
 history remain pending.
 
+## HTTP card creation
+
+The card creation endpoint uses `services/cards.ts` and
+`db/card-creation-actions.ts` to prepare one version 3 `cards.create` root.
+It owns the namespace ID, original body, context, bindings, capture hooks and
+local completion callback before execution. Creation binds the card ID and one
+nonzero clock for both shared timestamps. Existing complete card, inventory and
+placement replies remain the HTTP result.
+
+The shared handler retains content normalization and limits, configured position
+clamping and rounding, explicit or default layers, current stacking, scope
+membership and automatic storage planning. Existing historical rows, timestamps
+and unrelated local authorities keep their exact values.
+
+The Node adapter runs upload-pin completion after shared creation succeeds and
+before capture publication. Installed pins with current card references complete
+inside the same transaction. Their original creation and installation timestamps
+remain opaque. Other pins and local authorities retain their values. Upload
+completion keeps its existing local clock and consumes no action bindings.
+The callback remains outside serialized input. Shared replay creates the card
+without running destination upload completion. Replay retains the recorded card
+ID and clock while using destination limits and current stacking.
+
+The shared preparation helper accepts an optional trusted local completion
+callback. It validates and retains that callback once, runs it before the capture
+completion hook and preserves callback errors through adapter normalization.
+SQL, local work, capture publication and commit failures roll back shared rows,
+pins and history together. Failed attempts require fresh bindings.
+
+Native and Node WASM tests cover exact replies and retained rows, scopes, storage,
+clamping, bound replay, local completion ordering, opaque pin timestamps, owned
+inputs and callbacks, getter reads and invalid clocks. Native endpoint tests
+separately verify captured requests, automatic storage, real pin completion and
+HTTP compatibility. Existing resource, creation and upload completion suites
+remain required. The portable suite is required in browser CI. Request bodies
+do not select recording hooks, local callbacks or clocks. Schema and contracts
+remain unchanged. Ordinary requests use in-memory groups. Production capture,
+durable history and managed-image history integration remain pending.
+
 ## HTTP card splitting
 
 The card `squash` endpoint uses `services/cards.ts` and
