@@ -7,7 +7,14 @@ import {
 import type { DB, ServiceContext } from "./database.js";
 
 export type CardPlacementActionRecording = ServiceActionRecording;
-type CardPlacementActionKind = Extract<keyof ServiceActionResults, `cards.${string}`>;
+type CardPlacementActionKind = Extract<
+  keyof ServiceActionResults,
+  | "cards.move"
+  | "cards.updatePositions"
+  | "cards.setLayer"
+  | "cards.setPartition"
+  | "cards.setStacking"
+>;
 
 export function prepareCardPlacementAction<K extends CardPlacementActionKind>(options: {
   readonly db: DB;

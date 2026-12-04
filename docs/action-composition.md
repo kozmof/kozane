@@ -441,6 +441,44 @@ CI. Request bodies do not select recording hooks. Schema and contracts remain
 unchanged. Ordinary requests use in-memory groups. Production capture and durable
 history remain pending.
 
+## HTTP card splitting
+
+The card `squash` endpoint uses `services/cards.ts` and
+`db/card-squash-actions.ts` to prepare one version 3 `cards.squash` root.
+It owns the namespace ID, original body, context, bindings and capture hooks
+before execution. The existing inventory, piece and stacking replies
+remain the HTTP result.
+
+The root binds the new inventory ID, each piece ID and one creation clock.
+Every piece uses that clock for both shared timestamps, including across insert
+batches. Card clocks must be nonzero and representable as dates. Zero remains a
+legacy SQLite clock sentinel and is refused inside action execution.
+
+Splitting keeps text order and inherits the source's partition, layer, taskspace,
+pinned width and scope memberships. Pieces enter the new inventory unglued.
+The source leaves its glue group and is deleted only after the pieces and their
+memberships are inserted. Groups with at least two surviving members keep their
+identity. Cards above the source on its layer are raised to make room. Retained
+card timestamps, unrelated rows and local authorities keep their exact values.
+
+Layout skips occupied canvas positions and keeps stored return positions from
+blocking slots. It retains canvas clamping and current namespace inventory
+numbering. Replay uses destination rows and limits with recorded identities and
+timestamps. Missing or foreign sources, stored cards, indivisible text, excess
+pieces and inventory capacity failures retain their service refusals.
+
+Native and Node WASM tests cover complete replies, exact effects and retained
+rows, inherited memberships, layout, inventory numbering, glue survival, bound
+replay, owned inputs and hooks, getter reads and invalid clocks. SQL refusals at
+stacking, inventory creation, piece insertion, scope insertion, ungluing and
+source deletion roll back the whole root. Allocation, clock, later-batch,
+publication and deferred commit failures permit fresh attempts after rollback.
+Native endpoint tests separately verify captured requests, IDs, the shared clock,
+complete replies and HTTP compatibility. The portable suite is required in
+browser CI. Request bodies do not select recording hooks or clocks. Schema and
+contracts remain unchanged. Ordinary requests use in-memory groups. Production
+capture and durable history remain pending.
+
 ## HTTP taskspace labels
 
 The taskspace `/label` endpoint uses `db/taskspace-label-action.ts` to prepare

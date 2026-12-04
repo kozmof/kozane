@@ -4,6 +4,10 @@ import {
   prepareCardPlacementAction,
   type CardPlacementActionRecording,
 } from "../db/card-placement-actions.js";
+import {
+  prepareCardSquashAction,
+  type CardSquashActionRecording,
+} from "../db/card-squash-actions.js";
 import { completeImageUploadsInTx } from "../db/api/image-upload.js";
 export const createInTx: typeof service.createInTx = async (tx, ...args) => {
   const result = await service.createInTx(tx, ...args);
@@ -42,7 +46,23 @@ export const updateInTx: typeof service.updateInTx = async (tx, ...args) => {
 export const update: typeof service.update = (db, ...args) =>
   composeWrite(db, (tx) => updateInTx(tx, ...args));
 export const removeOne: typeof service.removeOne = service.removeOne;
-export const squash: typeof service.squash = service.squash;
+export async function squash(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+  recording?: CardSquashActionRecording,
+): ReturnType<typeof service.squash> {
+  return (
+    await prepareCardSquashAction({
+      db,
+      context,
+      kind: "cards.squash",
+      input: { args: { namespaceId }, body },
+      recording,
+    })()
+  ).result;
+}
 export async function updatePositions(
   db: DB,
   context: ServiceContext,

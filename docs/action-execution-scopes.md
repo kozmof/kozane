@@ -111,6 +111,12 @@ retaining storage release, glue cleanup, taskspace ownership and timestamps. See
 [HTTP card namespace moves](action-composition.md#http-card-namespace-moves)
 for allocation paths, replay and rollback behavior.
 
+Application card splitting uses a prepared version 3 squash root. It binds the
+inventory and piece IDs and one nonzero clock while retaining inheritance,
+layout, stacking, scope transfer and source deletion in the same transaction. See
+[HTTP card splitting](action-composition.md#http-card-splitting) for replay,
+complete replies and failure rollback.
+
 ```ts
 import {
   createActionBindings,
