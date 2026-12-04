@@ -200,8 +200,11 @@ if (!process.execArgv.includes(flag)) {
     const filename = name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
     const aliases = await legacy(`services/${filename}.js`);
     for (const [key, value] of Object.entries(aliases)) {
-      if (name === "cards" && ["create", "createInTx", "update", "updateInTx"].includes(key)) {
-        // Node adapters complete local upload pins after the public shared-row service succeeds.
+      if (
+        name === "cards" &&
+        ["create", "createInTx", "update", "updateInTx", "remove", "removeOne"].includes(key)
+      ) {
+        // Node card adapters own action boundaries and host-local completion.
         assert.equal(typeof value, "function");
         assert.notEqual(value, services[name][key]);
       } else if (
@@ -290,6 +293,8 @@ if (!process.execArgv.includes(flag)) {
       [
         "create",
         "update",
+        "remove",
+        "removeOne",
         "updatePositions",
         "setLayer",
         "setPartition",
@@ -330,19 +335,21 @@ if (!process.execArgv.includes(flag)) {
         body =
           method === "create"
             ? { partitionId: "partition", content: "Draft" }
-            : method === "update"
-              ? { content: "Draft" }
-              : method === "squash"
-                ? { cardId: "card" }
-                : method === "move"
-                  ? { cardIds: ["card"], targetNamespaceId: "other-namespace" }
-                  : method === "updatePositions"
-                    ? { positions: [{ cardId: "card", posX: 10, posY: 20 }] }
-                    : method === "setLayer"
-                      ? { cardIds: ["card"], layerId: "layer" }
-                      : method === "setPartition"
-                        ? { cardIds: ["card"], partitionId: "partition" }
-                        : { cardIds: ["card"], direction: "front" };
+            : method === "remove"
+              ? { cardIds: ["card"] }
+              : method === "update"
+                ? { content: "Draft" }
+                : method === "squash"
+                  ? { cardId: "card" }
+                  : method === "move"
+                    ? { cardIds: ["card"], targetNamespaceId: "other-namespace" }
+                    : method === "updatePositions"
+                      ? { positions: [{ cardId: "card", posX: 10, posY: 20 }] }
+                      : method === "setLayer"
+                        ? { cardIds: ["card"], layerId: "layer" }
+                        : method === "setPartition"
+                          ? { cardIds: ["card"], partitionId: "partition" }
+                          : { cardIds: ["card"], direction: "front" };
       }
       if (family === "Scope") {
         if (method.endsWith("Members")) body = { cardIds: ["card"] };
@@ -361,7 +368,10 @@ if (!process.execArgv.includes(flag)) {
                 ]
             : [
                 "namespace",
-                ...(family !== "Glue" && ["rename", "update", "remove", "stow"].includes(method)
+                ...(family !== "Glue" &&
+                ((method === "removeOne" && family === "Card") ||
+                  (["rename", "update", "remove", "stow"].includes(method) &&
+                    !(family === "Card" && method === "remove")))
                   ? [family.toLowerCase()]
                   : []),
               ];
@@ -369,7 +379,11 @@ if (!process.execArgv.includes(flag)) {
         cardProbeDb,
         database.createServiceContext(),
         ...routeArgs,
-        ...((method === "remove" && family !== "Glue") || method === "removeArea" ? [] : [body]),
+        ...((method === "remove" && !["Glue", "Card"].includes(family)) ||
+        method === "removeOne" ||
+        method === "removeArea"
+          ? []
+          : [body]),
         { id: "probe-root", bindings: undefined, persistence: {} },
       ];
       await assert.rejects(

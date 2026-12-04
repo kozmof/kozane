@@ -624,3 +624,25 @@ it("does not select creation recording or clocks from request fields", async () 
     /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   );
 });
+it("records the actual HTTP batch deletion with its original IDs", async () => {
+  const { db, namespaceId, partitionId } = await setup(),
+    first = await addCard({ db, partitionId, content: "First" }),
+    second = await addCard({ db, partitionId, content: "Second" }),
+    { history, recording } = await creationCapture(db),
+    original = cardService.remove;
+  vi.spyOn(cardService, "remove").mockImplementation(
+    (db, context, namespaceId, body, _recording, local) =>
+      original(db, context, namespaceId, body, recording, local),
+  );
+  const body = { cardIds: [first, second] },
+    response = await DELETE(event(db, namespaceId, jsonRequest(body)));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ ok: true });
+  const runs = await history.runs();
+  expect(JSON.parse(runs[0].invocation!)).toMatchObject({
+    kind: "cards.remove",
+    contractVersion: 3,
+    input: { args: { namespaceId }, body },
+  });
+  await history.verify();
+});

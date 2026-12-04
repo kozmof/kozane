@@ -1,3 +1,8 @@
+import {
+  prepareCardDeletionAction,
+  type CardDeletionActionRecording,
+  type CardDeletionLocalWork,
+} from "../db/card-deletion-actions.js";
 import { cards as service } from "@kozane/core/services";
 import type { DB, ServiceContext } from "../db/database.js";
 import {
@@ -86,7 +91,25 @@ export async function update(
     })()
   ).result;
 }
-export const removeOne: typeof service.removeOne = service.removeOne;
+export async function removeOne(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  cardId: string,
+  recording?: CardDeletionActionRecording,
+  local?: CardDeletionLocalWork,
+): ReturnType<typeof service.removeOne> {
+  return (
+    await prepareCardDeletionAction({
+      db,
+      context,
+      kind: "cards.removeOne",
+      input: { args: { namespaceId, cardId } },
+      recording,
+      local,
+    })()
+  ).result;
+}
 export async function squash(
   db: DB,
   context: ServiceContext,
@@ -138,7 +161,25 @@ export async function setLayer(
     })()
   ).result;
 }
-export const remove: typeof service.remove = service.remove;
+export async function remove(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+  recording?: CardDeletionActionRecording,
+  local?: CardDeletionLocalWork,
+): ReturnType<typeof service.remove> {
+  return (
+    await prepareCardDeletionAction({
+      db,
+      context,
+      kind: "cards.remove",
+      input: { args: { namespaceId }, body },
+      recording,
+      local,
+    })()
+  ).result;
+}
 export async function move(
   db: DB,
   context: ServiceContext,

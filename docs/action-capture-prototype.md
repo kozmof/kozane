@@ -36,7 +36,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 52 suite files from
+All three commands use the same 53 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -460,3 +460,8 @@ business invariant coverage and production capture integration remain pending.
 Production activation must refuse any unsupported value or failed read-back
 comparison. Do not treat passing these fixture checks as permission to enable
 stamping on an existing workspace.
+
+HTTP single-card and batch deletion use prepared version 3 roots. See
+[HTTP card deletions](action-composition.md#http-card-deletions) for ownership,
+local image callbacks, replay and rollback behavior. Production capture remains
+pending.

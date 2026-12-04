@@ -480,6 +480,33 @@ do not select recording hooks, local callbacks or clocks. Schema and contracts
 remain unchanged. Ordinary requests use in-memory groups. Production capture,
 durable history and managed-image history integration remain pending.
 
+## HTTP card deletions
+
+The single-card and batch DELETE endpoints use prepared version 3
+`cards.removeOne` and `cards.remove` roots through `services/cards.ts`
+and `db/card-deletion-actions.ts`. Preparation owns the full routing IDs,
+original input, context, recording hooks and optional host callbacks. Deletions
+allocate no entity IDs or clocks. Replies, namespace validation, card removal,
+scope membership cleanup and orphan glue cleanup retain their existing behavior.
+Surviving cards keep their exact timestamps, and taskspace records and local
+attachments remain available.
+
+An owned entry callback captures image references after capture entry and before
+the shared handler under the same writer lock. Local completion queues cleanup
+requests before publication. File cleanup runs only after commit. Failed
+transactions can leave harmless retry requests whose workers recheck references,
+upload pins and retained history before removing bytes. Shared replay never runs
+these host callbacks or queues image cleanup.
+
+Portable native and Node WASM tests cover retained rows, local authorities,
+full-ID replay, owned inputs and callbacks, validation and rollback after SQL,
+entry, completion, publication and deferred commit failures. Host tests cover
+shared image references, retained history, cleanup retries and replay without file
+work. Endpoint tests verify both recorded roots and HTTP replies. The portable
+suite is required in browser CI. Ordinary requests use in-memory groups.
+Production capture, durable history and managed-image history integration remain
+pending.
+
 ## HTTP card updates
 
 The card update endpoint uses `services/cards.ts` and

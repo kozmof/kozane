@@ -453,3 +453,25 @@ it("does not select update recording or clocks from request fields", async () =>
   expect(await response.json()).toEqual({ ok: true, stacking: [], content: "Changed" });
   expect(await getCard({ db, partitionId, cardId })).toMatchObject({ content: "Changed" });
 });
+it("records the actual HTTP single-card deletion", async () => {
+  const { db, namespaceId, cardId } = await setup(),
+    { history, recording, now } = await updateCapture(db),
+    original = cardService.removeOne;
+  vi.spyOn(cardService, "removeOne").mockImplementation(
+    (db, context, namespaceId, cardId, _recording, local) =>
+      original(db, context, namespaceId, cardId, recording, local),
+  );
+  const response = await DELETE(
+    event(db, namespaceId, cardId, new Request("http://localhost", { method: "DELETE" })),
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ ok: true });
+  expect(now).not.toHaveBeenCalled();
+  const runs = await history.runs();
+  expect(JSON.parse(runs[0].invocation!)).toMatchObject({
+    kind: "cards.removeOne",
+    contractVersion: 3,
+    input: { args: { namespaceId, cardId } },
+  });
+  await history.verify();
+});
