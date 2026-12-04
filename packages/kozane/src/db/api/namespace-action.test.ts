@@ -43,7 +43,7 @@ function registry() {
     "taskspaces.removeEntry": { recover },
   });
 }
-async function fixture(captured = true, noNamespaces = false) {
+async function fixture(captured = true, noNamespaces = false, onlyMain = false) {
   const db = await createTestDB(),
     source = db as unknown as SourceDB;
   await db.run(
@@ -81,6 +81,7 @@ async function fixture(captured = true, noNamespaces = false) {
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('attached','local/retained','absolute',9223372036854775807),('unplaced','local/global','workspace_relative',9007199254740993)`,
   );
+  if (onlyMain) await db.run(sql`DELETE FROM namespace WHERE id='other'`);
   const history = captured ? await installCapturePrototype(source) : undefined,
     allocate = vi.fn((index: number) => entities[index]!),
     now = vi.fn(() => {
@@ -446,7 +447,7 @@ it.each([
   await expect(async () => f.run(input)).rejects.toThrow();
   expect(await f.state()).toEqual(before);
 });
-it("rejects accessors and other namespace methods before action entry", async () => {
+it("rejects accessors and unknown namespace methods before action entry", async () => {
   const f = await fixture(),
     before = await f.state(),
     getter = vi.fn(() => "Hidden"),
@@ -455,7 +456,7 @@ it("rejects accessors and other namespace methods before action entry", async ()
   expect(() => prepareNamespaceAction({ ...f.options(), input })).toThrow(ValidationError);
   expect(getter).not.toHaveBeenCalled();
   expect(() =>
-    prepareNamespaceAction({ ...f.options(), kind: "namespaces.remove" as never }),
+    prepareNamespaceAction({ ...f.options(), kind: "namespaces.unknown" as never }),
   ).toThrow("Invalid namespace action kind");
   expect(await f.state()).toEqual(before);
 });
@@ -484,3 +485,226 @@ it.each([0, 1, 2])(
     await f.history!.verify();
   },
 );
+const administration = [
+  { kind: "namespaces.rename", input: { args: { namespaceId: "n" }, body: { name: " Renamed " } } },
+  { kind: "namespaces.setDefault", input: { args: { namespaceId: "other" } } },
+  { kind: "namespaces.remove", input: { args: { namespaceId: "n" } } },
+] as const;
+it.each(administration)(
+  "records and replays administration $kind with exact retained rows",
+  async ({ kind, input }) => {
+    const f = await fixture(),
+      target = await fixture(),
+      before = await f.state();
+    const { result, group } = await prepareNamespaceAction({ ...f.options(), kind, input })();
+    expect(result).toEqual({ ok: true });
+    expect(group.invocation).toEqual({ id: "namespace-root", kind, contractVersion: 3, input });
+    expect(group.executions).toHaveLength(1);
+    expect(group.generated).toEqual({});
+    expect(f.allocate).not.toHaveBeenCalled();
+    expect(f.now).not.toHaveBeenCalled();
+    const after = await f.state();
+    expect(after.local).toEqual(before.local);
+    if (kind === "namespaces.rename")
+      expect(after.rows).toEqual(
+        before.rows.map((row) =>
+          row.table === "namespace" && row.row.id[1] === "n"
+            ? { ...row, row: { ...row.row, name: ["text", "Renamed"] } }
+            : row,
+        ),
+      );
+    if (kind === "namespaces.setDefault")
+      expect(after.rows).toEqual(
+        before.rows.map((row) =>
+          row.table === "namespace"
+            ? {
+                ...row,
+                row: { ...row.row, is_default: ["integer", row.row.id[1] === "other" ? "1" : "0"] },
+              }
+            : row,
+        ),
+      );
+    if (kind === "namespaces.remove") {
+      const removed: Record<string, string[]> = {
+        namespace: ["n"],
+        partition: ["p"],
+        layer: ["layer"],
+        inventory: ["tray"],
+        card: ["member", "new-member", "stored"],
+        taskspace: ["attached"],
+        scope_area: ["area", "other-area"],
+        warp: ["warp"],
+        glue: ["pair"],
+      };
+      expect(after.rows).toEqual(
+        before.rows
+          .filter(
+            (row) =>
+              !(removed[row.table] ?? []).includes(String(row.row.id?.[1])) &&
+              !(
+                row.table === "scope_rel" &&
+                ["member", "new-member", "stored"].includes(String(row.row.card_id[1]))
+              ) &&
+              row.table !== "glue_rel",
+          )
+          .map((row) =>
+            row.table === "namespace"
+              ? { ...row, row: { ...row.row, is_default: ["integer", "1"] } }
+              : row,
+          ),
+      );
+    }
+    await target.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
+    await withActionReplayTransaction(target.db, (session) =>
+      session.replay({
+        schemaVersion: 39,
+        registry: registry(),
+        invocation: group.invocation,
+        bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
+        createContext: (actions, db) => ({ actions, db, value }),
+        ...target.persistence("replay"),
+      }),
+    );
+    expect((await target.state()).rows).toEqual(after.rows);
+    expect(await target.local()).toEqual(before.local);
+    expect(target.allocate).not.toHaveBeenCalled();
+    expect(target.now).not.toHaveBeenCalled();
+    await f.history!.verify();
+    await target.history!.verify();
+  },
+);
+it.each(administration)(
+  "owns administrative input and routing for $kind",
+  async ({ kind, input }) => {
+    const f = await fixture(),
+      request = structuredClone(input) as {
+        args: { namespaceId: string };
+        body?: { name: string };
+      },
+      options = { ...f.options(), kind, input: request };
+    const execute = prepareNamespaceAction(options);
+    request.args.namespaceId = "missing";
+    if (request.body) request.body.name = "Changed";
+    options.db = (await fixture(false)).db;
+    options.kind = "namespaces.create" as never;
+    expect((await execute()).result).toEqual({ ok: true });
+    await f.history!.verify();
+  },
+);
+it.each(administration)(
+  "routes the outer $kind service through one captured root",
+  async ({ kind, input }) => {
+    const f = await fixture();
+    const result =
+      kind === "namespaces.rename"
+        ? await service.rename(f.db, value, "n", input.body, f.recording())
+        : kind === "namespaces.remove"
+          ? await service.remove(f.db, value, "n", f.recording())
+          : await service.setDefault(f.db, value, "other", f.recording());
+    expect(result).toEqual({ ok: true });
+    const runs = await f.history!.runs();
+    expect(runs).toHaveLength(1);
+    expect(JSON.parse(runs[0].invocation!)).toMatchObject({ kind, input });
+    await f.history!.verify();
+  },
+);
+it.each(
+  administration.flatMap((test) =>
+    ["sql", "enter", "leave", "publication", "commit"].map((stage) => ({ ...test, stage })),
+  ),
+)("rolls back $kind after $stage and permits a fresh root", async ({ kind, input, stage }) => {
+  const f = await fixture(),
+    before = await f.state(),
+    options = { ...f.options(), kind, input },
+    failure = Error("SQLITE_CONSTRAINT: refused administration");
+  if (stage === "sql")
+    await f.db.run(
+      kind === "namespaces.remove"
+        ? sql`CREATE TRIGGER refuse_admin BEFORE DELETE ON namespace BEGIN SELECT RAISE(ABORT,'refused'); END`
+        : sql`CREATE TRIGGER refuse_admin BEFORE UPDATE ON namespace BEGIN SELECT RAISE(ABORT,'refused'); END`,
+    );
+  if (stage === "commit") {
+    await f.db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
+    await f.db.run(
+      sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+    );
+  }
+  const hooks = options.recording!.persistence;
+  for (const key of ["enter", "leave", "complete"] as const) {
+    const original = hooks[key];
+    Object.assign(hooks, {
+      [key]: async (...args: Parameters<typeof original>) => {
+        await (original as (...args: unknown[]) => Promise<void>)(...args);
+        if (stage === (key === "complete" ? "publication" : key)) throw failure;
+        if (stage === "commit" && key === "complete")
+          await args[0].run(sql`INSERT INTO deferred_child VALUES('absent')`);
+      },
+    });
+  }
+  const execute = prepareNamespaceAction(options);
+  if (["enter", "leave", "publication"].includes(stage))
+    await expect(execute()).rejects.toBe(failure);
+  else await expect(execute()).rejects.toThrow();
+  expect(await f.state()).toEqual(before);
+  if (stage === "sql") await f.db.run(sql`DROP TRIGGER refuse_admin`);
+  await prepareNamespaceAction({ ...f.options(), kind, input })();
+  await f.history!.verify();
+});
+it.each(administration)("refuses missing targets for $kind", async ({ kind, input }) => {
+  const f = await fixture(),
+    before = await f.state();
+  await expect(
+    prepareNamespaceAction({
+      ...f.options(),
+      kind,
+      input: { ...input, args: { namespaceId: "missing" } },
+    })(),
+  ).rejects.toThrow();
+  expect(await f.state()).toEqual(before);
+});
+it("permits duplicate namespace names and records a repeated name", async () => {
+  const f = await fixture();
+  await prepareNamespaceAction({
+    ...f.options(),
+    kind: "namespaces.rename",
+    input: { args: { namespaceId: "n" }, body: { name: " Other " } },
+  })();
+  expect((await f.db.values(sql`SELECT name FROM namespace WHERE id='n'`))[0][0]).toBe("Other");
+  await f.history!.verify();
+});
+
+it.each(["namespaces.rename", "namespaces.setDefault"] as const)(
+  "records unchanged values for %s without clocks or IDs",
+  async (kind) => {
+    const f = await fixture(),
+      before = await f.state();
+    const input =
+      kind === "namespaces.rename"
+        ? { args: { namespaceId: "n" }, body: { name: " Main " } }
+        : { args: { namespaceId: "n" } };
+    const { group } = await prepareNamespaceAction({ ...f.options(), kind, input })();
+    expect((await f.state()).rows).toEqual(before.rows);
+    expect(group.executions).toHaveLength(1);
+    expect(f.allocate).not.toHaveBeenCalled();
+    expect(f.now).not.toHaveBeenCalled();
+    await f.history!.verify();
+  },
+);
+it("removes the final namespace and retains unplaced identity and local evidence", async () => {
+  const f = await fixture(true, false, true),
+    before = await f.local();
+  expect(await service.remove(f.db, value, "n", f.recording())).toEqual({ ok: true });
+  expect(await f.db.values(sql`SELECT id FROM namespace`)).toHaveLength(0);
+  expect(await f.db.values(sql`SELECT id FROM taskspace`)).toHaveLength(1);
+  expect((await f.db.values(sql`SELECT id FROM taskspace`))[0][0]).toBe("unplaced");
+  expect(await f.local()).toEqual(before);
+  await f.history!.verify();
+});
+it("does not change the default when removing a nondefault namespace", async () => {
+  const f = await fixture();
+  await service.remove(f.db, value, "other", f.recording());
+  const rows = await f.db.values(sql`SELECT id,is_default FROM namespace`);
+  expect(rows).toHaveLength(1);
+  expect([rows[0][0], rows[0][1]]).toEqual(["n", 1]);
+  await f.history!.verify();
+});

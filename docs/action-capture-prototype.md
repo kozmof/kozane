@@ -465,3 +465,7 @@ HTTP single-card and batch deletion use prepared version 3 roots. See
 [HTTP card deletions](action-composition.md#http-card-deletions) for ownership,
 local image callbacks, replay and rollback behavior. Production capture remains
 pending.
+
+The namespace suite also covers prepared outer rename, removal and default
+selection. See [namespace administration services](action-composition.md#namespace-administration-services)
+for retained rows, replay and failure boundaries.

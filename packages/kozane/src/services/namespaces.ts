@@ -20,11 +20,57 @@ export async function create(
 }
 export const list: typeof service.list = service.list;
 export const get: typeof service.get = service.get;
-export const remove: typeof service.remove = service.remove;
-export const setDefault: typeof service.setDefault = service.setDefault;
+export async function remove(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  recording?: NamespaceActionRecording,
+): ReturnType<typeof service.remove> {
+  return (
+    await prepareNamespaceAction({
+      db,
+      context,
+      kind: "namespaces.remove",
+      input: { args: { namespaceId } },
+      recording,
+    })()
+  ).result;
+}
+export async function setDefault(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  recording?: NamespaceActionRecording,
+): ReturnType<typeof service.setDefault> {
+  return (
+    await prepareNamespaceAction({
+      db,
+      context,
+      kind: "namespaces.setDefault",
+      input: { args: { namespaceId } },
+      recording,
+    })()
+  ).result;
+}
 export type NamespaceCreateInput = service.NamespaceCreateInput;
 export const createInTx = service.createInTx;
-export const rename = service.rename;
+export async function rename(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+  recording?: NamespaceActionRecording,
+): ReturnType<typeof service.rename> {
+  return (
+    await prepareNamespaceAction({
+      db,
+      context,
+      kind: "namespaces.rename",
+      input: { args: { namespaceId }, body },
+      recording,
+    })()
+  ).result;
+}
 export const renameInTx = service.renameInTx;
 export const removeInTx = service.removeInTx;
 export const setDefaultInTx = service.setDefaultInTx;

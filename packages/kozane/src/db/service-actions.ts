@@ -36,6 +36,9 @@ export type ServiceActionResults = {
   "cards.setLayer": Awaited<ReturnType<typeof cards.setLayer>>;
   "cards.setPartition": Awaited<ReturnType<typeof cards.setPartition>>;
   "cards.setStacking": Awaited<ReturnType<typeof cards.setStacking>>;
+  "namespaces.rename": Awaited<ReturnType<typeof namespaces.rename>>;
+  "namespaces.remove": Awaited<ReturnType<typeof namespaces.remove>>;
+  "namespaces.setDefault": Awaited<ReturnType<typeof namespaces.setDefault>>;
   "namespaces.create": Awaited<ReturnType<typeof namespaces.create>>;
   "layers.create": Awaited<ReturnType<typeof layers.create>>;
   "layers.rename": Awaited<ReturnType<typeof layers.rename>>;
@@ -104,6 +107,9 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
       "cards.setPartition",
       "cards.setStacking",
       "namespaces.create",
+      "namespaces.rename",
+      "namespaces.remove",
+      "namespaces.setDefault",
       "layers.create",
       "layers.rename",
       "layers.remove",

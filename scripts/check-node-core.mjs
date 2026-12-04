@@ -212,7 +212,7 @@ if (!process.execArgv.includes(flag)) {
           ["updatePositions", "setLayer", "setPartition", "setStacking", "move", "squash"].includes(
             key,
           )) ||
-        (name === "namespaces" && key === "create") ||
+        (name === "namespaces" && ["create", "rename", "remove", "setDefault"].includes(key)) ||
         (name === "layers" && ["create", "rename", "remove", "reorder"].includes(key)) ||
         (name === "partitions" && ["create", "rename", "remove"].includes(key)) ||
         (name === "warps" && ["create", "update", "remove"].includes(key)) ||
@@ -287,7 +287,7 @@ if (!process.execArgv.includes(flag)) {
     ["Warp", ["create", "update", "remove"]],
     ["Inventory", ["create", "update", "remove", "stow", "take"]],
     ["Glue", ["create", "remove"]],
-    ["Namespace", ["create"]],
+    ["Namespace", ["create", "rename", "remove", "setDefault"]],
     [
       "Card",
       [
@@ -357,7 +357,9 @@ if (!process.execArgv.includes(flag)) {
       }
       const routeArgs =
         family === "Namespace"
-          ? []
+          ? method === "create"
+            ? []
+            : ["namespace"]
           : family === "Scope"
             ? method === "create"
               ? []
@@ -381,6 +383,7 @@ if (!process.execArgv.includes(flag)) {
         ...routeArgs,
         ...((method === "remove" && !["Glue", "Card"].includes(family)) ||
         method === "removeOne" ||
+        method === "setDefault" ||
         method === "removeArea"
           ? []
           : [body]),

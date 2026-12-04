@@ -1,4 +1,4 @@
-/** Prepare HTTP namespace creation through the shared service action boundary. */
+/** Prepare namespace writes through the shared service action boundary. */
 import {
   prepareServiceAction,
   type ServiceActionRecording,
@@ -7,7 +7,10 @@ import {
 import type { DB, ServiceContext } from "./database.js";
 
 export type NamespaceActionRecording = ServiceActionRecording;
-type NamespaceActionKind = Extract<keyof ServiceActionResults, "namespaces.create">;
+type NamespaceActionKind = Extract<
+  keyof ServiceActionResults,
+  "namespaces.create" | "namespaces.rename" | "namespaces.remove" | "namespaces.setDefault"
+>;
 
 export function prepareNamespaceAction<K extends NamespaceActionKind>(options: {
   readonly db: DB;
@@ -17,6 +20,14 @@ export function prepareNamespaceAction<K extends NamespaceActionKind>(options: {
   readonly recording?: NamespaceActionRecording;
 }): ReturnType<typeof prepareServiceAction<K>> {
   const { db, context, kind, input, recording } = options;
-  if (kind !== "namespaces.create") throw Error("Invalid namespace action kind");
+  if (
+    ![
+      "namespaces.create",
+      "namespaces.rename",
+      "namespaces.remove",
+      "namespaces.setDefault",
+    ].includes(kind)
+  )
+    throw Error("Invalid namespace action kind");
   return prepareServiceAction({ db, context, kind, input, recording });
 }

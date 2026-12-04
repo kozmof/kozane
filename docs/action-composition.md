@@ -341,6 +341,32 @@ CI. Request bodies do not select recording hooks. Schema and contracts remain
 unchanged. Ordinary requests use in-memory groups. Production capture and durable
 history remain pending.
 
+## Namespace administration services
+
+The outer rename, removal and default-selection methods in
+`services/namespaces.ts` use prepared version 3 roots through
+`db/namespace-actions.ts`. Preparation owns full namespace IDs, original input,
+context, bindings and recording hooks. These operations allocate no entity IDs
+or clocks. Read methods and transaction-bound variants retain their existing
+interfaces.
+
+Renaming keeps trimming, name limits, duplicate names and the complete reply.
+Default selection retains the requested full ID and records repeated selections.
+Removal retains namespace cascades, orphan glue cleanup, global scopes,
+unplaced taskspaces and local attachments. Removing the current default chooses
+the oldest surviving ID. Removing another namespace preserves the current
+default, and removing the final namespace leaves none. Other shared timestamps
+and local authorities retain their exact values. Shared replay uses current
+destination rows while retaining the recorded invocation.
+
+The portable namespace suite covers all three outer methods, exact retained
+rows, full-ID replay after reversed reads, owned requests, unchanged values,
+missing targets and SQL, capture-hook, publication and deferred commit rollback
+with fresh attempts on native and Node WASM. It remains required in browser CI.
+Ordinary calls use in-memory groups. Production capture, durable history and
+managed-image history integration remain pending. The CLI namespace deletion
+workflow continues to own its separate image callbacks and post-commit cleanup.
+
 ## HTTP namespace creation
 
 The namespace creation endpoint uses `services/namespaces.ts` and
