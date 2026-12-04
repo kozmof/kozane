@@ -611,6 +611,32 @@ browser CI. Request bodies do not select recording hooks or clocks. Schema and
 contracts remain unchanged. Ordinary requests use in-memory groups. Production
 capture and durable history remain pending.
 
+## HTTP taskspace removal with retained directories
+
+When the taskspace DELETE endpoint keeps a directory or finds it missing,
+`taskspace-service/mutate.ts` prepares one version 3 `taskspaces.remove`
+root through `db/taskspace-removal-action.ts`. The action records full namespace
+and taskspace IDs. Its host-only expected target stays outside the invocation.
+Removal allocates no IDs or clocks and keeps the existing `kept` or `missing`
+directory reply.
+
+Before the handler runs, an owned callback checks the selected shared fields and
+local path under the writer lock. A changed target refuses removal. Completion
+requires the shared identity and card links to be gone and the retained local
+attachment to match its original path, path kind and exact observation value and
+storage class. Missing local metadata stays absent. Global scopes, unrelated
+rows and local authorities retain their values. Shared replay deletes only shared
+identity and leaves destination attachments untouched.
+
+Native and Node WASM tests cover exact retained rows, opaque observations,
+full-ID replay, unplaced targets, owned inputs and stale target refusal. Trigger
+changes to attachments or resurrection of the shared record refuse publication.
+SQL, publication and deferred commit failures roll back the complete attempt and
+permit a fresh retry. Native endpoint tests record both directory outcomes and
+verify retained files. The portable suite is required in browser CI. Managed
+directory deletion retains its separate journal and still needs production
+action attribution. Production capture and durable history remain pending.
+
 ## Database-only taskspace services
 
 The outer create, rename and remove methods in `services/taskspaces.ts` use

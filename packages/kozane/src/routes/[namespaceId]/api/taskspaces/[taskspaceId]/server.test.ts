@@ -1,3 +1,7 @@
+import { createActionBindings } from "@kozane/core/actions";
+import * as removalActions from "../../../../../db/taskspace-removal-action.js";
+import { installCapturePrototype } from "../../../../../test-utils/action-capture.js";
+import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../../core/src/database.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   chmodSync,
@@ -432,6 +436,65 @@ describe("/[namespaceId]/api/taskspaces/[taskspaceId]", () => {
       expect(existsSync(join(tmpRoot, "tasks", "renamed"))).toBe(false);
     });
   });
+
+  it.each(["missing", "kept"] as const)(
+    "captures the actual HTTP shared deletion with directory %s",
+    async (outcome) => {
+      if (outcome === "missing") rmSync(join(tmpRoot, "tasks", "draft"), { recursive: true });
+      else useDefaultDir("elsewhere");
+      const history = await installCapturePrototype(db as unknown as SourceDB),
+        hooks = history.hooks("http-remove"),
+        original = removalActions.prepareTaskspaceRemovalAction;
+      const allocate = vi.fn(() => {
+          throw Error("Unexpected allocation");
+        }),
+        now = vi.fn(() => {
+          throw Error("Unexpected clock");
+        });
+      const recording = {
+        id: "http-taskspace-remove",
+        bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
+        persistence: {
+          enter: (tx: SourceTx, entry: Parameters<typeof hooks.enter>[1]) => hooks.enter(tx, entry),
+          leave: hooks.leave,
+          complete: hooks.complete,
+        },
+      };
+      const spy = vi
+        .spyOn(removalActions, "prepareTaskspaceRemovalAction")
+        .mockImplementation((options) =>
+          original({
+            ...options,
+            recording: recording as unknown as removalActions.TaskspaceRemovalRecording,
+          }),
+        );
+      try {
+        const response = await DELETE(event(db, namespaceId, taskspaceId, "DELETE"));
+        expect(await response.json()).toEqual({ ok: true, directory: outcome });
+        const runs = await history.runs();
+        expect(runs).toHaveLength(1);
+        expect(JSON.parse(runs[0].invocation!)).toEqual({
+          id: "http-taskspace-remove",
+          kind: "taskspaces.remove",
+          contractVersion: 3,
+          input: { args: { namespaceId, taskspaceId } },
+        });
+        expect(
+          await db.values(
+            sql`SELECT taskspace_id FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+          ),
+        ).toHaveLength(1);
+        expect(allocate).not.toHaveBeenCalled();
+        expect(now).not.toHaveBeenCalled();
+        expect(existsSync(join(tmpRoot, "tasks", "draft", "notes", "a.md"))).toBe(
+          outcome === "kept",
+        );
+        await history.verify();
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
 
   describe("DELETE", () => {
     it("deletes the record and its directory", async () => {

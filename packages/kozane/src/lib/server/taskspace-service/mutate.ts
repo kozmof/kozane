@@ -1,3 +1,5 @@
+import { prepareTaskspaceRemovalAction } from "../../../db/taskspace-removal-action.js";
+import { createServiceContext } from "../../../db/database.js";
 import type { DB } from "../../../db/database.js";
 import { TaskspaceServiceError } from "./errors.js";
 import { deleteTaskspace, updateTaskspace } from "../../../db/api/taskspace.js";
@@ -173,7 +175,19 @@ async function remove(locals: { db: DB }, params: TaskspaceParams) {
       rethrowDirectoryChange(error, "Failed to delete taskspace directory");
     }
   }
-  await deleteTaskspace({ db, taskspaceId: taskspace.id });
+  await prepareTaskspaceRemovalAction({
+    db,
+    context: createServiceContext(),
+    namespaceId: params.namespaceId,
+    taskspaceId: taskspace.id,
+    expected: {
+      namespaceId: taskspace.namespaceId,
+      scopeId: taskspace.scopeId,
+      name: taskspace.name,
+      path: taskspace.path,
+      pathKind: taskspace.pathKind,
+    },
+  })();
   return { ok: true, directory };
 }
 export function renameTaskspace(
