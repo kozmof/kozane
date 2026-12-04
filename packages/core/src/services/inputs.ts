@@ -17,6 +17,14 @@ export type CardCreateInput = {
   scopeId?: string;
   inventoryId?: string;
 };
+export type CardBatchCreateInput = {
+  partitionId: string;
+  layerId: string;
+  scopeId?: string;
+  contents: readonly string[];
+  posX?: number;
+  posY?: number;
+};
 export type CardUpdateFields = {
   content?: string;
   partitionId?: string;
@@ -65,3 +73,7 @@ export type InventoryTakeCardInput = { cardId: string } & (
 );
 export type InventoryTakeInput = { cards: readonly InventoryTakeCardInput[] };
 export type NamespaceCreateInput = NamedInput;
+export type TaskspaceCreateInput = NamedInput & { scopeId: string };
+export type TaskspaceRenameInput = NamedInput;
+/** Recreate a discovered identity. Null preserves an unplaced taskspace. Names stay exact. */
+export type TaskspaceReattachInput = { namespaceId: string | null; name: string };

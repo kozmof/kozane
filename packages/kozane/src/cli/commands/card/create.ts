@@ -1,10 +1,6 @@
-import { statSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { statSync } from "node:fs";
 import { storeImage, maintainImageAssets } from "../../../lib/server/image-assets.js";
-import { createInTx as createBatchInTx } from "../../../services/card-batch.js";
-import { createInTx } from "../../../services/cards.js";
 import { createServiceContext } from "../../../services/context.js";
-import { composeWrite } from "../../../db/database.js";
 /** `kozane card add` and `kozane card squash`. */
 import { readFileSync } from "node:fs";
 import { runWorkspaceCommand } from "../../lib/workspace-command.js";
@@ -17,9 +13,10 @@ import {
 } from "../../../db/schema.js";
 import { getAllLayers } from "../../../db/api/layer.js";
 import { shortId, shortIdMap } from "../../lib/short-id.js";
-import { resolvePartitionId, resolveLayerId, resolveScopeId } from "../../lib/card-refs.js";
 import { splitCardContent } from "../../../lib/squash.js";
-import { resolveNamespaceId } from "../../lib/namespace-selection.js";
+import { createCardBatchWithActions } from "../../lib/card-batch-action.js";
+import { createCardWithActions } from "../../lib/card-create-action.js";
+import { completeImageUploadsInTx } from "../../../db/api/image-upload.js";
 import { canvasBoundsForRoot } from "../../../lib/server/canvas.js";
 import { contentMaxForRoot } from "../../../lib/server/content-limit.js";
 import { type CardAddOptions, type CardSquashOptions } from "./options.js";
@@ -38,41 +35,27 @@ async function addCard(
   imageFile?: string,
 ): Promise<void> {
   await runWorkspaceCommand(async ({ db, root }) => {
-    let imagePath: string | undefined;
     if (imageFile !== undefined) {
       const stat = statSync(imageFile);
       if (!stat.isFile() || stat.size > 10 * 1024 * 1024) throw new Error("Invalid image file");
-      const path = await storeImage(root, imageFile, readFileSync(imageFile));
-      imagePath = join(root, ".kozane", "assets", "images", path.split("/").pop()!);
+      const path = await storeImage(root, db, imageFile, readFileSync(imageFile));
       rawContent = "kozane-image:" + path;
     }
     const context = createServiceContext({
       contentMax: contentMaxForRoot(root),
       ...canvasBoundsForRoot(root),
     });
-    // Resolve inside the writing transaction, as the HTTP route does, so a partition, layer, or
-    // scope deleted by another writer in between is reported as not found rather than as a
-    // foreign-key failure.
-    const { id, namespaceId, partitionId, layerId, scopeId } = await composeWrite(
+    const { id, namespaceId, partitionId, layerId, scopeId } = await createCardWithActions({
       db,
-      async (tx) => {
-        const namespaceId = await resolveNamespaceId(tx, options.namespace);
-        const partitionId = await resolvePartitionId(tx, namespaceId, options.partition);
-        const layerId = await resolveLayerId(tx, namespaceId, options.layer);
-        const scopeId = options.scope ? await resolveScopeId(tx, options.scope) : undefined;
-        const { id: cardId } = await createInTx(tx, context, namespaceId, {
-          partitionId,
-          layerId,
-          scopeId,
-          content: rawContent,
-          posX: options.x ?? 0,
-          posY: options.y ?? 0,
-        });
-        return { id: cardId, namespaceId, partitionId, layerId, scopeId };
-      },
-    ).catch((error) => {
-      if (imagePath) unlinkSync(imagePath);
-      throw error;
+      context,
+      namespace: options.namespace,
+      partition: options.partition,
+      layer: options.layer,
+      scope: options.scope,
+      content: rawContent,
+      x: options.x ?? 0,
+      y: options.y ?? 0,
+      completeLocal: completeImageUploadsInTx,
     });
     const [namespaces, partitions, cards, scopes, layers] = await Promise.all([
       db.select({ id: namespaceTable.id }).from(namespaceTable),
@@ -127,19 +110,16 @@ export async function cardSquash(
       contentMax: contentMaxForRoot(root),
       ...canvasBoundsForRoot(root),
     });
-    const { inventory, ids } = await composeWrite(db, async (tx) => {
-      const namespaceId = await resolveNamespaceId(tx, options.namespace);
-      const partitionId = await resolvePartitionId(tx, namespaceId, options.partition);
-      const layerId = await resolveLayerId(tx, namespaceId, options.layer);
-      const scopeId = options.scope ? await resolveScopeId(tx, options.scope) : undefined;
-      return createBatchInTx(tx, context, namespaceId, {
-        partitionId,
-        layerId,
-        scopeId,
-        contents,
-        posX: options.x ?? 0,
-        posY: options.y ?? 0,
-      });
+    const { inventory, ids } = await createCardBatchWithActions({
+      db,
+      context,
+      contents,
+      namespace: options.namespace,
+      partition: options.partition,
+      layer: options.layer,
+      scope: options.scope,
+      x: options.x ?? 0,
+      y: options.y ?? 0,
     });
 
     const [allCards, allInventories] = await Promise.all([

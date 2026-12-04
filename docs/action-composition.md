@@ -1,0 +1,1323 @@
+# Action composition
+
+The internal composition API records a callback's direct action calls and replays
+the recorded list. It is opt-in. Existing `composeWrite` callers retain their
+current transaction API until they are migrated. Stamping remains disabled.
+
+## Record a composition
+
+`packages/core/src/actions/composition.ts` provides `composeActions` and a
+version 1 registry factory with the built-in `system.compose` handler. Supply
+registered resource handlers, a fresh recording binding provider, registered
+read helpers and the adapter database.
+
+The [service registry](action-execution-scopes.md#dispatch-real-service-actions)
+installs the core database handlers together with the composition interpreter.
+It requires explicit host recovery handlers for every local-only kind.
+
+The callback receives `read` and `dispatch`. `read` calls a registered helper
+with copied JSON-compatible input. A helper receives query builders and relational
+reads without raw SQL or mutation methods. `dispatch` takes a stable path, a
+syncable action kind and its complete invocation envelope. Await dispatches
+sequentially. Returned values and reader results can resolve arguments for later
+calls in the same transaction.
+
+Input copying, path iteration and reader preparation reserve the callback facade
+until preparation finishes. Reentrant reads or dispatches fail before a reader
+or child handler runs. Catching those errors still rolls back earlier children
+and history. Independent readers may finish concurrently after preparation, while
+the execution scope continues to check SQL and child ownership.
+
+Direct transaction, raw SQL and record access through the callback facade is
+refused. Attempted access latches a root failure even when the callback catches
+it. Reader validation errors, child errors and outstanding work use the same
+[execution-scope failure latch](action-execution-scopes.md). A later failure rolls
+back earlier child writes.
+
+Local-only action kinds are excluded from the typed dispatcher and rejected at
+runtime. Their recovery handlers are never invoked by composition. Registered
+read helpers remain trusted application code. Shared-table read footprints and
+production reader registration must be settled before sync activation.
+
+Reader descriptors are copied once, then their preparation and read functions
+are validated on that copy. Recording uses the frozen result without rereading
+the caller's descriptor. Missing copied functions are refused before the root
+starts, so neither the callback nor child writes run. Replay continues to use
+the recorded children without invoking recording-time readers.
+
+For shared taskspace lifecycle children, use `composeActionsV2` from
+`actions/composition-v2.ts` with `createServiceActionRegistryV2`. This pair uses
+contract 2 and supports schemas 20–39. Creation, label changes and removal affect
+shared rows only. The five taskspace file methods remain excluded. Version 1
+continues to exclude all taskspace lifecycle and file methods. Each wrapper
+refuses the other contract's registry before running its callback.
+The registry is retained once and checked inside the shared recording boundary.
+A changing caller getter cannot substitute a different registry after that check.
+See the [version 2 services](action-execution-scopes.md#replay-shared-taskspace-actions-with-version-2).
+
+Use `composeActionsV3` with `createServiceActionRegistryV3` to include
+`system.import` children. Contract 3 inherits version 2 database intents and adds
+the complete shared import envelope. Imports, edits, shared taskspace lifecycle
+operations and explicit repair share the same action transaction. Nested
+serialized compositions use the same contract. See
+[shared imports](action-execution-scopes.md#import-shared-rows-inside-an-action).
+
+## Freeze the root invocation
+
+The committed root input contains only direct children in invocation order.
+Each child includes its action ID, stable path, kind and original envelope.
+
+```json
+{
+  "args": {},
+  "body": {
+    "children": [
+      {
+        "id": "child-action-id",
+        "path": ["edit", "card-id"],
+        "kind": "cards.update",
+        "input": {
+          "args": { "namespaceId": "namespace-id", "cardId": "card-id" },
+          "body": { "content": "Edited text" }
+        }
+      }
+    ]
+  }
+}
+```
+
+The initial root entry is provisional while the recording callback runs. The
+completion hook receives the finalized root invocation and its root execution
+record before the adapter commits. Persist those values together with all child
+executions, bindings and effects. A completion-hook or commit failure must publish
+no group. The helper returns the finalized result only after successful commit.
+
+Input snapshots are copied before dispatch and frozen at completion. Changing a
+caller's input while a child is pending cannot change its recorded invocation.
+All children use the root registry's contract version.
+
+## Replay the frozen list
+
+`replayComposition` accepts the matching root invocation and recorded binding map.
+It supports all three registry versions without rerunning a callback.
+It supplies no callback or recording-time reader functions. The registered handler
+interprets the list sequentially and checks each bound child ID before entering
+that child's handler. New allocations remain forbidden during replay.
+
+Replay retains its selected session or database and checks the kind on its copied
+envelope. It owns and freezes input before preparing the recorded bindings.
+Caller getters cannot switch to a different root kind or destination, and binding
+preparation cannot change the children that will execute. Preparation errors
+reject the returned Promise.
+
+Named child handlers own their descendants. Their execution records are retained
+for audit, and are not flattened into additional root-list calls. Nested serialized
+compositions follow the same rule. A malformed envelope, duplicate ID or path,
+local-only child or child-ID mismatch aborts the entire group.
+
+Supply `db` to replay in a standalone adapter transaction. Within
+`withActionReplayTransaction`, supply its `session` instead. The composition and
+its descendants then share one root savepoint with a fresh execution scope.
+A failed descendant rolls back the composition before replay rejects. Later
+roots can proceed after the caller handles the error. The outer transaction
+commits all successful roots and orchestration bookkeeping together. See
+[replay transaction boundaries](action-execution-scopes.md#replay-roots-inside-one-transaction).
+
+Intent replay assumes that the caller has installed the intended starting state.
+It does not undo an origin's existing materialized rows. Authoritative and rebase
+history selection, baseline restoration and production reconciliation remain
+separate integration work.
+
+## HTTP layer writes
+
+The layer HTTP endpoints use `services/layers.ts` and
+`db/layer-actions.ts` to prepare one version 3 root per request. Shared preparation
+in `db/service-actions.ts` serves the HTTP resource adapters.
+Creation, rename, removal and reordering dispatch their existing `layers.*` kinds with
+the original body and full route IDs. Preparation owns database routing,
+context, input arrays, binding providers and capture hooks before execution.
+Service results remain the HTTP replies.
+
+Creation binds its layer ID and appends above the namespace's current maximum
+position. Rename preserves trimming and duplicate-name errors. Removal refuses
+the default layer and moves cards to the current default layer with the existing
+stacking reply. Reordering requires every namespace layer exactly once. These
+operations allocate no clocks. Existing card timestamps, local attachments and
+other shared state retain their values. Repeating a rename or a contiguous
+ordering retains one execution and the existing SQL update effects even when
+the final rows do not change.
+
+The application boundary restores duplicate-name wording after rollback only
+when the layer handler failed with a matching unique constraint. Capture-hook
+failures retain their original identity through adapter normalization. A failed
+rollback retains its unavailable-connection error. SQL, capture, entity allocation
+and deferred commit failures roll back shared changes and publication together.
+Each retry requires fresh bindings.
+
+Native and Node WASM tests cover all four operations, shared replay, no-change
+history, exact timestamps, local authorities, owned preparation and failure
+rollback. The portable suite is required in browser CI. Separate endpoint tests
+exercise trusted recording hooks and the existing response and error contracts.
+Request body fields cannot supply recording hooks. Ordinary requests use UUIDv7
+roots and in-memory groups. Production capture and durable history remain pending.
+
+## HTTP partition writes
+
+The partition HTTP endpoints use `services/partitions.ts` and
+`db/partition-actions.ts` to prepare one version 3 `partitions.create`,
+`partitions.rename` or `partitions.remove` root per request. They share the
+owned preparation and error handling used by layer actions. The original body
+and full route IDs remain in the invocation. Service results remain the HTTP
+replies. Trusted recording requires complete capture hooks supplied separately
+from request bodies.
+
+Creation binds one partition ID. Ordinary calls use UUIDv7 IDs, preserving
+creation-based ordering and palette assignment. Rename retains name trimming,
+limits, duplicate-name wording and namespace checks. Removal refuses the default
+partition and moves its cards to the namespace's current default in the same
+transaction. Only the affected cards' partition IDs change. Their layers,
+stacking, positions, inventory slots, glue, scope memberships, taskspace links
+and exact historical timestamps remain intact.
+
+Replay uses the recorded full target IDs and creation bindings. Removal still
+uses the destination's current default, as the existing contract specifies.
+Shared replay leaves local attachments and observations untouched. These
+operations allocate no clocks. A repeated rename retains one execution and
+the existing no-change SQL update effect.
+
+Native and Node WASM tests cover all three operations, replay after default
+changes, exact rows, local authorities, owned inputs and hooks, required recording
+capabilities, getter reads and rollback after SQL, card reassignment, publication,
+commit or allocation failures. Failures preserve earlier state and permit fresh
+retries. Separate endpoint tests verify captured requests and existing replies and errors. The
+portable suite is required in browser CI. The schema and contracts remain
+unchanged. Ordinary requests use in-memory groups. Production capture and durable
+history remain pending.
+
+## HTTP warp writes
+
+The warp HTTP endpoints use `services/warps.ts` and `db/warp-actions.ts` to
+prepare one version 3 `warps.create`, `warps.update` or `warps.remove` root per
+request. They share input, context, binding and capture-hook ownership with layer
+and partition actions. The original body and full route IDs remain in the
+invocation. Creation and position updates return the whole stored warp row.
+Removal retains its existing reply and namespace checks.
+
+Creation binds one warp ID. Ordinary calls use UUIDv7 IDs to preserve creation
+ordering and marker numbering. These operations allocate no clocks. Position
+validation, configured canvas limits and whole-pixel rounding remain in the
+existing shared service. Preparation snapshots the request's service context
+before entry. Version 3 replay applies the destination's service context to the
+original coordinates, so different canvas limits can produce different stored
+positions. The recorded invocation remains unchanged.
+
+Only the selected warp rows change. Shared historical timestamps, card state,
+taskspace attachments and other local authorities retain their values. A repeated
+position update retains one execution and the existing no-change SQL update
+effect. Capture-hook errors keep their identity through adapter normalization.
+Warp failures do not use the duplicate-name wording reserved for layers and
+partitions.
+
+Native and Node WASM tests cover all three operations, full-ID replay, context
+ownership, changed destination limits, exact retained rows, local metadata,
+getter reads, no-change updates and SQL, publication, commit and allocation
+rollback with fresh attempts. Existing layer and partition suites verify the
+shared preparation change. Separate endpoint tests cover trusted recording,
+configured limits, replies and HTTP errors. The portable suite is required in
+browser CI. Request bodies do not select recording hooks. Schema and contracts
+remain unchanged. Ordinary requests use in-memory groups. Production capture
+and durable history remain pending.
+
+## HTTP inventory writes
+
+The inventory HTTP endpoints use `services/inventories.ts` and
+`db/inventory-actions.ts` to prepare one version 3 root per request. They dispatch
+the existing `inventories.create`, `inventories.update`, `inventories.remove`,
+`inventories.stow` and `inventories.take` kinds through shared service preparation.
+The original body, nested card arrays and full route IDs remain in the invocation.
+Preparation owns those inputs, database routing, context, bindings and capture
+hooks before entry. Service results remain the HTTP replies.
+
+Creation binds one inventory ID. Ordinary calls use UUIDv7 IDs and retain
+creation-based ordering. Names keep their existing trimming and length checks.
+Empty and duplicate inventory names remain valid. Creation and updates return
+the whole stored inventory row. Position changes keep configured canvas limits
+and whole-pixel rounding. Version 3 replay applies the destination service context
+to original coordinates without rewriting the invocation.
+
+Stowing preserves caller order, explicit and automatic slot planning, displaced
+card placements, slot limits and glue cleanup. Taking cards clears both storage
+fields and applies supplied clamped positions or keeps previous canvas positions.
+Removal releases held cards in the same transaction and retains their canvas
+coordinates. The existing placement, cleared-card, released-card and take replies
+remain intact. These operations allocate no clocks. Card timestamps, other retained
+fields, scope memberships, taskspace attachments and local authorities keep their
+exact values.
+
+A same-slot stow still records one execution with no row effects. Repeated name
+or position updates retain their existing no-change SQL effects. SQL, storage,
+publication, commit and allocation failures roll back rows and history together.
+Fresh retries require new bindings. Capture-hook errors retain their identity
+through adapter normalization. Inventory failures do not use duplicate-name
+wording reserved for layers and partitions.
+
+Native and Node WASM tests cover all five operations, full-ID replay, destination
+context, owned nested inputs and hooks, getter reads, exact historical rows,
+local metadata, no-change history and rollback with fresh attempts. Separate
+endpoint tests verify actual captured requests, replies and HTTP errors. Existing
+resource and storage suites verify the shared preparation change. The portable
+suite is required in browser CI. Request bodies do not select recording hooks.
+Schema and contracts remain unchanged. Ordinary requests use in-memory groups.
+Production capture and durable history remain pending.
+
+## HTTP glue writes
+
+The glue HTTP endpoints use `services/glues.ts` and `db/glue-actions.ts` to
+prepare one version 3 `glues.create` or `glues.remove` root per request. They
+share input, context, binding and capture-hook ownership with the other resource
+adapters. The invocation retains the namespace route ID and original card array
+in caller order. Service results remain the HTTP replies.
+
+Creation binds one new glue ID and groups exactly the selected cards. It removes
+their earlier memberships, dissolves groups left with fewer than two members and
+reports cleared leftovers. Groups with at least two surviving members retain
+their existing identity. Grouping a whole existing selection still creates a
+new bound identity. Creation retains the stored-card refusal, and both methods
+retain namespace, minimum selection, uniqueness and batch-limit checks.
+
+Removal returns selected and cleared leftover card IDs. A selected card with no
+group still records one execution without row effects. Removing a stored
+ungrouped card leaves its inventory and slot intact. Card widths, positions,
+stacking, exact historical timestamps, scope memberships, taskspace links and
+local authorities retain their values. These operations allocate no clocks.
+Ordinary roots and new groups use UUIDv7 IDs.
+
+Native and Node WASM tests cover explicit selections, group replacement and
+survival, orphan cleanup, full-ID replay, owned arrays and hooks, getter reads,
+exact rows and local metadata, no-effect history and SQL, publication, commit
+and allocation rollback with fresh attempts. Allocation failures after earlier
+group removals restore the original memberships. Separate endpoint tests verify
+captured requests, cleared-card replies and HTTP compatibility. Existing resource,
+grouping and storage suites remain required. The portable suite is required in
+browser CI. Request bodies do not select recording hooks. Schema and contracts
+remain unchanged. Ordinary requests use in-memory groups. Production capture
+and durable history remain pending.
+
+## HTTP scope writes
+
+The scope HTTP endpoints use `services/scopes.ts` and `db/scope-actions.ts` to
+prepare one version 3 root for creation, rename, board removal, membership
+changes or area changes. The shared service boundary owns original bodies,
+card arrays, rectangles, full route IDs, context, bindings and capture hooks.
+Service results remain the HTTP replies.
+
+Creation remains workspace-wide and works without namespaces. Its invocation
+uses an explicit empty `namespaceId` routing argument, as the existing version 3
+handler ignores that argument. Rename also remains global and does not require
+the routing namespace to exist. Both retain trimmed names and exact duplicate-name
+errors. Creation binds the scope ID, and area creation binds the area ID.
+These operations allocate no clocks.
+
+Board removal clears only the scope's card memberships and areas in the selected
+namespace. It keeps the scope while any card, area or taskspace still references
+it, including unplaced taskspaces. It deletes an otherwise unused scope.
+Membership changes preserve namespace checks, stored-card eligibility, selection
+order, uniqueness and batch limits. Adding existing members or removing absent
+members retains an execution without row effects.
+
+Area updates and removal require matching namespace, scope and area IDs.
+Creation and updates retain configured canvas limits, minimum sizes and integer
+rounding. Replay uses the destination context's limits with the original
+rectangle. Repeated rename and area updates retain existing SQL effects even
+when their final rows do not change. Card fields, exact historical timestamps,
+unrelated scopes and areas, and local authorities retain their values.
+
+Native and Node WASM tests cover every operation, global creation without
+namespaces, retained references, full-ID replay, owned inputs, limits and hooks,
+getter reads, no-op history and SQL, publication, commit and allocation rollback
+with fresh attempts. Separate endpoint tests verify actual captured requests,
+area replies and HTTP compatibility. The portable suite is required in browser
+CI. Request bodies do not select recording hooks. Schema and contracts remain
+unchanged. Ordinary requests use in-memory groups. Production capture and durable
+history remain pending.
+
+## Namespace administration services
+
+The outer rename, removal and default-selection methods in
+`services/namespaces.ts` use prepared version 3 roots through
+`db/namespace-actions.ts`. Preparation owns full namespace IDs, original input,
+context, bindings and recording hooks. These operations allocate no entity IDs
+or clocks. Read methods and transaction-bound variants retain their existing
+interfaces.
+
+Renaming keeps trimming, name limits, duplicate names and the complete reply.
+Default selection retains the requested full ID and records repeated selections.
+Removal retains namespace cascades, orphan glue cleanup, global scopes,
+unplaced taskspaces and local attachments. Removing the current default chooses
+the oldest surviving ID. Removing another namespace preserves the current
+default, and removing the final namespace leaves none. Other shared timestamps
+and local authorities retain their exact values. Shared replay uses current
+destination rows while retaining the recorded invocation.
+
+The portable namespace suite covers all three outer methods, exact retained
+rows, full-ID replay after reversed reads, owned requests, unchanged values,
+missing targets and SQL, capture-hook, publication and deferred commit rollback
+with fresh attempts on native and Node WASM. It remains required in browser CI.
+Ordinary calls use in-memory groups. Production capture, durable history and
+managed-image history integration remain pending. The CLI namespace deletion
+workflow continues to own its separate image callbacks and post-commit cleanup.
+
+## HTTP namespace creation
+
+The namespace creation endpoint uses `services/namespaces.ts` and
+`db/namespace-actions.ts` to prepare one version 3 `namespaces.create` root.
+The shared service boundary owns the original body, database, context, binding
+provider and capture hooks before execution. Its invocation uses empty routing
+arguments. The complete service result remains the HTTP reply.
+
+Creation binds three distinct entity IDs for the namespace, default partition
+and default layer. All three rows commit with capture publication in the same
+transaction. The service trims and validates the name, permits duplicate
+namespace names and leaves the existing default namespace selected. Even the
+first created namespace has `isDefault: false`. Its initial partition and layer
+use their existing default names and flags. Creation allocates no clocks and
+preserves unrelated shared rows, exact historical timestamps and local authorities.
+
+Native and Node WASM tests cover populated workspaces and workspaces without
+namespaces, original input ownership, getter reads, bound-ID replay, absent replay
+bindings, identity collisions and SQL failure at each insert. Allocation,
+publication and deferred commit failures restore earlier inserts and local work.
+Fresh attempts use new binding providers. Capture-hook errors retain their
+identity. Namespace identity conflicts do not receive duplicate-name wording.
+Native endpoint tests separately verify captured requests, all three IDs,
+complete replies, duplicate names, invalid input and ordinary requests.
+
+The portable suite is required in browser CI. Schema and contracts remain
+unchanged. Ordinary requests use in-memory groups. Production capture and durable
+history remain pending. Other namespace service aliases retain their existing
+boundaries, and namespace listing and lookup remain reads.
+
+## HTTP card positions, assignments and stacking
+
+The card position, layer, partition and stacking endpoints use
+`services/cards.ts` and `db/card-placement-actions.ts` to prepare version 3
+`cards.updatePositions`, `cards.setLayer`, `cards.setPartition` and
+`cards.setStacking` roots. Each request records its full namespace ID and
+original body. The shared service boundary owns nested position rows, card
+arrays, context, bindings and capture hooks before execution. Service results
+remain the HTTP replies.
+
+Positions retain canvas clamping and integer rounding, including return
+positions for stored cards. Replay uses the destination context's limits with
+the original coordinates. Layer assignment moves arriving cards above the
+destination's current stack in relative stacking and ID order. Cards already on
+that layer keep their values. Partition assignment changes only the partition
+ID. Front and back operations handle each layer separately and preserve relative
+order. Repeating a selection already at the requested edge does not drift.
+Layer and stacking replies retain the assigned stacking values.
+
+These operations allocate no entity IDs or clocks. Storage slots, glue groups, scope
+memberships, taskspace links, content, pinned widths, exact historical timestamps
+and local authorities retain their values. Already assigned layers and selections
+at a stack edge retain one execution without row effects. Repeated position and
+partition assignments retain the existing SQL effects even when rows do not
+change. Namespace, target, unique selection, batch-limit and direction checks
+remain in the service handlers.
+
+Native and Node WASM tests verify exact rows, full-ID replay, destination limits
+and stacks, caller-owned arrays, nested inputs, hooks and getter reads. They
+cover no-op history, SQL refusal, later-batch rollback, capture publication and
+deferred commit failure with fresh attempts. Separate endpoint tests verify
+captured requests, stored positions, stacking replies and HTTP compatibility.
+The portable suite is required in browser CI. Request bodies do not select
+recording hooks. Schema and contracts remain unchanged. Ordinary requests use
+in-memory groups. Production capture and durable history remain pending.
+
+## HTTP card namespace moves
+
+The card namespace move endpoint uses `services/cards.ts` and
+`db/card-placement-actions.ts` to prepare one version 3 `cards.move` root.
+It retains the full source namespace ID, destination ID and original card array.
+The shared service boundary owns routing, input, context, bindings and capture
+hooks before execution. The existing `{ok: true}` result remains the HTTP reply.
+
+The move matches destination partitions and layers by their exact source names.
+Missing names create bound identities, including blank and padded historical
+names. Multiple missing names receive distinct stable bindings and deterministic
+creation order. Each table decides its allocation paths independently. A single
+missing name retains the legacy path. Replay uses those recorded identities and
+the destination's current stack bounds. A changed set of matching names that
+requires an unrecorded allocation path refuses replay and rolls back.
+
+Cards leave their inventories at their retained canvas positions. Selected cards
+leave glue groups, groups with at least two surviving members retain their
+identity, and orphan memberships are removed. Taskspace links placed outside
+the destination are cleared. Unplaced and destination taskspace links remain. Scope memberships,
+pinned widths, content, exact historical timestamps, unrelated shared rows and
+local authorities retain their values. The move allocates no clocks.
+
+Native and Node WASM tests cover exact name remapping, matching targets, legacy
+and multiple-name bindings, full-ID replay after reversed reads, current stacks,
+owned inputs and hooks, getter reads and validation. SQL refusals during remapping,
+ungluing and storage release restore earlier changes. Allocation, publication,
+deferred commit and later-batch failures roll back with fresh attempts. Native
+endpoint tests separately verify actual captured requests, bound IDs, matching
+targets, replies and HTTP compatibility. The portable suite is required in browser
+CI. Request bodies do not select recording hooks. Schema and contracts remain
+unchanged. Ordinary requests use in-memory groups. Production capture and durable
+history remain pending.
+
+## HTTP card creation
+
+The card creation endpoint uses `services/cards.ts` and
+`db/card-creation-actions.ts` to prepare one version 3 `cards.create` root.
+It owns the namespace ID, original body, context, bindings, capture hooks and
+local completion callback before execution. Creation binds the card ID and one
+nonzero clock for both shared timestamps. Existing complete card, inventory and
+placement replies remain the HTTP result.
+
+The shared handler retains content normalization and limits, configured position
+clamping and rounding, explicit or default layers, current stacking, scope
+membership and automatic storage planning. Existing historical rows, timestamps
+and unrelated local authorities keep their exact values.
+
+The Node adapter runs upload-pin completion after shared creation succeeds and
+before capture publication. Installed pins with current card references complete
+inside the same transaction. Their original creation and installation timestamps
+remain opaque. Other pins and local authorities retain their values. Upload
+completion keeps its existing local clock and consumes no action bindings.
+The callback remains outside serialized input. Shared replay creates the card
+without running destination upload completion. Replay retains the recorded card
+ID and clock while using destination limits and current stacking.
+
+The shared preparation helper accepts an optional trusted local completion
+callback. It validates and retains that callback once, runs it before the capture
+completion hook and preserves callback errors through adapter normalization.
+SQL, local work, capture publication and commit failures roll back shared rows,
+pins and history together. Failed attempts require fresh bindings.
+
+Native and Node WASM tests cover exact replies and retained rows, scopes, storage,
+clamping, bound replay, local completion ordering, opaque pin timestamps, owned
+inputs and callbacks, getter reads and invalid clocks. Native endpoint tests
+separately verify captured requests, automatic storage, real pin completion and
+HTTP compatibility. Existing resource, creation and upload completion suites
+remain required. The portable suite is required in browser CI. Request bodies
+do not select recording hooks, local callbacks or clocks. Schema and contracts
+remain unchanged. Ordinary requests use in-memory groups. Production capture,
+durable history and managed-image history integration remain pending.
+
+## HTTP card deletions
+
+The single-card and batch DELETE endpoints use prepared version 3
+`cards.removeOne` and `cards.remove` roots through `services/cards.ts`
+and `db/card-deletion-actions.ts`. Preparation owns the full routing IDs,
+original input, context, recording hooks and optional host callbacks. Deletions
+allocate no entity IDs or clocks. Replies, namespace validation, card removal,
+scope membership cleanup and orphan glue cleanup retain their existing behavior.
+Surviving cards keep their exact timestamps, and taskspace records and local
+attachments remain available.
+
+An owned entry callback captures image references after capture entry and before
+the shared handler under the same writer lock. Local completion queues cleanup
+requests before publication. File cleanup runs only after commit. Failed
+transactions can leave harmless retry requests whose workers recheck references,
+upload pins and retained history before removing bytes. Shared replay never runs
+these host callbacks or queues image cleanup.
+
+Portable native and Node WASM tests cover retained rows, local authorities,
+full-ID replay, owned inputs and callbacks, validation and rollback after SQL,
+entry, completion, publication and deferred commit failures. Host tests cover
+shared image references, retained history, cleanup retries and replay without file
+work. Endpoint tests verify both recorded roots and HTTP replies. The portable
+suite is required in browser CI. Ordinary requests use in-memory groups.
+Production capture, durable history and managed-image history integration remain
+pending.
+
+## HTTP card updates
+
+The card update endpoint uses `services/cards.ts` and
+`db/card-update-actions.ts` to prepare one version 3 `cards.update` root.
+It owns the full namespace and card IDs, original body, context, bindings, capture
+hooks and local completion callback before execution. The complete content,
+stacking, inventory and placement reply remains the HTTP result.
+
+Text requests bind one nonzero clock. Only changed normalized text replaces
+`updated_at`. Repeating the same text keeps the stored timestamp and still
+records its request clock and existing SQL effects. Field-only edits bind no
+clock and preserve both shared timestamps exactly. Updates allocate no entity
+IDs. An already assigned layer can retain one execution without row effects.
+
+Position edits keep configured clamping and integer rounding. Width validation
+and clearing with null remain unchanged. Layer edits restack against current
+destination rows, and explicit stacking values override that restack in both
+stored rows and replies. Partition and layer ownership checks stay inside the
+transaction. Scope memberships, glue, taskspace links and unrelated fields retain
+their values. Longer stored text retains inventory refitting and reports actual
+placements while preserving neighboring card timestamps.
+
+The owned host callback completes linked installed upload pins after shared
+changes and before capture publication in the same transaction. Original upload
+timestamps remain opaque, and other local authorities retain their values.
+Shared replay leaves destination upload bookkeeping untouched. It uses recorded
+text clocks, current destination stacks and the executing context's limits.
+
+Native and Node WASM tests cover exact retained rows, complete replies, text and
+field clocks, no-change effects, no-effect layer history, storage refits, replay,
+owned inputs and callbacks, getter reads and validation. SQL refusals after an
+earlier restack or text update roll back partial work. Clock, local completion,
+publication and deferred commit failures permit fresh attempts after rollback.
+Native endpoint tests separately verify captured requests, field edits, refit
+replies, real upload-pin completion and HTTP compatibility. The portable suite is
+required in browser CI. Request bodies do not select recording hooks, local
+callbacks or clocks. Schema and contracts remain unchanged. Ordinary requests
+use in-memory groups. Production capture, durable history and managed-image
+history integration remain pending.
+
+## HTTP card splitting
+
+The card `squash` endpoint uses `services/cards.ts` and
+`db/card-squash-actions.ts` to prepare one version 3 `cards.squash` root.
+It owns the namespace ID, original body, context, bindings and capture hooks
+before execution. The existing inventory, piece and stacking replies
+remain the HTTP result.
+
+The root binds the new inventory ID, each piece ID and one creation clock.
+Every piece uses that clock for both shared timestamps, including across insert
+batches. Card clocks must be nonzero and representable as dates. Zero remains a
+legacy SQLite clock sentinel and is refused inside action execution.
+
+Splitting keeps text order and inherits the source's partition, layer, taskspace,
+pinned width and scope memberships. Pieces enter the new inventory unglued.
+The source leaves its glue group and is deleted only after the pieces and their
+memberships are inserted. Groups with at least two surviving members keep their
+identity. Cards above the source on its layer are raised to make room. Retained
+card timestamps, unrelated rows and local authorities keep their exact values.
+
+Layout skips occupied canvas positions and keeps stored return positions from
+blocking slots. It retains canvas clamping and current namespace inventory
+numbering. Replay uses destination rows and limits with recorded identities and
+timestamps. Missing or foreign sources, stored cards, indivisible text, excess
+pieces and inventory capacity failures retain their service refusals.
+
+Native and Node WASM tests cover complete replies, exact effects and retained
+rows, inherited memberships, layout, inventory numbering, glue survival, bound
+replay, owned inputs and hooks, getter reads and invalid clocks. SQL refusals at
+stacking, inventory creation, piece insertion, scope insertion, ungluing and
+source deletion roll back the whole root. Allocation, clock, later-batch,
+publication and deferred commit failures permit fresh attempts after rollback.
+Native endpoint tests separately verify captured requests, IDs, the shared clock,
+complete replies and HTTP compatibility. The portable suite is required in
+browser CI. Request bodies do not select recording hooks or clocks. Schema and
+contracts remain unchanged. Ordinary requests use in-memory groups. Production
+capture and durable history remain pending.
+
+## HTTP managed taskspace deletion
+
+Managed taskspace DELETE requests retain their directory journal. The host commits
+a pending intent before removing the directory. After disk work, it uses
+`db/managed-taskspace-removal-action.ts` to prepare one version 3
+`taskspaces.remove` root with full namespace and taskspace IDs. The journal ID,
+paths, directory identity and callbacks stay outside the shared invocation.
+Removal allocates no entity IDs or shared clocks.
+
+The journal confirmation runner checks pending evidence, the original shared
+snapshot and the absent directory under the writer lock before the shared
+handler deletes identity and clears card links. Local completion assembles the
+existing reply, confirms the journal and rechecks the receipt, attachment and disk
+outcome before capture publication. Shared deletion and journal confirmation
+commit together. Retained attachment observations keep their exact SQL values and
+storage classes.
+
+A failed shared handler, local confirmation, publication or commit rolls back the
+confirmation transaction. Completed disk work remains absent, and the earlier
+shared record and pending journal remain available for reviewed recovery. The
+existing HTTP recovery message is retained. Shared replay performs only the
+recorded shared deletion without deleting files or confirming destination-local
+journals.
+
+Portable native and Node WASM tests verify callback ordering, complete capture,
+owned routing and callbacks, exact retained rows, shared replay and rollback with
+fresh attempts. Native endpoint tests capture success, publication failure and
+failed commit after real disk deletion and verify read-only recovery inspection.
+Existing journal, directory, recovery and layout suites cover retained host
+behavior. The portable suite is required in browser CI. Managed moves, reviewed
+recovery writes, directory creation and production capture attribution remain
+pending.
+
+## HTTP taskspace labels with retained directories
+
+The compatibility PATCH endpoint uses a prepared version 3 `taskspaces.rename`
+root when it keeps the directory or the normalized label is unchanged.
+`taskspace-service/mutate.ts` owns the original name field before the taskspace
+queue. `db/taskspace-kept-label-action.ts` records that name and full namespace
+and taskspace IDs. The existing endpoint continues to ignore other body fields.
+Managed directory moves retain their separate journal.
+
+An owned callback checks the selected shared fields and local path under the
+writer lock before changing the label. Completion rechecks the expected label,
+placement and attachment and assembles the existing path reply in the same
+transaction before capture publication. Attachment observations retain their
+exact values and SQL storage classes. Missing local metadata stays absent.
+Rename requests bind one clock, including epoch zero, without allocating IDs.
+Repeating normalized text records its clock and existing SQL effects while
+keeping the stored timestamp. Unplaced taskspaces remain visible. Shared replay
+uses the recorded name and clock without changing destination attachments or
+running host checks.
+
+Native and Node WASM tests cover exact rows and replies, owned input, stale
+host targets, opaque observations, replay and rollback after SQL, shared or local
+trigger changes, capture-hook, publication and deferred commit failures with fresh
+attempts. Native endpoint tests capture kept, missing and unchanged-directory
+cases and verify retained files and request compatibility. The portable suite is
+required in browser CI. Production capture, durable history and managed directory
+move attribution remain pending.
+
+## HTTP taskspace removal with retained directories
+
+When the taskspace DELETE endpoint keeps a directory or finds it missing,
+`taskspace-service/mutate.ts` prepares one version 3 `taskspaces.remove`
+root through `db/taskspace-removal-action.ts`. The action records full namespace
+and taskspace IDs. Its host-only expected target stays outside the invocation.
+Removal allocates no IDs or clocks and keeps the existing `kept` or `missing`
+directory reply.
+
+Before the handler runs, an owned callback checks the selected shared fields and
+local path under the writer lock. A changed target refuses removal. Completion
+requires the shared identity and card links to be gone and the retained local
+attachment to match its original path, path kind and exact observation value and
+storage class. Missing local metadata stays absent. Global scopes, unrelated
+rows and local authorities retain their values. Shared replay deletes only shared
+identity and leaves destination attachments untouched.
+
+Native and Node WASM tests cover exact retained rows, opaque observations,
+full-ID replay, unplaced targets, owned inputs and stale target refusal. Trigger
+changes to attachments or resurrection of the shared record refuse publication.
+SQL, publication and deferred commit failures roll back the complete attempt and
+permit a fresh retry. Native endpoint tests record both directory outcomes and
+verify retained files. The portable suite is required in browser CI. Managed
+directory deletion uses its [journaled confirmation action](#http-managed-taskspace-deletion).
+Production capture and durable history remain pending.
+
+## Database-only taskspace services
+
+The outer create, rename and remove methods in `services/taskspaces.ts` use
+prepared version 3 roots through `db/taskspace-actions.ts`. Preparation owns
+full routing IDs, original input, context, bindings and capture hooks. These
+methods return shared records or the existing removal reply. Local directory
+attachments and filesystem work stay outside these actions.
+
+Creation binds the taskspace ID and one clock for both timestamps. It retains
+namespace and scope validation, trimmed names and the closed input envelope.
+Renaming binds one clock and keeps the stored timestamp when normalized text is
+unchanged. Removal allocates no clocks or IDs, clears linked card references and
+preserves card timestamps. Unplaced taskspaces remain visible to existing
+namespaces. Foreign taskspaces are refused. All three operations preserve local
+attachments, including metadata for absent shared records, and other local
+authorities. A recorded epoch-zero taskspace clock remains valid.
+
+Native and Node WASM tests cover exact rows and replies, bindings, shared replay,
+owned requests, validation, local authorities and rollback after SQL, capture-hook,
+publication and deferred commit failures with fresh attempts. The portable suite
+is required in browser CI. Ordinary calls use in-memory groups. The separate HTTP
+label workflow retains its atomic local reply reader. Directory creation,
+confirmation, compensation and recovery retain their existing host journals and
+still need production action attribution. Production capture and durable history
+remain pending.
+
+## HTTP taskspace labels
+
+The taskspace `/label` endpoint uses `db/taskspace-label-action.ts` to prepare
+one version 3 `taskspaces.rename` root. It owns the database, namespace and
+taskspace IDs, original label input, context, recording hooks and reply reader
+before waiting in the existing taskspace queue. File operations continue to use
+that queue, so a label change and an editor write retain their ordering.
+
+The recorded envelope contains full routing IDs and the supplied name. The
+existing shared service validates namespace visibility and trims the name. One
+clock binding supplies the label timestamp without allocating entity or child
+IDs. An unchanged normalized name retains its stored timestamp while recording
+the clock. A recorded Unix epoch clock remains valid for taskspaces.
+
+After the shared handler finishes, an owned host callback reads the existing
+attachment reply in the same transaction before capture publication. It reads
+identity, path and path kind without decoding local observations. Failed reply
+reads, capture publication and commits roll back the label and captured history.
+The HTTP reply retains its existing fields. Local paths, observations, markers
+and file operations stay outside the recorded input. Shared replay updates the
+label with its recorded clock and leaves destination attachments unchanged.
+
+Native and Node WASM tests cover original inputs, visibility, normalization,
+clock binding, no-op labels, exact local metadata and unrelated historical rows,
+owned preparation and rollback with fresh attempts. Native endpoint tests also
+cover queued recording ownership, unchanged marker and file bytes, concurrent
+editor writes and failed reply reads with captured history. The portable suite
+is required in browser CI. Ordinary requests use a UUIDv7 root and an in-memory
+group. Trusted hosts can supply complete recording hooks. Production capture
+and durable history remain pending.
+
+## CLI taskspace scan cleanup
+
+`kozane taskspace scan --apply --cleanup` uses
+`cli/lib/taskspace-prune-action.ts` to record one version 5 `taskspaces.prune`
+root for each missing shared record. The host scanner makes the cleanup
+decision. The recorded envelope contains only the full taskspace ID. Replay
+uses that decision without reading paths, scanning directories or selecting a
+default namespace.
+
+Version 5 initially supports schema 39. Contracts 1–4 retain their existing
+meanings and reject the new kind. The public action entry exposes the version 5
+service and composition factories and their types. The database schema and dump
+format remain unchanged.
+
+Pruning is workspace-wide, including unplaced taskspaces and workspaces with no
+namespaces. The shared service removes the selected record and clears linked
+cards through foreign keys without reading historical timestamps. Local
+attachments, observations, files, scopes and other shared rows remain. An
+already-absent taskspace succeeds and still records one execution. Pruning binds
+no entity IDs, child IDs or clocks. Ordinary calls use a UUIDv7 root and an
+in-memory group.
+
+Each prune commits separately, preserving the scan's existing partial-progress
+behavior. A later failure leaves earlier cleanup commits in place. SQL, capture
+and commit failures roll back the failed record and its card-link changes.
+Scan observations and directory creation retain their existing host workflows
+and still need separate integration. Reattachment uses the boundary below.
+
+Native and Node WASM tests cover exact shared timestamps and local authorities,
+no-op history, replay, nested composition, contract compatibility, owned inputs
+and hooks, and SQL, capture and deferred commit rollback with fresh attempts.
+The portable suite is required in browser CI. CLI subprocess tests verify
+unplaced cleanup without namespaces, retained directories and observations,
+card-link cleanup, partial progress and reattachment. Production capture remains
+pending.
+
+## CLI taskspace scan reattachment
+
+`kozane taskspace scan --apply --reattach` uses
+`cli/lib/taskspace-reattach-action.ts` to record one version 6
+`taskspaces.reattach` root for each discovered orphan. The host resolves marker
+placement before entry. The closed envelope contains the full taskspace ID and
+a body with the selected `namespaceId` and exact directory-derived `name`.
+An explicit null namespace preserves an unplaced taskspace, even in a workspace
+without namespaces. Names retain whitespace and may be empty.
+
+The shared service inserts the supplied identity with no scope and binds one
+creation clock for both timestamps. Epoch zero is valid. It allocates no entity
+or child IDs. Existing identities fail rather than replace shared data. Replay
+requires the recorded namespace when nonnull and does not choose a new default
+when that namespace disappears. It recreates only shared identity and leaves
+destination paths, observations and files untouched.
+
+The CLI supplies an owned local completion callback to update the discovered
+path and observation in the same transaction before capture publication. The
+shared envelope contains no local path or observation. SQL, clock, local work,
+capture and deferred commit failures roll back the identity and local update
+together. The scan reports a failed orphan and continues with others. Successful
+reattachments commit separately. Marker namespace rewrites still occur after
+commit, and a failed rewrite reports a warning while retaining the saved record.
+
+Version 6 initially supports schema 39 and inherits the earlier intents.
+Contracts 1–5 retain their existing meanings and reject reattachment. The public
+action entry exposes version 6 service and composition factories and their types.
+The schema and dump format remain unchanged. Ordinary CLI calls use UUIDv7 roots
+and in-memory groups. Production capture remains pending.
+
+Native and Node WASM tests cover exact identity, shared clocks, owned inputs and
+callbacks, local authorities, replay, nested composition, contract compatibility
+and failure rollback with fresh attempts. The portable suite is required in
+browser CI. Packed consumers exercise both public adapters. CLI subprocess tests
+cover unplaced markers without namespaces, exact names, retained files, atomic
+local failure, continued scanning, namespace fallback and marker rewrites.
+
+## CLI namespace creation and defaults
+
+`kozane namespace create` and `namespace default` use
+`cli/lib/namespace-action.ts`. Creation records one `namespaces.create` child
+at `["create"]`. Its generated bindings retain the namespace, default partition
+and default layer IDs together. The service validates and trims the stored
+name. The CLI still prints the supplied name and allows duplicate namespace
+names. Creation preserves the existing default and does not automatically set
+a default when the workspace has no namespace.
+
+Default selection resolves full or short IDs through the registered
+`defaultNamespace` reader. One `namespaces.setDefault` child at `["default"]`
+records the full ID. Replay retains that target after a rename or an ambiguous
+printed prefix. Selecting the existing default still records the action while
+retaining the final shared state.
+
+Native and Node WASM tests cover all three creation IDs, namespace validation,
+unchanged timestamps and local metadata, owned inputs and hooks, and atomic
+rollback after allocation, SQL, capture and deferred commit failures. Failed
+partition or layer insertion leaves no partial namespace. Fresh retries use
+fresh bindings. The fixed capture gate requires the portable suite in browser
+CI.
+
+Ordinary workspaces use in-memory groups. Trusted capture adapters can supply
+fresh bindings and all persistence hooks. Production capture routing and
+managed-image history integration remain pending.
+
+## CLI namespace deletion
+
+`kozane namespace delete` uses `deleteNamespaceWithActions` in
+`cli/lib/namespace-action.ts`. The registered namespace reader resolves full or
+short IDs inside the write transaction. One version 3 `namespaces.remove` child
+at `["delete"]` records the full namespace ID. Output uses the complete ID set
+read before deletion. The action allocates a child ID without entity IDs or clocks.
+
+The existing service cascades to the namespace's partitions, layers, cards,
+inventories, warps, scope areas and linked taskspaces. Global scopes, unplaced
+taskspaces and local attachments remain. Cross-namespace glue groups retain
+surviving members and dissolve when fewer than two remain. Deleting a default
+selects the lowest surviving namespace ID. Replay uses the current database for
+that choice. Deleting the final namespace remains allowed.
+
+Owned host callbacks from `prepareImageDeletion` capture image references across
+all namespace partitions at child entry and queue removed references before
+capture publication. Cleanup runs after commit and honors remaining card
+references, upload pins and retained manifests. Failed capture or commit can
+leave pending requests while database cascades roll back. Cleanup rechecks live
+references before removing bytes. Local callbacks and filesystem paths stay
+outside recorded inputs and shared replay.
+
+Native and Node WASM tests cover exact cascades, global scopes, surviving glue,
+signed 64-bit timestamps, all local tables and destination authorities, changed
+names and ambiguous prefixes, current-default replacement and reversed reads.
+SQL, local work, capture, allocation and deferred commit failures roll back with
+fresh retries. Native filesystem tests cover images across partitions, foreign
+references, archived images, retained protection, queue failures, memory mode and
+shared replay with unchanged image bytes and requests. The portable suite is
+required in browser CI. Ordinary calls use in-memory groups. Production capture
+and managed-image history integration remain pending.
+
+## CLI layer movement
+
+`kozane layer move` now uses `cli/lib/layer-move-action.ts` to record a version 3
+composition. Its registered `layerStep` reader selects namespace defaults and
+layer names and IDs through the read handle. It preserves name, case-insensitive
+name and short-ID resolution, with position and ID ordering for ties. The callback
+dispatches one `layers.reorder` child at `["reorder"]` with the resolved namespace
+and complete reordered ID list.
+
+Replay uses that recorded child without resolving CLI references again. Renaming
+the layer or changing the default namespace cannot redirect the recorded move.
+Reader refusals allocate no child IDs. Failed SQL, capture completion or commit
+rolls back the reorder and its history together.
+
+Ordinary workspaces use a fresh in-memory action group. The command preserves its
+existing output and leaves production capture enrollment separate. Existing
+capture adapters can pass a recording ID, fresh bindings and all three persistence
+hooks to the helper. Workspaces with persistent guards require those hooks.
+Production CLI capture routing and the remaining `composeWrite` caller migration
+are still pending.
+
+Native and Node WASM tests cover reference resolution, rollback, immutable request
+and hook ownership, and replay after names and defaults change. The fixed adapter
+gate requires this suite, including browser execution in CI.
+
+## CLI layer and partition lifecycle
+
+`kozane layer add`, `layer rename`, `layer delete`, `partition add` and
+`partition delete` use `cli/lib/structure-action.ts`. The registered
+`structureTarget` reader selects the namespace and resolves existing targets.
+Layer references retain exact-name priority, case-insensitive name matching and
+short-ID lookup. Partition deletion retains short-ID lookup.
+
+Creation dispatches `layers.create` or `partitions.create` at `["create"]` with
+the trimmed name. Generated entity ID bindings retain the created identity for
+replay. Layer rename dispatches `layers.rename` at `["rename"]`. Deletion
+dispatches `layers.remove` or `partitions.remove` at `["delete"]`. Existing
+targets are recorded as full IDs, so changed names, prefixes and namespace
+defaults cannot redirect replay. Removal still moves cards to the namespace's
+current default layer or partition using the service's existing stacking rules.
+
+Blank and oversized names, duplicate-name errors, default deletion refusals and
+CLI output retain their existing behavior. Duplicate-name wording is restored
+after rollback without replacing capture-hook errors. Native and Node
+WASM tests cover exact card timestamps, local attachments, storage, glue,
+immutable requests and hooks, replay and SQL, capture and deferred commit
+rollback. The fixed capture gate requires the portable suite in browser CI.
+
+Ordinary workspaces use in-memory groups. Trusted recording adapters can supply
+fresh bindings and all persistence hooks. Production capture routing remains
+pending.
+
+## CLI scope changes
+
+`kozane scope add` uses `createScopeWithActions` in
+`cli/lib/scope-action.ts`. It records one `scopes.create` child at `["create"]`
+with the trimmed name and a generated scope ID binding. The existing envelope
+keeps its unused `namespaceId` argument as `""`. Creation remains workspace-wide
+and works without any namespace. Replay retains the recorded scope identity
+after namespace defaults change and refuses conflicting names without reusing
+another scope's ID.
+
+Blank names, name limits, case-sensitive uniqueness and the duplicate-name
+message retain their CLI behavior. Duplicate-name wording is restored after
+rollback. Capture-hook failures keep their own errors, including conflicts and
+SQL uniqueness failures. Native and Node WASM tests cover owned inputs and
+hooks, complete capture requirements, exact shared timestamps, retained local
+metadata and SQL, allocation, capture and deferred commit rollback with fresh
+retries. The existing portable scope suite is required in browser CI.
+
+`kozane scope delete`, `scope add-cards` and `scope remove-cards` use
+`cli/lib/scope-action.ts`. Its registered reader resolves workspace scope and
+card references and selects the namespace for membership changes. The callback
+dispatches `scopes.removeWorkspace` at `["delete"]` or a membership child at
+`["members"]`. Each child records full IDs so replay keeps its original targets
+after short references become ambiguous or the default namespace changes.
+
+Membership changes retain the existing namespace checks and CLI errors. Scope
+deletion removes memberships and frames across namespaces and unscopes attached
+taskspaces. Local attachment evidence remains unchanged. SQL, capture completion
+and deferred commit failures roll back shared rows and captured history together.
+Successful no-op membership changes still record their child execution.
+
+Scope and layer helpers share recording setup in `cli/lib/reference-action.ts`.
+Ordinary workspaces execute in-memory groups. Supplying a recording ID, fresh
+bindings and all three persistence hooks enables prototype capture. Production
+capture routing remains pending. Native and Node WASM tests cover these paths,
+and the fixed capture gate requires the portable scope suite in browser CI.
+
+## CLI warp and inventory creation
+
+`kozane warp add` and `inventory add` use `cli/lib/resource-create-action.ts`.
+Their registered reader resolves the namespace from its full or short ID, the
+default or the only namespace. The callback records `warps.create` or
+`inventories.create` at `["create"]` with the full namespace ID. Services retain
+position clamping and inventory name normalization and limits. CLI output uses
+the created row and keeps the existing listing order.
+
+The entity ID is stored in the group's generated bindings. Replay recreates
+that ID after baseline restoration without repeating namespace selection or
+allocating a new ID. Failed allocation, SQL, capture completion or deferred
+commit rolls back created rows and history. Fresh recording bindings support
+retries after rollback. Local metadata and unrelated shared rows stay unchanged.
+
+Default bindings in `cli/lib/reference-action.ts` now use UUIDv7 for root, child
+and entity IDs. Kozane pins the same `uuid` version as core so action creation
+retains the ID order used by warp numbering and inventory listings. Hosts can
+still supply their own recording bindings and all three persistence hooks.
+
+Native and Node WASM tests cover creation, replay, rollback, owned request fields,
+context and hooks, and ordering alongside legacy record writes under a fixed
+clock. The fixed capture gate requires this portable suite in browser CI.
+Ordinary workspaces use in-memory groups. Production capture routing remains
+pending.
+
+## CLI warp and inventory changes
+
+`kozane warp delete` uses `cli/lib/warp-delete-action.ts` to resolve the selected
+namespace and warp through a registered reader. It records a `warps.remove`
+child at `["delete"]`. Warp IDs retain their existing ordering for CLI output.
+
+`kozane inventory rename` and `inventory delete` use
+`cli/lib/inventory-action.ts`. Their reader resolves the selected namespace and
+inventory before dispatching `inventories.update` at `["rename"]` or
+`inventories.remove` at `["delete"]`. Renaming preserves trimming, blank names
+and name limits. Deletion returns the released card IDs for CLI output and
+clears their storage assignments without changing canvas positions or timestamps.
+
+These children record full namespace and entity IDs. Replay uses the recorded
+targets after short references become ambiguous or the default namespace changes.
+SQL, capture completion and deferred commit failures roll back shared rows and
+history together. Local metadata stays unchanged. Native and Node WASM tests
+cover these paths, and the fixed capture gate requires the portable suite in
+browser CI.
+
+The helpers share `cli/lib/reference-action.ts` setup with layer and scope
+commands. Ordinary workspaces use in-memory groups. Prototype capture requires
+a recording ID, fresh bindings and all three persistence hooks. Production
+capture routing remains separate work.
+
+## CLI inventory transfers
+
+`kozane inventory put` and `inventory take` use
+`cli/lib/inventory-transfer-action.ts`. A registered reader resolves card
+references against workspace-wide IDs and selects the first requested card's
+namespace. Put resolves the destination inventory within that namespace through
+a second registered reader. The service checks ownership of the complete batch.
+
+Put records `inventories.stow` at `["stow"]` with full card and inventory IDs and
+the optional slot. It returns actual placements, including displaced cards, and
+retains glue cleanup in the same child. Take records `inventories.take` at
+`["take"]` with full card IDs. Explicit coordinates are rounded and clamped to
+the workspace bounds before recording. Without coordinates, cards retain their
+previous canvas positions. Transfers preserve both shared card timestamps.
+
+Replay uses the recorded IDs without repeating CLI reference lookup. The helper
+copies card arrays, options, context and capture hooks before entering the root.
+Malformed card arrays, unresolved IDs and invalid coordinate combinations refuse
+without child allocation. Service refusals retain the existing CLI messages
+after rollback.
+SQL, capture completion and deferred commit failures leave shared rows, local
+metadata and captured history unchanged.
+
+Native and Node WASM tests cover these paths, no-op storage, ambiguous replay
+references, glue cleanup and placement results. The fixed capture gate includes
+this portable suite in browser CI. Ordinary workspaces use in-memory groups.
+Production capture routing remains pending.
+
+## CLI inventory repair
+
+`kozane inventory repair` uses `cli/lib/inventory-repair-action.ts` to record one
+version 3 `system.repair` root. Its envelope is
+`{args: {}, body: {target: "inventories"}}`. The request remains workspace-wide
+and uses the existing repair service. It clears legacy half placements, moves
+overlapping cards and removes stored cards from glue groups while preserving
+card timestamps and local metadata.
+
+The root allocates no entity IDs, child IDs or clock bindings. Ordinary calls
+use a UUIDv7 root and return an in-memory group. A no-op still executes the root
+with the same request and an empty generated map. Trusted adapters can supply
+fresh bindings and all capture hooks. Replay runs the explicit repair against
+current rows, so it may repair a different set or find nothing to change.
+
+The existing post-import repair uses the same helper in its own transaction
+after the JSON import commits. Import counts, limit warnings, backup reporting
+and repair output retain their existing order. A failed repair rolls back its
+changes while preserving the committed import and backup.
+
+Native and Node WASM tests cover global repair, no-op execution, reversed-read
+replay, legacy half placements, exact signed 64-bit timestamps, retained local
+authorities, owned routing and hooks, and SQL, publication and deferred commit
+rollback with fresh attempts. The portable suite is required in browser CI.
+CLI subprocess tests cover repair output, no-op output and imported rows after
+failed post-import repair. Production capture, durable history and managed-image
+retention integration remain pending. The separate
+[captured repair runner](action-execution-scopes.md#run-standalone-inventory-repair-through-capture)
+continues to require trusted image publication.
+
+## CLI card creation
+
+`kozane card add` uses `cli/lib/card-create-action.ts` for its database step.
+The registered `creationTargets` reader resolves the namespace, partition,
+layer and optional workspace scope inside the root transaction. It reuses the
+CLI reference helpers through a select-only capability. Defaults, exact layer
+names, case-insensitive layer names, short IDs and lookup-error order retain
+their existing behavior.
+
+One `cards.create` child at `["create"]` records full target IDs, raw content
+and the requested coordinates. The service still validates and trims content,
+clamps positions and places the card above its destination layer's existing
+cards. Optional scope membership commits with the card. Generated bindings
+retain the new card ID and one clock value shared by `created_at` and
+`updated_at`. Replay bypasses reference lookup and reuses those allocations
+after defaults, layer names and printed prefixes change.
+
+Native and Node WASM tests cover exact timestamps on existing cards, retained
+storage, glue and local metadata, global scopes, owned inputs and hooks, and
+SQL, scope-membership, capture and deferred commit rollback. Failed ID or clock
+allocation, including SQL timestamp zero, leaves no partial card. Fresh retries
+use fresh bindings. The portable creation suite is required in browser CI.
+
+Live card creation and text edits supply a trusted `completeLocal` callback
+through the shared CLI action setup. It completes referenced local image uploads
+in the same transaction before capture publication. The callback is owned before
+entry and stays outside the serialized child and replay. SQL, local completion,
+publication and commit failures roll back card changes and upload completion
+together. Other local timestamps and unrelated upload pins remain unchanged.
+
+Ordinary workspaces use in-memory groups. Image commands retain their existing
+upload and cleanup workflows around this database step, including upload
+completion before later deletion can remove image bytes. Production capture
+and managed-image history integration remain pending.
+
+## CLI batch card creation
+
+`kozane card squash` uses `cli/lib/card-batch-action.ts` and the shared creation
+reference reader. Sentence splitting, custom patterns and standard input stay
+in the command adapter. One `cards.createBatch` child at `["create"]` records
+the parsed fragments, full namespace, partition, layer and optional scope IDs,
+and requested coordinates.
+
+This intent starts with contract version 4. The public `@kozane/core/actions`
+entry exposes `createServiceActionRegistryV4`, `composeActionsV4` and their input,
+composition and recovery-handler types. Supply the same five explicit local
+file recovery handlers as version 3. Version 4 initially supports schema 39.
+Contracts 1, 2 and 3 retain their existing declarations and reject batch creation.
+The database schema and export format do not change.
+
+The handler calls the existing batch service once. It validates and trims every
+fragment before creating the next `Squash N` inventory in the resolved namespace.
+Placement uses the current namespace's occupied canvas positions, destination
+layer stacking and inventory slot rules. Generated bindings retain the inventory
+ID, each card ID in input order and one timestamp shared by every card, including
+batches spanning multiple SQL inserts. Scope memberships commit in the same
+transaction. Replay uses the recorded targets and allocations while deriving
+names and layout from the replay database.
+
+Native and Node WASM tests cover complete shared-state replay under reversed
+reads, changed defaults and layer names, exact existing timestamps, retained
+local metadata, owned inputs and hooks, and nested composition. Invalid fragments,
+inventory overflow, failed allocations, SQL, scope membership, capture and deferred
+commit failures roll back the whole batch. Browser execution of the portable
+suite is required in CI. Ordinary CLI calls use in-memory groups. Production
+capture routing remains pending.
+
+## CLI card deletion
+
+`kozane card delete` uses `cli/lib/card-delete-action.ts`. Its registered reader
+resolves workspace-wide card references before one version 3 `cards.remove`
+child at `["delete"]`. The child records the full namespace and card IDs in
+argument order. Existing duplicate, namespace and 2,000-card service refusals
+retain their CLI wording. Deletion removes scope memberships and cleans orphaned
+glue groups while preserving retained cards, inventory rows and local attachments.
+It allocates a child ID without allocating entity IDs or clocks.
+
+The command supplies owned `before` and `complete` host callbacks from
+`prepareImageDeletion`. The first captures image references at child entry in
+the same write transaction. Completion queues requests for removed references
+before capture publication. After commit, cleanup checks remaining references,
+upload pins and retained manifests before removing live or archived bytes.
+Legacy `withImageDeletion` callers share this image workflow. Memory workspaces
+skip filesystem cleanup.
+
+SQL, callback, queue publication, capture and commit failures roll back shared
+deletion. A failed capture or commit can leave a pending filesystem request.
+Cleanup rechecks live references and protection, so it preserves bytes for
+restored cards. Local callbacks and image paths stay outside recorded inputs.
+Shared replay removes the recorded cards without queuing or deleting local
+images.
+
+Native and Node WASM tests cover full-ID replay after ambiguous prefixes and
+changed defaults, reversed reads, exact retained timestamps, local metadata,
+owned inputs and callbacks, and rollback with fresh attempts. Native host tests
+also cover last-reference deletion, archived images, retained manifests, memory
+mode, queue failures and replay with unchanged local image bytes and requests.
+The portable suite is required in browser CI. Ordinary CLI calls use in-memory
+groups. Production capture and managed-image history integration remain pending.
+
+## CLI card layer and partition assignment
+
+`kozane card layer` and `card partition` use
+`cli/lib/card-assignment-action.ts`. Its registered reader resolves card
+references against workspace-wide IDs and derives the namespace from the first
+selected card. Layer targets retain exact-name, case-insensitive name and ID
+matching in position and ID order. Partition targets retain namespace-scoped
+ID lookup and ID ordering for output.
+
+The callback records `cards.setLayer` or `cards.setPartition` at `["assign"]`
+with full card, namespace and target IDs. Layer assignment retains the service's
+stacking rules. Partition assignment retains batch ownership checks. Both
+preserve storage, glue, taskspace attachments, canvas positions and shared card
+timestamps. Replay uses the recorded targets after names, defaults or short-ID
+ambiguity change.
+
+Scope, inventory transfer and assignment helpers share dense card-array copying
+in `cli/lib/card-reference-input.ts`. The helpers own references and hooks before
+boundary entry and reject sparse arrays, accessors and extra fields without
+invoking getters. SQL, capture completion and deferred commit failures roll back
+rows and history together. Service failures retain the existing CLI messages.
+
+Native and Node WASM tests cover these paths and no-op capture. The fixed capture
+gate requires the portable assignment suite in browser CI. Ordinary workspaces
+use in-memory groups. Production capture routing remains pending.
+
+## CLI card position and text changes
+
+`kozane card move` and `card edit` use `cli/lib/card-change-action.ts`. Registered
+readers resolve workspace-wide card references and the owning namespace. Moves
+read only the selected card's position. They preserve relative offsets and
+untouched axes, round and clamp coordinates to the workspace bounds, and record
+`cards.updatePositions` at `["move"]` with concrete coordinates. Replay does not
+apply relative offsets again to the destination's current position.
+
+Text edits record `cards.update` at `["edit"]` with the full namespace and card
+IDs and requested text. The service validates and normalizes content, binds its
+clock, and performs inventory refits within the same child. CLI output uses the
+actual refit result. Changed text uses the recorded timestamp. Normalized text
+that matches the stored content preserves the existing timestamp exactly.
+Position changes allocate no clocks and preserve both shared timestamps.
+
+The helpers own request fields, context and capture hooks before entering the
+root. Replay uses recorded IDs, coordinates and clock bindings after references,
+defaults or current card state change. SQL, clock allocation, capture completion
+and deferred commit failures leave rows and history unchanged. Capture validation
+errors retain their own messages. Inventory refit refusals keep the existing CLI
+message and roll back the text change.
+
+Native and Node WASM tests cover these paths and no-op capture. The fixed capture
+gate requires the portable suite in browser CI. Ordinary workspaces use
+in-memory groups. Production capture and managed-image retention routing remain
+separate integration work.
+
+Text edits use the same host-local upload completion boundary as
+[card creation](#cli-card-creation). Upload completion commits with the shared
+edit and runs before capture publication. Replaying the recorded child leaves
+local upload bookkeeping unchanged.
+
+## CLI card namespace moves
+
+`kozane card namespace` uses `cli/lib/card-namespace-action.ts`. Its registered
+reader resolves workspace-wide card references, the source namespace and the
+destination namespace. One `cards.move` child at `["move"]` records their full
+IDs. Replay bypasses CLI reference lookup, so changed defaults or ambiguous
+printed prefixes cannot redirect the selected cards or destination.
+
+The service still matches partitions and layers by their current exact names.
+Missing destinations retain historical names verbatim, including whitespace or
+empty names. For each table, creating one missing name retains the existing
+unkeyed entity binding. Creating several missing names uses separate paths
+containing `"move"` and the JSON-encoded name. These paths preserve distinct IDs
+regardless of read order. Multiple-name creation follows card-ID order so new
+layer positions also replay consistently. Successful single-name recordings
+from contracts 1, 2 and 3 retain their existing paths. Replay refuses and rolls
+back if a changed destination requires an allocation path absent from the recording.
+
+Moves retain the existing destination stacking rules, release inventory storage
+and remove selected cards from glue groups. Links to taskspaces placed outside
+the destination are cleared. Unplaced and destination taskspace links, scope
+memberships, canvas positions, exact shared timestamps and local metadata stay
+intact. CLI output, batch limits and service refusals retain their existing
+behavior. Capture-hook errors keep their own messages.
+
+Native and Node WASM tests cover legacy bindings, multiple-name creation,
+reference-independent replay, owned inputs and hooks, and SQL, allocation,
+capture and deferred commit rollback with fresh retries. The portable suite is
+required in browser CI. Ordinary workspaces use in-memory groups. Production
+capture routing remains pending.
+
+## CLI glue and list alignment
+
+`kozane card glue` and `card unglue` use `cli/lib/card-glue-action.ts`.
+The registered `glueTargets` reader resolves workspace-wide card references and
+the first card's namespace. Glue checks the selected namespaces before dispatch.
+With `--add`, it expands existing groups in workspace index order and removes
+duplicate members. This preserves the CLI's member order and anchor selection.
+
+Glue records `glues.create` at `["glue"]` with the full expanded card IDs. The
+new group ID is retained in generated bindings. Unglue records `glues.remove`
+at `["unglue"]` with the selected IDs. Both retain the service's orphan-group
+cleanup, namespace checks and refusal messages. Ungluing an ungrouped card still
+records a child execution without changing rows.
+
+With `--align-list`, `listPositions` reads card text, pinned widths and positions
+after the glue child and its triggers finish. It uses the owned UI metrics,
+24-pixel grid and workspace bounds to plan the vertical list. The callback then
+records `cards.updatePositions` at `["align"]` with concrete coordinates. Replay
+uses the recorded membership, group ID and positions after references, current
+groups or positions change. It does not repeat expansion or layout calculation.
+
+The helpers copy references, options, metrics, context and capture hooks before
+root entry. SQL, entity or alignment-ID allocation, capture completion and
+deferred commit failures roll back both children and their history. Position
+updates preserve exact card timestamps and local attachments. The existing
+2,000-card service limit also applies to expanded groups. Oversized requests
+refuse atomically, while aligned writes at the limit use bounded statements.
+
+Native and Node WASM tests cover these paths. The fixed capture gate includes
+the portable glue suite in browser CI. Ordinary workspaces use in-memory groups.
+Production capture routing remains pending.
+
+## Verify composition
+
+The shared fixture covers recorded read arguments, callback-free replay, named
+and nested children, immutable inputs, caught errors and atomic history writes.
+
+```sh
+pnpm exec vitest run --config vitest.source.config.ts packages/kozane/src/db/api/action-composition.test.ts
+pnpm exec vitest run --config scripts/database-parity/vitest.config.ts packages/kozane/src/db/api/action-composition.test.ts
+```
+
+Production log tables, application routing, caller migration, durable action
+attribution and browser capture/restoration verification remain pending.

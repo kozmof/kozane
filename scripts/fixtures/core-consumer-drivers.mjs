@@ -5,6 +5,22 @@ import { createClient } from "@libsql/client";
 import { drizzle as libsqlDrizzle } from "drizzle-orm/libsql";
 import { drizzle as proxyDrizzle } from "drizzle-orm/sqlite-proxy";
 import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
+import { sql } from "drizzle-orm";
+import { getTableConfig } from "drizzle-orm/sqlite-core";
+import { prepareSharedImportInput } from "@kozane/core";
+import {
+  createActionBindings,
+  createServiceActionRegistryV3,
+  createServiceActionRegistryV4,
+  createServiceActionRegistryV5,
+  createServiceActionRegistryV6,
+  composeActionsV3,
+  composeActionsV4,
+  composeActionsV5,
+  composeActionsV6,
+  runActionGroup,
+  withActionReplayTransaction,
+} from "@kozane/core/actions";
 import {
   createDatabaseAdapter,
   createServiceContext,
@@ -17,10 +33,12 @@ import {
   applyMigrations,
   validateDatabaseSchema,
   validateDatabaseMigrationHistory,
+  migrations,
 } from "@kozane/core/migrations";
-import { namespaces, cards, snapshot } from "@kozane/core/services";
+import { namespaces, cards, snapshot, taskspaces } from "@kozane/core/services";
 import * as schema from "@kozane/core/schema";
 
+const schemaVersion = migrations.at(-1).idx;
 const wasm = await sqlite3InitModule();
 for (const driver of ["libsql", "wasm"]) {
   const engine =
@@ -138,10 +156,450 @@ for (const driver of ["libsql", "wasm"]) {
     await cards.removeOne(db, context, ns.id, recovered.id);
     await cards.removeOne(db, context, ns.id, card.id);
     assert.equal((await snapshot.get(db, context, ns.id)).snapshot.cards.length, 0);
+    const taskspaceId = await withTx(db, (tx) =>
+      records.taskspace.addTaskspaceInTx({ db: tx, namespaceId: ns.id, name: "Label" }),
+    );
+    await withTx(db, (tx) =>
+      records.taskspace.updateTaskspaceNameInTx({ db: tx, taskspaceId, name: "Renamed" }),
+    );
+    const taskspace = await records.taskspace.getTaskspace({ db, taskspaceId });
+    assert.equal(taskspace.name, "Renamed");
+    assert.equal(taskspace.path, null);
+    await withTx(db, (tx) =>
+      records.taskspace.updateTaskspaceLocationInTx({
+        db: tx,
+        taskspaceId,
+        path: "local-only",
+        lastSeenAt: new Date(3000000),
+      }),
+    );
+    const attached = await records.taskspace.getTaskspace({ db, taskspaceId });
+    assert.equal(attached.path, "local-only");
+    assert.equal(attached.lastSeenAt.getTime(), 3000000);
+    assert.equal(attached.createdAt.getTime(), taskspace.createdAt.getTime());
+    assert.equal(attached.updatedAt.getTime(), taskspace.updatedAt.getTime());
+    await assert.rejects(
+      withTx(db, async (tx) => {
+        await records.taskspace.deleteTaskspaceInTx({ db: tx, taskspaceId });
+        throw failure;
+      }),
+      (error) => error === failure,
+    );
+    assert.deepEqual(await records.taskspace.getTaskspace({ db, taskspaceId }), attached);
+    await withTx(db, (tx) => records.taskspace.deleteTaskspaceInTx({ db: tx, taskspaceId }));
+    assert.equal(await records.taskspace.getTaskspace({ db, taskspaceId }), undefined);
+    const scopeId = await withTx(db, (tx) =>
+      records.scope.addScope({ db: tx, name: "Shared lifecycle scope" }),
+    );
+    const shared = await taskspaces.create(db, context, ns.id, {
+      name: "  Shared / label  ",
+      scopeId,
+    });
+    assert.equal(shared.name, "Shared / label");
+    assert.equal("path" in shared, false);
+    await records.taskspace.updateTaskspaceLocation({
+      db,
+      taskspaceId: shared.id,
+      path: "device-attachment",
+      lastSeenAt: new Date(1000),
+    });
+    const local = await records.taskspace.getAllTaskspaceLocalMetadata({ db });
+    const renamed = await withTx(db, (tx) =>
+      taskspaces.renameInTx(tx, context, ns.id, shared.id, { name: "Renamed / label" }),
+    );
+    assert.equal(renamed.name, "Renamed / label");
+    assert.equal("lastSeenAt" in renamed, false);
+    await taskspaces.remove(db, context, ns.id, shared.id);
+    assert.equal(await records.taskspace.getTaskspace({ db, taskspaceId: shared.id }), undefined);
+    assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), local);
+
+    const tables = {};
+    for (const table of [
+      schema.namespaceTable,
+      schema.scopeTable,
+      schema.scopeAreaTable,
+      schema.partitionTable,
+      schema.layerTable,
+      schema.warpTable,
+      schema.inventoryTable,
+      schema.taskspaceTable,
+      schema.cardTable,
+      schema.glueTable,
+      schema.glueRelTable,
+      schema.scopeRelTable,
+    ]) {
+      const config = getTableConfig(table);
+      const rows = await db.values(
+        sql`SELECT ${sql.join(
+          config.columns.map(({ name }) => sql.identifier(name)),
+          sql`, `,
+        )} FROM ${table}`,
+      );
+      tables[config.name] = rows.map((row) =>
+        Object.fromEntries(config.columns.map(({ name }, i) => [name, row[i]])),
+      );
+    }
+    tables.card.push({
+      ...Object.fromEntries(
+        getTableConfig(schema.cardTable).columns.map(({ name }) => [name, null]),
+      ),
+      id: "public-import-card",
+      partition_id: partitionId,
+      layer_id: initial.snapshot.layers[0].id,
+      content: "Public action import",
+      pos_x: 0,
+      pos_y: 0,
+      z_index: 0,
+      created_at: 0,
+      updated_at: 0,
+    });
+    const input = prepareSharedImportInput(tables);
+    const recover = async () => {
+      throw Error("File recovery is unavailable in this fixture");
+    };
+    const registry = createServiceActionRegistryV3({
+      "taskspaces.createFile": { recover },
+      "taskspaces.saveFile": { recover },
+      "taskspaces.createDirectory": { recover },
+      "taskspaces.renameEntry": { recover },
+      "taskspaces.removeEntry": { recover },
+    });
+    let allocated = 0;
+    const bindings = () =>
+      createActionBindings({
+        mode: "record",
+        allocateId: () => `public-child-${++allocated}`,
+        now: () => 12345,
+      });
+    const group = await composeActionsV3({
+      db,
+      id: "public-import-composition",
+      schemaVersion,
+      registry,
+      bindings: bindings(),
+      value: context,
+      readers: {},
+      operation: async (access) => {
+        await access.dispatch(["import"], "system.import", input);
+        await access.dispatch(["repair"], "system.repair", {
+          args: {},
+          body: { target: "inventories" },
+        });
+      },
+    });
+    assert.deepEqual(
+      group.executions.map(({ kind }) => kind),
+      ["system.compose", "system.import", "system.repair"],
+    );
+    const imported = await db.select().from(schema.cardTable).get();
+    assert.equal(imported.content, "Public action import");
+    assert.equal(imported.createdAt.getTime(), 12345000);
+    assert.equal(imported.updatedAt.getTime(), imported.createdAt.getTime());
+    const createContext = (actions, db) => ({ actions, db, value: context });
+    const invalid = structuredClone(input);
+    invalid.body.tables.card[0].partition_id = "missing-partition";
+    invalid.body.tables.card[0].created_at = 12345;
+    invalid.body.tables.card[0].updated_at = 12345;
+    await withActionReplayTransaction(db, async (session) => {
+      await assert.rejects(
+        session.replay({
+          schemaVersion,
+          registry,
+          invocation: {
+            id: "failed-import",
+            kind: "system.import",
+            contractVersion: 3,
+            input: invalid,
+          },
+          bindings: createActionBindings({ mode: "replay", bindings: {} }),
+          createContext,
+        }),
+      );
+      assert.deepEqual(await session.db.select().from(schema.cardTable).get(), imported);
+      await session.replay({
+        schemaVersion,
+        registry,
+        invocation: group.invocation,
+        bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
+        createContext,
+      });
+    });
+    await assert.rejects(
+      runActionGroup({
+        db,
+        schemaVersion,
+        registry,
+        invocation: {
+          id: "refused-public-import",
+          kind: "system.import",
+          contractVersion: 3,
+          input,
+        },
+        bindings: bindings(),
+        createContext,
+        complete: async () => {
+          throw failure;
+        },
+      }),
+      (error) => error === failure,
+    );
+    assert.deepEqual(await db.select().from(schema.cardTable).get(), imported);
+    assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), local);
+    const batchRegistry = createServiceActionRegistryV4({
+      "taskspaces.createFile": { recover },
+      "taskspaces.saveFile": { recover },
+      "taskspaces.createDirectory": { recover },
+      "taskspaces.renameEntry": { recover },
+      "taskspaces.removeEntry": { recover },
+    });
+    assert.throws(() => registry.assertSyncable("cards.createBatch"));
+    const batchGroup = await composeActionsV4({
+      db,
+      id: "public-batch-composition",
+      schemaVersion,
+      registry: batchRegistry,
+      bindings: bindings(),
+      value: context,
+      readers: {},
+      operation: async (access) => {
+        const batch = await access.dispatch(["create"], "cards.createBatch", {
+          args: { namespaceId: ns.id },
+          body: {
+            partitionId,
+            layerId: initial.snapshot.layers[0].id,
+            contents: [" First batch card ", "Second batch card"],
+          },
+        });
+        assert.equal(batch.ids.length, 2);
+        assert.equal(batch.inventory.name, "Squash 1");
+      },
+    });
+    assert.equal(batchGroup.invocation.contractVersion, 4);
+    assert.deepEqual(
+      batchGroup.executions.map(({ kind }) => kind),
+      ["system.compose", "cards.createBatch"],
+    );
+    const batchCards = await db.select().from(schema.cardTable).orderBy(schema.cardTable.id);
+    assert.equal(batchCards.length, 3);
+    for (const card of batchCards) {
+      assert.equal(card.createdAt.getTime(), 12345000);
+      assert.equal(card.updatedAt.getTime(), card.createdAt.getTime());
+    }
+    await runActionGroup({
+      db,
+      schemaVersion,
+      registry,
+      invocation: { id: "restore-import", kind: "system.import", contractVersion: 3, input },
+      bindings: bindings(),
+      createContext,
+    });
+    await withActionReplayTransaction(db, (session) =>
+      session.replay({
+        schemaVersion,
+        registry: batchRegistry,
+        invocation: batchGroup.invocation,
+        bindings: createActionBindings({ mode: "replay", bindings: batchGroup.generated }),
+        createContext,
+      }),
+    );
+    assert.deepEqual(
+      await db.select().from(schema.cardTable).orderBy(schema.cardTable.id),
+      batchCards,
+    );
+    assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), local);
+    const prunable = await taskspaces.create(db, context, ns.id, { name: "Prunable", scopeId });
+    await records.taskspace.updateTaskspaceLocation({
+      db,
+      taskspaceId: prunable.id,
+      path: "local/retained-prune",
+      lastSeenAt: new Date(2000),
+    });
+    await withTx(db, (tx) =>
+      tx
+        .update(schema.cardTable)
+        .set({ taskspaceId: prunable.id })
+        .where(sql`${schema.cardTable.id}='public-import-card'`),
+    );
+    const retainedLocal = await records.taskspace.getAllTaskspaceLocalMetadata({ db });
+    const pruneRegistry = createServiceActionRegistryV5({
+      "taskspaces.createFile": { recover },
+      "taskspaces.saveFile": { recover },
+      "taskspaces.createDirectory": { recover },
+      "taskspaces.renameEntry": { recover },
+      "taskspaces.removeEntry": { recover },
+    });
+    assert.throws(() => batchRegistry.assertSyncable("taskspaces.prune"));
+    await assert.rejects(
+      runActionGroup({
+        db,
+        schemaVersion,
+        registry: pruneRegistry,
+        invocation: {
+          id: "refused-prune",
+          kind: "taskspaces.prune",
+          contractVersion: 5,
+          input: { args: { taskspaceId: prunable.id } },
+        },
+        bindings: bindings(),
+        createContext,
+        complete: async () => {
+          throw failure;
+        },
+      }),
+      (error) => error === failure,
+    );
+    assert.ok(
+      await db
+        .select()
+        .from(schema.taskspaceTable)
+        .where(sql`${schema.taskspaceTable.id}=${prunable.id}`)
+        .get(),
+    );
+    const pruneGroup = await composeActionsV5({
+      db,
+      id: "public-prune-composition",
+      schemaVersion,
+      registry: pruneRegistry,
+      bindings: bindings(),
+      value: context,
+      readers: {},
+      operation: async (access) => {
+        await access.dispatch(["prune"], "taskspaces.prune", {
+          args: { taskspaceId: prunable.id },
+        });
+      },
+    });
+    assert.equal(pruneGroup.invocation.contractVersion, 5);
+    assert.deepEqual(
+      pruneGroup.executions.map(({ kind }) => kind),
+      ["system.compose", "taskspaces.prune"],
+    );
+    assert.equal(
+      await db
+        .select()
+        .from(schema.taskspaceTable)
+        .where(sql`${schema.taskspaceTable.id}=${prunable.id}`)
+        .get(),
+      undefined,
+    );
+    const unlinked = await db
+      .select()
+      .from(schema.cardTable)
+      .where(sql`${schema.cardTable.id}='public-import-card'`)
+      .get();
+    assert.equal(unlinked.taskspaceId, null);
+    assert.equal(unlinked.updatedAt.getTime(), imported.updatedAt.getTime());
+    await withTx(db, async (tx) => {
+      await tx.insert(schema.taskspaceTable).values(prunable);
+      await tx
+        .update(schema.cardTable)
+        .set({ taskspaceId: prunable.id })
+        .where(sql`${schema.cardTable.id}='public-import-card'`);
+    });
+    await withActionReplayTransaction(db, (session) =>
+      session.replay({
+        schemaVersion,
+        registry: pruneRegistry,
+        invocation: pruneGroup.invocation,
+        bindings: createActionBindings({ mode: "replay", bindings: pruneGroup.generated }),
+        createContext,
+      }),
+    );
+    assert.equal(
+      await db
+        .select()
+        .from(schema.taskspaceTable)
+        .where(sql`${schema.taskspaceTable.id}=${prunable.id}`)
+        .get(),
+      undefined,
+    );
+    assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), retainedLocal);
+    assert.deepEqual(await taskspaces.prune(db, context, "already-absent"), { ok: true });
+    const reattachRegistry = createServiceActionRegistryV6({
+      "taskspaces.createFile": { recover },
+      "taskspaces.saveFile": { recover },
+      "taskspaces.createDirectory": { recover },
+      "taskspaces.renameEntry": { recover },
+      "taskspaces.removeEntry": { recover },
+    });
+    assert.throws(() => pruneRegistry.assertSyncable("taskspaces.reattach"));
+    const reattachInput = {
+      args: { taskspaceId: prunable.id },
+      body: { namespaceId: null, name: " Exact discovered name " },
+    };
+    await assert.rejects(
+      runActionGroup({
+        db,
+        schemaVersion,
+        registry: reattachRegistry,
+        invocation: {
+          id: "refused-reattach",
+          kind: "taskspaces.reattach",
+          contractVersion: 6,
+          input: reattachInput,
+        },
+        bindings: bindings(),
+        createContext,
+        complete: async () => {
+          throw failure;
+        },
+      }),
+      (error) => error === failure,
+    );
+    assert.equal(
+      await db
+        .select()
+        .from(schema.taskspaceTable)
+        .where(sql`${schema.taskspaceTable.id}=${prunable.id}`)
+        .get(),
+      undefined,
+    );
+    const reattachGroup = await composeActionsV6({
+      db,
+      schemaVersion,
+      id: "public-reattach-composition",
+      registry: reattachRegistry,
+      bindings: bindings(),
+      value: context,
+      readers: {},
+      operation: async (access) => {
+        await access.dispatch(["reattach"], "taskspaces.reattach", reattachInput);
+      },
+    });
+    assert.equal(reattachGroup.invocation.contractVersion, 6);
+    const restored = await db
+      .select()
+      .from(schema.taskspaceTable)
+      .where(sql`${schema.taskspaceTable.id}=${prunable.id}`)
+      .get();
+    assert.equal(restored.namespaceId, null);
+    assert.equal(restored.scopeId, null);
+    assert.equal(restored.name, " Exact discovered name ");
+    assert.equal(restored.createdAt.getTime(), restored.updatedAt.getTime());
+    assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), retainedLocal);
+    await taskspaces.prune(db, context, prunable.id);
+    await withActionReplayTransaction(db, (session) =>
+      session.replay({
+        schemaVersion,
+        registry: reattachRegistry,
+        invocation: reattachGroup.invocation,
+        bindings: createActionBindings({ mode: "replay", bindings: reattachGroup.generated }),
+        createContext,
+      }),
+    );
+    assert.deepEqual(
+      await db
+        .select()
+        .from(schema.taskspaceTable)
+        .where(sql`${schema.taskspaceTable.id}=${prunable.id}`)
+        .get(),
+      restored,
+    );
+    assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), retainedLocal);
   } finally {
     engine.close();
   }
 }
 console.log(
-  "Packed public libsql and wasm adapters passed migrations, services, nullable updates, missing reads and rollback checks.",
+  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, composition, replay and rollback checks.",
 );

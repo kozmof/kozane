@@ -40,6 +40,28 @@ afterEach(() => {
 });
 
 describe("card glue CLI", () => {
+  it("deletes cards in argument order and cleans orphaned glue without changing retained cards", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const ids = ["First", "Second", "Retained"].map((content) =>
+      outputId(cli(root, "card", "add", content)),
+    );
+    cli(root, "card", "glue", ids[0], ids[1]);
+    const before = JSON.parse(cli(root, "db", "export"));
+    const output = cli(root, "card", "delete", ids[1], ids[0]);
+    expect(output).toContain("2 cards deleted.");
+    expect([...output.matchAll(/card:\s+(\S+)/g)].map((match) => match[1])).toEqual([
+      ids[1],
+      ids[0],
+    ]);
+    const after = JSON.parse(cli(root, "db", "export"));
+    expect(after.tables.card).toEqual(
+      before.tables.card.filter((card: { content: string }) => card.content === "Retained"),
+    );
+    expect(after.tables.glue).toEqual([]);
+    expect(after.tables.glue_rel).toEqual([]);
+  }, 30_000);
+
   it("glues and individually unglues cards by short ID", () => {
     const root = tempWorkspace();
     cli(root, "init");
@@ -104,6 +126,22 @@ describe("card glue CLI", () => {
     expect(
       new Set(exported.tables.glue_rel.map((rel: { glue_id: string }) => rel.glue_id)).size,
     ).toBe(1);
+
+    const aligned = cli(root, "card", "glue", ids[1], ids[2], "--add", "--align-list");
+    expect(aligned).toContain("4 cards glued.");
+    expect(aligned).toContain("mode: additive");
+    expect(aligned).toContain("layout: vertical list");
+    const result = JSON.parse(cli(root, "db", "export"));
+    expect(result.tables.glue).toHaveLength(1);
+    expect(result.tables.glue_rel).toHaveLength(4);
+    expect(new Set(result.tables.card.map((card: { pos_x: number }) => card.pos_x))).toEqual(
+      new Set([0]),
+    );
+    expect(
+      result.tables.card
+        .map((card: { pos_y: number }) => card.pos_y)
+        .sort((a: number, b: number) => a - b),
+    ).toEqual([0, 96, 192, 288]);
   }, 30_000);
 
   it("rejects cards from different namespaces without changing glue data", () => {
@@ -116,7 +154,17 @@ describe("card glue CLI", () => {
     const result = runCli(root, "card", "glue", first, second);
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("Cards must belong to the same namespace.");
+    const beforeDelete = JSON.parse(cli(root, "db", "export"));
+    for (const cards of [
+      [first, second],
+      [first, first],
+    ]) {
+      const refused = runCli(root, "card", "delete", ...cards);
+      expect(refused.status).not.toBe(0);
+      expect(refused.stderr).toContain("Cards must belong to the same namespace.");
+    }
     const exported = JSON.parse(cli(root, "db", "export"));
+    expect(exported.tables).toEqual(beforeDelete.tables);
     expect(exported.tables.glue).toHaveLength(0);
     expect(exported.tables.glue_rel).toHaveLength(0);
   }, 30_000);

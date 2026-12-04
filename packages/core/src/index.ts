@@ -54,6 +54,7 @@ export type {
   CardIdsInput,
   NamedInput,
   CardCreateInput,
+  CardBatchCreateInput,
   CardUpdateFields,
   CardUpdateInput,
   CardUpdatePositionsInput,
@@ -221,3 +222,30 @@ export { entryNameIssue } from "./entry-name.js";
 export { errorMessage } from "./error-message.js";
 
 export { IMAGE_MAX_BYTES, imagePath, imageReference } from "./images.js";
+export {
+  ASSET_MANIFEST_VERSION,
+  AssetManifestError,
+  parseAssetManifest,
+  mergeAssetManifests,
+} from "./actions/asset-manifest.js";
+export type { AssetManifest, AssetManifestEntry } from "./actions/asset-manifest.js";
+export {
+  LOCAL_RECOVERY_CHECKPOINT_VERSION,
+  parseLocalRecoveryCheckpoint,
+  parseLocalRecoveryCheckpointRecord,
+} from "./actions/local-recovery-checkpoint.js";
+export type {
+  LocalRecoveryCheckpoint,
+  LocalRecoveryCheckpointKey,
+} from "./actions/local-recovery-checkpoint.js";
+export { LocalRecoveryError } from "./actions/local-recovery.js";
+export type { LocalRecoveryIdentity, LocalRecoverySelection } from "./actions/local-recovery.js";
+
+export type { ActionInputsV1, ActionKindV1 } from "./actions/contracts.js";
+export type { ActionInputsV2, ActionKindV2 } from "./actions/contracts-v2.js";
+export type { ActionInputsV3, ActionKindV3 } from "./actions/contracts-v3.js";
+export type { ActionInputsV4, ActionKindV4 } from "./actions/contracts-v4.js";
+export type { ActionInputsV5, ActionKindV5 } from "./actions/contracts-v5.js";
+export type { ActionInputsV6, ActionKindV6 } from "./actions/contracts-v6.js";
+export { prepareSharedImportInput, sharedImportAssetNames } from "./actions/import-input.js";
+export type { SharedTaskspace } from "./database-types.js";

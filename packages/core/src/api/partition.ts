@@ -1,3 +1,4 @@
+import { boundEntityId } from "../actions/allocations.js";
 import { partitionTable, cardTable } from "../schema.js";
 import { and, asc, count, eq } from "drizzle-orm";
 import type {
@@ -67,17 +68,22 @@ export async function getPartition({
     .get();
 }
 
-type AddPartition = NeedsNamespace & { name: string; isDefault?: boolean };
+type AddPartition = NeedsNamespace & {
+  name: string;
+  isDefault?: boolean;
+  allocationPath?: readonly string[];
+};
 export async function addPartition({
   db,
   namespaceId,
   name,
   isDefault = false,
+  allocationPath = [],
 }: AddPartition): Promise<string> {
   assertNameWithinLimit(name, "Partition name");
   const [row] = await db
     .insert(partitionTable)
-    .values({ namespaceId, name, isDefault })
+    .values({ id: boundEntityId(db, "partition", ...allocationPath), namespaceId, name, isDefault })
     .returning({ id: partitionTable.id });
   return row.id;
 }

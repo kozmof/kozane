@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 
 const cliEntry = resolve("packages/kozane/src/cli/index.ts");
 const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
@@ -45,6 +46,90 @@ afterEach(() => {
 });
 
 describe("inventory service CLI integration", () => {
+  it("repairs overlapping stored cards and orphaned glue without changing card timestamps", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const database = new DatabaseSync(join(root, ".kozane", "kozane.db"));
+    try {
+      const partition = database.prepare("SELECT id FROM partition LIMIT 1").get()!.id;
+      const layer = database.prepare("SELECT id FROM layer LIMIT 1").get()!.id;
+      const namespace = database
+        .prepare("SELECT namespace_id FROM partition LIMIT 1")
+        .get()!.namespace_id;
+      database
+        .prepare("INSERT INTO inventory(id,namespace_id,name) VALUES('repair-box',?,'Repair box')")
+        .run(namespace);
+      const insert = database.prepare(
+        "INSERT INTO card(id,partition_id,layer_id,content,inventory_id,inventory_slot,created_at,updated_at) VALUES(?,?,?,?,?,?,9007199254740993,9223372036854775807)",
+      );
+      insert.run("long-card", partition, layer, "word ".repeat(40), "repair-box", 0);
+      insert.run("overlap-card", partition, layer, "Below", "repair-box", 6);
+      insert.run("glued-card", partition, layer, "Glued", "repair-box", 1);
+      insert.run("canvas-partner", partition, layer, "Partner", null, null);
+      database.exec("INSERT INTO glue VALUES('repair-group')");
+      database.exec(
+        "INSERT INTO glue_rel VALUES('repair-group','glued-card'),('repair-group','canvas-partner')",
+      );
+    } finally {
+      database.close();
+    }
+    const output = cli(root, "inventory", "repair");
+    expect(output).toContain("Inventories repaired.");
+    expect(output).toMatch(/overlap.*moved to slot/);
+    expect(output).toMatch(/glued.*unglued/);
+    const repaired = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      expect(
+        repaired.prepare("SELECT inventory_slot FROM card WHERE id='overlap-card'").get()!
+          .inventory_slot,
+      ).not.toBe(6);
+      expect(repaired.prepare("SELECT id FROM glue").all()).toEqual([]);
+      expect(
+        repaired
+          .prepare(
+            "SELECT CAST(created_at AS TEXT) AS created,CAST(updated_at AS TEXT) AS updated FROM card",
+          )
+          .all(),
+      ).toEqual(
+        Array.from({ length: 4 }, () => ({
+          created: "9007199254740993",
+          updated: "9223372036854775807",
+        })),
+      );
+    } finally {
+      repaired.close();
+    }
+    expect(cli(root, "inventory", "repair")).toContain("Inventories already consistent.");
+  }, 30_000);
+
+  it("reports refitted text edits and preserves timestamps when normalized text is unchanged", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const edited = outputId(cli(root, "card", "add", "Small"));
+    const neighbor = outputId(cli(root, "card", "add", "Neighbor"));
+    const inventory = outputId(cli(root, "inventory", "add", "--x", "10", "--y", "20"));
+    cli(root, "inventory", "put", inventory, edited, "--slot", "0");
+    cli(root, "inventory", "put", inventory, neighbor, "--slot", "6");
+    const before = JSON.parse(cli(root, "db", "export")).tables;
+    const long = "Line\n".repeat(30).trim();
+    expect(cli(root, "card", "edit", edited, long)).toContain(
+      "moved to inventory slot 1 to fit its text",
+    );
+    const after = JSON.parse(cli(root, "db", "export")).tables;
+    const saved = after.card.find((row: { content: string }) => row.content === long);
+    expect(saved.inventory_slot).toBe(1);
+    expect(saved.created_at).toBe(
+      before.card.find((row: { content: string }) => row.content === "Small").created_at,
+    );
+    expect(after.card.find((row: { content: string }) => row.content === "Neighbor")).toEqual(
+      before.card.find((row: { content: string }) => row.content === "Neighbor"),
+    );
+    const unchanged = cli(root, "card", "edit", edited, "  " + long + "  ");
+    expect(unchanged).toContain("Card updated.");
+    expect(unchanged).not.toContain("moved to inventory slot");
+    expect(JSON.parse(cli(root, "db", "export")).tables).toEqual(after);
+  }, 30000);
+
   it("creates renames stores takes repairs and deletes through short IDs", () => {
     const root = tempWorkspace();
     cli(root, "init");
@@ -81,8 +166,37 @@ describe("inventory service CLI integration", () => {
     expect(refused.status).not.toBe(0);
     expect(refused.stderr).toContain("Only stored cards can be taken out.");
     expect(cli(root, "inventory", "repair")).toContain("Inventories already consistent.");
-    expect(cli(root, "inventory", "delete", inventory, "--namespace", namespace)).toContain(
-      "Inventory deleted.",
+    cli(root, "inventory", "put", inventory, card);
+    const deleted = cli(root, "inventory", "delete", inventory, "--namespace", namespace);
+    expect(deleted).toContain("Inventory deleted.");
+    expect(deleted).toContain("1 card returned to the canvas.");
+    const exported = JSON.parse(cli(root, "db", "export"));
+    expect(exported.tables.inventory).toHaveLength(0);
+    expect(exported.tables.card[0]).toMatchObject({
+      inventory_id: null,
+      inventory_slot: null,
+      pos_x: 300,
+      pos_y: 400,
+    });
+  }, 30000);
+
+  it("preserves CLI refusals and leaves mixed-namespace selections unchanged", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const namespace = outputId(cli(root, "namespace", "create", "Owned"));
+    const other = outputId(cli(root, "namespace", "create", "Other"));
+    const ownedCard = outputId(cli(root, "card", "add", "Owned card", "--namespace", namespace));
+    const foreignCard = outputId(cli(root, "card", "add", "Foreign card", "--namespace", other));
+    const inventory = outputId(
+      cli(root, "inventory", "add", "--namespace", namespace, "--x", "10", "--y", "20"),
     );
+    const before = JSON.parse(cli(root, "db", "export")).tables;
+    const put = runCli(root, "inventory", "put", inventory, ownedCard, foreignCard);
+    expect(put.status).not.toBe(0);
+    expect(put.stderr).toContain("Cards must belong to the same namespace as the inventory.");
+    const take = runCli(root, "inventory", "take", ownedCard, foreignCard);
+    expect(take.status).not.toBe(0);
+    expect(take.stderr).toContain("Cards must belong to the same namespace.");
+    expect(JSON.parse(cli(root, "db", "export")).tables).toEqual(before);
   }, 30000);
 });
