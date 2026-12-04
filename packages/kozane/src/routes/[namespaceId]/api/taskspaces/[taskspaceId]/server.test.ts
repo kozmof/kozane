@@ -1,3 +1,4 @@
+import * as keptLabels from "../../../../../db/taskspace-kept-label-action.js";
 import { createActionBindings } from "@kozane/core/actions";
 import * as removalActions from "../../../../../db/taskspace-removal-action.js";
 import { installCapturePrototype } from "../../../../../test-utils/action-capture.js";
@@ -489,6 +490,73 @@ describe("/[namespaceId]/api/taskspaces/[taskspaceId]", () => {
         expect(existsSync(join(tmpRoot, "tasks", "draft", "notes", "a.md"))).toBe(
           outcome === "kept",
         );
+        await history.verify();
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it.each(["kept", "missing", "unchanged"] as const)(
+    "captures a label-only HTTP rename with directory %s",
+    async (outcome) => {
+      if (outcome === "missing") rmSync(join(tmpRoot, "tasks", "draft"), { recursive: true });
+      else if (outcome === "kept") useDefaultDir("elsewhere");
+      await db.run(
+        sql`UPDATE taskspace_local SET last_seen_at=9007199254740993 WHERE taskspace_id=${taskspaceId}`,
+      );
+      const history = await installCapturePrototype(db as unknown as SourceDB),
+        hooks = history.hooks("http-kept-label"),
+        original = keptLabels.prepareKeptTaskspaceLabelAction;
+      const allocate = vi.fn(() => {
+          throw Error("Unexpected allocation");
+        }),
+        now = vi.fn(() => 1700000000);
+      const recording = {
+        id: "http-kept-label",
+        bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
+        persistence: { enter: hooks.enter, leave: hooks.leave, complete: hooks.complete },
+      };
+      const spy = vi
+        .spyOn(keptLabels, "prepareKeptTaskspaceLabelAction")
+        .mockImplementation((options) =>
+          original({
+            ...options,
+            recording: recording as unknown as keptLabels.KeptTaskspaceLabelRecording,
+          }),
+        );
+      const name = outcome === "unchanged" ? " draft " : " final ";
+      try {
+        const response = await PATCH(
+          event(db, namespaceId, taskspaceId, "PATCH", { name, ignored: "compatibility" }),
+        );
+        expect(await response.json()).toEqual({
+          id: taskspaceId,
+          name: name.trim(),
+          path: "tasks/draft",
+          pathKind: "workspace_relative",
+        });
+        const runs = await history.runs();
+        expect(runs).toHaveLength(1);
+        expect(JSON.parse(runs[0].invocation!)).toEqual({
+          id: "http-kept-label",
+          kind: "taskspaces.rename",
+          contractVersion: 3,
+          input: { args: { namespaceId, taskspaceId }, body: { name } },
+        });
+        expect(
+          (
+            await db.values(
+              sql`SELECT CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+            )
+          )[0][0],
+        ).toBe("9007199254740993");
+        expect(allocate).not.toHaveBeenCalled();
+        expect(now).toHaveBeenCalledTimes(1);
+        expect(existsSync(join(tmpRoot, "tasks", "draft", "notes", "a.md"))).toBe(
+          outcome !== "missing",
+        );
+        expect(existsSync(join(tmpRoot, "tasks", "final"))).toBe(false);
         await history.verify();
       } finally {
         spy.mockRestore();

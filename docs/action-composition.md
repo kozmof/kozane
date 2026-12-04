@@ -611,6 +611,34 @@ browser CI. Request bodies do not select recording hooks or clocks. Schema and
 contracts remain unchanged. Ordinary requests use in-memory groups. Production
 capture and durable history remain pending.
 
+## HTTP taskspace labels with retained directories
+
+The compatibility PATCH endpoint uses a prepared version 3 `taskspaces.rename`
+root when it keeps the directory or the normalized label is unchanged.
+`taskspace-service/mutate.ts` owns the original name field before the taskspace
+queue. `db/taskspace-kept-label-action.ts` records that name and full namespace
+and taskspace IDs. The existing endpoint continues to ignore other body fields.
+Managed directory moves retain their separate journal.
+
+An owned callback checks the selected shared fields and local path under the
+writer lock before changing the label. Completion rechecks the expected label,
+placement and attachment and assembles the existing path reply in the same
+transaction before capture publication. Attachment observations retain their
+exact values and SQL storage classes. Missing local metadata stays absent.
+Rename requests bind one clock, including epoch zero, without allocating IDs.
+Repeating normalized text records its clock and existing SQL effects while
+keeping the stored timestamp. Unplaced taskspaces remain visible. Shared replay
+uses the recorded name and clock without changing destination attachments or
+running host checks.
+
+Native and Node WASM tests cover exact rows and replies, owned input, stale
+host targets, opaque observations, replay and rollback after SQL, shared or local
+trigger changes, capture-hook, publication and deferred commit failures with fresh
+attempts. Native endpoint tests capture kept, missing and unchanged-directory
+cases and verify retained files and request compatibility. The portable suite is
+required in browser CI. Production capture, durable history and managed directory
+move attribution remain pending.
+
 ## HTTP taskspace removal with retained directories
 
 When the taskspace DELETE endpoint keeps a directory or finds it missing,

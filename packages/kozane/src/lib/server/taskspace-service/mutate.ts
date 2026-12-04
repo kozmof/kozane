@@ -1,3 +1,5 @@
+import { prepareKeptTaskspaceLabelAction } from "../../../db/taskspace-kept-label-action.js";
+import { prepareInput } from "@kozane/core/services";
 import { prepareTaskspaceRemovalAction } from "../../../db/taskspace-removal-action.js";
 import { createServiceContext } from "../../../db/database.js";
 import type { DB } from "../../../db/database.js";
@@ -107,7 +109,12 @@ function rethrowDirectoryChange(error: unknown, whatFailed: string): never {
   if (error instanceof TaskspaceServiceError) throw error;
   rethrowFilesError(error, whatFailed);
 }
-async function rename(locals: { db: DB }, params: TaskspaceParams, name: string) {
+async function rename(
+  locals: { db: DB },
+  params: TaskspaceParams,
+  name: string,
+  originalName: string,
+) {
   const { db } = locals;
   const taskspace = await visibleTaskspace(locals, params.namespaceId, params.taskspaceId);
   const reply = (path: string | null) => ({
@@ -116,12 +123,28 @@ async function rename(locals: { db: DB }, params: TaskspaceParams, name: string)
     path,
     pathKind: taskspace.pathKind,
   });
-  if (name === taskspace.name) return reply(taskspace.path);
+  const labelOnly = async () =>
+    (
+      await prepareKeptTaskspaceLabelAction({
+        db,
+        context: createServiceContext(),
+        namespaceId: params.namespaceId,
+        taskspaceId: taskspace.id,
+        body: { name: originalName },
+        expected: {
+          namespaceId: taskspace.namespaceId,
+          scopeId: taskspace.scopeId,
+          name: taskspace.name,
+          path: taskspace.path,
+          pathKind: taskspace.pathKind,
+        },
+      })()
+    ).reply;
+  if (name === taskspace.name) return labelOnly();
   const managed = await managedDirectory(db, taskspace);
   // A missing directory has nothing to move, so only the label changes, as DELETE allows.
   if (managed?.claim !== "owned") {
-    await updateTaskspace({ db, taskspaceId: taskspace.id, name });
-    return reply(taskspace.path);
+    return labelOnly();
   }
   // The name becomes the directory, so it has to be one plain segment.
   const nameIssue = taskspaceNameIssue(name);
@@ -199,8 +222,12 @@ export function renameTaskspace(
 ) {
   const { db } = locals;
   const { namespaceId, taskspaceId } = params;
-  const name = requireBoundedName(body);
-  return oneAtATime(taskspaceId, () => rename({ db }, { namespaceId, taskspaceId }, name));
+  const request = prepareInput(body);
+  const name = requireBoundedName(request);
+  const originalName = request.name as string;
+  return oneAtATime(taskspaceId, () =>
+    rename({ db }, { namespaceId, taskspaceId }, name, originalName),
+  );
 }
 export function removeTaskspace(
   locals: {

@@ -1,40 +1,18 @@
 /** Remove shared identity after a host has decided to keep or skip its directory. */
-import { and, eq, isNull, or, sql } from "drizzle-orm";
-import { prepareInput, ConflictError } from "@kozane/core/services";
+import { eq } from "drizzle-orm";
+import { ConflictError } from "@kozane/core/services";
 import { prepareServiceAction, type ServiceActionRecording } from "./service-actions.js";
-import { taskspaceTable, taskspaceLocalTable, cardTable } from "./schema.js";
-import type { DB, Tx, ServiceContext } from "./database.js";
-import type { PathKind } from "../lib/constants.js";
+import { taskspaceTable, cardTable } from "./schema.js";
+import type { DB, ServiceContext } from "./database.js";
+import {
+  ownTaskspaceHostTarget,
+  readTaskspaceHostTarget,
+  readTaskspaceHostAttachment as attachment,
+  sameTaskspaceHostValue as same,
+  type TaskspaceHostTarget,
+} from "./taskspace-host-target.js";
 export type TaskspaceRemovalRecording = ServiceActionRecording;
-export type TaskspaceRemovalTarget = Readonly<{
-  namespaceId: string | null;
-  scopeId: string | null;
-  name: string;
-  path: string | null;
-  pathKind: PathKind;
-}>;
-function attachment(tx: Tx, id: string) {
-  return tx
-    .select({
-      path: taskspaceLocalTable.path,
-      pathKind: taskspaceLocalTable.pathKind,
-      observationType: sql<string>`typeof(${taskspaceLocalTable.lastSeenAt})`,
-      observationBytes: sql<string>`hex(${taskspaceLocalTable.lastSeenAt})`,
-      observationReal: sql<
-        number | null
-      >`CASE WHEN typeof(${taskspaceLocalTable.lastSeenAt})='real' THEN ${taskspaceLocalTable.lastSeenAt} ELSE NULL END`,
-    })
-    .from(taskspaceLocalTable)
-    .where(eq(taskspaceLocalTable.taskspaceId, id))
-    .get();
-}
-function same<T extends object>(actual: T | undefined, expected: T | undefined) {
-  return actual === undefined || expected === undefined
-    ? actual === expected
-    : Object.keys(expected).every((key) =>
-        Object.is(actual[key as keyof T], expected[key as keyof T]),
-      );
-}
+export type TaskspaceRemovalTarget = TaskspaceHostTarget;
 export function prepareTaskspaceRemovalAction(options: {
   readonly db: DB;
   readonly context: ServiceContext;
@@ -44,20 +22,7 @@ export function prepareTaskspaceRemovalAction(options: {
   readonly recording?: TaskspaceRemovalRecording;
 }): ReturnType<typeof prepareServiceAction<"taskspaces.remove">> {
   const { db, context, namespaceId, taskspaceId, expected, recording } = options;
-  const target = prepareInput(expected);
-  if (
-    !target ||
-    Object.keys(target).length !== 5 ||
-    !["namespaceId", "scopeId", "name", "path", "pathKind"].every((key) =>
-      Object.hasOwn(target, key),
-    ) ||
-    typeof target.name !== "string" ||
-    !["workspace_relative", "absolute"].includes(target.pathKind) ||
-    [target.namespaceId, target.scopeId, target.path].some(
-      (value) => value !== null && typeof value !== "string",
-    )
-  )
-    throw Error("Invalid taskspace removal target");
+  const target = ownTaskspaceHostTarget(expected, "removal");
   let local: Awaited<ReturnType<typeof attachment>>;
   return prepareServiceAction({
     db,
@@ -66,23 +31,7 @@ export function prepareTaskspaceRemovalAction(options: {
     input: { args: { namespaceId, taskspaceId } },
     recording,
     beforeLocal: async (tx) => {
-      const current = await tx
-        .select({
-          namespaceId: taskspaceTable.namespaceId,
-          scopeId: taskspaceTable.scopeId,
-          name: taskspaceTable.name,
-          path: taskspaceLocalTable.path,
-          pathKind: sql<PathKind>`coalesce(${taskspaceLocalTable.pathKind},'workspace_relative')`,
-        })
-        .from(taskspaceTable)
-        .leftJoin(taskspaceLocalTable, eq(taskspaceLocalTable.taskspaceId, taskspaceTable.id))
-        .where(
-          and(
-            eq(taskspaceTable.id, taskspaceId),
-            or(eq(taskspaceTable.namespaceId, namespaceId), isNull(taskspaceTable.namespaceId)),
-          ),
-        )
-        .get();
+      const current = await readTaskspaceHostTarget(tx, namespaceId, taskspaceId);
       if (!same(current, target))
         throw new ConflictError("Taskspace changed before shared removal");
       local = await attachment(tx, taskspaceId);
