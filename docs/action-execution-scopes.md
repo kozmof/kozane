@@ -291,7 +291,7 @@ It requires a live action handle and its owning binding provider.
 the envelope `{args: {}, body: {tables}}`. The `tables` field is the complete map
 described below. Version 3 inherits the version 2 database handlers and requires
 the same five local recovery registrations. Versions 1 and 2 refuse imports as
-roots and serialized children. CLI routing and production stamping remain pending.
+roots and serialized children. Production stamping remains pending.
 
 `prepareSharedImportInput` from `@kozane/core` builds that envelope from decoded
 export tables. It selects shared SQL columns, reads selected fields through data
@@ -306,7 +306,9 @@ contains separately owned local row groups, with counts for every portable table
 Legacy inline taskspace paths are split into local rows. Only explicit permission
 allows absolute paths, and that permission is captured before dump validation.
 Preparation opens no database and performs no filesystem work. The live CLI
-import command continues to use its existing execution path.
+now uses one version 3 root and replaces local rows in owned host completion.
+See [CLI JSON import](action-composition.md#cli-json-import) for the transaction
+and replay boundary.
 
 `sharedImportAssetNames` validates a version 3 input and returns sorted, unique
 managed image names for incoming shared references. The CLI plan exposes this
@@ -752,8 +754,8 @@ the five file mutation methods with affected paths and intended content hashes.
 These local operations leave shared application rows unchanged and retain pending
 evidence after statement and commit failures.
 Taskspace lifecycle kinds remain local-only in the version 1 service registry.
-Version 2 shared lifecycle routing is opt-in. Raw SQL allocation coverage and CLI
-import routing still need integration.
+Version 2 shared lifecycle routing is opt-in. Raw SQL allocation coverage and
+production capture routing still need integration.
 Migration 0019's fallback needs replacement before activation. These helpers do
 not enable mandatory SQL guards or route production writes.
 

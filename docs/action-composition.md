@@ -1223,6 +1223,37 @@ references, glue cleanup and placement results. The fixed capture gate includes
 this portable suite in browser CI. Ordinary workspaces use in-memory groups.
 Production capture routing remains pending.
 
+## CLI JSON import
+
+The live JSON importer prepares one version 3 `system.import` root before opening
+the destination. It validates supported dump versions, required timestamp columns,
+references and captured path permissions. The recorded envelope contains the
+complete shared table map. Local rows and unrelated dump fields stay outside that
+envelope. Card creation timestamps of zero use bindings keyed by card ID. A zero
+update timestamp follows creation, while supplied nonzero times stay unchanged.
+
+The shared handler replaces the 12 shared tables. An owned host completion replaces
+the 14 portable local tables in dependency order before capture publication.
+Shared and local replacement commit together, including across insert batches.
+The three destination installation authorities remain untouched. Shared replay
+uses the recorded bindings and leaves destination-local rows unchanged.
+
+The CLI retains backups, table counts, path permission checks, limit warnings and
+the separate post-import inventory repair transaction. Failed repair leaves the
+committed import and its backup available. Ordinary imports use in-memory groups
+and install no durable capture history. The staged shared-only import runner and
+its image handoff remain separate from this local metadata replacement policy.
+Production capture, managed-image history integration and durable outcomes remain
+pending.
+
+Native and Node WASM host tests verify owned input and hooks, captured replacement,
+shared-only replay, empty imports and rollback after shared SQL, local deletion,
+later local insert batches, clocks, capture hooks, publication and failed commit.
+Existing JSON tests cover supported dump versions, all portable local catalogs,
+destination authorities and one commit revision. Native tests exercise the actual
+importer and CLI, including zero timestamp defaults and failed post-import repair.
+The existing portable shared import suites remain required in browser CI.
+
 ## CLI inventory repair
 
 `kozane inventory repair` uses `cli/lib/inventory-repair-action.ts` to record one

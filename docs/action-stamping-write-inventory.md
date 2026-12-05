@@ -74,7 +74,7 @@ contention and restart without duplicate captured execution. Production CLI
 capture routing remains pending. See
 [captured standalone repair](action-execution-scopes.md#run-standalone-inventory-repair-through-capture).
 
-Production application routing, CLI import, config and taskspace
+Production capture routing, config and taskspace
 observation envelopes remain pending. Contract version persistence and
 group dispatch integration also remain pending. Do not submit work based only on
 a declaration's sync classification.
@@ -92,15 +92,15 @@ envelopes, preserves local metadata and keeps repair explicit. Capture tests cov
 recording, reordered replay, batching and rollback on native and Node WASM.
 The opt-in version 3 service registry now installs `system.import` with
 `{args: {}, body: {tables}}` and supports it as a composition child on schemas
-20–39. Versions 1 and 2 keep their earlier declarations. CLI routing remains
-pending. See
+20–39. Versions 1 and 2 keep their earlier declarations. Live CLI import now uses
+the [host replacement boundary](action-composition.md#cli-json-import). See
 [shared imports](action-execution-scopes.md#import-shared-rows-inside-an-action).
 
 `prepareSharedImportInput` now exposes owned shared-envelope preparation through
 the public core API. The CLI preparation bridge validates current and legacy
 dumps, projects shared columns and retains local rows separately. Omitted card
-timestamps remain unresolved for action bindings. These helpers prepare future
-routing without changing the live import command.
+timestamps remain unresolved for action bindings. The live CLI uses that shared
+envelope and replaces its local rows in host completion before publication.
 
 The internal `stageDbJsonSharedActionImport` bridge now connects prepared dumps to
 verified image staging. It reports shared counts separately from ignored local
@@ -194,7 +194,7 @@ indexes are rebuilt and are not stamped application tables.
 | CLI single-card creation and text-edit upload completion | A registered reader resolves creation references before a version 3 child. Full target IDs, the generated card ID and one creation clock support replay. Content normalization, bounds, stacking, scope membership and output remain intact. Creation and text edits complete local image uploads in the same transaction through an owned host callback before capture publication. Shared replay leaves local bookkeeping unchanged | Add production capture and managed-image history routing |
 | CLI card squash | The shared creation reader resolves full targets before one version 4 `cards.createBatch` child. Parsed fragments and coordinates are recorded. Inventory and card IDs and one timestamp across insert chunks support replay. Splitting, namespace inventory numbering, layout, scope membership, validation and output remain intact. Earlier contracts reject the new kind | Add production capture routing while retaining batch identity and clock bindings |
 | CLI card deletion | A registered reader resolves full namespace and card IDs before one version 3 `cards.remove` child. Caller order, glue cleanup, scope cascades, retained card timestamps, service refusals and output remain intact. Owned host callbacks capture image references and queue cleanup before publication. Cleanup runs after commit and honors live references, upload pins and retained manifests. Shared replay leaves local images and requests unchanged | Add production capture and managed-image history routing |
-| CLI inventory repair and post-import repair | Both calls use one version 3 `system.repair` root with the explicit workspace-wide inventory target. Repair preserves timestamps, local evidence, results and no-op output without entity, child or clock bindings. Post-import repair retains its separate transaction after the legacy import commits. A failed repair leaves the imported rows and backup intact | Add production capture and managed-image retention routing while keeping live import routing gated |
+| CLI inventory repair and post-import repair | Both calls use one version 3 `system.repair` root with the explicit workspace-wide inventory target. Repair preserves timestamps, local evidence, results and no-op output without entity, child or clock bindings. Post-import repair retains its separate transaction after the import commits. A failed repair leaves the imported rows and backup intact | Add production capture and managed-image retention routing |
 | CLI taskspace scan and cleanup in `cli/commands/taskspace.ts` | Cleanup records one version 5 `taskspaces.prune` root per missing full ID. It retains local evidence and files, clears card links and preserves per-record partial progress. Reattachment records one version 6 root per discovered identity with selected placement and one creation clock. Its owned local callback updates attachment metadata before capture publication. Marker rewrites remain after commit. Scan updates local observations | Add production capture routing for pruning and reattachment. Keep local observations and file recovery separate |
 | CLI `taskspace attach` and `lib/server/taskspace-service/claim-existing.ts` | Attach a user-chosen directory to an existing namespaced shared identity. Journal intent before disk work and recheck the namespace, exact attachment, observation and marker after confirmation triggers. Atomically confirm the attachment and retain shared rows and interrupted evidence on failure. Existing claim recovery confirms matching completed work without creating files | Route shared creation separately when production action capture is activated |
 | `lib/server/taskspace-service/recover-claim.ts` | Match inspected claim identity and error during confirmation, then verify the final receipt, namespace and local attachment after triggers. Read only shared namespace and local path fields for eligibility so large historical timestamps do not block recovery | Keep claim recovery local when production action capture is activated |
@@ -228,7 +228,7 @@ indexes are rebuilt and are not stamped application tables.
 | `lib/server/taskspace-service/{directory-operation,directory-state,recover-directory}.ts` | Live confirmation and recovery share final namespace, expected shared record and attachment checks after triggers. Require cleared identity and card links after removal, recheck disk evidence before commit and preserve retained local observations by SQL storage class and value. Live operations own requests, snapshot values, callbacks and allowed batch IDs. Failed publication retains pending tracking and completed disk work | Route shared recovery and host confirmation changes through production action attribution after activation |
 | CLI layout repair and `taskspace abandon` | Layout repair journals source, intermediate and destination paths, confirms local attachment updates atomically and leaves interrupted work pending. Explicit abandonment binds the decision to inspected evidence, refuses changes while queued and verifies the final reason, timestamp and retained intent and error after triggers without changing files or shared rows | Journal other CLI filesystem writers and protect assets needed by history |
 | `lib/server/taskspace-service/{base-dir,file,files,file-operation,file-outcome,recover-file}.ts` and `taskspace-files.ts` | File create/save, directory create, entry rename/remove commit owned local intent before disk work and confirm afterward. Live confirmation and explicit recovery share current attachment, visibility and bounded disk outcome checks after triggers without repeating callbacks. Routing and eligibility reads omit unrelated timestamps. Changed outcomes retain pending evidence, newer files and separately committed attachments | Install host recovery registrations at the action boundary and protect assets needed by history |
-| `cli/lib/db-json/import.ts` | Validates dump, opens DB, deletes rows in reverse table order and inserts rows inside `withTx` | `system.import` must retain original input and bind missing timestamps. Exact restoration needs a separate path |
+| `cli/lib/db-json/import.ts` | Prepares one version 3 `system.import` root before opening the destination. Shared replacement binds zero card timestamps. Host completion replaces portable local rows before publication in the same transaction. Counts, permissions, backups, separate repair and destination authorities remain intact. Shared replay leaves local rows unchanged | Add production capture, managed-image history and durable outcomes. Keep exact restoration and staged shared-only imports separate |
 | `cli/commands/init.ts` | Creates config, migrates, then seeds a default namespace, partition and layer | Run migration/initialization before baseline activation, with restartable progress |
 | `cli/commands/config.ts`, workspace config and config-editor handlers | Write config files | Local-only records and file recovery where needed |
 | `lib/server/{image-assets,image-upload,image-upload-recovery}.ts`, image commands, upload route and card adapters | Reserve local upload names and byte metadata before disk publication. Verify installation and retain unfinished pins. Card create/update commit reference and pin completion together. Explicit recovery and abandonment change only local tracking under the same writer lock. Cleanup checks upload pins, registered manifest owners and references, including abandoned temporary files | Attach production action manifests and register history and transfer owners under their retention policies |
@@ -282,9 +282,9 @@ indexes are rebuilt and are not stamped application tables.
 
 The `cli/lib/db-json/import.ts` helper does not call inventory repair. The CLI
 command in `cli/commands/db.ts` performs a separate post-import repair after the
-import commits. That call still needs a persistent `system.repair` action when
-the import command is migrated. Preserve this distinction when implementing
-the import contract. Likewise, service partition removal
+import commits. Both calls now use in-memory action groups. Production integration
+still needs persistent capture and image retention for each transaction. Keep
+repair separate from exact restoration. Likewise, service partition removal
 currently reassigns cards rather than deleting them. Test cascading deletes
 through the low-level path separately.
 
@@ -351,8 +351,8 @@ migration 0019 timestamp fallback remains unchanged and must be replaced before 
 `actions/import-timestamps.ts` resolves missing or zero creation
 timestamps through a binding keyed by the imported card ID. A missing or zero
 update timestamp follows creation time. Supplied nonzero timestamps and the
-original input remain unchanged. The resolver is not yet connected to CLI import
-and must never be used for exact restoration. Use epoch seconds when binding
+original input remain unchanged. The CLI import now uses this resolver through
+its version 3 root. Never use it for exact restoration. Use epoch seconds when binding
 SQLite timestamps. Do not use query result positions to identify allocations.
 
 The resolver copies the imported ID and timestamp fields before calling a clock

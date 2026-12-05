@@ -433,6 +433,11 @@ scope selection and verified local intent before disk work. See
 [CLI taskspace creation with exact names](action-composition.md#cli-taskspace-creation-with-exact-names)
 for replay, compensation and verification. Production capture remains pending.
 
+CLI JSON import now uses one version 3 shared root with atomic host-local
+replacement. See [CLI JSON import](action-composition.md#cli-json-import) for
+timestamp bindings, replay, retained CLI behavior and verification. Production
+capture and managed-image history integration remain pending.
+
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
 repeat setup before handlers and verify again after completion. Libsql and Node
@@ -463,8 +468,8 @@ syncable database kind and `system.compose`. Version 1 supports schemas 19–39.
 Versions 2 and 3 support schemas 20–39 and require explicit host recovery
 registrations for the five local-only file kinds. Version 3 registers
 `system.import` and supports imports as composition children. Version 4 adds
-`cards.createBatch` on schema 39 with the same recovery requirements. Application
-and CLI import routing, durable recovery and persistence remain pending.
+`cards.createBatch` on schema 39 with the same recovery requirements. Production
+capture routing, durable recovery and persistence remain pending.
 Version 5 adds workspace-wide `taskspaces.prune` on schema 39 while retaining
 the earlier contracts and the same five file recovery registrations.
 Version 6 adds discovered shared identity reattachment on schema 39 with the same
@@ -492,8 +497,8 @@ after the legacy import commits. Failed repair preserves imported rows and the
 backup. Native and Node WASM tests cover global repair, legacy half placements,
 reversed-read replay, exact signed 64-bit timestamps, owned routing and hooks,
 and SQL, capture and commit rollback with fresh retries. Browser execution is
-required in CI. Production capture, persistent history, managed-image retention
-and live import routing remain pending.
+required in CI. Production capture, persistent history and managed-image retention
+remain pending.
 
 An opt-in standalone repair runner now connects that action to required trusted
 capture hooks and atomic image ownership. It shares import's publication guard,
@@ -520,7 +525,7 @@ An internal transaction-bound publication helper now retains the complete
 captured manifest before releasing the staged owner. It rechecks bytes after
 release and preserves staging protection when import history or its commit rolls
 back. Native tests cover real version 3 imports, replaced images, empty imports,
-reopen, cleanup and restoration. Live CLI routing and production publication remain
+reopen, cleanup and restoration. CLI image-staging integration and production publication remain
 pending. See
 [import image staging](action-asset-manifests.md#stage-existing-import-images).
 
@@ -529,8 +534,8 @@ image protection under an explicit shared-only policy. It reports shared and
 ignored local counts separately and omits transported local payloads from the
 staged result. Native integration tests execute that shared action and image
 handoff while preserving all 14 local tables and three destination authorities
-through success and rollback. Historical SQL values remain opaque. Live CLI
-routing remains pending.
+through success and rollback. Historical SQL values remain opaque. CLI image-staging integration
+remains pending.
 
 An opt-in staged JSON runner now connects that result to the public version 3
 service boundary and trusted capture hooks. It verifies the staging owner before
@@ -538,8 +543,8 @@ handler entry and requires one awaited image handoff in the declared completion
 transaction. It binds the workspace directory across the attempt, settles pending
 publication before rollback and preserves exact owner and upload evidence.
 Native tests cover text-only and image imports, replaced images, preparation,
-publication and commit refusal, unsafe local values and fresh retries. Live CLI
-routing and production activation remain pending.
+publication and commit refusal, unsafe local values and fresh retries. CLI image-staging integration
+and production activation remain pending.
 
 Image staging now discovers current local identities when no catalog is supplied.
 It holds the image writer lock from descriptor reads through reservation commit,
@@ -547,14 +552,14 @@ then performs normal retained verification. Incomplete discovery publishes no
 partial owner. Later failures preserve the committed pending manifest, and retries
 reuse its recorded hashes. Native tests cover descriptor and directory changes,
 cleanup contention, exact existing protection, failed commits, archives and JSON
-execution without a supplied catalog. Live CLI routing remains pending.
+execution without a supplied catalog. CLI image-staging integration remains pending.
 
 The staged JSON runner now accepts an explicit inventory repair request. It
 records import and repair as ordered version 3 composition children and commits
 their rows, history and image handoff together. Native tests cover actual
 overlapping placements, unchanged placements without the option, exact local
 metadata, child-entry and SQL failures, publication and commit rollback, original
-protection across children and fresh retries. Live CLI routing remains pending.
+protection across children and fresh retries. CLI image-staging integration remains pending.
 Native process tests now terminate this flow at eleven acknowledged boundaries.
 Fresh connections verify exact durable rows and schema, large local observations,
 guards, integrity, image identity, cleanup contention and fresh-process resumption.
@@ -1567,6 +1572,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Add an opt-in standalone inventory repair runner with required trusted capture hooks and atomic effect-set image retention. Share guarded publication with staged imports, verify actual repair and no-op history, preserve card timestamps and exact local evidence, reject malformed capture and publication, and roll back rows, history and ownership after image, SQL, publication or commit failure. Keep production capture and live CLI routing pending.
 - [x] Verify standalone captured repair across native process death at root entry, handler completion, image retention, capture completion and both sides of commit. Compare exact durable schema and rows after reopen, preserve signed 64-bit card timestamps and opaque local authorities, retain queued image files, refuse competing cleanup under the writer lock and retry in fresh processes without duplicating completed capture identities. Keep durable outcome lookup and live CLI routing pending.
 - [ ] Add stamped import and route CLI repair operations through persistent action boundaries.
+- [x] Route live JSON import through one version 3 `system.import` root with an owned shared envelope and atomic host completion for all 14 portable local tables. Bind zero card timestamps, preserve required columns, references, path permissions, destination authority, backups, counts and separate post-import repair. Verify captured real importer execution, shared-only replay, owned input and hooks, empty imports and rollback after shared SQL, local deletion, later local insert batches, clocks, capture, publication and failed commit on native and Node WASM. Retain browser CI coverage for shared import handlers. Keep production capture, staged image handoff, managed-image history and durable outcomes separate.
 - [x] Route live CLI inventory repair and the separate post-import repair through version 3 `system.repair` roots with the explicit workspace-wide target. Preserve results, no-op output, card timestamps and local metadata without entity, child or clock bindings. Keep post-import repair in a separate transaction after the legacy import commits and preserve imported rows and the backup after repair failure. Verify global repair, legacy half placements, exact timestamps, owned routing and hooks, reversed-read replay and SQL, capture and deferred commit rollback with fresh attempts on native and Node WASM. Require the portable suite in browser CI and retain production capture, managed-image retention and live import routing as separate work.
 - [x] Add an internal transaction-bound shared import executor with complete table and column coverage, stable card timestamp bindings and bounded inserts. Preserve local metadata, IDs, supplied historical times and original envelopes, keep repair explicit, verify rollback and reordered replay on native and Node WASM, and require the suite in every capture gate. CLI routing remains pending.
 - [x] Register `system.import` in contract 3 with a closed shared-table envelope and a pinned service and composition registry. Preserve versions 1 and 2, reject malformed payloads without clock allocation, verify nested replay and atomic import, edit, shared lifecycle and repair workflows, and require the suite in every adapter capture gate.

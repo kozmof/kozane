@@ -54,6 +54,59 @@ afterEach(() => {
 });
 
 describe("database CLI flow", () => {
+  it("imports zero card timestamps through the shared root and restores local observations", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const dump = join(root, "bound-import.json");
+    cli(root, "db", "export", dump);
+    const parsed = JSON.parse(readFileSync(dump, "utf8"));
+    parsed.tables.card.push({
+      id: "zero-stamp",
+      partition_id: parsed.tables.partition[0].id,
+      layer_id: parsed.tables.layer[0].id,
+      content: "Bound import",
+      pos_x: 0,
+      pos_y: 0,
+      z_index: 0,
+      width: null,
+      inventory_id: null,
+      inventory_slot: null,
+      taskspace_id: null,
+      created_at: 0,
+      updated_at: 0,
+    });
+    parsed.tables.taskspace_local.push({
+      taskspace_id: "orphan",
+      path: "local/imported",
+      path_kind: "workspace_relative",
+      last_seen_at: Number.MAX_SAFE_INTEGER,
+    });
+    writeFileSync(dump, JSON.stringify(parsed));
+    const output = cli(root, "db", "import", dump, "--force");
+    expect(output).toContain("card: 1");
+    expect(output).toContain("taskspace_local: 1");
+    expect(output).toContain("Backup created:");
+    const database = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const stamp = database
+        .prepare("SELECT created_at,updated_at FROM card WHERE id='zero-stamp'")
+        .get()!;
+      expect(Number(stamp.created_at)).toBeGreaterThan(0);
+      expect(stamp.updated_at).toBe(stamp.created_at);
+      expect(
+        database
+          .prepare(
+            "SELECT path,CAST(last_seen_at AS TEXT) AS seen FROM taskspace_local WHERE taskspace_id='orphan'",
+          )
+          .get(),
+      ).toEqual({
+        path: "local/imported",
+        seen: String(Number.MAX_SAFE_INTEGER),
+      });
+    } finally {
+      database.close();
+    }
+  }, 30_000);
   it("repairs imported inventories separately and preserves imported rows after a failed repair", () => {
     const root = tempWorkspace();
     cli(root, "init");
