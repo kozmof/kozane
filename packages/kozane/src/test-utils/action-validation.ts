@@ -13,6 +13,7 @@ import { compareSchemaManifests } from "../../../core/src/migrations/schema.js";
 import { readSchemaManifest } from "../../../core/src/migrations/schema-reader.js";
 import { validateMigrationHistory } from "../../../core/src/migrations/history.js";
 import { capturedTables, captureApplicationRows } from "./action-tables.js";
+import { hasEmptyActionHistory } from "../../../core/src/actions/history-storage.js";
 
 export function installationStatement(value: InstallationValue) {
   // The canonical application identifiers contain no question marks.
@@ -59,6 +60,7 @@ export async function validateApplicationProjection(
     );
     if ((await captureApplicationRows(tx)).length)
       throw new Error("Validation requires an empty database");
+    if (!(await hasEmptyActionHistory(tx))) throw new Error("Validation requires empty history");
     // Remove only the two mutating triggers inside this isolated validation transaction.
     // Keep all table constraints, indexes, FKs and validation-only triggers active.
     await tx.run(sql`DROP TRIGGER card_inventory_clear_slot`);

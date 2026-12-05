@@ -36,7 +36,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 61 suite files from
+All three commands use the same 65 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -514,3 +514,12 @@ scope-free names, nested composition and shared-only replay. See
 The namespace seed suite covers atomic initial namespace creation and default
 selection for persistent and temporary-memory startup. See
 [workspace namespace seeding](action-composition.md#workspace-namespace-seeding).
+
+The durable history schema suite checks publication order, root ownership,
+immutability, context consistency, conflict refusal, failed commits and upgrades.
+The production tables remain separate from the test capture ledger. See
+[durable storage](action-history-storage.md).
+
+The local, shared and shared-only installation suites require canonical empty
+history for fresh staging, preserve destination metadata and test failed upgrades
+and commits. These suites also run in the browser capture gate.

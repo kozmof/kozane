@@ -428,7 +428,7 @@ it("keeps contracts 1–4 pinned and selects version 5 only on schema 39", () =>
   expect(catalog.select(3, 20)).toBe(older[2]);
   expect(() => catalog.select(5, 38)).toThrow("not supported");
 });
-it.each([20, 38, 40])(
+it.each([20, 38, 41])(
   "rejects unsupported version 5 schema %s before allocation",
   async (schema) => {
     const f = await fixture(),

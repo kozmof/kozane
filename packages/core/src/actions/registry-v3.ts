@@ -30,7 +30,7 @@ export function createActionRegistryV3<C>(handlers: ActionHandlersV3<C>) {
   return defineActionRegistry<ActionInputsV3, C>({
     contractVersion: ACTION_CONTRACT_VERSION_V3,
     schemaVersions: [
-      20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
+      20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
     ],
     definitions: Object.fromEntries(entries) as ActionDefinitions<ActionInputsV3, C>,
   });

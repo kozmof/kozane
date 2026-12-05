@@ -61,8 +61,9 @@ taskspace creation with an explicit scope ID or null through
 `createServiceActionRegistryV7` and `composeActionsV7`. Earlier contracts retain
 their existing meanings. Supply fresh bindings for each root attempt and register
 the five local file recovery handlers explicitly. Use persistence hooks to publish
-captured history in the owning transaction. This entry does not install history
-tables, activate capture guards or provide sync queues. Production routing
+captured history in the owning transaction. Schema 40 adds durable history tables,
+while capture guards, persistent writer integration and sync queues remain pending.
+See [durable history storage](../../docs/action-history-storage.md). Production routing
 remains pending. See
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 

@@ -8,6 +8,9 @@ the [write inventory](action-stamping-write-inventory.md),
 [composition API](action-composition.md).
 
 Phases 1–3 are in progress. See the [write inventory](action-stamping-write-inventory.md).
+Schema 40 now provides [durable history storage](action-history-storage.md) with
+publication and immutability constraints. Capture remains disabled, and production
+enrollment, writer integration and baseline activation remain pending.
 Version 1 client envelopes and sync classifications have compile-time coverage.
 Versioned registry selection, complete routing checks, replay-safe allocation
 bindings, import timestamp resolution and the tagged row codec are implemented
@@ -1569,7 +1572,8 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [ ] Refuse malformed encodings and unsupported baseline or stamped values without changing application data.
 - [ ] Verify capture order for nested triggers, repeated updates, FK cascades and intermediate row images under different trigger creation orders.
 - [ ] Verify projection reconstruction and lossless installation together. Refuse activation on an adapter that cannot satisfy the codec contract.
-- [ ] Add action, effect-set, execution and persistent context tables after the prototype passes.
+- [x] Add schema 40 action, effect-set, execution, effect and persistent context storage. Enforce original trees, root ownership, contiguous publication order, independent counters, one origin set, immutable completed records and append-only effects. Refuse replacement and ignored inserts, retain exact large sequences, exclude history from shared and portable local rows and JSON, and preserve it during import and destination staging. Extend existing contracts to schema 40 without changing earlier meanings. Require storage, rollback and upgrade checks in all adapter gates while leaving capture disabled. Retain a new schema 40 producer cohort without changing earlier fixtures.
+- [ ] Connect durable history storage to production capture and enrollment after the adapter gate passes.
 - [ ] Implement root and child attribution with separate group-wide execution and effect counters. Include children with no row effects.
 - [ ] Keep origin effect sets immutable and retain execution records for each later execution.
 - [x] Add shared connection configuration and verification, and check both flags before handlers and after completion in opt-in action scopes.

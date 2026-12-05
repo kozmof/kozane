@@ -5,6 +5,11 @@ for action stamping and restoration. Keep capture guards disabled until the
 adapter prototype and restoration checks pass. Track progress in the
 [task list](action-stamping-tasks.md).
 
+Schema 40 adds [durable action history storage](action-history-storage.md). Its
+five bookkeeping tables are excluded from application capture, shared and local
+projections and JSON row replacement. Publication and immutability are enforced
+in SQL. Ordinary action groups still produce no persistent history.
+
 ## Contract declarations
 
 `packages/core/src/actions/contracts.ts` declares version 1 invocation types for

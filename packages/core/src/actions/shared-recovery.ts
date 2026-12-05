@@ -8,6 +8,8 @@ import { readSchemaManifest } from "../migrations/schema-reader.js";
 import { validateMigrationHistory } from "../migrations/history.js";
 import { configureActionConnection, verifyActionConnection } from "./connection.js";
 import { localTableNames, recoveryDestinationTableNames } from "./local-tables.js";
+import { actionHistoryTableNames } from "./history-tables.js";
+import { hasEmptyActionHistory } from "./history-storage.js";
 import { createRestorationPlan } from "./restoration-plan.js";
 import { isActionIdentity } from "./identity.js";
 import { createRowProjection, type ProjectionEffect } from "./projection.js";
@@ -43,7 +45,10 @@ export class SharedRecoveryError extends Error {
   override readonly name = "SharedRecoveryError";
 }
 const applicationTables = canonicalSchemaManifest.filter(
-  (entry) => entry.type === "table" && entry.name !== "__drizzle_migrations",
+  (entry) =>
+    entry.type === "table" &&
+    entry.name !== "__drizzle_migrations" &&
+    !actionHistoryTableNames.includes(entry.name),
 );
 export const sharedRecoveryPlan = createRestorationPlan(
   canonicalSchemaManifest,
@@ -277,6 +282,8 @@ export async function validateSharedRecoveryProjection(
       history.map((row) => ({ hash: row[0], created_at: row[1] === "integer" ? row[2] : null })),
       "complete",
     );
+    if (!(await hasEmptyActionHistory(tx)))
+      throw new SharedRecoveryError("Shared recovery validation requires empty history");
     for (const table of applicationTables)
       if ((await execute(`SELECT 1 FROM ${quote(table.name)} LIMIT 1`)).length)
         throw new SharedRecoveryError("Shared recovery validation requires an empty database");

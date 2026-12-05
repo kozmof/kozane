@@ -1,3 +1,4 @@
+import { UNDO_ACTION_HISTORY_SQL } from "../../test-utils/legacy-migrations.js";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import {
@@ -318,6 +319,22 @@ it.each(["foreign-key", "inventory-pair"])(
     expect(await recovery.inspectSharedOnlyRecoveryInstallation(f.destination)).toBeNull();
   },
 );
+it.each(["action-history", "context-mode"])(
+  "refuses nonempty %s before shared-only validation",
+  async (kind) => {
+    const f = await fixture({ rich: false }),
+      create = vi.fn(factory);
+    if (kind === "action-history")
+      await f.destination.run(
+        sql`INSERT INTO action(id,root_id,kind,contract_ver,input,generated,hlc,device_id,epoch_id,schema_ver) VALUES('retained','retained','system.compose',3,'{}','{}','1:0','device','epoch',40)`,
+      );
+    else await f.destination.run(sql`UPDATE action_context SET mode='restore'`);
+    const before = await recoveryDestinationEvidence(f.destination);
+    await expect(f.install(f.destination, create)).rejects.toThrow("empty destination");
+    expect(create).not.toHaveBeenCalled();
+    expect(await recoveryDestinationEvidence(f.destination)).toEqual(before);
+  },
+);
 it.each(["table", "trigger", "guard", "history"])(
   "refuses unsupported destination %s before isolated validation",
   async (kind) => {
@@ -502,15 +519,18 @@ it("keeps shared-only authority out of portable snapshots and shared projections
 });
 it("migration 39 preserves earlier staging records and starts without shared-only authority", async () => {
   const f = await fixture({ rich: false }),
-    migration = migrations.at(-1)!;
+    migration = migrations.find((record) => record.idx === 39)!;
   await f.destination.run(
     sql`INSERT INTO local_recovery_installation VALUES(1,${JSON.stringify(f.checkpoint)},9223372036854775807)`,
   );
   await withMigration(f.destination, async () => [
+    ...UNDO_ACTION_HISTORY_SQL.map((sql) => ({ sql, args: [] })),
     { sql: "DROP TABLE shared_only_recovery_installation", args: [] },
     { sql: "DELETE FROM __drizzle_migrations WHERE created_at>=?", args: [migration.when] },
   ]);
-  expect((await applyMigrations(f.destination)).appliedIds).toEqual([migration.id]);
+  expect((await applyMigrations(f.destination)).appliedIds).toEqual(
+    migrations.filter((record) => record.idx >= migration.idx).map((record) => record.id),
+  );
   expect(await recovery.inspectLocalRecoveryInstallation(f.destination)).toEqual(f.checkpoint);
   expect(await recovery.inspectSharedOnlyRecoveryInstallation(f.destination)).toBeNull();
 });

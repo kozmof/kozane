@@ -92,6 +92,12 @@ outcomes without changing older fixtures.
 Each manifest pins its producer archive, database hashes and driver versions.
 Chromium execution for the schema-20 through schema-31 cohorts remains pending.
 
+The `core-0.2.0-migration40-wasm` cohort adds four databases produced through
+the packed public package with `0040_action_history`. The corpus now retains
+98 databases. Packed checks verify eleven current-ID view outcomes and 248
+earlier-ID envelope outcomes. Earlier fixtures and producer archives are unchanged.
+Browser restoration of the new cohort runs in CI.
+
 Add a new cohort explicitly after building the intended candidate.
 
 ```sh

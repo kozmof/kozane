@@ -1,4 +1,5 @@
 import { createClient } from "@libsql/client";
+import { actionHistoryTableNames } from "../../../../core/src/actions/history-tables.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1703,6 +1704,7 @@ describe("export table list", () => {
       .filter(
         (table) =>
           ![
+            ...actionHistoryTableNames,
             "local_recovery_installation",
             "shared_recovery_installation",
             "shared_only_recovery_installation",
@@ -2477,5 +2479,45 @@ it("excludes destination authority from JSON and preserves it through imports in
   } finally {
     client.close();
     vi.unstubAllGlobals();
+  }
+});
+
+it("excludes durable action history from JSON and preserves it through import", async () => {
+  const url = await migratedDbUrl("retained-action-history.db");
+  await seedDb(url);
+  const client = createClient({ url });
+  try {
+    await client.batch(
+      [
+        "INSERT INTO action(seq,id,root_id,kind,contract_ver,input,generated,hlc,device_id,epoch_id,schema_ver) VALUES(9007199254740993,'history-root','history-root','system.compose',3,'{}','{}','1:0','device','epoch',40)",
+        "INSERT INTO action_effect_set(id,root_id,source) VALUES('history-set','history-root','origin')",
+        "INSERT INTO action_execution VALUES('history-set','history-root',NULL,'system.compose',3,0,'{}','{}')",
+        "UPDATE action_effect_set SET complete=1 WHERE id='history-set'",
+      ],
+      "write",
+    );
+    const dump = await exportDbJson(url);
+    expect(dump.version).toBe(26);
+    expect(Object.keys(dump.tables)).toHaveLength(26);
+    for (const name of actionHistoryTableNames) expect(dump.tables).not.toHaveProperty(name);
+    const transported = {
+      ...dump,
+      tables: { ...dump.tables, action: [], action_context: [{ singleton: 1, mode: "migrate" }] },
+    };
+    await importDbJson(url, transported);
+    expect(
+      (await client.execute("SELECT CAST(seq AS TEXT) AS seq,input FROM action")).rows,
+    ).toEqual([{ seq: "9007199254740993", input: "{}" }]);
+    expect((await client.execute("SELECT complete FROM action_effect_set")).rows).toEqual([
+      { complete: 1 },
+    ]);
+    expect((await client.execute("SELECT action_id FROM action_execution")).rows).toEqual([
+      { action_id: "history-root" },
+    ]);
+    expect((await client.execute("SELECT root_id,mode FROM action_context")).rows).toEqual([
+      { root_id: null, mode: "record" },
+    ]);
+  } finally {
+    client.close();
   }
 });

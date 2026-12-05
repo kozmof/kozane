@@ -444,7 +444,8 @@ it.each([{ taskspaceId: "n" }, { namespaceId: "n", path: "local" }])(
       r = registry();
     expect(r.supportsSchema(39)).toBe(true);
     expect(r.supportsSchema(38)).toBe(false);
-    expect(r.supportsSchema(40)).toBe(false);
+    expect(r.supportsSchema(40)).toBe(true);
+    expect(r.supportsSchema(41)).toBe(false);
     await expect(
       runActionGroup({
         db: f.db,

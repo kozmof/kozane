@@ -1,3 +1,4 @@
+import { UNDO_ACTION_HISTORY_SQL } from "../../test-utils/legacy-migrations.js";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import {
@@ -430,6 +431,7 @@ it("migration 38 preserves the original local record and starts without shared a
   const f = await fixture(),
     migration = migrations.find((record) => record.idx === 38)!;
   await withMigration(f.destination, async () => [
+    ...UNDO_ACTION_HISTORY_SQL.map((sql) => ({ sql, args: [] })),
     { sql: "DROP TABLE shared_only_recovery_installation", args: [] },
     { sql: "DROP TABLE shared_recovery_installation", args: [] },
     { sql: "DELETE FROM __drizzle_migrations WHERE created_at>=?", args: [migration.when] },

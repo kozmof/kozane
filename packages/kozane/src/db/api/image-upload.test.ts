@@ -1,3 +1,4 @@
+import { UNDO_ACTION_HISTORY_SQL } from "../../test-utils/legacy-migrations.js";
 import { expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
@@ -22,6 +23,7 @@ it.each([false, true])(
     const db = (await createTestDB()) as unknown as DB;
     const migration = migrations.find((migration) => migration.tag === "0025_local_image_upload")!;
     await withMigration(db, async () => [
+      ...UNDO_ACTION_HISTORY_SQL.map((sql) => ({ sql, args: [] })),
       { sql: "DROP TABLE shared_only_recovery_installation", args: [] },
       { sql: "DROP TABLE shared_recovery_installation", args: [] },
       { sql: "DROP TABLE local_recovery_installation", args: [] },

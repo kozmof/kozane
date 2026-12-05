@@ -9,6 +9,8 @@ import { readSchemaManifest } from "../migrations/schema-reader.js";
 import { validateMigrationHistory } from "../migrations/history.js";
 import { configureActionConnection, verifyActionConnection } from "./connection.js";
 import { localTableNames } from "./local-tables.js";
+import { actionHistoryTableNames } from "./history-tables.js";
+import { hasEmptyActionHistory } from "./history-storage.js";
 import { localRecoveryAssetManifest } from "./local-recovery-assets.js";
 import { inspectLocalRecoveryCheckpoint } from "./local-recovery-store.js";
 import { parseSharedRecoveryCheckpointRecord } from "./shared-recovery-store.js";
@@ -317,8 +319,13 @@ export async function validateLocalRecoverySnapshot(
       history.map((row) => ({ hash: row[0], created_at: row[1] === "integer" ? row[2] : null })),
       "complete",
     );
+    if (!(await hasEmptyActionHistory(tx)))
+      throw new LocalRecoveryError("Local recovery validation requires empty history");
     for (const table of canonicalSchemaManifest.filter(
-      (entry) => entry.type === "table" && entry.name !== "__drizzle_migrations",
+      (entry) =>
+        entry.type === "table" &&
+        entry.name !== "__drizzle_migrations" &&
+        !actionHistoryTableNames.includes(entry.name),
     ))
       if ((await tx.values(sql.raw(`SELECT 1 FROM ${quote(table.name)} LIMIT 1`))).length)
         throw new LocalRecoveryError("Local recovery validation requires an empty database");

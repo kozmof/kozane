@@ -1,3 +1,4 @@
+import { UNDO_ACTION_HISTORY_SQL } from "../../test-utils/legacy-migrations.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
@@ -195,7 +196,7 @@ it.each(["missing", "changed", "selection"])(
     expect(await recovery.inspectLocalRecoveryInstallation(f.destination)).toBeNull();
   },
 );
-it.each(["local", "shared", "catalog"])(
+it.each(["local", "shared", "catalog", "action-history", "context-mode"])(
   "refuses a populated %s destination before validation",
   async (kind) => {
     const f = await fixture(),
@@ -207,10 +208,16 @@ it.each(["local", "shared", "catalog"])(
     if (kind === "shared") await f.destination.run(sql`INSERT INTO namespace VALUES('n','Keep',0)`);
     if (kind === "catalog")
       await recovery.rememberLocalRecoveryCheckpoint(f.destination, f.local.checkpoint);
-    const before = await rows(f.destination);
+    if (kind === "action-history")
+      await f.destination.run(
+        sql`INSERT INTO action(id,root_id,kind,contract_ver,input,generated,hlc,device_id,epoch_id,schema_ver) VALUES('retained','retained','system.compose',3,'{}','{}','1:0','device','epoch',40)`,
+      );
+    if (kind === "context-mode")
+      await f.destination.run(sql`UPDATE action_context SET mode='restore'`);
+    const before = await recoveryDestinationEvidence(f.destination);
     await expect(f.install(f.destination, create)).rejects.toThrow("empty destination");
     expect(create).not.toHaveBeenCalled();
-    expect(await rows(f.destination)).toEqual(before);
+    expect(await recoveryDestinationEvidence(f.destination)).toEqual(before);
   },
 );
 it("refuses a different bundle after installation without changing any local data", async () => {
@@ -386,6 +393,7 @@ it("migration 37 preserves portable metadata and starts without installation aut
   const f = await fixture(),
     migration = migrations.find((record) => record.idx === 37)!;
   await withMigration(f.source, async () => [
+    ...UNDO_ACTION_HISTORY_SQL.map((sql) => ({ sql, args: [] })),
     { sql: "DROP TABLE shared_only_recovery_installation", args: [] },
     { sql: "DROP TABLE shared_recovery_installation", args: [] },
     { sql: "DROP TABLE local_recovery_installation", args: [] },

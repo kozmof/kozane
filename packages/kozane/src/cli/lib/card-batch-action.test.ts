@@ -624,7 +624,7 @@ it("keeps contracts 1–3 pinned and selects version 4 explicitly on schema 39",
   for (const [kind, eligibility] of Object.entries(actionContractsV3))
     expect(actionContractsV4[kind as keyof typeof actionContractsV4]).toBe(eligibility);
 });
-it.each([20, 38, 40])(
+it.each([20, 38, 41])(
   "rejects unsupported version 4 schema %s before allocation",
   async (schema) => {
     const f = await fixture(),

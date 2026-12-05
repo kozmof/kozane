@@ -179,7 +179,7 @@ pending.
 It installs handlers for every declared syncable database service kind and
 the built-in `system.compose` interpreter. Each database handler forwards its
 complete routing arguments and body to the corresponding `InTx` service.
-The registry currently supports schemas 19–39.
+The registry currently supports schemas 19–40.
 
 Supply a complete `LocalRecoveryHandlersV1` map when constructing the registry.
 Missing handlers, wrong handler roles, unknown kinds and attempts to replace a
@@ -215,7 +215,7 @@ or invoking a handler.
 
 ## Replay shared taskspace actions with version 2
 
-`createServiceActionRegistryV2` supports schemas 20–27 and action contract 2. It keeps
+`createServiceActionRegistryV2` supports schemas 20–40 and action contract 2. It keeps
 the existing database handlers and adds shared taskspace creation, label changes
 and removal through `services/taskspaces.ts`. Supply `LocalRecoveryHandlersV2`
 with exactly the five file operation recovery handlers. Lifecycle recovery
@@ -287,7 +287,7 @@ and output behavior.
 
 `actions/import-shared.ts` provides the internal `importSharedRowsInTx` executor.
 It requires a live action handle and its owning binding provider.
-`createServiceActionRegistryV3` registers `system.import` on schemas 20–39 with
+`createServiceActionRegistryV3` registers `system.import` on schemas 20–40 with
 the envelope `{args: {}, body: {tables}}`. The `tables` field is the complete map
 described below. Version 3 inherits the version 2 database handlers and requires
 the same five local recovery registrations. Versions 1 and 2 refuse imports as

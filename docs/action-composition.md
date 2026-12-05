@@ -47,7 +47,7 @@ the recorded children without invoking recording-time readers.
 
 For shared taskspace lifecycle children, use `composeActionsV2` from
 `actions/composition-v2.ts` with `createServiceActionRegistryV2`. This pair uses
-contract 2 and supports schemas 20–39. Creation, label changes and removal affect
+contract 2 and supports schemas 20–40. Creation, label changes and removal affect
 shared rows only. The five taskspace file methods remain excluded. Version 1
 continues to exclude all taskspace lifecycle and file methods. Each wrapper
 refuses the other contract's registry before running its callback.
@@ -635,7 +635,7 @@ preserving concurrent edits, linked cards and partial files. Shared replay creat
 only shared identity with recorded bindings and installs no destination attachment
 or journal. Request bodies do not select handlers, clocks or filesystem policy.
 
-Version 7 supports schema 39, inherits the earlier intents and adds public service
+Version 7 supports schemas 39 and 40, inherits the earlier intents and adds public service
 and composition factories. Versions 1–6 retain their existing meanings and refuse
 the new kind. Nested composition uses the root's version and binding provider.
 Native and Node WASM tests cover exact scoped and scope-free names, epoch zero,

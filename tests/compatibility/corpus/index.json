@@ -100,6 +100,10 @@
     {
       "id": "core-0.2.0-migration39-wasm",
       "sha256": "a8f1d0cf70d37d3e9f16e851f03401ef4f2716ea9e4b72bdf99e6116c7eaa73e"
+    },
+    {
+      "id": "core-0.2.0-migration40-wasm",
+      "sha256": "7400707eae5a0ce65dad29c9d50a21a22d62c9a6a0e3107b68d0b0cd74f605f9"
     }
   ]
 }

@@ -3,6 +3,8 @@ import { sql } from "drizzle-orm";
 import { withReadTx, withTx, type DB, type Tx, type ReadTx } from "../database.js";
 import { migrations } from "../generated/migrations.js";
 import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
+import { actionHistoryTableNames } from "./history-tables.js";
+import { hasEmptyActionHistory } from "./history-storage.js";
 import { sharedOnlyRecoveryInstallationTable as receipt } from "../schema.js";
 import {
   requireRecoveryDestinationSchema,
@@ -85,8 +87,13 @@ async function checked(tx: Tx | ReadTx, request: SharedOnlyRecoveryInstallation)
       throw new SharedRecoveryError("Destination already has a different shared-only installation");
     return existing;
   }
+  if (!(await hasEmptyActionHistory(tx)))
+    throw new SharedRecoveryError("Shared-only installation requires an empty destination");
   for (const table of canonicalSchemaManifest.filter(
-    (entry) => entry.type === "table" && entry.name !== "__drizzle_migrations",
+    (entry) =>
+      entry.type === "table" &&
+      entry.name !== "__drizzle_migrations" &&
+      !actionHistoryTableNames.includes(entry.name),
   )) {
     const name = '"' + table.name.replaceAll('"', '""') + '"';
     if ((await tx.values(sql.raw(`SELECT 1 FROM ${name} LIMIT 1`))).length)

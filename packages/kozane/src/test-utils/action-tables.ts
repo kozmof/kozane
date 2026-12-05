@@ -2,6 +2,7 @@
 import { is, sql } from "drizzle-orm";
 import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
 import * as schema from "../../../core/src/schema.js";
+import { actionHistoryTableNames } from "../../../core/src/actions/history-tables.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -16,6 +17,7 @@ export const capturedTables = Object.freeze(
     .filter(
       (table) =>
         !localTableNames.includes(getTableConfig(table).name) &&
+        !actionHistoryTableNames.includes(getTableConfig(table).name) &&
         !recoveryDestinationTableNames.includes(getTableConfig(table).name),
     )
     .map((table) => {

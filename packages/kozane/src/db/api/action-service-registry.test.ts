@@ -530,7 +530,8 @@ it("limits compatibility to the audited schema and rejects complete routing erro
   expect(f.registry.supportsSchema(35)).toBe(true);
   expect(f.registry.supportsSchema(36)).toBe(true);
   expect(f.registry.supportsSchema(39)).toBe(true);
-  expect(f.registry.supportsSchema(40)).toBe(false);
+  expect(f.registry.supportsSchema(40)).toBe(true);
+  expect(f.registry.supportsSchema(41)).toBe(false);
   const before = await snapshot(f.db);
   await expect(
     f.run("cards.create", requests["cards.create"], undefined, value, 40),

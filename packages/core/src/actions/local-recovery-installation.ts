@@ -5,6 +5,8 @@ import { localRecoveryInstallationTable as receipt } from "../schema.js";
 import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
 import { requireRecoveryDestinationSchema as schema } from "./recovery-destination.js";
 import { localTableNames } from "./local-tables.js";
+import { actionHistoryTableNames } from "./history-tables.js";
+import { hasEmptyActionHistory } from "./history-storage.js";
 import { createRestorationPlan } from "./restoration-plan.js";
 import { createRowProjection } from "./projection.js";
 import {
@@ -29,7 +31,10 @@ import {
 
 const plan = createRestorationPlan(canonicalSchemaManifest, localTableNames);
 const tables = canonicalSchemaManifest.filter(
-  (entry) => entry.type === "table" && entry.name !== "__drizzle_migrations",
+  (entry) =>
+    entry.type === "table" &&
+    entry.name !== "__drizzle_migrations" &&
+    !actionHistoryTableNames.includes(entry.name),
 );
 const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -58,6 +63,8 @@ export function inspectLocalRecoveryInstallation(db: DB) {
   return withReadTx(db, (tx) => readLocalRecoveryInstallation(tx));
 }
 async function empty(tx: Tx | ReadTx, names = tables.map((t) => t.name)) {
+  if (!(await hasEmptyActionHistory(tx)))
+    throw new LocalRecoveryError("Local installation requires an empty destination");
   for (const name of names)
     if ((await tx.values(sql.raw(`SELECT 1 FROM ${quote(name)} LIMIT 1`))).length)
       throw new LocalRecoveryError("Local installation requires an empty destination");
