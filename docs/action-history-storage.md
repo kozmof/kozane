@@ -72,11 +72,49 @@ Action contracts 1–7 now accept schema 40 while retaining their earlier suppor
 schemas and handler meanings. The compatibility corpus verifies upgrades from
 retained earlier databases. No action contract or JSON format version changes.
 
+## Publish an origin
+
+The internal `actions/history-writer.ts` module provides
+`publishOriginActionHistory`. Call it from a trusted completion hook in the
+transaction that owns the application's changes. Supply the effect-set identity,
+device, epoch, opaque HLC and current schema version, the root invocation and
+combined bindings, actual execution records, complete shared rows from before the
+root, and ordered effects with execution attribution. The action result is not
+part of the stored input.
+
+The writer owns these inputs before SQL. It requires the canonical schema and
+migration history, both action connection flags and a clear record context. It
+validates execution order, parent bindings, contracts, effect attribution, complete
+tagged row images and keys. Applying every effect to the supplied rows must
+reconstruct the live shared tables exactly.
+
+Original roots retain the combined binding map. Original children and actual
+executions retain their own bindings. Children that changed no rows still have
+execution records, and a root with no effects can publish. First-record sequences
+come from SQLite and remain decimal strings during read-back. The writer uses
+independent execution and effect counters during publication and clears the
+context before completing the set.
+
+An optional trusted SQL callback can publish local image ownership in the same
+transaction. Exact receipts protect new and earlier history, the context and the
+first-record sequence before and after that callback. Schema, migration history,
+connection flags and reconstructed shared rows are rechecked. A changed receipt
+refuses publication. The host remains responsible for image manifest coverage,
+file verification and capture completeness, including intermediate changes that
+cancel out before the final state.
+
+Propagate any publication error out of the owning transaction. A successful
+function return still requires the caller's commit to succeed. The writer accepts
+an existing transaction and refuses an ordinary database handle. It does not
+allocate identities or clocks, install capture triggers, enroll a workspace or
+track handler entry while handlers run. Automatic capture and later rebase and
+authoritative writers remain pending.
+
 ## Remaining integration
 
-Production capture must publish these records in the owning data transaction,
-bind workspace and epoch authority, verify complete receipts and connect image
-retention. Initial baseline activation, migration transitions, durable outcomes,
+Production capture must supply complete receipts to the origin writer, bind
+workspace and epoch authority and connect image retention. Initial baseline
+activation, migration transitions, durable outcomes,
 restoration installation and sync bookkeeping remain separate work.
 
 The fixed native, WASM and browser capture gates include storage constraints,

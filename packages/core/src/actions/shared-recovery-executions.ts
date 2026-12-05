@@ -74,7 +74,7 @@ function selection(
     throw new SharedRecoveryError("Recovery execution selection mismatch");
   return Object.freeze({ baselineId, effectSets: Object.freeze(effectSets) });
 }
-function executionSet(
+export function parseRecoveryExecutionSet(
   input: unknown,
   expected: SharedRecoveryExecutionSelection["effectSets"][number],
   effectCount: number,
@@ -232,7 +232,11 @@ export function parseSharedRecoveryExecutionHistory(
   if (sets.size !== selected.effectSets.length)
     throw new SharedRecoveryError("Missing selected recovery execution set");
   const effectSets = selected.effectSets.map((entry, n) =>
-    executionSet(sets.get(entry.id), entry, checkpoint.selection.effectSets[n].effectCount),
+    parseRecoveryExecutionSet(
+      sets.get(entry.id),
+      entry,
+      checkpoint.selection.effectSets[n].effectCount,
+    ),
   );
   const actions = new Map<string, string>();
   for (const set of effectSets)

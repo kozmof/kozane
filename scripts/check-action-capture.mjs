@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 
 const repository = resolve(fileURLToPath(new URL("..", import.meta.url)));
 export const captureSuites = Object.freeze([
+  "packages/kozane/src/db/api/action-history-writer.test.ts",
   "packages/kozane/src/db/api/action-history-schema.test.ts",
   "packages/kozane/src/db/api/local-recovery-installation.test.ts",
   "packages/kozane/src/db/api/shared-recovery-installation.test.ts",

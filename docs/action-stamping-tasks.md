@@ -9,8 +9,12 @@ the [write inventory](action-stamping-write-inventory.md),
 
 Phases 1–3 are in progress. See the [write inventory](action-stamping-write-inventory.md).
 Schema 40 now provides [durable history storage](action-history-storage.md) with
-publication and immutability constraints. Capture remains disabled, and production
-enrollment, writer integration and baseline activation remain pending.
+publication and immutability constraints. Capture remains disabled. Production
+enrollment and baseline activation remain pending.
+An internal origin writer now publishes trusted capture receipts into this
+storage in the owning transaction. It validates execution attribution and exact
+shared reconstruction, preserves originals and earlier history, and rechecks SQL
+receipts after local publication. Automatic capture and enrollment remain pending.
 Version 1 client envelopes and sync classifications have compile-time coverage.
 Versioned registry selection, complete routing checks, replay-safe allocation
 bindings, import timestamp resolution and the tagged row codec are implemented
@@ -1555,7 +1559,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Require plain replay binding maps and closed data entries without getters or serialization hooks. Enforce recovery's node and string budgets while recording and replaying, preserve earlier maps on failure and verify caught limit errors roll back on native and Node WASM adapters.
 - [x] Refuse reentrant allocation of an unfinished binding path across entity, child and clock roles. Preserve recorded values for replay, release paths after source failures and verify caught errors roll back earlier writes before a fresh root retry on native and Node WASM adapters.
 - [x] Claim one binding provider per root attempt after preflight and before opening its boundary. Refuse sequential and concurrent reuse, retain ownership after rollback and failed commit, and verify fresh recording and replay retries on native and Node WASM adapters.
-- [ ] Persist `contract_ver` from the first execution and dispatch the whole group through its compatible registry.
+- [x] Persist `contract_ver` from the first execution through the internal origin writer. Dispatch the whole group through its retained compatible registry and preserve original contracts in immutable records. Keep automatic capture and workspace enrollment separate.
 - [ ] Refuse unbound replay allocations without changing the binding map. Preserve original invocations when replay resolves child arguments differently.
 - [ ] Replace migration 0019's timestamp fallback with explicit bindings and record-mode validation. Preserve historical timestamps during restoration.
 - [ ] Verify complete envelopes, changed replay branches, import timestamp normalization and contract compatibility.
@@ -1574,6 +1578,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [ ] Verify projection reconstruction and lossless installation together. Refuse activation on an adapter that cannot satisfy the codec contract.
 - [x] Add schema 40 action, effect-set, execution, effect and persistent context storage. Enforce original trees, root ownership, contiguous publication order, independent counters, one origin set, immutable completed records and append-only effects. Refuse replacement and ignored inserts, retain exact large sequences, exclude history from shared and portable local rows and JSON, and preserve it during import and destination staging. Extend existing contracts to schema 40 without changing earlier meanings. Require storage, rollback and upgrade checks in all adapter gates while leaving capture disabled. Retain a new schema 40 producer cohort without changing earlier fixtures.
 - [ ] Connect durable history storage to production capture and enrollment after the adapter gate passes.
+- [x] Publish trusted origin capture receipts in the owning data transaction. Validate complete tagged effects, keys, execution order, parent bindings and attribution against exact shared reconstruction. Persist original roots with combined bindings, children and actual executions with their own bindings, no-effect children and no-effect roots. Preserve exact large first-record sequences, independent counters, clear context and earlier history. Recheck exact SQL receipts, shared rows, schema, migration history and connection flags after local ownership publication. Verify owned inputs, refusal and rollback, failed commits and fresh retries on native and Node WASM, and require the portable suite in browser CI. Keep automatic capture, enrollment, image coverage verification and later execution-set writers pending.
 - [ ] Implement root and child attribution with separate group-wide execution and effect counters. Include children with no row effects.
 - [ ] Keep origin effect sets immutable and retain execution records for each later execution.
 - [x] Add shared connection configuration and verification, and check both flags before handlers and after completion in opt-in action scopes.
