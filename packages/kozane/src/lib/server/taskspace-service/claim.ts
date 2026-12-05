@@ -13,7 +13,7 @@ import {
   taskspaceLocalTable,
   taskspaceTable,
 } from "../../../db/schema.js";
-import { addTaskspaceInTx, updateTaskspaceLocationInTx } from "../../../db/api/taskspace.js";
+import { updateTaskspaceLocationInTx } from "../../../db/api/taskspace.js";
 import { claimTaskspaceDirectory } from "../taskspace-directory.js";
 import { storedLocation } from "../taskspace-path.js";
 import { inspectLocalClaim, localClaimIntent } from "../local-file-operations.js";
@@ -108,7 +108,7 @@ async function requireNoLocal(db: ReadTx | Tx, plan: ClaimPlan) {
     .get();
   if (row) throw new Error("Created taskspace already has local metadata");
 }
-async function compensate(db: Tx, plan: ClaimPlan, error: unknown, refuseRemoval?: Error) {
+async function recordClaimFailure(db: Tx, plan: ClaimPlan, error: unknown, needsRemoval: Error) {
   await requirePending(db, plan);
   await requireNoLocal(db, plan);
   const linked = await db
@@ -122,15 +122,7 @@ async function compensate(db: Tx, plan: ClaimPlan, error: unknown, refuseRemoval
     .from(taskspaceTable)
     .where(eq(taskspaceTable.id, plan.shared.id))
     .get();
-  if (current) {
-    if (refuseRemoval) throw refuseRemoval;
-    const removed = await db
-      .delete(taskspaceTable)
-      .where(sharedIdentity(plan))
-      .returning({ id: taskspaceTable.id });
-    if (removed.length !== 1)
-      throw new Error("Created taskspace changed before compensation", { cause: error });
-  }
+  if (current) throw needsRemoval;
   const message = String(error);
   const recorded = await db
     .update(localFileOperationTable)
@@ -166,7 +158,7 @@ async function compensate(db: Tx, plan: ClaimPlan, error: unknown, refuseRemoval
 
 async function compensateSharedClaim(db: DB, plan: ClaimPlan, error: unknown) {
   const needsRemoval = Error("Shared claim compensation requires its action");
-  const localOnly = (tx: Tx) => compensate(tx, plan, error, needsRemoval);
+  const localOnly = (tx: Tx) => recordClaimFailure(tx, plan, error, needsRemoval);
   try {
     await withTx(db, localOnly);
     return;
@@ -237,23 +229,26 @@ export async function claimRecordedTaskspace(
     ...provided,
     lastSeenAt: lastSeenAt == null ? lastSeenAt : new Date(lastSeenAt.getTime()),
   };
-  const selected = sharedCreation === undefined ? undefined : prepareInput(sharedCreation);
+  const selected = prepareInput(
+    sharedCreation === undefined
+      ? { name: record.name, scopeId: record.scopeId ?? null, exact: true }
+      : sharedCreation,
+  );
   const exact = selected?.exact === true;
-  const sharedBody = selected && { name: selected.name, scopeId: selected.scopeId };
   if (
-    sharedCreation !== undefined &&
-    (!selected ||
-      (Object.hasOwn(selected, "exact") && selected.exact !== true) ||
-      Object.keys(selected).length !== (exact ? 3 : 2) ||
-      (exact
-        ? typeof selected.name !== "string" ||
-          (selected.scopeId !== null && typeof selected.scopeId !== "string") ||
-          selected.name !== record.name
-        : typeof selected.scopeId !== "string" ||
-          validation.requireBoundedName(selected) !== record.name) ||
-      (selected.scopeId ?? undefined) !== record.scopeId)
+    !selected ||
+    (Object.hasOwn(selected, "exact") && selected.exact !== true) ||
+    Object.keys(selected).length !== (exact ? 3 : 2) ||
+    (exact
+      ? typeof selected.name !== "string" ||
+        (selected.scopeId !== null && typeof selected.scopeId !== "string") ||
+        selected.name !== record.name
+      : typeof selected.scopeId !== "string" ||
+        validation.requireBoundedName(selected) !== record.name) ||
+    (selected.scopeId ?? undefined) !== record.scopeId
   )
     throw Error("Shared creation does not match the directory claim");
+  const sharedBody = { name: selected.name, scopeId: selected.scopeId };
   const directory = Object.freeze({ ...requestedDirectory });
   if (record.lastSeenAt != null && !Number.isSafeInteger(record.lastSeenAt.getTime()))
     throw new Error("Invalid directory observation timestamp");
@@ -293,38 +288,20 @@ export async function claimRecordedTaskspace(
     return plan;
   };
 
-  let plan: ClaimPlan;
-  if (sharedBody) {
-    let published: ClaimPlan | undefined;
-    const prepareCreation = exact
-      ? prepareExactTaskspaceCreationAction
-      : prepareManagedTaskspaceCreationAction;
-    await prepareCreation({
-      db: record.db,
-      context: createServiceContext(),
-      namespaceId: record.namespaceId,
-      body: sharedBody,
-      complete: async (tx, shared) => {
-        published = await publishPending(tx, { ...shared });
-      },
-    })();
-    plan = published!;
-  } else {
-    plan = await withTx(record.db, async (db) => {
-      const taskspaceId = await addTaskspaceInTx({
-        db,
-        namespaceId: record.namespaceId,
-        name: record.name,
-        scopeId: record.scopeId,
-      });
-      const shared = await db
-        .select()
-        .from(taskspaceTable)
-        .where(eq(taskspaceTable.id, taskspaceId))
-        .get();
-      return publishPending(db, shared);
-    });
-  }
+  let published: ClaimPlan | undefined;
+  const prepareCreation = exact
+    ? prepareExactTaskspaceCreationAction
+    : prepareManagedTaskspaceCreationAction;
+  await prepareCreation({
+    db: record.db,
+    context: createServiceContext(),
+    namespaceId: record.namespaceId,
+    body: sharedBody,
+    complete: async (tx, shared) => {
+      published = await publishPending(tx, { ...shared });
+    },
+  })();
+  const plan = published!;
   const id = plan.shared.id;
   try {
     await withReadTx(record.db, async (db) => {
@@ -340,8 +317,7 @@ export async function claimRecordedTaskspace(
   } catch (error) {
     try {
       // Namespace deletion may already have removed the original identity during disk work.
-      if (sharedBody) await compensateSharedClaim(record.db, plan, error);
-      else await withTx(record.db, (db) => compensate(db, plan, error));
+      await compensateSharedClaim(record.db, plan, error);
     } catch (cleanupError) {
       throw new TaskspaceClaimError(
         new AggregateError([error, cleanupError], "Directory claim and compensation failed"),

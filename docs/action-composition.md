@@ -621,6 +621,13 @@ identity and clock, and returns shared identity without a directory attachment.
 It preserves scope-free creation and exact labels, including blank names and
 path separators when the CLI selects a directory explicitly.
 
+Calls to the shared `claimRecordedTaskspace` API that omit creation options also
+use this version 7 root. They record the supplied exact name, full namespace and
+selected scope or null. The claim API has no raw shared insert or compensation
+delete path. Its failure-record writer requires the identity to be absent.
+Existing identities can be removed only through guarded version 3 compensation.
+Already-removed identities retain local failure evidence without another root.
+
 The host commits shared identity and verified pending claim intent before disk
 work, using the existing claim workflow. Successful attachment confirmation stays
 local. Failed claims use the guarded version 3 removal compensation action while
@@ -635,7 +642,9 @@ Native and Node WASM tests cover exact scoped and scope-free names, epoch zero,
 owned input, local authorities, shared replay, nested composition, validation and
 rollback after SQL, bindings, host work, publication and failed commit. Native
 claim and CLI tests cover real directories, captured intent before disk work,
-compensation and retained command behavior. Packed public consumer checks exercise
+compensation and retained command behavior. Native claim tests cover implicit and
+explicit creation options, scoped and scope-free labels, and rollback of creation
+or compensation publication without options. Packed public consumer checks exercise
 types, libsql and WASM execution and replay. The portable suite is required in
 browser CI. Production capture and durable history remain pending.
 
