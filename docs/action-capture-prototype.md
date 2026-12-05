@@ -494,3 +494,8 @@ for receipt and disk checks.
 The managed taskspace rename suite covers bound label clocks and atomic local path
 and journal confirmation. See [HTTP managed taskspace rename](action-composition.md#http-managed-taskspace-rename)
 for disk ordering, recovery evidence and shared-only replay.
+
+Reviewed managed move recovery uses the existing portable rename action boundary.
+Native host tests cover captured clocks, atomic path confirmation, failure rollback
+and competing confirmation. See [reviewed taskspace move recovery](action-composition.md#reviewed-taskspace-move-recovery)
+for receipt and disk checks.

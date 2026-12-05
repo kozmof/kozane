@@ -611,6 +611,37 @@ browser CI. Request bodies do not select recording hooks or clocks. Schema and
 contracts remain unchanged. Ordinary requests use in-memory groups. Production
 capture and durable history remain pending.
 
+## Reviewed taskspace move recovery
+
+Applying reviewed recovery for a completed managed directory rename uses one
+prepared version 3 `taskspaces.rename` root. It records full namespace and
+taskspace IDs and the name from the reviewed journal. Journal validation already
+requires a trimmed directory name, so the existing shared rename contract retains
+that name exactly. Recovery never repeats the directory move.
+
+Read-only preflight checks reviewed identity and disk evidence. The owning writer
+transaction repeats those checks before binding one label clock. Local completion
+publishes the recorded target path, confirms the receipt and rechecks shared
+fields, exact attachment observations and the disk outcome before capture
+publication. Label, path and confirmation commit together. No entity IDs are
+allocated. A recorded epoch-zero clock remains valid.
+
+SQL, clock, attachment, receipt, publication and commit failures roll back the
+confirmation transaction and preserve pending evidence and moved bytes for a fresh
+attempt. Preview and already-confirmed retries publish no root and bind no clock.
+An identical concurrent confirmation aborts the losing capture attempt before its
+handler, returns the existing receipt and leaves one published execution. Shared
+replay changes only the label with its recorded clock and leaves destination
+paths, journals and files untouched.
+
+Native recovery tests cover exact rows, captured success, retained observations,
+read-only retries, changed disk state, bound clocks, failed confirmation and
+competing commits without repeated filesystem callbacks. Existing portable managed
+rename tests cover the shared action, host callbacks and shared-only replay on
+native and Node WASM and remain required in browser CI. Layout recovery continues
+to update only local paths and its journal in a local transaction. Directory
+creation and production capture attribution remain pending.
+
 ## HTTP managed taskspace rename
 
 Managed taskspace PATCH requests retain their directory journal and move the
@@ -638,8 +669,9 @@ bound clocks including epoch zero, callback ordering, owned text and hooks,
 shared-only replay and rollback with fresh attempts. Native endpoint tests capture
 success, failed publication and failed commit after real moves. Existing directory,
 recovery, layout and endpoint tests cover host behavior and queued file work. The
-portable suite is required in browser CI. Reviewed move recovery, directory
-creation and production capture attribution remain pending.
+portable suite is required in browser CI. Completed moves also support
+[reviewed recovery](#reviewed-taskspace-move-recovery). Directory creation and
+production capture attribution remain pending.
 
 ## Reviewed taskspace removal recovery
 
@@ -667,8 +699,9 @@ Native recovery tests verify captured success, read-only retries, exact retained
 rows and large local observations, changed disk evidence, publication and commit
 rollback, fresh attempts and concurrent confirmation. Existing portable managed
 removal tests cover the shared action and callback boundary on native and Node
-WASM and remain required in browser CI. Recovery for moves and layout, directory creation and production capture attribution
-remain pending.
+WASM and remain required in browser CI. Completed moves use
+[reviewed move recovery](#reviewed-taskspace-move-recovery), while layout recovery
+remains local-only. Directory creation and production capture attribution remain pending.
 
 ## HTTP managed taskspace deletion
 
