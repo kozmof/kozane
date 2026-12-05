@@ -1,3 +1,7 @@
+import { prepareManagedTaskspaceCreationAction } from "../../../db/managed-taskspace-creation-action.js";
+import { prepareManagedTaskspaceRemovalAction } from "../../../db/managed-taskspace-removal-action.js";
+import { createServiceContext } from "../../../db/database.js";
+import { prepareInput, validation } from "@kozane/core/services";
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { withReadTx, withTx, type DB, type ReadTx, type Tx } from "../../../db/database.js";
@@ -103,7 +107,7 @@ async function requireNoLocal(db: ReadTx | Tx, plan: ClaimPlan) {
     .get();
   if (row) throw new Error("Created taskspace already has local metadata");
 }
-async function compensate(db: Tx, plan: ClaimPlan, error: unknown) {
+async function compensate(db: Tx, plan: ClaimPlan, error: unknown, refuseRemoval?: Error) {
   await requirePending(db, plan);
   await requireNoLocal(db, plan);
   const linked = await db
@@ -118,6 +122,7 @@ async function compensate(db: Tx, plan: ClaimPlan, error: unknown) {
     .where(eq(taskspaceTable.id, plan.shared.id))
     .get();
   if (current) {
+    if (refuseRemoval) throw refuseRemoval;
     const removed = await db
       .delete(taskspaceTable)
       .where(sharedIdentity(plan))
@@ -158,6 +163,54 @@ async function compensate(db: Tx, plan: ClaimPlan, error: unknown) {
   await requireNoLocal(db, plan);
 }
 
+async function compensateSharedClaim(db: DB, plan: ClaimPlan, error: unknown) {
+  const needsRemoval = Error("Shared claim compensation requires its action");
+  const localOnly = (tx: Tx) => compensate(tx, plan, error, needsRemoval);
+  try {
+    await withTx(db, localOnly);
+    return;
+  } catch (cause) {
+    if (cause !== needsRemoval) throw cause;
+  }
+  const alreadyRemoved = Error("Created taskspace was removed before compensation");
+  try {
+    await prepareManagedTaskspaceRemovalAction({
+      db,
+      context: createServiceContext(),
+      namespaceId: plan.intent.namespaceId,
+      taskspaceId: plan.shared.id,
+      before: async (tx) => {
+        await requirePending(tx, plan);
+        await requireNoLocal(tx, plan);
+        if (
+          await tx
+            .select({ id: cardTable.id })
+            .from(cardTable)
+            .where(eq(cardTable.taskspaceId, plan.shared.id))
+            .get()
+        )
+          throw Error("Created taskspace has linked cards", { cause: error });
+        if (
+          !(await tx
+            .select({ id: taskspaceTable.id })
+            .from(taskspaceTable)
+            .where(eq(taskspaceTable.id, plan.shared.id))
+            .get())
+        )
+          throw alreadyRemoved;
+        await requireOriginalShared(tx, plan);
+      },
+      complete: localOnly,
+    })();
+  } catch (cause) {
+    if (cause === alreadyRemoved) {
+      await withTx(db, localOnly);
+      return;
+    }
+    throw cause;
+  }
+}
+
 export class TaskspaceClaimError extends Error {
   constructor(
     cause: unknown,
@@ -172,11 +225,23 @@ export class TaskspaceClaimError extends Error {
 export async function claimRecordedTaskspace(
   input: RecordInput,
   requestedDirectory: DirectoryInput,
+  sharedCreation?: { readonly name: string; readonly scopeId: string },
 ) {
+  const { lastSeenAt, ...provided } = input;
   const record = {
-    ...input,
-    lastSeenAt: input.lastSeenAt == null ? input.lastSeenAt : new Date(input.lastSeenAt.getTime()),
+    ...provided,
+    lastSeenAt: lastSeenAt == null ? lastSeenAt : new Date(lastSeenAt.getTime()),
   };
+  const sharedBody = sharedCreation === undefined ? undefined : prepareInput(sharedCreation);
+  if (
+    sharedCreation !== undefined &&
+    (!sharedBody ||
+      typeof sharedBody.scopeId !== "string" ||
+      Object.keys(sharedBody).length !== 2 ||
+      validation.requireBoundedName(sharedBody) !== record.name ||
+      sharedBody.scopeId !== record.scopeId)
+  )
+    throw Error("Shared creation does not match the directory claim");
   const directory = Object.freeze({ ...requestedDirectory });
   if (record.lastSeenAt != null && !Number.isSafeInteger(record.lastSeenAt.getTime()))
     throw new Error("Invalid directory observation timestamp");
@@ -184,18 +249,7 @@ export async function claimRecordedTaskspace(
   if (record.path !== location.storedPath || record.pathKind !== location.pathKind)
     throw new Error("Taskspace attachment does not match the claimed directory");
   const operationId = randomUUID();
-  const plan = await withTx(record.db, async (db) => {
-    const taskspaceId = await addTaskspaceInTx({
-      db,
-      namespaceId: record.namespaceId,
-      name: record.name,
-      scopeId: record.scopeId,
-    });
-    const shared = await db
-      .select()
-      .from(taskspaceTable)
-      .where(eq(taskspaceTable.id, taskspaceId))
-      .get();
+  const publishPending = async (db: Tx, shared: ClaimPlan["shared"] | undefined) => {
     if (
       !shared ||
       shared.namespaceId !== record.namespaceId ||
@@ -203,6 +257,7 @@ export async function claimRecordedTaskspace(
       shared.scopeId !== (record.scopeId ?? null)
     )
       throw new Error("Created taskspace does not match the requested identity");
+    const taskspaceId = shared.id;
     const intent: ClaimPlan["intent"] = {
       id: operationId,
       kind: "taskspace.claim",
@@ -224,7 +279,37 @@ export async function claimRecordedTaskspace(
     await requireOriginalShared(db, plan);
     await requireNoLocal(db, plan);
     return plan;
-  });
+  };
+
+  let plan: ClaimPlan;
+  if (sharedBody) {
+    let published: ClaimPlan | undefined;
+    await prepareManagedTaskspaceCreationAction({
+      db: record.db,
+      context: createServiceContext(),
+      namespaceId: record.namespaceId,
+      body: sharedBody,
+      complete: async (tx, shared) => {
+        published = await publishPending(tx, { ...shared });
+      },
+    })();
+    plan = published!;
+  } else {
+    plan = await withTx(record.db, async (db) => {
+      const taskspaceId = await addTaskspaceInTx({
+        db,
+        namespaceId: record.namespaceId,
+        name: record.name,
+        scopeId: record.scopeId,
+      });
+      const shared = await db
+        .select()
+        .from(taskspaceTable)
+        .where(eq(taskspaceTable.id, taskspaceId))
+        .get();
+      return publishPending(db, shared);
+    });
+  }
   const id = plan.shared.id;
   try {
     await withReadTx(record.db, async (db) => {
@@ -240,7 +325,8 @@ export async function claimRecordedTaskspace(
   } catch (error) {
     try {
       // Namespace deletion may already have removed the original identity during disk work.
-      await withTx(record.db, (db) => compensate(db, plan, error));
+      if (sharedBody) await compensateSharedClaim(record.db, plan, error);
+      else await withTx(record.db, (db) => compensate(db, plan, error));
     } catch (cleanupError) {
       throw new TaskspaceClaimError(
         new AggregateError([error, cleanupError], "Directory claim and compensation failed"),

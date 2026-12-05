@@ -95,7 +95,7 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
   readonly input: unknown;
   readonly recording?: ServiceActionRecording;
   readonly beforeLocal?: (tx: Tx) => Promise<void>;
-  readonly completeLocal?: (tx: Tx) => Promise<void>;
+  readonly completeLocal?: (tx: Tx, group: ActionGroupResult) => Promise<void>;
 }) {
   const { db, context, kind, input, recording, beforeLocal, completeLocal } = options;
   if (
@@ -195,7 +195,7 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
     leave: hooks.leave && retainHookFailure(hooks.leave),
     complete: finishLocal
       ? async (tx: Tx, group: ActionGroupResult) => {
-          await finishLocal(tx);
+          await finishLocal(tx, group);
           await complete?.(tx, group);
         }
       : complete,

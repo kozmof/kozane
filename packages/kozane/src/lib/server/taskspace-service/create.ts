@@ -1,3 +1,4 @@
+import { prepareInput } from "@kozane/core/services";
 import type { DB } from "../../../db/database.js";
 import { TaskspaceServiceError } from "./errors.js";
 import { dirname, relative, resolve } from "node:path";
@@ -13,10 +14,11 @@ import { enclosingTaskspaceDir } from "../taskspace-directory.js";
 import { TaskspaceFilesError } from "../taskspace-files.js";
 import { storedLocation } from "../taskspace-path.js";
 export async function createTaskspace(db: DB, namespaceId: string, body: Record<string, unknown>) {
-  const name = requireBoundedName(body);
+  const request = prepareInput(body);
+  const name = requireBoundedName(request);
   const nameIssue = taskspaceNameIssue(name);
   if (nameIssue) throw new TaskspaceServiceError(400, nameIssue);
-  const scopeId = requireTrimmedString(body, "scopeId");
+  const scopeId = requireTrimmedString(request, "scopeId");
   const namespace = await getNamespace({ db, namespaceId: namespaceId });
   if (!namespace) throw new TaskspaceServiceError(404, "Namespace not found");
   if (!(await getScope({ db, scopeId }))) throw new TaskspaceServiceError(400, "Scope not found");
@@ -63,6 +65,7 @@ export async function createTaskspace(db: DB, namespaceId: string, body: Record<
         parentsInside: true,
         ownIfCreated: true,
       },
+      { name: request.name as string, scopeId },
     );
   } catch (failure) {
     if (!(failure instanceof TaskspaceClaimError)) throw failure;

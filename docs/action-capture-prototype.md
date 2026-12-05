@@ -36,7 +36,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 58 suite files from
+All three commands use the same 59 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -499,3 +499,8 @@ Reviewed managed move recovery uses the existing portable rename action boundary
 Native host tests cover captured clocks, atomic path confirmation, failure rollback
 and competing confirmation. See [reviewed taskspace move recovery](action-composition.md#reviewed-taskspace-move-recovery)
 for receipt and disk checks.
+
+The managed taskspace creation suite covers atomic shared identity and local claim
+intent before publication, detached result dates and shared-only replay. Native
+HTTP and claim tests cover disk ordering and guarded compensation. See
+[HTTP taskspace creation and claim compensation](action-composition.md#http-taskspace-creation-and-claim-compensation).

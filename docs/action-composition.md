@@ -611,6 +611,45 @@ browser CI. Request bodies do not select recording hooks or clocks. Schema and
 contracts remain unchanged. Ordinary requests use in-memory groups. Production
 capture and durable history remain pending.
 
+## HTTP taskspace creation and claim compensation
+
+HTTP taskspace creation uses a prepared version 3 `taskspaces.create` root
+through `db/managed-taskspace-creation-action.ts`. It records the full namespace
+ID, original name field and selected full scope ID. Creation binds one taskspace
+ID and one clock for both shared timestamps. The host owns request values before
+its first asynchronous read. Other body fields retain their compatibility behavior.
+
+Local completion receives a detached copy of the shared result and commits the
+pending directory-claim intent before capture publication. It verifies the shared
+identity, complete intent and absence of an attachment after journal triggers.
+Directory paths, claim policy and operation IDs stay outside the shared invocation.
+Disk work starts only after this transaction commits. Successful directory claim
+and local attachment confirmation retain their existing receipt and marker checks.
+
+If directory claim fails, guarded compensation uses a separate version 3
+`taskspaces.remove` root. It requires the original shared identity, pending
+intent, no attachment and no linked cards before removal. Error evidence and
+shared removal commit together before capture publication. When another operation
+has already removed the identity or namespace, error recording stays local-only.
+A disappearance before compensation entry rolls back that attempt and rechecks
+absence before recording the error. Concurrent edits, linked cards and changed
+evidence are preserved. Failed compensation retains the created identity and
+pending evidence with the existing recovery response.
+
+Failures during initial SQL, local intent, publication or commit leave no shared
+identity or pending intent and touch no disk. Failed directory work retains any
+partial files. Shared replay performs only the recorded creation or removal and
+leaves destination journals, paths and attachments untouched. Ordinary calls use
+in-memory groups. Production capture and durable history remain pending.
+
+Native and Node WASM tests cover exact rows, local authorities, owned input and
+callbacks, detached result dates, epoch-zero clocks, replay and rollback with fresh
+attempts. Native HTTP tests capture creation and compensation, check disk ordering
+and verify retained evidence after failed compensation. Native claim tests cover
+concurrent edits, linked cards and an already-deleted namespace. The portable suite
+is required in browser CI. CLI creation retains its existing path because it also
+supports scope-free and exact-name creation. CLI action attribution remains pending.
+
 ## Reviewed taskspace move recovery
 
 Applying reviewed recovery for a completed managed directory rename uses one
@@ -639,8 +678,9 @@ read-only retries, changed disk state, bound clocks, failed confirmation and
 competing commits without repeated filesystem callbacks. Existing portable managed
 rename tests cover the shared action, host callbacks and shared-only replay on
 native and Node WASM and remain required in browser CI. Layout recovery continues
-to update only local paths and its journal in a local transaction. Directory
-creation and production capture attribution remain pending.
+to update only local paths and its journal in a local transaction.
+HTTP creation uses its [claim preparation and compensation actions](#http-taskspace-creation-and-claim-compensation).
+CLI creation and production capture attribution remain pending.
 
 ## HTTP managed taskspace rename
 
@@ -670,8 +710,9 @@ shared-only replay and rollback with fresh attempts. Native endpoint tests captu
 success, failed publication and failed commit after real moves. Existing directory,
 recovery, layout and endpoint tests cover host behavior and queued file work. The
 portable suite is required in browser CI. Completed moves also support
-[reviewed recovery](#reviewed-taskspace-move-recovery). Directory creation and
-production capture attribution remain pending.
+[reviewed recovery](#reviewed-taskspace-move-recovery). HTTP creation uses its
+[claim preparation and compensation actions](#http-taskspace-creation-and-claim-compensation).
+CLI creation and production capture attribution remain pending.
 
 ## Reviewed taskspace removal recovery
 
@@ -701,7 +742,7 @@ rollback, fresh attempts and concurrent confirmation. Existing portable managed
 removal tests cover the shared action and callback boundary on native and Node
 WASM and remain required in browser CI. Completed moves use
 [reviewed move recovery](#reviewed-taskspace-move-recovery), while layout recovery
-remains local-only. Directory creation and production capture attribution remain pending.
+remains local-only. CLI creation and production capture attribution remain pending.
 
 ## HTTP managed taskspace deletion
 
@@ -734,7 +775,7 @@ failed commit after real disk deletion and verify read-only recovery inspection.
 Existing journal, directory, recovery and layout suites cover retained host
 behavior. The portable suite is required in browser CI. Removal confirmation also supports [reviewed recovery](#reviewed-taskspace-removal-recovery).
 Managed renames use their [journaled confirmation action](#http-managed-taskspace-rename).
-Other recovery writes, directory creation and production capture attribution remain pending.
+CLI creation and production capture attribution remain pending.
 
 ## HTTP taskspace labels with retained directories
 

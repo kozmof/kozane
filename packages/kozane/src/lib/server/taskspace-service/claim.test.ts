@@ -1,3 +1,4 @@
+import * as removalActions from "../../../db/managed-taskspace-removal-action.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   mkdtempSync,
@@ -44,7 +45,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   rmSync(root, { recursive: true, force: true });
 });
-function claim(adoptExisting = false, ownIfCreated = true) {
+function claim(adoptExisting = false, ownIfCreated = true, shared = false) {
   return claimRecordedTaskspace(
     {
       db,
@@ -62,6 +63,7 @@ function claim(adoptExisting = false, ownIfCreated = true) {
       parentsInside: true,
       ownIfCreated,
     },
+    shared ? { name: "Label", scopeId } : undefined,
   );
 }
 async function operation() {
@@ -511,4 +513,71 @@ it("refuses invalid observation dates before shared creation or disk work", asyn
   expect(await getAllTaskspaces({ db })).toEqual([]);
   expect(await db.select().from(localFileOperationTable)).toEqual([]);
   expect(existsSync(join(root, "target"))).toBe(false);
+});
+it.each(["linked", "renamed", "namespace"] as const)(
+  "preserves concurrent %s state during action-based claim compensation",
+  async (changed) => {
+    await db
+      .insert(partitionTable)
+      .values({ id: "p", namespaceId, name: "Inbox", isDefault: true });
+    await db.insert(layerTable).values({ id: "l", namespaceId, name: "Base", isDefault: true });
+    const compensation = vi.spyOn(removalActions, "prepareManagedTaskspaceRemovalAction");
+    vi.spyOn(directories, "claimTaskspaceDirectory").mockImplementation((request) => {
+      const writer = new DatabaseSync(join(root, "database.sqlite"));
+      try {
+        writer.exec("PRAGMA foreign_keys=ON");
+        if (changed === "linked")
+          writer
+            .prepare(
+              "INSERT INTO card(id,partition_id,layer_id,content,taskspace_id) VALUES(?,?,?,?,?)",
+            )
+            .run("linked", "p", "l", "Linked", request.taskspaceId);
+        else if (changed === "renamed")
+          writer
+            .prepare("UPDATE taskspace SET name=? WHERE id=?")
+            .run("Later label", request.taskspaceId);
+        else writer.prepare("DELETE FROM namespace WHERE id=?").run(namespaceId);
+      } finally {
+        writer.close();
+      }
+      throw Error("Simulated claim failure");
+    });
+    await expect(claim(false, true, true)).rejects.toMatchObject({ phase: "claim" });
+    const journal = await operation();
+    expect(journal.state).toBe("pending");
+    expect(await db.select().from(taskspaceLocalTable)).toEqual([]);
+    if (changed === "namespace") {
+      expect(await db.values(sql`SELECT id FROM taskspace`)).toEqual([]);
+      expect(journal.error).toContain("Simulated claim failure");
+      expect(compensation).not.toHaveBeenCalled();
+    } else {
+      expect(await db.values(sql`SELECT id FROM taskspace`)).toHaveLength(1);
+      expect(journal.error).toBeNull();
+      if (changed === "linked")
+        expect((await db.select().from(cardTable))[0].taskspaceId).toBe(journal.taskspaceId);
+      else expect((await db.values(sql`SELECT name FROM taskspace`))[0][0]).toBe("Later label");
+    }
+  },
+);
+it("records local failure evidence if the identity disappears before its compensation action", async () => {
+  const original = removalActions.prepareManagedTaskspaceRemovalAction;
+  vi.spyOn(removalActions, "prepareManagedTaskspaceRemovalAction").mockImplementation((options) => {
+    const execute = original(options);
+    return async () => {
+      const writer = new DatabaseSync(join(root, "database.sqlite"));
+      try {
+        writer.exec("PRAGMA foreign_keys=ON");
+        writer.prepare("DELETE FROM taskspace WHERE id=?").run(options.taskspaceId);
+      } finally {
+        writer.close();
+      }
+      return execute();
+    };
+  });
+  vi.spyOn(directories, "claimTaskspaceDirectory").mockImplementation(() => {
+    throw Error("Simulated claim failure");
+  });
+  await expect(claim(false, true, true)).rejects.toMatchObject({ phase: "claim" });
+  expect(await db.values(sql`SELECT id FROM taskspace`)).toEqual([]);
+  expect((await operation()).error).toContain("Simulated claim failure");
 });
