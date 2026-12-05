@@ -517,6 +517,14 @@ File recovery remains a separate registry operation. The
 [composition API](action-composition.md) uses this scope to record direct child
 IDs and enforce callback and reader access.
 
+Before copying the root input, the boundary reads and retains the registry's
+contract version, schema check, eligibility check and recording and replay
+methods. It validates that retained version and the required callable methods.
+Calls keep the original registry as their receiver. Input preparation, capture
+hooks and handlers cannot replace those methods for the root or its descendants.
+The schema predicate runs once, and compatibility errors use that same result.
+Malformed fields and getter failures reject before writes or provider ownership.
+
 The selected registry checks syncable eligibility before the root opens its
 transaction. Child dispatch checks eligibility before allocating a child ID,
 creating a frame or calling persistence hooks. Unknown and local-only kinds
@@ -543,6 +551,12 @@ A handler must finish its outstanding children, service operations and SQL befor
 it returns. Otherwise the scope fails the root and waits for that work to settle
 before rollback. Ignored child and service failures are observed by the scope.
 Callbacks are never retried automatically.
+
+Native and Node WASM regression tests cover registry replacement during input
+copying, root entry and parent execution in recording and replay savepoints.
+They also check single field reads, method receivers, compatibility reports and
+reuse of unused providers after preparation failures. These cases are required
+in the existing browser capture gate. Production capture remains separate.
 
 ## Handler ownership
 

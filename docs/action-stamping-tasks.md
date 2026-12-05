@@ -1425,6 +1425,14 @@ Caught child errors retain the root failure and roll back earlier writes and
 history. Production routing and filesystem workflow separation remain pending.
 See [execution scope checks](action-execution-scopes.md#root-boundary-and-failure-handling).
 
+Root execution now retains the selected registry version and callable methods
+before input preparation. Schema checks, eligibility and handler dispatch remain
+stable across caller mutation during input copying, capture hooks and parent
+execution. Native and Node WASM tests cover recording and replay savepoints,
+single getter reads, original receivers, compatibility reports and provider reuse
+after failed preparation. The cases remain required in browser CI. See
+[root boundaries](action-execution-scopes.md#root-boundary-and-failure-handling).
+
 Binding providers now retain their initial recording or replay mode and their
 original allocation callbacks. Caller changes cannot enable fresh allocations
 during replay or substitute recorded ID and clock sources. Regression tests
@@ -1529,6 +1537,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Retain each catalog registration's version once for duplicate checks, lookup and compatibility reports. Refuse invalid versions and verify that changing registration getters cannot replace an earlier contract's recording or replay handler on native and Node WASM adapters.
 - [x] Validate registry definitions and composition readers on their retained descriptor copies. Verify one-time dynamic field reads and refusal of hidden required fields, and cover reader admission, recording and replay on native and Node WASM adapters.
 - [x] Retain the root database and invocation before input preparation. Read the invocation source and input once, preserve matching handler inputs and persistence receipts, refuse callback-side database redirection and verify unused-provider retries after getter failures on native and Node WASM adapters.
+- [x] Retain and validate each root's registry version and callable schema, eligibility, recording and replay methods before input preparation. Preserve the original receiver and use the same methods for all descendants. Check schema support once and report compatibility from that result. Verify registry replacement during input copying, root entry and parent execution in recording and replay savepoints, single getter reads and unused-provider retries after malformed fields or getter failures on native and Node WASM. Require the cases in the existing browser capture gate and keep production capture separate.
 - [x] Install real transaction-bound service handlers for the declared syncable database kinds and `system.compose` in an opt-in version 1 registry.
 - [x] Add version 2 shared taskspace lifecycle handlers for schema 20 while preserving version 1 lifecycle eligibility and recovery semantics.
 - [ ] Define complete invocation envelopes, including routing and target IDs, for every registered kind.

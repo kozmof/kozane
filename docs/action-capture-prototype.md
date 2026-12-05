@@ -41,7 +41,9 @@ All three commands use the same 61 suite files from
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
 reentrant child admission, transaction-bound shared imports and version 3 import
-registry compatibility. They also require the portable CLI composition suites
+registry compatibility. Root preparation tests also require retained registry
+methods and versions across input, entry-hook and handler mutation, single getter
+reads and rejection before provider ownership. They also require the portable CLI composition suites
 for namespace creation, default selection and deletion, layer movement, layer and
 partition lifecycle, scope creation and changes, warp and
 inventory creation, warp deletion, inventory rename and deletion,

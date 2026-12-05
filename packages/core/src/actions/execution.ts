@@ -94,20 +94,41 @@ export async function runActionGroupAtBoundary<Inputs extends object, C>(
   options: ActionGroupOptions<Inputs, C>,
   boundary: (execute: (tx: Tx) => Promise<ActionGroupResult>) => Promise<ActionGroupResult>,
 ): Promise<ActionGroupResult> {
-  const { registry, bindings, schemaVersion, createContext, enter, leave, complete } = options;
+  const {
+    registry: sourceRegistry,
+    bindings,
+    schemaVersion,
+    createContext,
+    enter,
+    leave,
+    complete,
+  } = options;
+  // Retain the checked contract before caller-controlled input preparation or hooks run.
+  const { contractVersion, supportsSchema, assertSyncable, execute, replay } = sourceRegistry;
+  if (
+    !Number.isSafeInteger(contractVersion) ||
+    contractVersion < 1 ||
+    [supportsSchema, assertSyncable, execute, replay].some((method) => typeof method !== "function")
+  )
+    throw new ActionExecutionError("Action groups require a complete versioned registry");
+  const registry = Object.freeze({
+    contractVersion,
+    supportsSchema: supportsSchema.bind(sourceRegistry),
+    assertSyncable: assertSyncable.bind(sourceRegistry),
+    execute: execute.bind(sourceRegistry),
+    replay: replay.bind(sourceRegistry),
+  });
   const { input, ...envelope } = options.invocation;
   const invocation = Object.freeze({
     ...envelope,
     input: freezeActionInput(prepareInput(input)),
   });
-  if (
-    !registry.supportsSchema(schemaVersion) ||
-    invocation.contractVersion !== registry.contractVersion
-  )
+  const supported = registry.supportsSchema(schemaVersion);
+  if (!supported || invocation.contractVersion !== registry.contractVersion)
     throw new ActionContractRequiredError(
       invocation.contractVersion,
       schemaVersion,
-      registry.supportsSchema(schemaVersion) ? [registry.contractVersion] : [],
+      supported ? [registry.contractVersion] : [],
     );
   if (!isActionIdentity(invocation.id) || !isActionIdentity(invocation.kind))
     throw new ActionExecutionError("Root action requires a valid ID and kind");

@@ -29,6 +29,14 @@ contract version against supported schema versions and returns
 descriptors and schema support are copied so callers cannot replace them afterward.
 Intent replay requires a replay binding provider and cannot invoke file recovery.
 
+Each execution boundary also retains the registry version and callable schema,
+eligibility, recording and replay methods before root input preparation. Root and
+child dispatch use those retained methods with the original registry receiver.
+The checked schema result supplies compatibility errors. Malformed fields or
+getter failures reject before writes or provider ownership. Tests cover method
+replacement during input copying, entry hooks and parent execution in recording
+and replay.
+
 Registry definitions are copied once before their eligibility, preparation function
 and selected handler are validated. Validation and dispatch use that same frozen
 copy. A dynamic descriptor cannot supply one function for validation and another
