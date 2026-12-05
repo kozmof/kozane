@@ -36,7 +36,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 67 suite files from
+All three commands use the same 68 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -533,3 +533,8 @@ The later history suite requires rebase and authoritative publication to preserv
 original inputs, bindings and sequences. It covers changed and skipped children,
 no-effect roots, replay savepoint rollback, failed commits and trusted local
 publication. See [later execution sets](action-history-storage.md#publish-later-execution-sets).
+
+The automatic history capture suite verifies internal temporary SQL guards across
+all 12 shared tables, handler attribution, exact intermediate images, physical
+trigger order and publication into canonical history. It requires rollback and
+temporary-object cleanup on failure. See [capture hooks](action-history-storage.md#capture-sql-while-handlers-run).

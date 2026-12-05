@@ -26,6 +26,7 @@ import {
   type ActionReplaySession,
 } from "../../../core/src/actions/replay.js";
 import type { ProjectionRow } from "../../../core/src/actions/projection.js";
+import { createActionHistoryCaptureHooks } from "../../../core/src/actions/history-capture.js";
 
 type Context = { db: Tx; actions: ActionFrameAccess };
 type Effect = OriginHistoryPublication["effects"][number];
@@ -81,6 +82,7 @@ export async function originHistoryWriterFixture() {
   async function run(
     options: {
       empty?: boolean;
+      capture?: boolean;
       childName?: string;
       skipNoop?: boolean;
       skipWrite?: boolean;
@@ -97,6 +99,12 @@ export async function originHistoryWriterFixture() {
     const runId = `run-${++runNumber}`,
       effects: Effect[] = [],
       orders = new Map<string, number>();
+    const capture = options.capture
+      ? createActionHistoryCaptureHooks(
+          { ...metadata, id: `${runId}-set`, source: options.later?.source ?? "origin" },
+          options.publish,
+        )
+      : undefined;
     let baseline: ProjectionRow[] = [];
     const change = async (
       context: Context,
@@ -104,6 +112,10 @@ export async function originHistoryWriterFixture() {
       operation: Effect["op"],
       work: () => Promise<unknown>,
     ) => {
+      if (capture) {
+        await work();
+        return;
+      }
       const before = (await captureHistorySharedRows(context.db)).filter(
         (row) => row.table === table,
       );
@@ -192,8 +204,14 @@ export async function originHistoryWriterFixture() {
       createContext: (actions: ActionFrameAccess, db: Tx) => ({ actions, db }),
       enter: async (_tx: Tx, entry: Omit<ActionExecutionRecord, "generated">) => {
         orders.set(entry.id, entry.executionOrd);
+        await capture?.enter(_tx, entry);
       },
+      leave: capture?.leave,
       complete: async (tx: Tx, group: ActionGroupResult) => {
+        if (capture) {
+          await capture.complete(tx, group);
+          return;
+        }
         const input: OriginHistoryPublication = {
           ...metadata,
           id: `${runId}-set`,
@@ -222,7 +240,7 @@ export async function originHistoryWriterFixture() {
     };
     if (options.later) {
       const replay = async (session: ActionReplaySession) => {
-        baseline = await captureHistorySharedRows(session.db);
+        if (!capture) baseline = await captureHistorySharedRows(session.db);
         const result = await session.replay(groupOptions);
         await commitFailure(session.db);
         return result;
@@ -233,7 +251,7 @@ export async function originHistoryWriterFixture() {
     }
     return runActionGroupAtBoundary(groupOptions, (execute) =>
       withTx(db, async (tx) => {
-        baseline = await captureHistorySharedRows(tx);
+        if (!capture) baseline = await captureHistorySharedRows(tx);
         const result = await execute(tx);
         await commitFailure(tx);
         return result;

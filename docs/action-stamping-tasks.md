@@ -9,16 +9,21 @@ the [write inventory](action-stamping-write-inventory.md),
 
 Phases 1–3 are in progress. See the [write inventory](action-stamping-write-inventory.md).
 Schema 40 now provides [durable history storage](action-history-storage.md) with
-publication and immutability constraints. Capture remains disabled. Production
+publication and immutability constraints. Default capture remains disabled. Production
 enrollment and baseline activation remain pending.
 An internal origin writer now publishes trusted capture receipts into this
 storage in the owning transaction. It validates execution attribution and exact
 shared reconstruction, preserves originals and earlier history, and rechecks SQL
-receipts after local publication. Automatic capture and enrollment remain pending.
+receipts after local publication. Persistent activation and enrollment remain pending.
 Internal later-set publication now retains independent rebase and authoritative
 executions from a completed origin. It preserves original inputs, bindings and
 sequences while recording changed or skipped children, and verifies replay
 savepoint rollback, failed commits and local publication receipts.
+Internal opt-in capture hooks now collect SQL effects automatically within the
+owning transaction. Temporary guards cover all shared tables, preserve handler
+entry order and exact intermediate images, and publish through the durable
+writers after removing capture objects. Workspace enrollment, persistent guards
+and default application routing remain pending.
 Version 1 client envelopes and sync classifications have compile-time coverage.
 Versioned registry selection, complete routing checks, replay-safe allocation
 bindings, import timestamp resolution and the tagged row codec are implemented
@@ -1283,7 +1288,7 @@ not bypass pending-owner refusal. Explicit retries preserve interruption evidenc
 and earlier pins. Native tests cover missing sources, changed evidence, invalid
 limits, unsafe paths, publication and commit failures, cleanup handoff and
 competing writes. Image installation now uses the destination workflow below.
-Automatic capture, retained history installation and activation remain pending.
+Default capture routing, retained history installation and activation remain pending.
 See [published bundles](recovery-bundles.md).
 
 Migration 0037 adds destination-owned local installation authority. The singleton
@@ -1582,8 +1587,8 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [ ] Verify projection reconstruction and lossless installation together. Refuse activation on an adapter that cannot satisfy the codec contract.
 - [x] Add schema 40 action, effect-set, execution, effect and persistent context storage. Enforce original trees, root ownership, contiguous publication order, independent counters, one origin set, immutable completed records and append-only effects. Refuse replacement and ignored inserts, retain exact large sequences, exclude history from shared and portable local rows and JSON, and preserve it during import and destination staging. Extend existing contracts to schema 40 without changing earlier meanings. Require storage, rollback and upgrade checks in all adapter gates while leaving capture disabled. Retain a new schema 40 producer cohort without changing earlier fixtures.
 - [ ] Connect durable history storage to production capture and enrollment after the adapter gate passes.
-- [x] Publish trusted origin capture receipts in the owning data transaction. Validate complete tagged effects, keys, execution order, parent bindings and attribution against exact shared reconstruction. Persist original roots with combined bindings, children and actual executions with their own bindings, no-effect children and no-effect roots. Preserve exact large first-record sequences, independent counters, clear context and earlier history. Recheck exact SQL receipts, shared rows, schema, migration history and connection flags after local ownership publication. Verify owned inputs, refusal and rollback, failed commits and fresh retries on native and Node WASM, and require the portable suite in browser CI. Keep automatic capture, enrollment and image coverage verification pending.
-- [ ] Implement root and child attribution with separate group-wide execution and effect counters. Include children with no row effects.
+- [x] Publish trusted origin capture receipts in the owning data transaction. Validate complete tagged effects, keys, execution order, parent bindings and attribution against exact shared reconstruction. Persist original roots with combined bindings, children and actual executions with their own bindings, no-effect children and no-effect roots. Preserve exact large first-record sequences, independent counters, clear context and earlier history. Recheck exact SQL receipts, shared rows, schema, migration history and connection flags after local ownership publication. Verify owned inputs, refusal and rollback, failed commits and fresh retries on native and Node WASM, and require the portable suite in browser CI. Keep persistent capture activation, enrollment and image coverage verification pending.
+- [x] Implement internal opt-in SQL capture with root and child attribution and independent group-wide execution and effect counters. Record children with no row effects, validate exact handler intervals, and reject forged attribution even after marker restoration. Capture full before and after images across all 12 shared tables, composite keys, FK actions and business-trigger intermediates. Normalize through the tagged codec and publish origin or later history in the owning transaction after removing temporary guards. Refuse unsupported intermediate values, primary-key changes, ignored-write artifacts, changed guards, incomplete completion records and failed cleanup. Verify handler and caught SQL failure, outstanding work, local publication, replay savepoints, failed commits and fresh retries on native and Node WASM, and require the portable suite in browser CI. Keep workspace enrollment, persistent guards, explicit timestamp migration and default application routing pending.
 - [x] Keep origin effect sets immutable and publish independent later rebase and authoritative sets through the internal writer. Require completed origin membership, unchanged original root invocation and combined bindings, and matching original kind, contract, device, epoch and schema metadata. Retain changed child inputs and ordinals, skipped children and no-effect roots without inserting original actions or advancing first-record sequences. Verify exact retained rows, integer sequence storage, trusted local publication, replay savepoints, failed outer commits, owned inputs and fresh retries on native and Node WASM. Require the portable suite in browser CI and keep automatic capture and host authority separate.
 - [x] Add shared connection configuration and verification, and check both flags before handlers and after completion in opt-in action scopes.
 - [ ] Verify `foreign_keys` and `recursive_triggers` on every supported adapter at runtime. Libsql and Node WASM pass. Browser execution remains pending.

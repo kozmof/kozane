@@ -29,10 +29,11 @@ test("all adapters retain the complete capture, restoration, asset and epoch gat
   );
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/taskspace-removal-action.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/taskspace-action.test.ts"));
-  assert.equal(new Set(captureSuites).size, 67);
+  assert.equal(new Set(captureSuites).size, 68);
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/action-history-schema.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/action-history-writer.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/action-history-later.test.ts"));
+  assert.ok(captureSuites.includes("packages/kozane/src/db/api/action-history-capture.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/cli/lib/namespace-seed-action.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/card-deletion-action.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/cli/lib/layer-move-action.test.ts"));

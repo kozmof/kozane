@@ -59,7 +59,7 @@ function stored(row: StoredRow): string {
     ),
   );
 }
-async function receipt(tx: Tx): Promise<Receipt> {
+export async function readActionHistoryReceipt(tx: Tx): Promise<Receipt> {
   const result: Receipt = {};
   for (const table of tables) {
     const rows = await tx.values(
@@ -243,7 +243,7 @@ async function publishActionHistory(
   await clear(tx);
   if (!origin) await retainedOrigin(tx, publication);
   await verifyRows(tx, target);
-  const expected = await receipt(tx);
+  const expected = await readActionHistoryReceipt(tx);
   const sequenceBefore = await tx.values(
     sql`SELECT CAST(seq AS TEXT),typeof(seq) FROM sqlite_sequence WHERE name='action'`,
   );
@@ -353,7 +353,7 @@ async function publishActionHistory(
     await requireRecoveryDestinationSchema(tx);
     await clear(tx);
     await verifyRows(tx, target);
-    if (JSON.stringify(await receipt(tx)) !== JSON.stringify(expected))
+    if (JSON.stringify(await readActionHistoryReceipt(tx)) !== JSON.stringify(expected))
       throw new ActionHistoryError("History publication changed its receipt or retained history");
     const sequence = await tx.values(
       sql`SELECT CAST(seq AS TEXT),typeof(seq) FROM sqlite_sequence WHERE name='action'`,

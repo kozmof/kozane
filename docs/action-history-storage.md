@@ -107,7 +107,8 @@ Propagate any publication error out of the owning transaction. A successful
 function return still requires the caller's commit to succeed. The writer accepts
 an existing transaction and refuses an ordinary database handle. It does not
 allocate identities or clocks, install capture triggers, enroll a workspace or
-track handler entry while handlers run. Automatic capture remains pending.
+track handler entry while handlers run. Use the internal capture hooks below to
+collect effects during handler execution. Workspace enrollment remains pending.
 
 ## Publish later execution sets
 
@@ -145,10 +146,57 @@ Trusted hosts still own workspace enrollment, epoch and server authority, image
 coverage and capture completeness. Publication does not choose which roots to
 replay or activate capture or sync.
 
+## Capture SQL while handlers run
+
+The internal `actions/history-capture.ts` module provides
+`createActionHistoryCaptureHooks`. Supply owned recording metadata and an explicit
+origin, rebase or authoritative source, then pass the returned `enter`, `leave`
+and `complete` hooks to the existing action group boundary. Use fresh hooks and
+bindings for every attempt.
+
+At root entry, the hooks require the canonical schema, complete migration history,
+both action connection flags, a clear persistent context and no existing temporary
+objects on the owning connection. They retain complete shared rows and exact
+history, migration, schema and sequence receipts before installing temporary
+`BEFORE` triggers on all 12 shared tables.
+
+Every insert, update and delete records its full provisional key and row images
+before business triggers and FK actions run. Execution entry has its own counter,
+so children without row effects still appear in history. The hooks retain exact
+handler ownership intervals in addition to the SQL marker. Restoring a changed
+marker cannot legitimize effects attributed to an inactive parent or returned
+child. Primary-key changes are refused, and writes after root leave are blocked
+until capture completes.
+
+Completion checks the entered invocations against the scope's execution records,
+normalizes every image through the tagged row codec and removes all temporary
+capture objects. The durable origin or later-set writer then verifies projection
+reconstruction and publishes in the same transaction. Unsupported intermediate
+values refuse the root even when later SQL would cancel them out. Missing or
+changed guards, discontinuous counters and suppressed cleanup also refuse
+publication.
+
+The optional trusted local publisher receives an immutable capture receipt after
+temporary objects are removed. Keep image ownership and other local SQL work in
+that callback. Shared rows, history, migration rows and schema remain protected by
+publication receipts. The host still verifies image coverage and files.
+
+Handler failure, caught SQL errors, outstanding work, publication failure and a
+failed outer commit roll back application rows and history. Capture installation
+and removal also belong to the transaction or replay savepoint, so failed attempts
+leave no capture objects behind. A failed replay root can be retried with fresh
+hooks after its savepoint rolls back.
+
+These hooks are opt-in and internal. They do not change the permanent schema,
+install workspace-wide guards, enroll a workspace, replace historical timestamp
+fallbacks or block ordinary writes outside a captured group. Workspace and epoch
+authority, durable baseline activation and default application routing remain
+separate integration work. Browser execution of this path runs in CI.
+
 ## Remaining integration
 
-Production capture must supply complete receipts to the origin writer, bind
-workspace and epoch authority and connect image retention. Initial baseline
+Production integration must bind workspace and epoch authority, enroll capture
+and connect image retention. Initial baseline
 activation, migration transitions, durable outcomes,
 restoration installation and sync bookkeeping remain separate work.
 

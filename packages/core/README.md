@@ -64,6 +64,8 @@ the five local file recovery handlers explicitly. Use persistence hooks to publi
 captured history in the owning transaction. Schema 40 adds durable history tables,
 and internal history writers publish trusted origin, rebase and authoritative
 capture receipts in the owning transaction while preserving original records.
+Internal opt-in capture hooks now collect these receipts with temporary SQL
+guards and remove the capture objects before durable publication.
 Production capture integration, enrollment and sync queues remain pending.
 See [durable history storage](../../docs/action-history-storage.md). Production routing
 remains pending. See
