@@ -1004,6 +1004,32 @@ browser CI. Packed consumers exercise both public adapters. CLI subprocess tests
 cover unplaced markers without namespaces, exact names, retained files, atomic
 local failure, continued scanning, namespace fallback and marker rewrites.
 
+## Workspace namespace seeding
+
+`kozane init` and temporary-memory startup use `cli/lib/namespace-seed-action.ts`
+after migrations. One version 3 composition first checks that the namespace table
+is empty, then records ordered `namespaces.create` and `namespaces.setDefault`
+children. Creation binds the namespace, default partition and default layer IDs.
+The default-selection child records the full new namespace ID. The composition
+allocates two child IDs and no clocks.
+
+Seeding commits the complete default structure together. Failed child entry,
+allocation, SQL, capture publication or commit leaves no partial seed. Recording
+refuses a populated namespace table before allocating IDs or changing its default.
+Shared replay uses the recorded children and bindings without rerunning the
+recording-time admission reader. Local metadata stays outside shared replay.
+
+Native and Node WASM tests cover both fixed seed names, exact structure and
+execution order, local authorities, replay, input and hook ownership, refusal,
+fresh retries and UUIDv7 defaults. The portable suite is required in browser CI.
+Native host tests exercise actual initialization and inspect memory setup before
+server launch. They verify temporary cleanup after setup interruption or seed
+failure and unchanged bytes in the persistent database. Existing CLI
+output and temporary-database routing remain intact.
+
+Ordinary startup uses in-memory groups. Restartable workspace initialization,
+production capture and baseline activation remain separate work.
+
 ## CLI namespace creation and defaults
 
 `kozane namespace create` and `namespace default` use

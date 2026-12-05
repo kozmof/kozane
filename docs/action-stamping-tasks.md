@@ -440,6 +440,12 @@ replacement. See [CLI JSON import](action-composition.md#cli-json-import) for
 timestamp bindings, replay, retained CLI behavior and verification. Production
 capture and managed-image history integration remain pending.
 
+Workspace initialization and temporary-memory startup now seed their initial
+namespace through one version 3 composition with bound identities and default
+selection. See [workspace namespace seeding](action-composition.md#workspace-namespace-seeding)
+for admission, rollback, replay and host checks. Restartable initialization and
+production baseline activation remain pending.
+
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
 repeat setup before handlers and verify again after completion. Libsql and Node
@@ -1565,6 +1571,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 ### 3. Route writes through stamped boundaries
 
 - [ ] Wrap every service write in a stamped adapter transaction, including direct layer creation and rename.
+- [x] Route initial namespace seeding for workspace initialization and temporary-memory startup through a version 3 composition. Admit recording only with an empty namespace table, bind namespace, default partition, default layer and child IDs, and record default selection with the full new ID. Preserve fixed names, output and local metadata without clocks. Verify captured structure, execution order, shared-only replay, owned input and hooks, refusal of a populated namespace table and rollback after child entry, allocation, SQL, publication and commit with fresh retries on native and Node WASM. Verify actual initialization and temporary-memory setup, cleanup after interruption or seed failure and unchanged persistent database bytes. Require the portable suite in browser CI and keep restartable initialization and production baseline activation separate.
 - [x] Add caller-owned transaction variants for stacking, squash, layer and partition removal, board scope removal and namespace administration.
 - [x] Add transaction-bound taskspace database APIs and separate label changes from local observations at the record API boundary.
 - [x] Expose database-only taskspace services with namespace validation and shared responses, and verify version 2 composition replay without local metadata or filesystem access.
