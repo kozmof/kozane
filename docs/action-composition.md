@@ -611,6 +611,36 @@ browser CI. Request bodies do not select recording hooks or clocks. Schema and
 contracts remain unchanged. Ordinary requests use in-memory groups. Production
 capture and durable history remain pending.
 
+## HTTP managed taskspace rename
+
+Managed taskspace PATCH requests retain their directory journal and move the
+directory before shared confirmation. Confirmation now uses one prepared version 3
+`taskspaces.rename` root through `db/managed-taskspace-rename-action.ts`.
+The invocation owns full namespace and taskspace IDs and the original name field.
+Directory paths, marker identity and journal evidence remain host-local. Other
+body fields retain their existing compatibility behavior.
+
+Before the shared handler, the owning transaction checks pending evidence, the
+original snapshot and the moved directory identity. The handler binds one label
+clock without allocating entity IDs. Local completion publishes the new path,
+assembles the existing reply, confirms the journal and rechecks shared fields,
+exact attachment observations, the receipt and disk outcome before capture
+publication. The shared label, local path and confirmation commit together.
+
+Failed SQL, clock, local work, capture or commit leaves the original shared label
+and local path with pending journal evidence. The moved directory and its bytes
+remain available for reviewed recovery. Shared replay changes only the label with
+its recorded clock and leaves destination paths, journals and files untouched.
+The taskspace queue still serializes directory moves and following file work.
+
+Native and Node WASM tests cover exact shared rows, retained local authorities,
+bound clocks including epoch zero, callback ordering, owned text and hooks,
+shared-only replay and rollback with fresh attempts. Native endpoint tests capture
+success, failed publication and failed commit after real moves. Existing directory,
+recovery, layout and endpoint tests cover host behavior and queued file work. The
+portable suite is required in browser CI. Reviewed move recovery, directory
+creation and production capture attribution remain pending.
+
 ## Reviewed taskspace removal recovery
 
 Applying reviewed recovery for a completed managed directory removal uses one
@@ -637,8 +667,8 @@ Native recovery tests verify captured success, read-only retries, exact retained
 rows and large local observations, changed disk evidence, publication and commit
 rollback, fresh attempts and concurrent confirmation. Existing portable managed
 removal tests cover the shared action and callback boundary on native and Node
-WASM and remain required in browser CI. Recovery for moves and layout, managed
-moves, directory creation and production capture attribution remain pending.
+WASM and remain required in browser CI. Recovery for moves and layout, directory creation and production capture attribution
+remain pending.
 
 ## HTTP managed taskspace deletion
 
@@ -670,8 +700,8 @@ fresh attempts. Native endpoint tests capture success, publication failure and
 failed commit after real disk deletion and verify read-only recovery inspection.
 Existing journal, directory, recovery and layout suites cover retained host
 behavior. The portable suite is required in browser CI. Removal confirmation also supports [reviewed recovery](#reviewed-taskspace-removal-recovery).
-Managed moves, other recovery writes, directory creation and production capture
-attribution remain pending.
+Managed renames use their [journaled confirmation action](#http-managed-taskspace-rename).
+Other recovery writes, directory creation and production capture attribution remain pending.
 
 ## HTTP taskspace labels with retained directories
 
@@ -680,7 +710,7 @@ root when it keeps the directory or the normalized label is unchanged.
 `taskspace-service/mutate.ts` owns the original name field before the taskspace
 queue. `db/taskspace-kept-label-action.ts` records that name and full namespace
 and taskspace IDs. The existing endpoint continues to ignore other body fields.
-Managed directory moves retain their separate journal.
+Managed directory moves use their [journaled confirmation action](#http-managed-taskspace-rename).
 
 An owned callback checks the selected shared fields and local path under the
 writer lock before changing the label. Completion rechecks the expected label,

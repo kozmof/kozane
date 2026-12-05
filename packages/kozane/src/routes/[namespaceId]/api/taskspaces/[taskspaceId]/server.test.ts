@@ -1,3 +1,4 @@
+import * as managedRename from "../../../../../db/managed-taskspace-rename-action.js";
 import * as managedRemoval from "../../../../../db/managed-taskspace-removal-action.js";
 import { recoverDirectoryOperation } from "../../../../../lib/server/taskspace-service/recover-directory.js";
 import * as keptLabels from "../../../../../db/taskspace-kept-label-action.js";
@@ -35,21 +36,23 @@ import {
 } from "../../../../../lib/taskspace-marker.js";
 
 /**
- * Set `next` to make the following taskspace update fail, as a database error would. Set
- * `hold` to make updates wait for it, as a slow database would.
+ * Set `next` to fail local path publication after a directory move. Set `hold` to
+ * pause publication while checking that queued file work waits for the move.
  */
 const failUpdate = vi.hoisted(() => ({ next: false, hold: null as Promise<void> | null }));
 vi.mock("$db/api/taskspace", async (importOriginal) => {
   const real = await importOriginal<typeof import("$db/api/taskspace")>();
   return {
     ...real,
-    updateTaskspace: async (args: Parameters<typeof real.updateTaskspace>[0]) => {
+    updateTaskspaceLocationInTx: async (
+      args: Parameters<typeof real.updateTaskspaceLocationInTx>[0],
+    ) => {
       if (failUpdate.hold) await failUpdate.hold;
       if (failUpdate.next) {
         failUpdate.next = false;
         throw new Error("database is down");
       }
-      return real.updateTaskspace(args);
+      return real.updateTaskspaceLocationInTx(args);
     },
   };
 });
@@ -657,6 +660,132 @@ describe("/[namespaceId]/api/taskspaces/[taskspaceId]", () => {
         ).toBe("9007199254740993");
         expect(allocate).not.toHaveBeenCalled();
         expect(now).not.toHaveBeenCalled();
+        await history.verify();
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it.each(["success", "publication", "commit"] as const)(
+    "captures managed HTTP rename after disk work with %s",
+    async (stage) => {
+      await db.run(
+        sql`UPDATE taskspace_local SET last_seen_at=9007199254740993 WHERE taskspace_id=${taskspaceId}`,
+      );
+      if (stage === "commit") {
+        await db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
+        await db.run(
+          sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+        );
+      }
+      const history = await installCapturePrototype(db as unknown as SourceDB),
+        hooks = history.hooks("http-managed-rename"),
+        original = managedRename.prepareManagedTaskspaceRenameAction;
+      const allocate = vi.fn(() => {
+          throw Error("Unexpected allocation");
+        }),
+        now = vi.fn(() => 1700000000);
+      const recording = {
+        id: "http-managed-rename",
+        bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
+        persistence: {
+          enter: async (tx: SourceTx, entry: Parameters<typeof hooks.enter>[1]) => {
+            expect(existsSync(join(tmpRoot, "tasks", "draft"))).toBe(false);
+            expect(readFileSync(join(tmpRoot, "tasks", "final", "notes", "a.md"), "utf8")).toBe(
+              "a",
+            );
+            expect((await tx.values(sql`SELECT state FROM local_file_operation`))[0][0]).toBe(
+              "pending",
+            );
+            await hooks.enter(tx, entry);
+          },
+          leave: hooks.leave,
+          complete: async (tx: SourceTx, group: Parameters<typeof hooks.complete>[1]) => {
+            expect((await tx.values(sql`SELECT state FROM local_file_operation`))[0][0]).toBe(
+              "confirmed",
+            );
+            expect(
+              (
+                await tx.values(
+                  sql`SELECT path FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+                )
+              )[0][0],
+            ).toBe("tasks/final");
+            await hooks.complete(tx, group);
+            if (stage === "publication") throw Error("Refused rename publication");
+            if (stage === "commit") await tx.run(sql`INSERT INTO deferred_child VALUES('absent')`);
+          },
+        },
+      };
+      const spy = vi
+        .spyOn(managedRename, "prepareManagedTaskspaceRenameAction")
+        .mockImplementation((options) =>
+          original({
+            ...options,
+            recording: recording as unknown as managedRename.ManagedTaskspaceRenameRecording,
+          }),
+        );
+      try {
+        const response = PATCH(
+          event(db, namespaceId, taskspaceId, "PATCH", {
+            name: " final ",
+            ignored: "compatibility",
+          }),
+        );
+        if (stage === "success") {
+          expect(await (await response).json()).toEqual({
+            id: taskspaceId,
+            name: "final",
+            path: "tasks/final",
+            pathKind: "workspace_relative",
+          });
+          const runs = await history.runs();
+          expect(runs).toHaveLength(1);
+          expect(JSON.parse(runs[0].invocation!)).toEqual({
+            id: "http-managed-rename",
+            kind: "taskspaces.rename",
+            contractVersion: 3,
+            input: { args: { namespaceId, taskspaceId }, body: { name: " final " } },
+          });
+          expect(
+            (await db.values(sql`SELECT updated_at FROM taskspace WHERE id=${taskspaceId}`))[0][0],
+          ).toBe(1700000000);
+        } else {
+          await expect(response).rejects.toMatchObject({ status: 500 });
+          expect(
+            (await db.values(sql`SELECT name FROM taskspace WHERE id=${taskspaceId}`))[0][0],
+          ).toBe("draft");
+          expect(
+            (
+              await db.values(
+                sql`SELECT path FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+              )
+            )[0][0],
+          ).toBe("tasks/draft");
+          expect(await history.runs()).toEqual([]);
+        }
+        const journal = (
+          await db.values(sql`SELECT id,state,confirmed_at FROM local_file_operation`)
+        )[0];
+        expect(journal[1]).toBe(stage === "success" ? "confirmed" : "pending");
+        if (stage !== "success") {
+          expect(journal[2]).toBeNull();
+          expect((await recoverDirectoryOperation(db, tmpRoot, String(journal[0]))).status).toBe(
+            "confirmable",
+          );
+        }
+        expect(existsSync(join(tmpRoot, "tasks", "draft"))).toBe(false);
+        expect(readFileSync(join(tmpRoot, "tasks", "final", "notes", "a.md"), "utf8")).toBe("a");
+        expect(
+          (
+            await db.values(
+              sql`SELECT CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+            )
+          )[0][0],
+        ).toBe("9007199254740993");
+        expect(allocate).not.toHaveBeenCalled();
+        expect(now).toHaveBeenCalledTimes(1);
         await history.verify();
       } finally {
         spy.mockRestore();

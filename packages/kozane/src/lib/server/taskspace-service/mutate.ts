@@ -4,7 +4,7 @@ import { prepareTaskspaceRemovalAction } from "../../../db/taskspace-removal-act
 import { createServiceContext } from "../../../db/database.js";
 import type { DB } from "../../../db/database.js";
 import { TaskspaceServiceError } from "./errors.js";
-import { updateTaskspace } from "../../../db/api/taskspace.js";
+import { updateTaskspaceLocationInTx } from "../../../db/api/taskspace.js";
 import { getAllNamespaces, getNamespace } from "../../../db/api/namespace.js";
 import { getTaskspacePlacementConfig, getWorkspaceRoot } from "../../../db/internal/config.js";
 import { taskspaceNameIssue, type PathKind } from "../../constants.js";
@@ -157,11 +157,12 @@ async function rename(
         root: managed.workspaceRoot,
         original: taskspace,
         request: { operation: "move", name },
+        sharedRename: { name: originalName },
         recheck: () => recheckManagedDirectory(db, taskspace, managed),
       },
       () => renameTaskspaceDirectory({ ...managed, newName: name }),
       async (tx, nextPath) => {
-        await updateTaskspace({ db: tx, taskspaceId: taskspace.id, name, path: nextPath });
+        await updateTaskspaceLocationInTx({ db: tx, taskspaceId: taskspace.id, path: nextPath });
         return reply(nextPath);
       },
     );

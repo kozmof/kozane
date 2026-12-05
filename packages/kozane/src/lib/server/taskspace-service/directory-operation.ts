@@ -1,3 +1,5 @@
+import { prepareManagedTaskspaceRenameAction } from "../../../db/managed-taskspace-rename-action.js";
+import { prepareInput, validation } from "@kozane/core/services";
 import { prepareManagedTaskspaceRemovalAction } from "../../../db/managed-taskspace-removal-action.js";
 import { createServiceContext } from "../../../db/database.js";
 import { join, dirname, resolve } from "node:path";
@@ -53,6 +55,8 @@ export async function journalTaskspaceDirectoryChange<T, R>(
     pendingOwnedByBatch?: ReadonlySet<string>;
     /** The prepared root deletes shared identity. The commit callback publishes the host reply. */
     sharedRemoval?: boolean;
+    /** The prepared root changes the label. The commit callback publishes only local state. */
+    sharedRename?: { readonly name: string };
   },
   change: (identity: Readonly<DirectoryIdentity>) => T | Promise<T>,
   commit: (tx: Tx, result: T) => R | Promise<R>,
@@ -60,6 +64,19 @@ export async function journalTaskspaceDirectoryChange<T, R>(
   const { db, namespaceId, root, recheck, sharedRemoval } = input;
   const original = Object.freeze(taskspaceDirectorySnapshot(input.original));
   const request = Object.freeze({ ...input.request });
+  const requestedRename = input.sharedRename;
+  const sharedRename = requestedRename === undefined ? undefined : prepareInput(requestedRename);
+  if (
+    sharedRename !== undefined &&
+    (!sharedRename ||
+      Array.isArray(sharedRename) ||
+      sharedRemoval ||
+      request.operation !== "move" ||
+      Object.keys(sharedRename).length !== 1 ||
+      validation.requireBoundedName(sharedRename) !== request.name)
+  )
+    throw Error("Shared rename requires a matching directory move request");
+  const sharedChange = sharedRemoval || sharedRename !== undefined;
   const pendingOwnedByBatch = new Set(input.pendingOwnedByBatch);
   if (sharedRemoval && request.operation !== "remove")
     throw Error("Shared removal requires a directory removal request");
@@ -123,7 +140,7 @@ export async function journalTaskspaceDirectoryChange<T, R>(
     if (!attachment) throw new TaskspaceFilesError("stale", "Directory attachment is missing");
     return { target, attachment };
   };
-  let preparedRemoval: Awaited<ReturnType<typeof preparePublication>> | undefined;
+  let preparedChange: Awaited<ReturnType<typeof preparePublication>> | undefined;
   const published = await journalLocalOperation(
     db,
     journal,
@@ -139,9 +156,7 @@ export async function journalTaskspaceDirectoryChange<T, R>(
       return change(identity);
     },
     async (tx, result) => {
-      const { target, attachment } = sharedRemoval
-        ? preparedRemoval!
-        : await preparePublication(tx);
+      const { target, attachment } = sharedChange ? preparedChange! : await preparePublication(tx);
       const response = await commit(tx, result);
       const expected = { ...original };
       const expectedAttachment = { ...attachment };
@@ -187,22 +202,27 @@ export async function journalTaskspaceDirectoryChange<T, R>(
           `Directory outcome changed before commit: ${observation}`,
         );
     },
-    sharedRemoval
+    sharedChange
       ? async (prepare, publish) => {
           let publication: Awaited<ReturnType<typeof publish>> | undefined;
-          await prepareManagedTaskspaceRemovalAction({
+          const sharedOptions = {
             db,
             context: createServiceContext(),
             namespaceId,
             taskspaceId: original.id,
-            before: async (tx) => {
+            before: async (tx: Tx) => {
               await prepare(tx);
-              preparedRemoval = await preparePublication(tx);
+              preparedChange = await preparePublication(tx);
             },
-            complete: async (tx) => {
+            complete: async (tx: Tx) => {
               publication = await publish(tx);
             },
-          })();
+          };
+          await (
+            sharedRemoval
+              ? prepareManagedTaskspaceRemovalAction(sharedOptions)
+              : prepareManagedTaskspaceRenameAction({ ...sharedOptions, body: sharedRename! })
+          )();
           return publication!;
         }
       : undefined,
