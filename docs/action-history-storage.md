@@ -107,8 +107,43 @@ Propagate any publication error out of the owning transaction. A successful
 function return still requires the caller's commit to succeed. The writer accepts
 an existing transaction and refuses an ordinary database handle. It does not
 allocate identities or clocks, install capture triggers, enroll a workspace or
-track handler entry while handlers run. Automatic capture and later rebase and
-authoritative writers remain pending.
+track handler entry while handlers run. Automatic capture remains pending.
+
+## Publish later execution sets
+
+The internal writer also provides `publishLaterActionHistory`. Supply the same
+capture receipt fields and an explicit `source` of `rebase` or `authoritative`.
+Device, epoch, HLC and schema metadata identify the retained original root. They
+do not describe a new recording device or allocate a new clock.
+
+A later set requires a completed origin. Every executed action must already
+belong to that origin with the same kind, contract, device, epoch and schema.
+The root invocation and complete combined binding map must match the original,
+including bindings that the later execution did not use. Newly required unbound
+allocations refuse replay and roll back the root without extending that map.
+
+Actual child inputs, parents, entry ordinals and used bindings belong to the new
+execution records. A skipped child has no execution in the later set. Its original
+record and origin execution remain unchanged. A later root can complete without
+effects or children. Each rebase and authoritative set retains its own complete
+effects and executions.
+
+Publication inserts no original actions and does not advance first-record
+sequences. Exact SQL receipts protect all original records and earlier sets.
+The writer also requires and preserves the integer storage class of the sequence
+counter. It performs the same shared reconstruction and local publication checks
+as the origin writer.
+
+Call the writer from a trusted completion hook inside the owning replay
+transaction. A failed root rolls back to its replay savepoint. Successfully
+published earlier roots can remain pending in that transaction while the host
+retries a failed root with fresh bindings. A failed outer commit rolls back all
+pending sets and application changes. A successful function return alone does
+not establish durability.
+
+Trusted hosts still own workspace enrollment, epoch and server authority, image
+coverage and capture completeness. Publication does not choose which roots to
+replay or activate capture or sync.
 
 ## Remaining integration
 

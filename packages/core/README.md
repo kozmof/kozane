@@ -62,8 +62,9 @@ taskspace creation with an explicit scope ID or null through
 their existing meanings. Supply fresh bindings for each root attempt and register
 the five local file recovery handlers explicitly. Use persistence hooks to publish
 captured history in the owning transaction. Schema 40 adds durable history tables,
-and an internal origin writer publishes trusted capture receipts in the owning
-transaction. Production capture integration, enrollment and sync queues remain pending.
+and internal history writers publish trusted origin, rebase and authoritative
+capture receipts in the owning transaction while preserving original records.
+Production capture integration, enrollment and sync queues remain pending.
 See [durable history storage](../../docs/action-history-storage.md). Production routing
 remains pending. See
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
