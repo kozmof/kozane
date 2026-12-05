@@ -14,6 +14,8 @@ import {
   createServiceActionRegistryV4,
   createServiceActionRegistryV5,
   createServiceActionRegistryV6,
+  createServiceActionRegistryV7,
+  composeActionsV7,
   composeActionsV3,
   composeActionsV4,
   composeActionsV5,
@@ -596,10 +598,60 @@ for (const driver of ["libsql", "wasm"]) {
       restored,
     );
     assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), retainedLocal);
+
+    const exactRegistry = createServiceActionRegistryV7({
+      "taskspaces.createFile": { recover },
+      "taskspaces.saveFile": { recover },
+      "taskspaces.createDirectory": { recover },
+      "taskspaces.renameEntry": { recover },
+      "taskspaces.removeEntry": { recover },
+    });
+    assert.throws(() => reattachRegistry.assertSyncable("taskspaces.createExact"));
+    const exactGroup = await composeActionsV7({
+      db,
+      schemaVersion,
+      id: "public-exact",
+      registry: exactRegistry,
+      bindings: bindings(),
+      value: context,
+      readers: {},
+      operation: async (access) => {
+        await access.dispatch(["exact"], "taskspaces.createExact", {
+          args: { namespaceId: ns.id },
+          body: { name: " Exact / label ", scopeId: null },
+        });
+      },
+    });
+    assert.equal(exactGroup.invocation.contractVersion, 7);
+    const exactRows = await db
+      .select()
+      .from(schema.taskspaceTable)
+      .where(sql`${schema.taskspaceTable.name}=' Exact / label '`);
+    assert.equal(exactRows.length, 1);
+    assert.equal(exactRows[0].scopeId, null);
+    assert.equal(exactRows[0].createdAt.getTime(), exactRows[0].updatedAt.getTime());
+    await taskspaces.prune(db, context, exactRows[0].id);
+    await withActionReplayTransaction(db, (session) =>
+      session.replay({
+        schemaVersion,
+        registry: exactRegistry,
+        invocation: exactGroup.invocation,
+        bindings: createActionBindings({ mode: "replay", bindings: exactGroup.generated }),
+        createContext,
+      }),
+    );
+    assert.deepEqual(
+      await db
+        .select()
+        .from(schema.taskspaceTable)
+        .where(sql`${schema.taskspaceTable.id}=${exactRows[0].id}`),
+      exactRows,
+    );
+    assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), retainedLocal);
   } finally {
     engine.close();
   }
 }
 console.log(
-  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, composition, replay and rollback checks.",
+  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay and rollback checks.",
 );

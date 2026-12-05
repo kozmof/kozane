@@ -1,3 +1,4 @@
+import type { ActionInputsV7, SyncableActionKindV7 } from "./actions/contracts-v7.js";
 /** Opt-in service action execution. Trusted hosts own persistent capture and activation. */
 import type { ActionInputsV3, SyncableActionKindV3 } from "./actions/contracts-v3.js";
 import type { ActionInputsV4, SyncableActionKindV4 } from "./actions/contracts-v4.js";
@@ -135,3 +136,27 @@ export {
   ActionReplayCleanupError,
   type ActionReplaySession,
 } from "./actions/replay.js";
+
+export {
+  ACTION_CONTRACT_VERSION_V7,
+  actionContractsV7,
+  type ActionInputsV7,
+  type ActionKindV7,
+  type SyncableActionKindV7,
+} from "./actions/contracts-v7.js";
+export {
+  createServiceActionRegistryV7,
+  type LocalRecoveryHandlersV7,
+} from "./actions/service-registry.js";
+export { composeActionsV7 } from "./actions/composition-v7.js";
+export type CompositionAccessV7<R extends CompositionReaders> = CompositionAccess<
+  R,
+  ActionInputsV7,
+  SyncableActionKindV7
+>;
+export type CompositionOptionsV7<C, R extends CompositionReaders> = CompositionOptions<
+  C,
+  R,
+  ActionInputsV7,
+  SyncableActionKindV7
+>;

@@ -419,14 +419,19 @@ moves also support reviewed recovery. Production capture attribution remains pen
 Reviewed recovery of completed managed directory renames now uses a prepared
 shared root with one bound clock. See [reviewed taskspace move recovery](action-composition.md#reviewed-taskspace-move-recovery)
 for atomic path confirmation, retained evidence and idempotent retries. Layout
-recovery remains local-only. Directory creation and production capture attribution
-remain pending.
+recovery remains local-only. Creation uses the boundaries described below.
+Production capture attribution remains pending.
 
 HTTP taskspace creation now commits shared identity and pending claim intent
 through a prepared root before disk work. Failed directory claims use guarded
 compensation. See [HTTP taskspace creation and claim compensation](action-composition.md#http-taskspace-creation-and-claim-compensation)
-for ordering, retained evidence and verification. CLI creation and production
-capture attribution remain pending.
+for ordering, retained evidence and verification. Production capture attribution
+remains pending.
+
+CLI taskspace creation now uses a version 7 exact-name root with explicit nullable
+scope selection and verified local intent before disk work. See
+[CLI taskspace creation with exact names](action-composition.md#cli-taskspace-creation-with-exact-names)
+for replay, compensation and verification. Production capture remains pending.
 
 Connection setup now enables and verifies foreign keys and recursive triggers in
 the Node host, WASM parity adapter and restoration worker. Opt-in action scopes
@@ -465,7 +470,10 @@ the earlier contracts and the same five file recovery registrations.
 Version 6 adds discovered shared identity reattachment on schema 39 with the same
 recovery requirements and earlier contracts unchanged.
 
-The public `@kozane/core/actions` entry now exposes opt-in version 3–6 service
+Version 7 adds exact-name creation with explicit nullable scope selection on schema
+39. Earlier contracts remain unchanged.
+
+The public `@kozane/core/actions` entry now exposes opt-in version 3–7 service
 execution, binding providers, composition and replay sessions. Portable capture
 tests use the same scope and provider ownership through the public entry. Packed
 libsql and Node WASM consumers cover imports, batch creation, explicit repair,
@@ -1630,6 +1638,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Route live managed HTTP taskspace rename confirmation through a prepared version 3 root after journaled disk work. Own full routing and original text, verify pending evidence, the original snapshot and moved directory before the shared handler, bind one label clock and publish only the local path and reply before confirming and rechecking the receipt, shared fields, exact attachment and disk outcome. Commit label, local path and confirmation together without entity allocations. Verify native and Node WASM exact rows, local authorities, epoch-zero clocks, owned text and hooks, shared-only replay and SQL, clock, local work, capture-hook, publication and deferred commit rollback with fresh attempts. Verify captured actual endpoint success and failure after disk moves, existing queue and file behavior, and browser CI coverage. Keep reviewed move recovery, creation and production capture separate.
 - [x] Route reviewed recovery of completed managed directory renames through a prepared version 3 root with full IDs and the reviewed name. Repeat receipt, original snapshot and disk checks under the writer lock, bind one label clock, then publish the recorded path and confirm and verify local evidence before capture publication. Preserve exact observations, moved bytes and pending evidence after SQL, clock, attachment, receipt, publication or deferred commit failure. Keep preview and confirmed retries read-only, and return identical concurrent confirmation without a duplicate root or clock binding. Verify native captured recovery, exact rows, epoch zero, fresh retries and no repeated filesystem callbacks. Retain portable callback and shared replay checks in native, WASM and browser CI. Keep layout recovery local-only and directory creation and production capture separate.
 - [x] Route HTTP taskspace creation through a prepared version 3 root with the full namespace, original name and selected full scope. Bind one identity and clock, pass detached shared result dates to owned local completion and verify the pending claim intent and shared identity before capture publication. Touch disk only after commit. Route failed claim compensation through a guarded removal root, preserve concurrent edits and linked cards, and record error evidence locally when the identity or namespace is already absent. Verify captured HTTP success, pre-disk rollback and compensation success or refusal, native compensation races and portable exact rows, local authorities, owned input, epoch-zero clocks, shared-only replay and SQL, allocation, clock, local, capture and deferred commit rollback with fresh attempts. Require browser CI coverage and keep CLI scope-free and exact-name creation and production capture separate.
+- [x] Add contract 7 exact-name taskspace creation with a full namespace, unchanged name and explicit scope ID or null. Keep versions 1–6 unchanged, enforce closed envelopes and reference and length validation, and bind one identity and clock. Expose public service and composition factories and migrate CLI creation to verified pending claim publication before disk work with guarded compensation. Preserve scope-free creation, exact labels and filesystem ownership. Verify native and Node WASM exact rows, local authorities, epoch zero, nested composition, shared-only replay, validation and SQL, binding, host work, capture and commit rollback. Verify native claim and CLI behavior and packed public type and driver consumers. Require browser CI coverage and keep production capture and durable history separate.
 - [ ] Verify write coverage, caught failures, overlapping calls, outstanding children, nested execution order and serialized composition replay.
 - [x] Verify all five taskspace file methods remain local-only and cannot mutate shared application rows.
 - [ ] Verify shared restoration preserves local taskspace metadata and installs no remote directory attachments.

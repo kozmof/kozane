@@ -1,13 +1,13 @@
 import { prepareInput } from "../services/prepare-input.js";
 import { ValidationError } from "../errors.js";
 import { actionContractsV1, type ActionKindV1 } from "./contracts.js";
-import type { ActionInputsV6, ActionKindV6 } from "./contracts-v6.js";
+import type { ActionInputsV7, ActionKindV7 } from "./contracts-v7.js";
 import { validateSharedImportTables } from "./import-shared.js";
 
 type InputShapes = {
-  [K in ActionKindV6]: {
-    args: { [P in keyof ActionInputsV6[K]["args"]]: true };
-    body: "body" extends keyof ActionInputsV6[K] ? true : false;
+  [K in ActionKindV7]: {
+    args: { [P in keyof ActionInputsV7[K]["args"]]: true };
+    body: "body" extends keyof ActionInputsV7[K] ? true : false;
   };
 };
 const namespace = { namespaceId: true } as const;
@@ -67,6 +67,7 @@ const inputShapes = {
   "namespaces.remove": { args: namespace, body: false },
   "namespaces.setDefault": { args: namespace, body: false },
   "taskspaces.create": { args: namespace, body: true },
+  "taskspaces.createExact": { args: namespace, body: true },
   "taskspaces.rename": { args: taskspace, body: true },
   "taskspaces.remove": { args: taskspace, body: false },
   "taskspaces.prune": { args: { taskspaceId: true }, body: false },
@@ -84,7 +85,7 @@ const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
 function validateEnvelope(
-  kind: ActionKindV6,
+  kind: ActionKindV7,
   prepared: unknown,
   childIds: Set<string>,
   contracts: Readonly<Record<string, "syncable" | "local-only">>,
@@ -158,7 +159,7 @@ function validateEnvelope(
       child.path.some((key: unknown) => typeof key !== "string" || !key)
     )
       throw new ValidationError("Invalid recorded composition child");
-    const childKind = child.kind as ActionKindV6;
+    const childKind = child.kind as ActionKindV7;
     if (contracts[childKind] !== "syncable")
       throw new ValidationError(`Composition child is local-only: ${childKind}`);
     const path = JSON.stringify([childKind, ...child.path]);
@@ -177,7 +178,7 @@ export function prepareActionInputV1(kind: ActionKindV1, input: unknown): Prepar
 
 /** Shared envelope shapes with a version-pinned eligibility map for recursive compositions. */
 export function prepareActionInputForContracts(
-  kind: ActionKindV6,
+  kind: ActionKindV7,
   input: unknown,
   contracts: Readonly<Record<string, "syncable" | "local-only">>,
 ): PreparedActionInput {

@@ -77,3 +77,6 @@ export type TaskspaceCreateInput = NamedInput & { scopeId: string };
 export type TaskspaceRenameInput = NamedInput;
 /** Recreate a discovered identity. Null preserves an unplaced taskspace. Names stay exact. */
 export type TaskspaceReattachInput = { namespaceId: string | null; name: string };
+
+/** Host-selected exact name and explicit scope-free creation. */
+export type TaskspaceExactCreateInput = { name: string; scopeId: string | null };

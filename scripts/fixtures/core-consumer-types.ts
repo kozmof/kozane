@@ -1,3 +1,11 @@
+import {
+  createServiceActionRegistryV7,
+  composeActionsV7,
+  type ActionInputsV7,
+  type CompositionOptionsV7,
+  type CompositionAccessV7,
+  type LocalRecoveryHandlersV7,
+} from "@kozane/core/actions";
 import type {
   CardCreateInput,
   CardBatchCreateInput,
@@ -1291,3 +1299,37 @@ void composeActionsV6(reattachComposition);
 void withTx(db, (tx) =>
   taskspaces.reattachInTx(tx, context, "global", { namespaceId: null, name: "Exact" }),
 );
+
+declare const exactRecovery: LocalRecoveryHandlersV7;
+const exactInput: ActionInputsV7["taskspaces.createExact"] = {
+  args: { namespaceId: "n" },
+  body: { name: " Exact ", scopeId: null },
+};
+const badExact: ActionInputsV7["taskspaces.createExact"] = {
+  args: { namespaceId: "n" },
+  // @ts-expect-error An explicit scope or null is required.
+  body: { name: "Exact" },
+};
+void badExact;
+const exactComposition: CompositionOptionsV7<typeof context, {}> = {
+  ...reattachComposition,
+  registry: createServiceActionRegistryV7(exactRecovery),
+  operation: async (access: CompositionAccessV7<{}>) => {
+    await access.dispatch(["exact"], "taskspaces.createExact", exactInput);
+    await access.dispatch(["reattach"], "taskspaces.reattach", reattachInput);
+    // @ts-expect-error Filesystem work remains local-only.
+    await access.dispatch(["local"], "taskspaces.saveFile", {});
+  },
+};
+void composeActionsV7(exactComposition);
+void withTx(db, (tx) =>
+  taskspaces.createExactInTx(tx, context, "n", { name: " Exact ", scopeId: null }),
+);
+const oldExact: CompositionOptionsV6<typeof context, {}> = {
+  ...reattachComposition,
+  operation: async (access) => {
+    // @ts-expect-error Exact creation starts in version 7.
+    await access.dispatch(["exact"], "taskspaces.createExact", exactInput);
+  },
+};
+void oldExact;

@@ -1,3 +1,11 @@
+import {
+  actionContractsV7,
+  type ActionInputsV7,
+  type ActionKindV7,
+  type SyncableActionKindV7,
+} from "./contracts-v7.js";
+import type { ActionHandlersV7 } from "./registry-v7.js";
+import { createCompositionRegistryV7 } from "./composition-v7.js";
 import * as taskspaces from "../services/taskspaces.js";
 import {
   actionContractsV2,
@@ -476,4 +484,46 @@ export function createServiceActionRegistryV6<C extends ServiceContext = Service
     },
   });
   return scopedServiceRegistry<C, ActionInputsV6>(registry);
+}
+
+export type LocalRecoveryHandlersV7<C extends ServiceContext = ServiceContext> = Pick<
+  ActionHandlersV7<ServiceActionContext<C>>,
+  Exclude<ActionKindV7, SyncableActionKindV7>
+>;
+/** Version 7 adds exact-name taskspace creation with explicit scope selection. */
+export function createServiceActionRegistryV7<C extends ServiceContext = ServiceContext>(
+  recoveryHandlers: LocalRecoveryHandlersV7<C>,
+) {
+  for (const kind of Object.keys(recoveryHandlers))
+    if (
+      !Object.hasOwn(actionContractsV7, kind) ||
+      actionContractsV7[kind as ActionKindV7] !== "local-only"
+    )
+      throw new TypeError("Unexpected local recovery handler: " + kind);
+  const registry = createCompositionRegistryV7<C>({
+    ...recoveryHandlers,
+    ...databaseHandlers<C>(),
+    ...sharedTaskspaceHandlers<C>(),
+    "system.import": {
+      replay: ({ body }, { context, bindings }) =>
+        importSharedRowsInTx(context.db, bindings, body.tables),
+    },
+    "cards.createBatch": {
+      replay: ({ args, body }, { context }) =>
+        cardBatch.createInTx(context.db, context.value, args.namespaceId, body),
+    },
+    "taskspaces.prune": {
+      replay: ({ args }, { context }) =>
+        taskspaces.pruneInTx(context.db, context.value, args.taskspaceId),
+    },
+    "taskspaces.reattach": {
+      replay: ({ args, body }, { context }) =>
+        taskspaces.reattachInTx(context.db, context.value, args.taskspaceId, body),
+    },
+    "taskspaces.createExact": {
+      replay: ({ args, body }, { context }) =>
+        taskspaces.createExactInTx(context.db, context.value, args.namespaceId, body),
+    },
+  });
+  return scopedServiceRegistry<C, ActionInputsV7>(registry);
 }

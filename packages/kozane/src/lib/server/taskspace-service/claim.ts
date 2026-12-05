@@ -1,3 +1,4 @@
+import { prepareExactTaskspaceCreationAction } from "../../../db/taskspace-exact-creation-action.js";
 import { prepareManagedTaskspaceCreationAction } from "../../../db/managed-taskspace-creation-action.js";
 import { prepareManagedTaskspaceRemovalAction } from "../../../db/managed-taskspace-removal-action.js";
 import { createServiceContext } from "../../../db/database.js";
@@ -225,21 +226,32 @@ export class TaskspaceClaimError extends Error {
 export async function claimRecordedTaskspace(
   input: RecordInput,
   requestedDirectory: DirectoryInput,
-  sharedCreation?: { readonly name: string; readonly scopeId: string },
+  sharedCreation?: {
+    readonly name: string;
+    readonly scopeId: string | null;
+    readonly exact?: true;
+  },
 ) {
   const { lastSeenAt, ...provided } = input;
   const record = {
     ...provided,
     lastSeenAt: lastSeenAt == null ? lastSeenAt : new Date(lastSeenAt.getTime()),
   };
-  const sharedBody = sharedCreation === undefined ? undefined : prepareInput(sharedCreation);
+  const selected = sharedCreation === undefined ? undefined : prepareInput(sharedCreation);
+  const exact = selected?.exact === true;
+  const sharedBody = selected && { name: selected.name, scopeId: selected.scopeId };
   if (
     sharedCreation !== undefined &&
-    (!sharedBody ||
-      typeof sharedBody.scopeId !== "string" ||
-      Object.keys(sharedBody).length !== 2 ||
-      validation.requireBoundedName(sharedBody) !== record.name ||
-      sharedBody.scopeId !== record.scopeId)
+    (!selected ||
+      (Object.hasOwn(selected, "exact") && selected.exact !== true) ||
+      Object.keys(selected).length !== (exact ? 3 : 2) ||
+      (exact
+        ? typeof selected.name !== "string" ||
+          (selected.scopeId !== null && typeof selected.scopeId !== "string") ||
+          selected.name !== record.name
+        : typeof selected.scopeId !== "string" ||
+          validation.requireBoundedName(selected) !== record.name) ||
+      (selected.scopeId ?? undefined) !== record.scopeId)
   )
     throw Error("Shared creation does not match the directory claim");
   const directory = Object.freeze({ ...requestedDirectory });
@@ -284,7 +296,10 @@ export async function claimRecordedTaskspace(
   let plan: ClaimPlan;
   if (sharedBody) {
     let published: ClaimPlan | undefined;
-    await prepareManagedTaskspaceCreationAction({
+    const prepareCreation = exact
+      ? prepareExactTaskspaceCreationAction
+      : prepareManagedTaskspaceCreationAction;
+    await prepareCreation({
       db: record.db,
       context: createServiceContext(),
       namespaceId: record.namespaceId,

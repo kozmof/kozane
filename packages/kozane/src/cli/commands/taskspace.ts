@@ -407,6 +407,7 @@ export async function taskspaceCreate(name: string, options: CreateOptions = {})
           parentsInside: checkParents,
           ownIfCreated: !options.dir,
         },
+        { name, scopeId: scopeId ?? null, exact: true },
       );
     } catch (failure) {
       if (!(failure instanceof TaskspaceClaimError)) throw failure;

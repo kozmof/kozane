@@ -240,6 +240,45 @@ describe("taskspace CLI flow", () => {
     expect(cli(root, "taskspace", "scan", "--apply", "--cleanup")).toContain("1 deleted");
   }, 30_000);
 
+  it("keeps exact scoped and scope-free labels with explicitly selected directories", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const scope = outputId(cli(root, "scope", "add", "Exact scope"));
+    for (const [name, scoped, directory] of [
+      [" Padded / label ", false, "unscoped"],
+      [" Scoped label ", true, "scoped"],
+    ] as const) {
+      const target = join(root, directory);
+      cli(
+        root,
+        "taskspace",
+        "create",
+        name,
+        ...(scoped ? ["--scope", scope] : ["--no-scope"]),
+        "--dir",
+        target,
+      );
+      const marker = JSON.parse(readFileSync(join(target, ".taskspace.json"), "utf8"));
+      const database = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+      try {
+        const row = database
+          .prepare(
+            "SELECT name,scope_id,created_at=updated_at AS matching_clock FROM taskspace WHERE id=?",
+          )
+          .get(marker.taskspaceId)!;
+        expect(row.name).toBe(name);
+        expect(row.scope_id === null).toBe(!scoped);
+        expect(row.matching_clock).toBe(1);
+        expect(
+          database
+            .prepare("SELECT state FROM local_file_operation WHERE taskspace_id=?")
+            .get(marker.taskspaceId)!.state,
+        ).toBe("confirmed");
+      } finally {
+        database.close();
+      }
+    }
+  }, 30000);
   it("validates create options and supports --no-scope with an explicit directory", () => {
     const root = tempWorkspace();
     cli(root, "init");

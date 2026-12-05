@@ -1,3 +1,4 @@
+import { assertNameWithinLimit } from "../api/utils.js";
 /** Shared taskspace identity and labels. Local attachments belong to the host. */
 import { and, eq, isNull, or } from "drizzle-orm";
 import { withTx, type DB, type Tx } from "../database.js";
@@ -16,6 +17,7 @@ import { requireBoundedName, requireString } from "./validation.js";
 import { NotFoundError, ValidationError } from "./errors.js";
 export type {
   TaskspaceCreateInput,
+  TaskspaceExactCreateInput,
   TaskspaceRenameInput,
   TaskspaceReattachInput,
 } from "./inputs.js";
@@ -175,5 +177,46 @@ export function reattachInTx(
       updatedAt: timestamp,
     });
     return { ok: true as const };
+  });
+}
+
+/** Create shared identity without trimming the host-selected name or attaching a path. */
+export function createExact(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  input: Record<string, unknown>,
+) {
+  const copy = prepareInput(input);
+  return withTx(db, (tx) => createExactInTx(tx, context, namespaceId, copy));
+}
+export function createExactInTx(
+  db: Tx,
+  _context: ServiceContext,
+  namespaceId: string,
+  input: Record<string, unknown>,
+) {
+  return withActionService(db, async () => {
+    const copy = body(input, ["name", "scopeId"]);
+    if (typeof copy.name !== "string") throw new ValidationError("name must be a string");
+    assertNameWithinLimit(copy.name, "Taskspace name");
+    const scopeId = copy.scopeId === null ? null : requireString(copy, "scopeId");
+    await requireNamespace(db, namespaceId);
+    if (
+      scopeId !== null &&
+      !(await db
+        .select({ id: scopeTable.id })
+        .from(scopeTable)
+        .where(eq(scopeTable.id, scopeId))
+        .get())
+    )
+      throw new NotFoundError("Scope");
+    const id = await addTaskspaceInTx({
+      db,
+      namespaceId,
+      name: copy.name,
+      scopeId: scopeId ?? undefined,
+    });
+    return requireVisible(db, namespaceId, id);
   });
 }

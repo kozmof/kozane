@@ -36,7 +36,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 59 suite files from
+All three commands use the same 60 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -504,3 +504,7 @@ The managed taskspace creation suite covers atomic shared identity and local cla
 intent before publication, detached result dates and shared-only replay. Native
 HTTP and claim tests cover disk ordering and guarded compensation. See
 [HTTP taskspace creation and claim compensation](action-composition.md#http-taskspace-creation-and-claim-compensation).
+
+The exact taskspace creation suite requires version 7 coverage for scoped and
+scope-free names, nested composition and shared-only replay. See
+[CLI taskspace creation with exact names](action-composition.md#cli-taskspace-creation-with-exact-names).

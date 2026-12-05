@@ -611,6 +611,34 @@ browser CI. Request bodies do not select recording hooks or clocks. Schema and
 contracts remain unchanged. Ordinary requests use in-memory groups. Production
 capture and durable history remain pending.
 
+## CLI taskspace creation with exact names
+
+CLI taskspace creation now records one version 7 `taskspaces.createExact` root
+through `db/taskspace-exact-creation-action.ts`. The envelope owns the selected
+full namespace ID, exact name and explicit full scope ID or null. The handler
+validates references and the existing name limit without trimming, binds one
+identity and clock, and returns shared identity without a directory attachment.
+It preserves scope-free creation and exact labels, including blank names and
+path separators when the CLI selects a directory explicitly.
+
+The host commits shared identity and verified pending claim intent before disk
+work, using the existing claim workflow. Successful attachment confirmation stays
+local. Failed claims use the guarded version 3 removal compensation action while
+preserving concurrent edits, linked cards and partial files. Shared replay creates
+only shared identity with recorded bindings and installs no destination attachment
+or journal. Request bodies do not select handlers, clocks or filesystem policy.
+
+Version 7 supports schema 39, inherits the earlier intents and adds public service
+and composition factories. Versions 1–6 retain their existing meanings and refuse
+the new kind. Nested composition uses the root's version and binding provider.
+Native and Node WASM tests cover exact scoped and scope-free names, epoch zero,
+owned input, local authorities, shared replay, nested composition, validation and
+rollback after SQL, bindings, host work, publication and failed commit. Native
+claim and CLI tests cover real directories, captured intent before disk work,
+compensation and retained command behavior. Packed public consumer checks exercise
+types, libsql and WASM execution and replay. The portable suite is required in
+browser CI. Production capture and durable history remain pending.
+
 ## HTTP taskspace creation and claim compensation
 
 HTTP taskspace creation uses a prepared version 3 `taskspaces.create` root
@@ -647,8 +675,9 @@ callbacks, detached result dates, epoch-zero clocks, replay and rollback with fr
 attempts. Native HTTP tests capture creation and compensation, check disk ordering
 and verify retained evidence after failed compensation. Native claim tests cover
 concurrent edits, linked cards and an already-deleted namespace. The portable suite
-is required in browser CI. CLI creation retains its existing path because it also
-supports scope-free and exact-name creation. CLI action attribution remains pending.
+is required in browser CI. CLI scope-free and exact-name creation uses its
+[version 7 boundary](#cli-taskspace-creation-with-exact-names). Production capture
+remains pending.
 
 ## Reviewed taskspace move recovery
 
@@ -680,7 +709,8 @@ rename tests cover the shared action, host callbacks and shared-only replay on
 native and Node WASM and remain required in browser CI. Layout recovery continues
 to update only local paths and its journal in a local transaction.
 HTTP creation uses its [claim preparation and compensation actions](#http-taskspace-creation-and-claim-compensation).
-CLI creation and production capture attribution remain pending.
+CLI creation uses its [version 7 boundary](#cli-taskspace-creation-with-exact-names).
+Production capture attribution remains pending.
 
 ## HTTP managed taskspace rename
 
@@ -712,7 +742,8 @@ recovery, layout and endpoint tests cover host behavior and queued file work. Th
 portable suite is required in browser CI. Completed moves also support
 [reviewed recovery](#reviewed-taskspace-move-recovery). HTTP creation uses its
 [claim preparation and compensation actions](#http-taskspace-creation-and-claim-compensation).
-CLI creation and production capture attribution remain pending.
+CLI creation uses its [version 7 boundary](#cli-taskspace-creation-with-exact-names).
+Production capture attribution remains pending.
 
 ## Reviewed taskspace removal recovery
 
@@ -742,7 +773,8 @@ rollback, fresh attempts and concurrent confirmation. Existing portable managed
 removal tests cover the shared action and callback boundary on native and Node
 WASM and remain required in browser CI. Completed moves use
 [reviewed move recovery](#reviewed-taskspace-move-recovery), while layout recovery
-remains local-only. CLI creation and production capture attribution remain pending.
+remains local-only. CLI creation uses its [version 7 boundary](#cli-taskspace-creation-with-exact-names).
+Production capture attribution remains pending.
 
 ## HTTP managed taskspace deletion
 
@@ -775,7 +807,8 @@ failed commit after real disk deletion and verify read-only recovery inspection.
 Existing journal, directory, recovery and layout suites cover retained host
 behavior. The portable suite is required in browser CI. Removal confirmation also supports [reviewed recovery](#reviewed-taskspace-removal-recovery).
 Managed renames use their [journaled confirmation action](#http-managed-taskspace-rename).
-CLI creation and production capture attribution remain pending.
+CLI creation uses its [version 7 boundary](#cli-taskspace-creation-with-exact-names).
+Production capture attribution remains pending.
 
 ## HTTP taskspace labels with retained directories
 

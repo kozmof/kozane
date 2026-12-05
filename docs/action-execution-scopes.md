@@ -835,3 +835,7 @@ Production integration must supply persistent action/context hooks, route all
 registered handlers through the scope, bind generated service values and connect
 replay transactions to reconciliation. The browser capture/restoration gate
 remains incomplete. Existing application writes do not yet produce action logs.
+
+Version 7 adds exact-name taskspace creation with explicit nullable scope selection.
+See [CLI taskspace creation with exact names](action-composition.md#cli-taskspace-creation-with-exact-names)
+for bindings, local claim publication and shared replay.

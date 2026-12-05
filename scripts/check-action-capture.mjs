@@ -18,6 +18,7 @@ export const captureSuites = Object.freeze([
   "packages/kozane/src/db/api/managed-taskspace-removal-action.test.ts",
   "packages/kozane/src/db/api/managed-taskspace-rename-action.test.ts",
   "packages/kozane/src/db/api/managed-taskspace-creation-action.test.ts",
+  "packages/kozane/src/db/api/taskspace-exact-creation-action.test.ts",
   "packages/kozane/src/db/api/layer-action.test.ts",
   "packages/kozane/src/db/api/partition-action.test.ts",
   "packages/kozane/src/db/api/warp-action.test.ts",
