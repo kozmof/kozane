@@ -21,6 +21,7 @@ pnpm exec vitest run --config vitest.source.config.ts --maxWorkers=1 \
   packages/kozane/src/lib/server/action-initialization.test.ts \
   packages/kozane/src/lib/server/action-history-checkpoint.test.ts \
   packages/kozane/src/lib/server/action-history-checkpoint-store.test.ts \
+  packages/kozane/src/lib/server/action-history-checkpoint-payloads.test.ts \
   packages/kozane/src/cli/lib/action-history-image-capture.test.ts \
   packages/kozane/src/lib/server/image-crash.test.ts \
   packages/kozane/src/services/action-projection.test.ts \
@@ -576,3 +577,11 @@ clean retries. Native file tests verify visibility across commit, matching
 concurrent attempts, contention retries and restart. Packed libsql and WASM consumers verify
 public registration and the retained four-catalog source chain. See
 [checkpoint registration](recovery-checkpoint-capture.md#register-a-complete-checkpoint).
+
+The complete checkpoint payload suite saves and loads all four registered files
+with exact contents, independent limits and isolated native or WASM validation.
+It verifies existing-loader compatibility, immutable matching retries, retained
+prefixes and temporary evidence, failed commits, source changes, file and
+workspace replacement and complete refusal when any file is missing. This Node
+host suite runs separately from browser capture checks. See
+[complete checkpoint payloads](action-history-checkpoint-payloads.md).

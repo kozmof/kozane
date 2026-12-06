@@ -1,0 +1,446 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as fs from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { sql } from "drizzle-orm";
+import {
+  createDatabaseAdapter,
+  withReadTx,
+  withTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
+import { rememberActionHistoryCheckpoint } from "@kozane/core/recovery";
+import { loadRegisteredSharedRecoveryActionPayload } from "./shared-recovery-action-payload.js";
+import { createTestDB } from "../../test-utils/db.js";
+import { actionHistoryCheckpointFixture } from "../../test-utils/action-history-checkpoint.js";
+import {
+  saveRegisteredActionHistoryCheckpointPayloads as save,
+  loadRegisteredActionHistoryCheckpointPayloads as load,
+} from "./action-history-checkpoint-payloads.js";
+
+vi.mock("node:fs/promises", async (original) => ({
+  ...(await original<typeof import("node:fs/promises")>()),
+}));
+let root: string;
+const moved: string[] = [];
+beforeEach(async () => {
+  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
+  root = await fs.mkdtemp(join(tmpdir(), "kozane-canonical-checkpoint-files-"));
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  await fs.rm(root, { recursive: true, force: true });
+  for (const path of moved.splice(0)) await fs.rm(path, { recursive: true, force: true });
+});
+const roles = ["local", "shared", "executions", "actions"] as const;
+const areas = {
+  local: "checkpoints",
+  shared: "shared-history",
+  executions: "executions",
+  actions: "actions",
+};
+async function fixture() {
+  const f = await actionHistoryCheckpointFixture(),
+    db = await createTestDB(join(root, "catalog.sqlite"));
+  await rememberActionHistoryCheckpoint(db, f.checkpoints);
+  const input = {
+    local: f.captured.local.snapshot,
+    shared: f.captured.shared.payload,
+    executions: f.captured.executions.payload,
+    actions: f.captured.actions.payload,
+  };
+  const limits = {
+    local: f.checkpoints.local.byteLength,
+    shared: f.checkpoints.shared.byteLength,
+    executions: f.checkpoints.executions.byteLength,
+    actions: f.checkpoints.actions.byteLength,
+  };
+  const factory = vi.fn(() => createTestDB());
+  const options = {
+    root,
+    db,
+    expected: f.checkpoints.local.identity,
+    limits,
+    createValidationDatabase: factory,
+  };
+  const file = (kind: (typeof roles)[number], temporary = false) =>
+    join(
+      root,
+      ".kozane",
+      "recovery",
+      areas[kind],
+      `${temporary ? ".pending-" : ""}${f.checkpoints[kind].sha256}.json`,
+    );
+  const catalog = async () => {
+    const result: unknown[] = [];
+    for (const table of [
+      "local_recovery_checkpoint",
+      "local_recovery_shared_history",
+      "local_recovery_executions",
+      "local_recovery_actions",
+    ])
+      result.push(
+        (
+          await db.values(
+            sql`SELECT descriptor,CAST(created_at AS TEXT) FROM ${sql.identifier(table)}`,
+          )
+        ).map((row) => [row[0], row[1]]),
+      );
+    return result;
+  };
+  return { ...f, db, input, options, factory, file, catalog };
+}
+it("saves and reopens all four canonical payloads with exact data and matching retries", async () => {
+  const f = await fixture(),
+    before = await f.catalog();
+  const saved = await save({ ...f.options, input: f.input });
+  expect(saved.changed).toBe(true);
+  expect(saved.checkpoints).toEqual(f.checkpoints);
+  const identities = [];
+  for (const kind of roles) {
+    expect(saved.files[kind]).toEqual({ path: f.file(kind), changed: true });
+    expect(await fs.readFile(f.file(kind), "utf8")).toBe(JSON.stringify(f.input[kind]));
+    expect(existsSync(f.file(kind, true))).toBe(false);
+    identities.push(await fs.stat(f.file(kind), { bigint: true }));
+  }
+  expect((await save({ ...f.options, input: f.input })).changed).toBe(false);
+  for (const [n, kind] of roles.entries())
+    expect(await fs.stat(f.file(kind), { bigint: true })).toEqual(identities[n]);
+  const loaded = await load(f.options);
+  expect(loaded).toEqual({ payloads: f.input, checkpoints: f.checkpoints });
+  expect(Object.isFrozen(loaded.payloads.actions.actions)).toBe(true);
+  expect(loaded.payloads.actions.actions[0].seq).toBe("9007199254740993");
+  expect(
+    loaded.payloads.local.tables.find((table) => table.name === "taskspace_local")!.rows[0]
+      .last_seen_at,
+  ).toEqual(["integer", "9007199254740993"]);
+  expect(await f.catalog()).toEqual(before);
+});
+it.each(roles)(
+  "rejects changed %s input before validation allocation or file publication",
+  async (kind) => {
+    const f = await fixture(),
+      input = structuredClone(f.input) as any;
+    if (kind === "local")
+      input.local.tables.find((table: any) => table.name === "taskspace_local").rows[0].path = [
+        "text",
+        "Changed",
+      ];
+    if (kind === "shared")
+      input.shared.history.baseline.projection.tables.find(
+        (table: any) => table.name === "namespace",
+      ).rows[0].name = ["text", "Changed"];
+    if (kind === "executions") input.executions.effectSets[0].executions[2].input.name = "Changed";
+    if (kind === "actions") input.actions.actions[2].input.name = "Changed";
+    await expect(save({ ...f.options, input })).rejects.toThrow();
+    expect(f.factory).not.toHaveBeenCalled();
+    expect(existsSync(join(root, ".kozane"))).toBe(false);
+  },
+);
+it.each(roles)("requires the registered %s catalog before writing a prefix", async (kind) => {
+  const f = await fixture();
+  const table = {
+    local: "local_recovery_checkpoint",
+    shared: "local_recovery_shared_history",
+    executions: "local_recovery_executions",
+    actions: "local_recovery_actions",
+  }[kind];
+  await f.db.run(sql`DELETE FROM ${sql.identifier(table)}`);
+  const before = await f.catalog();
+  await expect(save({ ...f.options, input: f.input })).rejects.toThrow("source chain");
+  expect(f.factory).not.toHaveBeenCalled();
+  expect(existsSync(join(root, ".kozane"))).toBe(false);
+  expect(await f.catalog()).toEqual(before);
+});
+it.each(roles)(
+  "enforces the independent %s limit before allocating validation databases",
+  async (kind) => {
+    const f = await fixture(),
+      limits = { ...f.options.limits, [kind]: f.options.limits[kind] - 1 };
+    await expect(save({ ...f.options, limits, input: f.input })).rejects.toThrow("exceeds");
+    await expect(load({ ...f.options, limits })).rejects.toThrow("exceeds");
+    expect(f.factory).not.toHaveBeenCalled();
+    expect(existsSync(join(root, ".kozane"))).toBe(false);
+  },
+);
+it("keeps a published prefix and pending evidence after a later file fails", async () => {
+  const f = await fixture(),
+    before = await f.catalog(),
+    link = fs.link;
+  vi.spyOn(fs, "link").mockImplementation(async (from, to) => {
+    if (String(to) === f.file("shared")) throw Error("Injected shared publication failure");
+    return link(from, to);
+  });
+  await expect(save({ ...f.options, input: f.input })).rejects.toThrow("publication failed");
+  expect(await fs.readFile(f.file("local"), "utf8")).toBe(JSON.stringify(f.input.local));
+  expect(await fs.readFile(f.file("shared", true), "utf8")).toBe(JSON.stringify(f.input.shared));
+  expect(existsSync(f.file("executions"))).toBe(false);
+  expect(existsSync(f.file("actions"))).toBe(false);
+  await expect(save({ ...f.options, input: f.input })).rejects.toThrow("needs review");
+  expect(await f.catalog()).toEqual(before);
+  // Explicit review confirms these pending bytes before the test clears its own injected failure.
+  await fs.rm(f.file("shared", true));
+  vi.mocked(fs.link).mockRestore();
+  const retried = await save({ ...f.options, input: f.input });
+  expect(retried.files.local.changed).toBe(false);
+  expect(retried.files.shared.changed).toBe(true);
+  expect((await load(f.options)).payloads).toEqual(f.input);
+});
+it("keeps complete immutable files after a failed commit and reuses them on an explicit retry", async () => {
+  const f = await fixture(),
+    before = await f.catalog();
+  const db = createDatabaseAdapter(new Proxy(f.db, {}), {
+    read: (work) => withReadTx(f.db, (tx) => work(tx as unknown as DatabaseHandle)),
+    write: (work) =>
+      withTx(f.db, async (tx) => {
+        const result = await work(tx);
+        await tx.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
+        await tx.run(
+          sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+        );
+        await tx.run(sql`INSERT INTO deferred_child VALUES('absent')`);
+        return result;
+      }),
+  });
+  await expect(save({ ...f.options, db, input: f.input })).rejects.toThrow();
+  for (const kind of roles) {
+    expect(existsSync(f.file(kind))).toBe(true);
+    expect(existsSync(f.file(kind, true))).toBe(false);
+  }
+  expect(await f.catalog()).toEqual(before);
+  expect((await save({ ...f.options, input: f.input })).changed).toBe(false);
+});
+it.each(["temporary", "changed", "symlink"])(
+  "refuses existing %s action evidence before publishing any prefix",
+  async (fault) => {
+    const f = await fixture();
+    await fs.mkdir(join(root, ".kozane", "recovery", "actions"), { recursive: true });
+    if (fault === "temporary")
+      await fs.writeFile(f.file("actions", true), JSON.stringify(f.input.actions));
+    if (fault === "changed") await fs.writeFile(f.file("actions"), "Wrong bytes");
+    if (fault === "symlink") {
+      const outside = join(root, "outside.json");
+      await fs.writeFile(outside, JSON.stringify(f.input.actions));
+      await fs.symlink(outside, f.file("actions"));
+    }
+    await expect(save({ ...f.options, input: f.input })).rejects.toThrow("needs review");
+    expect(existsSync(f.file("local"))).toBe(false);
+    expect(existsSync(f.file("shared"))).toBe(false);
+    if (fault === "symlink")
+      expect((await fs.lstat(f.file("actions"))).isSymbolicLink()).toBe(true);
+  },
+);
+it("owns payloads, limits, identity and root before validation callbacks yield", async () => {
+  const f = await fixture(),
+    input = structuredClone(f.input) as any,
+    expected = { ...f.options.expected },
+    limits = { ...f.options.limits };
+  const options = {
+    ...f.options,
+    input,
+    expected,
+    limits,
+    createValidationDatabase: (): Promise<typeof f.db> => f.factory(),
+  };
+  let first = true;
+  options.createValidationDatabase = async () => {
+    if (first) {
+      first = false;
+      input.actions.actions[2].input.name = "Changed";
+      expected.checkpointId = "Changed";
+      limits.actions = 1;
+      options.root = join(root, "redirected");
+    }
+    return createTestDB();
+  };
+  const result = await save(options);
+  expect(result.checkpoints).toEqual(f.checkpoints);
+  expect(existsSync(join(root, "redirected"))).toBe(false);
+  expect(JSON.parse(await fs.readFile(f.file("actions"), "utf8"))).toEqual(f.input.actions);
+});
+it("refuses a changed registered chain after validation and preserves the newer catalog state", async () => {
+  const f = await fixture();
+  let first = true;
+  await expect(
+    save({
+      ...f.options,
+      input: f.input,
+      createValidationDatabase: async () => {
+        if (first) {
+          first = false;
+          await f.db.run(
+            sql`UPDATE local_recovery_actions SET descriptor=json_set(descriptor,'$.sha256',${"f".repeat(64)})`,
+          );
+        }
+        return createTestDB();
+      },
+    }),
+  ).rejects.toThrow("bindings changed");
+  expect(existsSync(join(root, ".kozane"))).toBe(false);
+  expect(
+    String((await f.db.values(sql`SELECT descriptor FROM local_recovery_actions`))[0][0]),
+  ).toContain("f".repeat(64));
+});
+it("refuses a replaced file during load validation and preserves it for a fresh read", async () => {
+  const f = await fixture();
+  await save({ ...f.options, input: f.input });
+  let first = true;
+  await expect(
+    load({
+      ...f.options,
+      createValidationDatabase: async () => {
+        if (first) {
+          first = false;
+          await fs.rename(f.file("executions"), f.file("executions") + ".old");
+          await fs.copyFile(f.file("executions") + ".old", f.file("executions"));
+        }
+        return createTestDB();
+      },
+    }),
+  ).rejects.toThrow("changed during validation");
+  expect(existsSync(f.file("executions") + ".old")).toBe(true);
+  expect((await load(f.options)).payloads).toEqual(f.input);
+});
+it("refuses workspace replacement during validation before creating recovery files", async () => {
+  const f = await fixture();
+  let first = true;
+  await expect(
+    save({
+      ...f.options,
+      input: f.input,
+      createValidationDatabase: async () => {
+        if (first) {
+          first = false;
+          const old = root + ".old";
+          moved.push(old);
+          await fs.rename(root, old);
+          await fs.mkdir(root);
+        }
+        return createTestDB();
+      },
+    }),
+  ).rejects.toThrow("directory changed");
+  expect(existsSync(join(root, ".kozane"))).toBe(false);
+  expect(existsSync(join(moved[0], ".kozane"))).toBe(false);
+});
+it("rejects accessor payloads and invalid limits without invoking getters or validation", async () => {
+  const f = await fixture(),
+    getter = vi.fn(() => f.input.local);
+  const input = Object.defineProperty(
+    { shared: f.input.shared, executions: f.input.executions, actions: f.input.actions },
+    "local",
+    { enumerable: true, get: getter },
+  );
+  await expect(save({ ...f.options, input })).rejects.toThrow("plain data");
+  await expect(
+    save({ ...f.options, limits: { ...f.options.limits, actions: 0 }, input: f.input }),
+  ).rejects.toThrow("positive safe");
+  expect(getter).not.toHaveBeenCalled();
+  expect(f.factory).not.toHaveBeenCalled();
+});
+it("rejects the source database as an isolated validation destination", async () => {
+  const f = await fixture(),
+    before = await f.catalog();
+  await expect(
+    save({ ...f.options, input: f.input, createValidationDatabase: async () => f.db }),
+  ).rejects.toThrow("separate database");
+  expect(await f.catalog()).toEqual(before);
+  expect(existsSync(join(root, ".kozane"))).toBe(false);
+});
+
+it.each(roles)(
+  "refuses loading a checkpoint with missing %s bytes before SQL validation",
+  async (kind) => {
+    const f = await fixture();
+    await save({ ...f.options, input: f.input });
+    await fs.rm(f.file(kind));
+    f.factory.mockClear();
+    const before = await f.catalog();
+    await expect(load(f.options)).rejects.toThrow("needs review");
+    expect(f.factory).not.toHaveBeenCalled();
+    expect(await f.catalog()).toEqual(before);
+  },
+);
+
+it("rolls back source changes observed after the final file publication and keeps files for retry", async () => {
+  const f = await fixture(),
+    before = await f.catalog(),
+    link = fs.link;
+  let current: DatabaseHandle | undefined;
+  const db = createDatabaseAdapter(new Proxy(f.db, {}), {
+    read: (work) => withReadTx(f.db, (tx) => work(tx as unknown as DatabaseHandle)),
+    write: (work) =>
+      withTx(f.db, async (tx) => {
+        current = tx;
+        try {
+          return await work(tx);
+        } finally {
+          current = undefined;
+        }
+      }),
+  });
+  vi.spyOn(fs, "link").mockImplementation(async (from, to) => {
+    await link(from, to);
+    if (String(to) === f.file("actions"))
+      await current!.run(
+        sql`UPDATE local_recovery_actions SET descriptor=json_set(descriptor,'$.sha256',${"f".repeat(64)})`,
+      );
+  });
+  await expect(save({ ...f.options, db, input: f.input })).rejects.toThrow("publication failed");
+  expect(await f.catalog()).toEqual(before);
+  for (const kind of roles) expect(existsSync(f.file(kind))).toBe(true);
+  vi.mocked(fs.link).mockRestore();
+  expect((await save({ ...f.options, input: f.input })).changed).toBe(false);
+});
+
+it("refuses new temporary evidence during load validation without consuming it", async () => {
+  const f = await fixture();
+  await save({ ...f.options, input: f.input });
+  let first = true;
+  await expect(
+    load({
+      ...f.options,
+      createValidationDatabase: async () => {
+        if (first) {
+          first = false;
+          await fs.writeFile(f.file("actions", true), JSON.stringify(f.input.actions));
+        }
+        return createTestDB();
+      },
+    }),
+  ).rejects.toThrow("needs review");
+  expect(await fs.readFile(f.file("actions", true), "utf8")).toBe(JSON.stringify(f.input.actions));
+});
+
+it("saves and loads with isolated WASM validation databases", async () => {
+  const f = await fixture();
+  const { createTestDB: createWasm } =
+    await import("../../../../../scripts/database-parity/node-db.js");
+  const options = {
+    ...f.options,
+    createValidationDatabase: async () => (await createWasm()) as unknown as typeof f.db,
+  };
+  await save({ ...options, input: f.input });
+  const loaded = await load(options);
+  expect(loaded.payloads).toEqual(f.input);
+  expect(loaded.payloads.actions.actions[0].seq).toBe("9007199254740993");
+});
+
+it("publishes bytes consumable by the existing registered action payload loader", async () => {
+  const f = await fixture();
+  await save({ ...f.options, input: f.input });
+  const loaded = await loadRegisteredSharedRecoveryActionPayload({
+    root,
+    db: f.db,
+    expected: f.options.expected,
+    createValidationDatabase: f.factory,
+    localMaxBytes: f.options.limits.local,
+    sharedMaxBytes: f.options.limits.shared,
+    executionMaxBytes: f.options.limits.executions,
+    maxBytes: f.options.limits.actions,
+  });
+  expect(loaded.payload).toEqual(f.input.actions);
+  expect(loaded.binding.checkpoint).toEqual(f.checkpoints.actions);
+});

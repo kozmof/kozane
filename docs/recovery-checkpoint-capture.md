@@ -116,8 +116,9 @@ For an existing owning transaction, use
 so the caller's transaction rolls back. A successful return still requires that
 transaction's commit to succeed.
 
-Registration stores descriptor metadata. Retain the payloads and image files
-through the existing workflows. It creates no bundle publication, installation
+Registration stores descriptor metadata. Use the Node
+[complete payload workflow](action-history-checkpoint-payloads.md) to save and
+reopen all four files. Retain image files through the existing workflows. It creates no bundle publication, installation
 or activation receipt.
 
 ## Supply a trusted history reader

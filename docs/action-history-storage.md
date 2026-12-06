@@ -283,7 +283,10 @@ The host can then register all four trusted descriptors atomically with
 `rememberActionHistoryCheckpoint`. Matching retries preserve existing metadata,
 and partial matching chains can be completed in one commit. See
 [complete checkpoint registration](recovery-checkpoint-capture.md#register-a-complete-checkpoint).
-Payload and image retention remain separate steps.
+The Node [complete payload workflow](action-history-checkpoint-payloads.md)
+validates and saves all four registered files, preserves interruption evidence
+and reopens without captured arrays. Image protection and complete bundle
+publication remain separate steps.
 
 ## Remaining integration
 
