@@ -25,6 +25,7 @@ pnpm exec vitest run --config vitest.source.config.ts --maxWorkers=1 \
   packages/kozane/src/lib/server/action-history-checkpoint-images.test.ts \
   packages/kozane/src/lib/server/action-history-archive-images.test.ts \
   packages/kozane/src/lib/server/action-history-recovery-bundle.test.ts \
+  packages/kozane/src/lib/server/action-history-recovery-staging.test.ts \
   packages/kozane/src/cli/lib/action-history-image-capture.test.ts \
   packages/kozane/src/lib/server/image-crash.test.ts \
   packages/kozane/src/services/action-projection.test.ts \
@@ -629,3 +630,13 @@ archived SQL endpoints, directory and file replacement, changed catalogs,
 interrupted prefixes, temporary evidence, missing images, failed publication
 commits and final verification failures. See
 [complete canonical bundle assembly](action-history-recovery-bundles.md).
+
+The Node staging suite coordinates complete and shared-only recovery from real
+canonical bundles. It checks exact shared integers and local observations,
+independent receiving identities, protected archived images, nine retained
+artifacts and completed retries without source access. It also checks partial
+row retries, image conflicts, failed retention commits, changed source file and
+catalog bindings, temporary destination evidence, eager input ownership, all
+nine read limits and separate validation factories. A WASM destination and WASM
+validation databases use the same staged artifact workflow. See
+[canonical destination staging](action-history-recovery-staging.md).

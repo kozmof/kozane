@@ -6,6 +6,10 @@ workspace database, catalogs or files.
 
 ## Stage rows and images first
 
+Use [canonical destination staging](action-history-recovery-staging.md) to
+coordinate row staging, image installation, artifact retention and final
+verification. Matching completed artifacts can be revalidated without the source.
+
 Complete either [complete staging](shared-recovery-installation.md) or
 [shared-only staging](shared-only-recovery-installation.md), then
 [install destination images](recovery-image-installation.md).

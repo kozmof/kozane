@@ -4,6 +4,10 @@ Shared-only recovery stages shared application rows in a new destination without
 copying the source device's local attachments or pending filesystem operations.
 Choose this path explicitly when recovering onto another device.
 
+Use [canonical destination staging](action-history-recovery-staging.md) to
+coordinate this step, protected image copying and complete artifact retention
+under the same independently trusted receiving identity.
+
 ## Choose a new destination and its identity
 
 Use `installRegisteredRecoveryBundleSharedOnlySnapshot` from

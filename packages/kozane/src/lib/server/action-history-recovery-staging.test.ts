@@ -1,0 +1,483 @@
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import * as fs from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { sql } from "drizzle-orm";
+import {
+  createDatabaseAdapter,
+  withReadTx,
+  withTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
+import {
+  rememberActionHistoryCheckpoint,
+  rememberSharedRecoveryActionArchiveCheckpoint,
+  rememberSharedRecoveryRunArchiveCheckpoint,
+  rememberRecoveryAssetCheckpoint,
+  rememberRunArchiveAssetCheckpoint,
+  inspectRecoveryStagingDestination,
+} from "@kozane/core/recovery";
+import { createTestDB } from "../../test-utils/db.js";
+import { actionHistoryBundleFixture } from "../../test-utils/action-history-bundle.js";
+import { archiveImageNames } from "../../test-utils/action-history-archive-images.js";
+import { reserveAssetManifest, inspectAssetManifest } from "../../db/api/asset-manifest.js";
+import { saveRegisteredActionHistoryRecoveryBundle } from "./action-history-recovery-bundle.js";
+import { registeredRecoveryDestinationImageOwner } from "./recovery-image-installation.js";
+import * as installations from "./recovery-bundle-installation.js";
+import * as artifacts from "./staged-recovery-bundle.js";
+import { stageRegisteredActionHistoryRecoveryBundle as stage } from "./action-history-recovery-staging.js";
+import { collectUnusedImages } from "./image-assets.js";
+
+vi.mock("./recovery-bundle-installation.js", async (original) => ({
+  ...(await original<typeof import("./recovery-bundle-installation.js")>()),
+}));
+vi.mock("./staged-recovery-bundle.js", async (original) => ({
+  ...(await original<typeof import("./staged-recovery-bundle.js")>()),
+}));
+vi.setConfig({ testTimeout: 30_000 });
+let root: string;
+beforeEach(async () => {
+  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
+  root = await fs.mkdtemp(join(tmpdir(), "kozane-canonical-recovery-staging-"));
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  await fs.rm(root, { recursive: true, force: true });
+});
+async function fixture(mode: "complete" | "shared-only" = "complete", publish = true) {
+  const sourceRoot = join(root, "source"),
+    destinationRoot = join(root, "destination");
+  await fs.mkdir(sourceRoot);
+  await fs.mkdir(destinationRoot);
+  const bytes = archiveImageNames.map((_, n) => Buffer.from(`<svg>${n + 1}</svg>`)),
+    catalog = {
+      version: 1 as const,
+      entries: archiveImageNames.map((name, n) => ({
+        name: `.kozane/assets/images/${name}`,
+        byteLength: bytes[n].length,
+        sha256: createHash("sha256").update(bytes[n]).digest("hex"),
+      })),
+    },
+    source = await actionHistoryBundleFixture({ catalog }),
+    db = await createTestDB(join(sourceRoot, "catalog.sqlite")),
+    destination = await createTestDB(join(destinationRoot, "destination.sqlite"));
+  await rememberActionHistoryCheckpoint(db, source.sources.checkpoints);
+  await rememberSharedRecoveryActionArchiveCheckpoint(db, source.captured.actionArchive.checkpoint);
+  await rememberSharedRecoveryRunArchiveCheckpoint(db, source.captured.runArchive.checkpoint);
+  await rememberRecoveryAssetCheckpoint(db, source.assets.currentAssets.checkpoint);
+  await rememberRunArchiveAssetCheckpoint(db, source.assets.runAssets.checkpoint);
+  const prior = { kind: "transfer" as const, id: "source-transfer" };
+  await reserveAssetManifest(db, prior, catalog);
+  await fs.mkdir(join(sourceRoot, ".kozane", "assets", "images"), { recursive: true });
+  for (const [n, entry] of catalog.entries.entries())
+    await fs.writeFile(join(sourceRoot, entry.name), bytes[n]);
+  const cp = source.sources.checkpoints,
+    validate = vi.fn(() => createTestDB()),
+    options = {
+      root: sourceRoot,
+      db,
+      destination,
+      destinationRoot,
+      mode,
+      expected: cp.local.identity,
+      destinationExpected:
+        mode === "complete"
+          ? cp.local.identity
+          : { ...cp.local.identity, deviceId: "receiving-device" },
+      checkpoint: source.bundle.checkpoint,
+      localMaxBytes: cp.local.byteLength,
+      sharedMaxBytes: cp.shared.byteLength,
+      executionMaxBytes: cp.executions.byteLength,
+      actionMaxBytes: cp.actions.byteLength,
+      actionArchiveMaxBytes: source.captured.actionArchive.checkpoint.byteLength,
+      runArchiveMaxBytes: source.captured.runArchive.checkpoint.byteLength,
+      assetMaxBytes: source.assets.currentAssets.checkpoint.byteLength,
+      runAssetMaxBytes: source.assets.runAssets.checkpoint.byteLength,
+      maxBytes: source.bundle.checkpoint.byteLength,
+      createValidationDatabase: validate,
+    };
+  if (publish)
+    await saveRegisteredActionHistoryRecoveryBundle({
+      ...options,
+      input: source.bundle.index,
+      contents: source.contents,
+    });
+  validate.mockClear();
+  const owner = async () =>
+    registeredRecoveryDestinationImageOwner(
+      await inspectRecoveryStagingDestination(
+        destination,
+        options.checkpoint,
+        options.expected,
+        options.destinationExpected,
+        mode,
+      ),
+    );
+  const destinationIndex = join(
+      destinationRoot,
+      ".kozane",
+      "recovery",
+      "staged-bundles",
+      `${source.bundle.checkpoint.sha256}.json`,
+    ),
+    sourceLocal = join(sourceRoot, ".kozane", "recovery", "checkpoints", `${cp.local.sha256}.json`);
+  return {
+    source,
+    db,
+    destination,
+    sourceRoot,
+    destinationRoot,
+    options,
+    validate,
+    catalog,
+    bytes,
+    prior,
+    owner,
+    destinationIndex,
+    sourceLocal,
+  };
+}
+async function count(db: Awaited<ReturnType<typeof createTestDB>>, table: string) {
+  return (await db.values(sql`SELECT count(*) FROM ${sql.identifier(table)}`))[0][0];
+}
+it.each(["complete", "shared-only"] as const)(
+  "stages canonical %s rows, all required images and nine artifacts",
+  async (mode) => {
+    const f = await fixture(mode),
+      result = await stage(f.options);
+    expect(result).toMatchObject({
+      localChanged: mode === "complete",
+      sharedChanged: true,
+      imagesChanged: true,
+      artifactsChanged: true,
+      changed: true,
+    });
+    expect(result.bundle.contents).toEqual(f.source.contents);
+    expect(result.bundle.mode).toBe(mode);
+    expect(result.bundle.destinationIdentity).toEqual(f.options.destinationExpected);
+    expect(await count(f.destination, "action")).toBe(0);
+    expect(await count(f.destination, "card")).toBe(2);
+    expect(
+      (
+        await f.destination.values(
+          sql`SELECT CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card WHERE id='retained'`,
+        )
+      )[0],
+    ).toMatchObject({ 0: "9223372036854775807", 1: "-9223372036854775808" });
+    expect(await count(f.destination, "local_recovery_installation")).toBe(
+      mode === "complete" ? 1 : 0,
+    );
+    expect(await count(f.destination, "shared_recovery_installation")).toBe(
+      mode === "complete" ? 1 : 0,
+    );
+    expect(await count(f.destination, "shared_only_recovery_installation")).toBe(
+      mode === "shared-only" ? 1 : 0,
+    );
+    expect(await count(f.destination, "taskspace_local")).toBe(mode === "complete" ? 1 : 0);
+    expect(await count(f.destination, "local_image_upload")).toBe(mode === "complete" ? 1 : 0);
+    expect(await count(f.destination, "local_recovery_checkpoint")).toBe(0);
+    expect((await inspectAssetManifest(f.destination, result.bundle.owner)).record.state).toBe(
+      "retained",
+    );
+    expect((await inspectAssetManifest(f.db, f.prior)).record.state).toBe("pending");
+    await collectUnusedImages(
+      f.destinationRoot,
+      f.destination,
+      Date.now() + 1000 * 60 * 60 * 24 * 100,
+    );
+    for (const index of [0, 1, 2, 3, 4, 5, 6, 7, 9, 10])
+      expect(await fs.readFile(join(f.destinationRoot, f.catalog.entries[index].name))).toEqual(
+        f.bytes[index],
+      );
+    expect(
+      (await fs.readdir(join(f.destinationRoot, ".kozane", "recovery", "staged-bundles"))).filter(
+        (name) => name.endsWith(".json"),
+      ),
+    ).toHaveLength(9);
+  },
+  120_000,
+);
+it("revalidates completed artifacts without source access and preserves later receiving edits", async () => {
+  const f = await fixture("shared-only");
+  await stage(f.options);
+  await f.destination.run(sql`UPDATE card SET content='Later receiving edit' WHERE id='retained'`);
+  await f.destination.run(
+    sql`INSERT INTO taskspace_local VALUES('later','receiving/path','workspace_relative',9007199254740995)`,
+  );
+  await fs.rename(join(f.sourceRoot, ".kozane"), join(f.sourceRoot, "offline"));
+  const read = vi.fn(async () => {
+      throw Error("Source is offline");
+    }),
+    write = vi.fn(async () => {
+      throw Error("Source is offline");
+    }),
+    unavailable = createDatabaseAdapter(new Proxy(f.db, {}), { read, write });
+  const result = await stage({ ...f.options, db: unavailable });
+  expect(result).toMatchObject({
+    localChanged: false,
+    sharedChanged: false,
+    imagesChanged: false,
+    artifactsChanged: false,
+    changed: false,
+  });
+  expect(read).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  expect(
+    (await f.destination.values(sql`SELECT content FROM card WHERE id='retained'`))[0][0],
+  ).toBe("Later receiving edit");
+  expect(
+    (
+      await f.destination.values(
+        sql`SELECT path,CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id='later'`,
+      )
+    )[0],
+  ).toMatchObject({ 0: "receiving/path", 1: "9007199254740995" });
+}, 120_000);
+it("resumes after local staging without replaying later local observations", async () => {
+  const f = await fixture(),
+    failure = Error("Shared staging interrupted");
+  vi.spyOn(installations, "installRegisteredRecoveryBundleSharedSnapshot").mockRejectedValueOnce(
+    failure,
+  );
+  await expect(stage(f.options)).rejects.toBe(failure);
+  expect(await count(f.destination, "local_recovery_installation")).toBe(1);
+  expect(await count(f.destination, "shared_recovery_installation")).toBe(0);
+  expect(await count(f.destination, "card")).toBe(0);
+  await f.destination.run(
+    sql`UPDATE taskspace_local SET path='later/local',last_seen_at=9007199254740995`,
+  );
+  const result = await stage(f.options);
+  expect(result.localChanged).toBe(false);
+  expect(result.sharedChanged).toBe(true);
+  expect(
+    (
+      await f.destination.values(sql`SELECT path,CAST(last_seen_at AS TEXT) FROM taskspace_local`)
+    )[0],
+  ).toMatchObject({ 0: "later/local", 1: "9007199254740995" });
+}, 120_000);
+it("keeps staged rows and pending pins after an image conflict and resumes after explicit review", async () => {
+  const f = await fixture(),
+    path = join(f.destinationRoot, f.catalog.entries[0].name);
+  await fs.mkdir(join(f.destinationRoot, ".kozane", "assets", "images"), { recursive: true });
+  await fs.writeFile(path, "Conflicting bytes");
+  await expect(stage(f.options)).rejects.toThrow();
+  expect(await count(f.destination, "card")).toBe(2);
+  expect((await inspectAssetManifest(f.destination, await f.owner())).record.state).toBe("pending");
+  expect(await fs.readFile(path, "utf8")).toBe("Conflicting bytes");
+  expect(existsSync(f.destinationIndex)).toBe(false);
+  await fs.rm(path);
+  const result = await stage(f.options);
+  expect(result.localChanged).toBe(false);
+  expect(result.sharedChanged).toBe(false);
+  expect(result.imagesChanged).toBe(true);
+  expect(result.artifactsChanged).toBe(true);
+}, 120_000);
+it("accepts a freshly verified completed artifact set after its earlier retention commit failed", async () => {
+  const f = await fixture();
+  let failed = false;
+  const destination = createDatabaseAdapter(new Proxy(f.destination, {}), {
+    read: (work) => withReadTx(f.destination, (tx) => work(tx as unknown as DatabaseHandle)),
+    write: (work) =>
+      withTx(f.destination, async (tx) => {
+        const result = await work(tx);
+        if ((result as any)?.index && (result as any)?.copied === 9) {
+          failed = true;
+          await tx.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
+          await tx.run(
+            sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+          );
+          await tx.run(sql`INSERT INTO deferred_child VALUES('absent')`);
+        }
+        return result;
+      }),
+  });
+  await expect(stage({ ...f.options, destination })).rejects.toThrow();
+  expect(failed).toBe(true);
+  expect(existsSync(f.destinationIndex)).toBe(true);
+  expect((await inspectAssetManifest(f.destination, await f.owner())).record.state).toBe(
+    "retained",
+  );
+  await fs.rename(join(f.sourceRoot, ".kozane"), join(f.sourceRoot, "offline"));
+  expect((await stage(f.options)).changed).toBe(false);
+}, 120_000);
+it("withholds success after final staged verification fails and verifies the completed retry", async () => {
+  const f = await fixture(),
+    failure = Error("Final staged verification failed");
+  vi.spyOn(artifacts, "loadStagedRecoveryBundle").mockRejectedValueOnce(failure);
+  await expect(stage(f.options)).rejects.toBe(failure);
+  expect(existsSync(f.destinationIndex)).toBe(true);
+  await fs.rename(join(f.sourceRoot, ".kozane"), join(f.sourceRoot, "offline"));
+  expect((await stage(f.options)).changed).toBe(false);
+}, 120_000);
+it("refuses matching-byte source replacement between durable row stages", async () => {
+  const f = await fixture(),
+    original = installations.installRegisteredRecoveryBundleSharedSnapshot;
+  vi.spyOn(installations, "installRegisteredRecoveryBundleSharedSnapshot").mockImplementationOnce(
+    async (options) => {
+      const bytes = await fs.readFile(f.sourceLocal);
+      await fs.rename(f.sourceLocal, `${f.sourceLocal}.prior`);
+      await fs.writeFile(f.sourceLocal, bytes);
+      return original(options);
+    },
+  );
+  await expect(stage(f.options)).rejects.toThrow("identity changed");
+  expect(existsSync(f.destinationIndex)).toBe(false);
+  expect(await count(f.destination, "local_recovery_installation")).toBe(1);
+  await f.destination.run(sql`UPDATE card SET content='Later edit' WHERE id='retained'`);
+  const result = await stage(f.options);
+  expect(result.localChanged).toBe(false);
+  expect(result.sharedChanged).toBe(false);
+  expect(
+    (await f.destination.values(sql`SELECT content FROM card WHERE id='retained'`))[0][0],
+  ).toBe("Later edit");
+}, 120_000);
+it("owns mode, both identities, roots and callbacks before validation yields", async () => {
+  const f = await fixture(),
+    options = {
+      ...f.options,
+      checkpoint: structuredClone(f.options.checkpoint),
+      expected: { ...f.options.expected },
+      destinationExpected: { ...f.options.destinationExpected },
+    };
+  const sourceFactory = options.createValidationDatabase;
+  options.createValidationDatabase = vi.fn(async () => {
+    options.mode = "shared-only";
+    options.destinationRoot = join(root, "redirected");
+    options.destinationExpected.deviceId = "changed";
+    options.expected.deviceId = "changed";
+    (options.checkpoint as { sha256: string }).sha256 = "f".repeat(64);
+    return sourceFactory();
+  });
+  const result = await stage(options);
+  expect(result.bundle.mode).toBe("complete");
+  expect(result.bundle.destinationIdentity).toEqual(f.options.destinationExpected);
+  expect(existsSync(join(root, "redirected"))).toBe(false);
+}, 120_000);
+it("refuses source directory replacement during validation without installing destination rows", async () => {
+  const f = await fixture(),
+    directory = join(f.sourceRoot, ".kozane", "recovery");
+  f.validate.mockImplementationOnce(async () => {
+    await fs.rename(directory, `${directory}.prior`);
+    await fs.mkdir(directory);
+    return createTestDB();
+  });
+  await expect(stage(f.options)).rejects.toThrow("directory changed");
+  expect(await count(f.destination, "local_recovery_installation")).toBe(0);
+  expect(await count(f.destination, "card")).toBe(0);
+});
+it("refuses temporary destination artifacts before installing rows or image pins", async () => {
+  const f = await fixture(),
+    directory = join(f.destinationRoot, ".kozane", "recovery", "staged-bundles"),
+    pending = join(directory, `.pending-${f.source.assets.runAssets.checkpoint.sha256}.json`);
+  await fs.mkdir(directory, { recursive: true });
+  await fs.writeFile(pending, "Interrupted evidence");
+  await expect(stage(f.options)).rejects.toThrow("needs review");
+  expect(await count(f.destination, "card")).toBe(0);
+  expect(await count(f.destination, "local_asset_manifest")).toBe(0);
+  expect(await fs.readFile(pending, "utf8")).toBe("Interrupted evidence");
+});
+it.each([
+  "localMaxBytes",
+  "sharedMaxBytes",
+  "executionMaxBytes",
+  "actionMaxBytes",
+  "actionArchiveMaxBytes",
+  "runArchiveMaxBytes",
+  "assetMaxBytes",
+  "runAssetMaxBytes",
+  "maxBytes",
+] as const)("refuses a small %s before destination mutation", async (limit) => {
+  const f = await fixture("complete", false);
+  await expect(stage({ ...f.options, [limit]: f.options[limit] - 1 })).rejects.toThrow("limit");
+  expect(f.validate).not.toHaveBeenCalled();
+  expect(await count(f.destination, "card")).toBe(0);
+  expect(existsSync(join(f.destinationRoot, ".kozane"))).toBe(false);
+});
+it("requires an explicit mode and matching receiving identity before source reads", async () => {
+  const f = await fixture("complete", false);
+  await expect(stage({ ...f.options, mode: undefined as any })).rejects.toThrow("explicit");
+  await expect(
+    stage({
+      ...f.options,
+      destinationExpected: { ...f.options.destinationExpected, deviceId: "foreign" },
+    }),
+  ).rejects.toThrow("identity");
+  await expect(
+    stage({
+      ...f.options,
+      mode: "shared-only",
+      destinationExpected: { ...f.options.destinationExpected, workspaceId: "foreign" },
+    }),
+  ).rejects.toThrow("identity");
+  expect(f.validate).not.toHaveBeenCalled();
+  expect(await count(f.destination, "card")).toBe(0);
+});
+it("refuses aliased databases or workspace roots before mutation", async () => {
+  const f = await fixture("complete", false);
+  await expect(stage({ ...f.options, destination: f.db })).rejects.toThrow("separate destination");
+  await expect(stage({ ...f.options, destinationRoot: f.sourceRoot })).rejects.toThrow(
+    "separate workspace",
+  );
+  expect(await count(f.destination, "card")).toBe(0);
+});
+it("refuses changed source catalogs before acknowledging a new staging result", async () => {
+  const f = await fixture(),
+    original = artifacts.loadStagedRecoveryBundle;
+  vi.spyOn(artifacts, "loadStagedRecoveryBundle").mockImplementationOnce(async (options) => {
+    const result = await original(options);
+    await f.db.run(sql`DELETE FROM local_recovery_run_assets`);
+    return result;
+  });
+  await expect(stage(f.options)).rejects.toThrow("binding changed");
+  expect(existsSync(f.destinationIndex)).toBe(true);
+  // Independently verified destination artifacts no longer need the source catalogs.
+  expect((await stage(f.options)).changed).toBe(false);
+  expect(await count(f.db, "local_recovery_run_assets")).toBe(0);
+}, 120_000);
+it("refuses damaged completed artifacts without falling back to row installation", async () => {
+  const f = await fixture();
+  await stage(f.options);
+  await fs.rm(join(f.destinationRoot, f.catalog.entries[10].name));
+  const local = vi.spyOn(installations, "installRegisteredRecoveryBundleLocalSnapshot"),
+    shared = vi.spyOn(installations, "installRegisteredRecoveryBundleSharedSnapshot");
+  await expect(stage(f.options)).rejects.toThrow();
+  expect(local).not.toHaveBeenCalled();
+  expect(shared).not.toHaveBeenCalled();
+  expect((await inspectAssetManifest(f.destination, await f.owner())).record.state).toBe(
+    "retained",
+  );
+}, 120_000);
+it.each(["source", "destination"] as const)(
+  "refuses the %s database as the validation factory result",
+  async (kind) => {
+    const f = await fixture();
+    await expect(
+      stage({
+        ...f.options,
+        createValidationDatabase: async () => (kind === "source" ? f.db : f.destination),
+      }),
+    ).rejects.toThrow("separate empty database");
+    expect(await count(f.destination, "card")).toBe(0);
+    expect(await count(f.destination, "local_recovery_installation")).toBe(0);
+  },
+);
+it("stages shared-only artifacts with a WASM destination and WASM validation databases", async () => {
+  const f = await fixture("shared-only"),
+    { createTestDB: createWasm } =
+      await import("../../../../../scripts/database-parity/node-db.js"),
+    destination = (await createWasm()) as unknown as typeof f.destination,
+    options = {
+      ...f.options,
+      destination,
+      createValidationDatabase: async () => (await createWasm()) as unknown as typeof f.destination,
+    };
+  const result = await stage(options);
+  expect(result.bundle.contents).toEqual(f.source.contents);
+  expect(result.bundle.mode).toBe("shared-only");
+  expect(await count(destination, "card")).toBe(2);
+  expect(await count(destination, "taskspace_local")).toBe(0);
+  expect((await stage(options)).changed).toBe(false);
+}, 120_000);

@@ -4,6 +4,9 @@ The recovery installer stages local rows once in a new destination database.
 It preserves exact tagged values, absent taskspace metadata and pending local
 operations. It does not activate the destination or execute filesystem work.
 
+The [canonical staging workflow](action-history-recovery-staging.md) coordinates
+this step with shared rows, destination images and complete artifact retention.
+
 ## Stage a published bundle's local snapshot
 
 Use `installRegisteredRecoveryBundleLocalSnapshot` in

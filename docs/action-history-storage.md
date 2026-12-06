@@ -302,6 +302,11 @@ The [complete bundle workflow](action-history-recovery-bundles.md) saves all eig
 registered payloads, publishes their index and reopens the bundle before success.
 It preserves completed prefixes and pending protection after interruption or
 failed commits and refuses changed source, directory and file identities.
+The [destination staging workflow](action-history-recovery-staging.md) then
+coordinates complete or shared-only rows, protected images and retained
+artifacts. Matching retries preserve later edits, and completed destinations can
+be revalidated without the source workspace. Production history installation and
+activation remain separate work.
 
 ## Remaining integration
 
