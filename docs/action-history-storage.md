@@ -290,6 +290,11 @@ and reopens without captured arrays. The public
 baseline, selected-set, original-input and active local requirements for existing
 protected byte verification. Complete bundle publication remains separate work.
 
+Use [canonical archive capture](action-history-archives.md) to read broader
+originals and requested independent run contexts on the same snapshot as the
+current checkpoint. It preserves unselected roots and superseded runs without
+applying them. Hosts supply the original inventory, run counts and baselines.
+
 ## Remaining integration
 
 Production integration must bind workspace and epoch authority and enroll capture.

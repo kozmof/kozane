@@ -73,6 +73,11 @@ They can enter the existing catalog and payload workflows. The helper performs
 no registration, image reservation, publication or installation. The host still
 owns baseline retention, materialization authority and recovery activation.
 
+Use [canonical archive capture](action-history-archives.md) to include broader
+originals and independent origin, rebase or authoritative run contexts in the
+same snapshot as these four sources. Supply a trusted archive inventory and a
+complete before-state for each requested run.
+
 ## Register a complete checkpoint
 
 Use `rememberActionHistoryCheckpoint` from `@kozane/core/recovery` to register

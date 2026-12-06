@@ -41,7 +41,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 73 suite files from
+All three commands use the same 74 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -596,3 +596,13 @@ separate Node image suite saves all sources and manifests, commits pending
 protection before prior transfer release, verifies cleanup protection and
 retains pending owners after missing-byte and failed-commit refusals. See
 [canonical checkpoint images](action-history-checkpoint-images.md).
+
+The portable archive suite captures broader originals and explicitly selected
+independent runs together with the current checkpoint. It covers unselected
+roots, changed and skipped inputs, zero-effect runs, exact large sequences,
+caller mutation, incomplete inventories, changed provenance or counts, invalid
+before-states, pending history and read cleanup failures. Existing archive
+verification and isolated SQL endpoint validation accept the results. Separate
+Node file tests verify one snapshot across competing commits and hashing after
+read completion. Packed libsql and WASM consumers use the public capture API.
+See [canonical archive capture](action-history-archives.md).

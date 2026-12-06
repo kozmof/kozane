@@ -10,6 +10,8 @@ import { getTableConfig } from "drizzle-orm/sqlite-core";
 import { prepareSharedImportInput } from "@kozane/core";
 import {
   captureActionHistoryCheckpoint,
+  captureActionHistoryArchives,
+  requireSharedRecoveryRunArchiveCheckpoint,
   describeActionHistoryCheckpointAssets,
   rememberActionHistoryCheckpoint,
   requireStoredSharedRecoveryActionCheckpoint,
@@ -802,6 +804,62 @@ for (const driver of ["libsql", "wasm"]) {
     );
     assert.equal(canonicalCheckpoint.actions.payload.actions.length, 2);
     assert.equal(canonicalCheckpoint.executions.payload.effectSets[0].id, publication.id);
+    const archivedCheckpoint = await captureActionHistoryArchives(
+      db,
+      canonicalCheckpoint.local.snapshot.identity,
+      async (tx) => ({
+        checkpoint: {
+          baseline: canonicalCheckpoint.shared.payload.history.baseline,
+          effectSets: [
+            {
+              id: publication.id,
+              rootId: retained.root.id,
+              effectCount:
+                canonicalCheckpoint.shared.checkpoint.selection.effectSets[0].effectCount,
+              executionCount:
+                canonicalCheckpoint.executions.checkpoint.selection.effectSets[0].executionCount,
+            },
+          ],
+        },
+        originals: {
+          rootIds: [retained.root.id],
+          actionIds: canonicalCheckpoint.actions.payload.selection.actionIds,
+        },
+        runs: (
+          await tx.values(
+            sql`SELECT s.id,s.root_id,s.source,(SELECT count(*) FROM action_effect WHERE effect_set_id=s.id),(SELECT count(*) FROM action_execution WHERE effect_set_id=s.id) FROM action_effect_set s WHERE root_id=${retained.root.id} ORDER BY id`,
+          )
+        ).map((row) => ({
+          id: String(row[0]),
+          rootId: String(row[1]),
+          source: row[2],
+          effectCount: Number(row[3]),
+          executionCount: Number(row[4]),
+          baseline:
+            row[2] === "origin"
+              ? canonicalCheckpoint.shared.payload.history.baseline
+              : { id: "packed-rebase-baseline", projection: canonicalCheckpoint.shared.projection },
+        })),
+      }),
+    );
+    assert.deepEqual(archivedCheckpoint.local, canonicalCheckpoint.local);
+    assert.deepEqual(archivedCheckpoint.actions, canonicalCheckpoint.actions);
+    assert.equal(archivedCheckpoint.runArchive.payload.effectSets.length, 2);
+    assert.deepEqual(
+      archivedCheckpoint.actionArchive.payload.actions,
+      canonicalCheckpoint.actions.payload.actions,
+    );
+    await requireSharedRecoveryRunArchiveCheckpoint(
+      archivedCheckpoint.runArchive.payload,
+      archivedCheckpoint.runArchive.checkpoint,
+      canonicalCheckpoint.local.snapshot.identity,
+      {
+        actionArchive: archivedCheckpoint.actionArchive.payload,
+        originals: archivedCheckpoint.actions.payload,
+        executions: archivedCheckpoint.executions.payload,
+        sharedHistory: archivedCheckpoint.shared.payload,
+      },
+    );
     await requireSharedRecoveryActionCheckpoint(
       canonicalCheckpoint.actions.payload,
       canonicalCheckpoint.actions.checkpoint,
@@ -845,5 +903,5 @@ for (const driver of ["libsql", "wasm"]) {
   }
 }
 console.log(
-  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay, durable SQL capture, retained-history reading and replay, canonical recovery checkpoint capture, image manifests, atomic registration, and rollback checks.",
+  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay, durable SQL capture, retained-history reading and replay, canonical recovery checkpoint and archive capture, image manifests, atomic registration, and rollback checks.",
 );

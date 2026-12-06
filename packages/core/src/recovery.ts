@@ -308,3 +308,9 @@ export {
   describeActionHistoryCheckpointAssets,
   type ActionHistoryCheckpointAssetSources,
 } from "./actions/action-history-checkpoint-assets.js";
+
+export {
+  captureActionHistoryArchives,
+  type ActionHistoryArchivesSelection,
+  type CapturedActionHistoryArchives,
+} from "./actions/action-history-archives.js";

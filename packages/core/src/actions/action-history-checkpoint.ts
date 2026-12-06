@@ -41,7 +41,10 @@ export interface CapturedActionHistoryCheckpoint extends CapturedRecoveryCheckpo
   readonly executions: Awaited<ReturnType<typeof describeSharedRecoveryExecutions>>;
   readonly actions: Awaited<ReturnType<typeof describeSharedRecoveryActions>>;
 }
-function selection(input: unknown): ActionHistoryCheckpointSelection {
+/** Internal owned selection parser shared with broader archive capture. */
+export function parseActionHistoryCheckpointSelection(
+  input: unknown,
+): ActionHistoryCheckpointSelection {
   const value = fields(input, ["baseline", "effectSets"]);
   const baseline = fields(value.baseline, ["id", "projection"]);
   const effectSets = array(value.effectSets).map((input) => {
@@ -82,7 +85,7 @@ export async function captureActionHistoryCheckpoint(
     | undefined;
   const captured = await captureRecoveryCheckpoint(db, expected, async (tx) => {
     await requireActionHistoryReadState(tx);
-    const selected = selection(await readSelection(tx));
+    const selected = parseActionHistoryCheckpointSelection(await readSelection(tx));
     await requireActionHistoryReadState(tx);
     if (selected.baseline.projection.schemaId !== expected.schemaId)
       throw new SharedRecoveryError("Canonical checkpoint baseline schema mismatch");

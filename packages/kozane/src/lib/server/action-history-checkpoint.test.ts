@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm";
 import { withReadTx, type ReadTx, type Tx } from "@kozane/core/database";
 import {
   captureActionHistoryCheckpoint,
+  captureActionHistoryArchives,
   parseSharedRecoveryProjection,
 } from "@kozane/core/recovery";
 import {
@@ -187,5 +188,78 @@ it("hashes owned canonical records after read completion while another connectio
     captured.local.snapshot.tables.find((table) => table.name === "taskspace_local")!.rows[0].path,
   ).toEqual(["text", "local/baseline"]);
   expect((await f.source.db.values(sql`SELECT name FROM namespace`))[0][0]).toBe("After");
+  expect((await f.source.db.values(sql`SELECT count(*) FROM action`))[0][0]).toBe(2);
+});
+
+it("keeps broader archives and current sources in one snapshot across a competing commit", async () => {
+  const f = await fixture();
+  const captured = await captureActionHistoryArchives(f.source.db, f.identity, async (tx) => {
+    const checkpoint = await f.read(tx);
+    await f.advance();
+    return {
+      checkpoint,
+      originals: { rootIds: ["first"], actionIds: ["first"] },
+      runs: [{ ...checkpoint.effectSets[0], source: "origin", baseline: checkpoint.baseline }],
+    };
+  });
+  expect(captured.actionArchive.payload.actions.map((action) => action.id)).toEqual(["first"]);
+  expect(captured.runArchive.payload.effectSets.map((set) => set.id)).toEqual(["first-set"]);
+  expect(
+    captured.local.snapshot.tables.find((table) => table.name === "taskspace_local")!.rows[0].path,
+  ).toEqual(["text", "local/baseline"]);
+  const later = await captureActionHistoryArchives(
+    f.source.db,
+    { ...f.identity, checkpointId: "later" },
+    async (tx) => {
+      const checkpoint = await f.read(tx);
+      return {
+        checkpoint,
+        originals: { rootIds: ["first", "second"], actionIds: ["first", "second"] },
+        runs: checkpoint.effectSets.map((set, index) => ({
+          ...set,
+          source: "origin",
+          baseline:
+            index === 0
+              ? checkpoint.baseline
+              : { id: "before-second", projection: captured.shared.projection },
+        })),
+      };
+    },
+  );
+  expect(later.actionArchive.payload.actions.map((action) => action.id)).toEqual([
+    "first",
+    "second",
+  ]);
+  expect(later.runArchive.payload.effectSets.map((set) => set.id)).toEqual([
+    "first-set",
+    "second-set",
+  ]);
+  expect(
+    later.local.snapshot.tables.find((table) => table.name === "taskspace_local")!.rows[0].path,
+  ).toEqual(["text", "local/after"]);
+});
+
+it("hashes broader archive contents after the reader closes while a competing action commits", async () => {
+  const f = await fixture(),
+    digest = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle);
+  let advanced = false;
+  vi.spyOn(globalThis.crypto.subtle, "digest").mockImplementation(async (algorithm, data) => {
+    if (!advanced) {
+      advanced = true;
+      await f.advance();
+    }
+    return digest(algorithm, data);
+  });
+  const captured = await captureActionHistoryArchives(f.source.db, f.identity, async (tx) => {
+    const checkpoint = await f.read(tx);
+    return {
+      checkpoint,
+      originals: { rootIds: ["first"], actionIds: ["first"] },
+      runs: [{ ...checkpoint.effectSets[0], source: "origin", baseline: checkpoint.baseline }],
+    };
+  });
+  expect(advanced).toBe(true);
+  expect(captured.actionArchive.payload.actions.map((action) => action.id)).toEqual(["first"]);
+  expect(captured.runArchive.payload.effectSets.map((set) => set.id)).toEqual(["first-set"]);
   expect((await f.source.db.values(sql`SELECT count(*) FROM action`))[0][0]).toBe(2);
 });

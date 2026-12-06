@@ -5,6 +5,10 @@ materialization. They also keep the current originals unchanged. Use the archive
 helpers from `@kozane/core/recovery` to prepare and verify these records without
 selecting runs or invoking handlers.
 
+For canonical SQL history, use
+[archive capture](action-history-archives.md) to load these records alongside
+the current checkpoint and explicitly selected broader run contexts.
+
 ## Establish the inventory
 
 Supply a separately trusted `SharedRecoveryActionArchiveSelection` with ordered

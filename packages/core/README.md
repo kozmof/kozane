@@ -84,6 +84,11 @@ read snapshot. Supply a trusted baseline and ordered expected counts. The helper
 verifies exact live reconstruction before hashing four existing descriptors.
 See [canonical checkpoint capture](../../docs/recovery-checkpoint-capture.md#capture-from-canonical-action-history)
 for the existing parent-relation limit and host responsibilities.
+`captureActionHistoryArchives` also captures broader originals and independent
+run contexts on that snapshot. Supply explicit original and run inventories and
+a complete trusted before-state for each run. The result uses existing archive
+formats and leaves registration, SQL endpoint validation and image protection
+to the host. See [canonical archive capture](../../docs/action-history-archives.md).
 `rememberActionHistoryCheckpoint` registers all four trusted descriptors in one
 transaction. It completes matching partial chains, preserves existing metadata
 and refuses conflicting contents or changed SQL receipts. Retain payloads and

@@ -5,6 +5,11 @@ outside the current materialization. Each run keeps its complete before-state,
 full row effects and actual execution records. Import the helpers from
 `@kozane/core/recovery`.
 
+For canonical SQL history,
+[archive capture](action-history-archives.md) prepares these contexts from one
+snapshot together with the current checkpoint and broader originals. The host
+still supplies trusted inventories and independent run baselines.
+
 ## Establish the inventory
 
 Prepare a [trusted action archive](shared-recovery-action-archives.md) first.

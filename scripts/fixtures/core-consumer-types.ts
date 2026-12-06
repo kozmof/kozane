@@ -86,6 +86,9 @@ import {
   captureLocalRecoveryCheckpoint,
   captureRecoveryCheckpoint,
   captureActionHistoryCheckpoint,
+  captureActionHistoryArchives,
+  type ActionHistoryArchivesSelection,
+  type CapturedActionHistoryArchives,
   describeActionHistoryCheckpointAssets,
   type ActionHistoryCheckpointAssetSources,
   rememberActionHistoryCheckpoint,
@@ -1386,6 +1389,31 @@ const canonicalHistorySelection: ActionHistoryCheckpointSelection = {
   baseline: { id: "baseline", projection: sharedProjection },
   effectSets: [{ id: "set", rootId: "root", effectCount: 0, executionCount: 1 }],
 };
+const canonicalArchivesSelection: ActionHistoryArchivesSelection = {
+  checkpoint: canonicalHistorySelection,
+  originals: { rootIds: ["root"], actionIds: ["root"] },
+  runs: [
+    {
+      ...canonicalHistorySelection.effectSets[0],
+      source: "origin",
+      baseline: canonicalHistorySelection.baseline,
+    },
+  ],
+};
+void captureActionHistoryArchives(
+  db,
+  checkpoint.identity,
+  async () => canonicalArchivesSelection,
+).then((result) => {
+  const captured: CapturedActionHistoryArchives = result;
+  const sequence: string | undefined = captured.actionArchive.payload.actions[0]?.seq;
+  void sequence;
+  void captured.runArchive.checkpoint.sha256;
+  // @ts-expect-error Captured run inventories are immutable.
+  captured.runArchive.payload.effectSets.push({});
+  // @ts-expect-error Captured original sequences are immutable.
+  captured.actionArchive.payload.actions[0].seq = "1";
+});
 void captureActionHistoryCheckpoint(
   db,
   checkpoint.identity,
