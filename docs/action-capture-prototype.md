@@ -20,6 +20,7 @@ pnpm exec vitest run --config vitest.source.config.ts --maxWorkers=1 \
   packages/kozane/src/lib/server/action-epoch-image-retention.test.ts \
   packages/kozane/src/lib/server/action-initialization.test.ts \
   packages/kozane/src/lib/server/action-history-checkpoint.test.ts \
+  packages/kozane/src/lib/server/action-history-checkpoint-store.test.ts \
   packages/kozane/src/cli/lib/action-history-image-capture.test.ts \
   packages/kozane/src/lib/server/image-crash.test.ts \
   packages/kozane/src/services/action-projection.test.ts \
@@ -38,7 +39,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 71 suite files from
+All three commands use the same 72 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -565,3 +566,13 @@ owned inputs and refusal before hashing. Native file tests commit newer history
 and local observations during source reads and hashing, then verify complete
 old and new snapshots. Packed consumers exercise this public boundary on libsql
 and WASM. See [canonical checkpoint capture](recovery-checkpoint-capture.md#capture-from-canonical-action-history).
+
+The complete checkpoint registration suite verifies one-transaction catalog
+publication, stored payload verification, matching partial chains, source-binding
+conflicts and exact opaque metadata. Trigger tests suppress or change each
+registration and alter earlier receipts, shared and local rows, migration
+records, context and sequences. Failed commits preserve the source and permit
+clean retries. Native file tests verify visibility across commit, matching
+concurrent attempts, contention retries and restart. Packed libsql and WASM consumers verify
+public registration and the retained four-catalog source chain. See
+[checkpoint registration](recovery-checkpoint-capture.md#register-a-complete-checkpoint).

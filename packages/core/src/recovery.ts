@@ -296,3 +296,10 @@ export {
   type ActionHistoryCheckpointSelection,
   type CapturedActionHistoryCheckpoint,
 } from "./actions/action-history-checkpoint.js";
+
+export {
+  rememberActionHistoryCheckpoint,
+  rememberActionHistoryCheckpointInTx,
+  type ActionHistoryCheckpointDescriptors,
+  type RememberedActionHistoryCheckpoint,
+} from "./actions/action-history-checkpoint-store.js";

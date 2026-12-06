@@ -73,6 +73,53 @@ They can enter the existing catalog and payload workflows. The helper performs
 no registration, image reservation, publication or installation. The host still
 owns baseline retention, materialization authority and recovery activation.
 
+## Register a complete checkpoint
+
+Use `rememberActionHistoryCheckpoint` from `@kozane/core/recovery` to register
+all four trusted descriptors in one transaction.
+
+```ts
+const saved = await rememberActionHistoryCheckpoint(db, {
+  local: captured.local.checkpoint,
+  shared: captured.shared.checkpoint,
+  executions: captured.executions.checkpoint,
+  actions: captured.actions.checkpoint,
+});
+```
+
+Supply an `ActionHistoryCheckpointDescriptors` object established by trusted
+capture. The helper owns the descriptors before entering the write boundary.
+It checks their identity, materialization selection and nested source bindings
+before insertion. The catalog database requires current canonical storage
+objects and complete bundled migration history. Known historical descriptors
+can still be retained as metadata. Temporary objects and altered storage are
+refused. Additional main triggers are bound by schema and row receipts.
+
+The immutable result contains `checkpoints` and `changed`. A matching complete
+registration returns `changed: false` and allocates no timestamp. A matching
+partial registration fills missing catalogs and preserves earlier rows and
+opaque SQL timestamps. Different contents or source bindings refuse the whole
+registration. Missing source catalogs can be restored only when their expected
+descriptors match the retained chain.
+
+Every inserted catalog row must match its expected SQL receipt after triggers.
+All other catalog rows remain exact. Final checks also preserve canonical
+application and metadata rows, migration history, schema and SQLite sequences.
+Suppressed, deleted or changed registrations and failed commits roll back every
+new descriptor together. Competing file connections retain one complete
+registration. Transaction contention can refuse an attempt. After the active
+transaction finishes, a fresh matching retry returns `changed: false`. The
+helper does not retry adapter callbacks automatically.
+
+For an existing owning transaction, use
+`rememberActionHistoryCheckpointInTx(tx, descriptors)`. Propagate any failure
+so the caller's transaction rolls back. A successful return still requires that
+transaction's commit to succeed.
+
+Registration stores descriptor metadata. Retain the payloads and image files
+through the existing workflows. It creates no bundle publication, installation
+or activation receipt.
+
 ## Supply a trusted history reader
 
 The host establishes the workspace, device, epoch, checkpoint and current bundled

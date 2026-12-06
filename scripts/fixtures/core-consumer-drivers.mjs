@@ -10,6 +10,8 @@ import { getTableConfig } from "drizzle-orm/sqlite-core";
 import { prepareSharedImportInput } from "@kozane/core";
 import {
   captureActionHistoryCheckpoint,
+  rememberActionHistoryCheckpoint,
+  requireStoredSharedRecoveryActionCheckpoint,
   parseSharedRecoveryProjection,
   requireSharedRecoveryActionCheckpoint,
 } from "@kozane/core/recovery";
@@ -806,11 +808,29 @@ for (const driver of ["libsql", "wasm"]) {
       canonicalCheckpoint.executions.payload,
       canonicalCheckpoint.shared.payload,
     );
+    const checkpointDescriptors = {
+      local: canonicalCheckpoint.local.checkpoint,
+      shared: canonicalCheckpoint.shared.checkpoint,
+      executions: canonicalCheckpoint.executions.checkpoint,
+      actions: canonicalCheckpoint.actions.checkpoint,
+    };
+    assert.deepEqual(await rememberActionHistoryCheckpoint(db, checkpointDescriptors), {
+      checkpoints: checkpointDescriptors,
+      changed: true,
+    });
+    assert.equal((await rememberActionHistoryCheckpoint(db, checkpointDescriptors)).changed, false);
+    await requireStoredSharedRecoveryActionCheckpoint(
+      db,
+      canonicalCheckpoint.actions.payload,
+      canonicalCheckpoint.local.snapshot.identity,
+      canonicalCheckpoint.executions.payload,
+      canonicalCheckpoint.shared.payload,
+    );
     assert.deepEqual(await taskspaces.prune(db, context, "already-absent"), { ok: true });
   } finally {
     engine.close();
   }
 }
 console.log(
-  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay, durable SQL capture, retained-history reading and replay, canonical recovery checkpoints, and rollback checks.",
+  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay, durable SQL capture, retained-history reading and replay, canonical recovery checkpoint capture and atomic registration, and rollback checks.",
 );

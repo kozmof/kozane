@@ -279,6 +279,12 @@ live shared rows and returns four existing content descriptors after read
 completion. See [canonical checkpoint capture](recovery-checkpoint-capture.md#capture-from-canonical-action-history)
 for ownership, source admission and the existing parent-relation limit.
 
+The host can then register all four trusted descriptors atomically with
+`rememberActionHistoryCheckpoint`. Matching retries preserve existing metadata,
+and partial matching chains can be completed in one commit. See
+[complete checkpoint registration](recovery-checkpoint-capture.md#register-a-complete-checkpoint).
+Payload and image retention remain separate steps.
+
 ## Remaining integration
 
 Production integration must bind workspace and epoch authority and enroll capture.

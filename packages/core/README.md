@@ -84,6 +84,10 @@ read snapshot. Supply a trusted baseline and ordered expected counts. The helper
 verifies exact live reconstruction before hashing four existing descriptors.
 See [canonical checkpoint capture](../../docs/recovery-checkpoint-capture.md#capture-from-canonical-action-history)
 for the existing parent-relation limit and host responsibilities.
+`rememberActionHistoryCheckpoint` registers all four trusted descriptors in one
+transaction. It completes matching partial chains, preserves existing metadata
+and refuses conflicting contents or changed SQL receipts. Retain payloads and
+images separately. See [checkpoint registration](../../docs/recovery-checkpoint-capture.md#register-a-complete-checkpoint).
 See [durable history storage](../../docs/action-history-storage.md) and
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 

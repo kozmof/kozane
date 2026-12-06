@@ -35,7 +35,11 @@ and recovery installation remain host responsibilities. The public
 canonical checkpoint bridge now combines local rows, selected effects, actual
 executions and all required originals under one read snapshot. It verifies exact
 live reconstruction before hashing and preserves the existing payload formats.
-Host baseline authority, image retention and activation remain pending.
+The four checkpoint descriptors can now register atomically with exact catalog
+and canonical-row receipts. Matching retries preserve opaque metadata, partial
+chains can be completed, and conflicting contents, trigger interference and
+failed commits roll back all new registrations. Host baseline authority, image
+retention and activation remain pending.
 Version 1 client envelopes and sync classifications have compile-time coverage.
 Versioned registry selection, complete routing checks, replay-safe allocation
 bindings, import timestamp resolution and the tagged row codec are implemented
@@ -1731,6 +1735,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [ ] Capture full local recovery snapshots and shared checkpoint selections from one consistent database read transaction.
 - [x] Expose combined local-row and complete selected shared-history capture through one consistent read boundary. Derive one selection, verify exact live shared rows, reject stale or malformed history before hashing and compute both existing descriptors after successful read completion. Verify native concurrent commits and native/Node WASM capture and failure boundaries.
 - [x] Connect canonical action history to combined recovery capture through a public consistent-read boundary. Own a trusted baseline and ordered expected counts, load selected roots on the same snapshot, preserve skipped originals and exact global sequences, verify live reconstruction before hashing and return the four existing local, shared, execution and original descriptors. Refuse stale, partial or incompatible selections without writes. Verify native competing commits, hashing after read completion and public packed libsql/WASM consumers. Preserve existing parent-relation limits and leave baseline authority, image retention, publication and activation separate.
+- [x] Register the four trusted local, shared, execution and original-action checkpoint descriptors atomically. Own and validate identity, selection and nested source bindings before SQL, preserve matching existing records and opaque timestamps, complete partial matching chains and recheck exact catalog, canonical-row, migration, schema and sequence receipts. Verify trigger interference, failed commits, owning-transaction rollback, concurrent file connections and restart retries. Keep payload retention, image protection and activation separate.
 - [x] Add an internal versioned local snapshot format and capture helper with complete table coverage, exact tagged values, checkpoint selection and identity checks. Verify concurrent checkpoint reads and refuse malformed transport without changing source data.
 - [x] Validate local snapshot rows in a separate empty database under canonical SQL constraints. Compare exact tagged read-back, roll back temporary rows and refuse success after connection, cleanup or commit failures.
 - [x] Refuse temporary objects and incomplete or mismatched migration history before local validation. Recheck capture schema after checkpoint readers, read main local tables explicitly, preserve evidence after refused validation or reader-side schema changes, and require native and Node WASM coverage in the fixed capture gates.

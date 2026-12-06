@@ -86,6 +86,10 @@ import {
   captureLocalRecoveryCheckpoint,
   captureRecoveryCheckpoint,
   captureActionHistoryCheckpoint,
+  rememberActionHistoryCheckpoint,
+  rememberActionHistoryCheckpointInTx,
+  type ActionHistoryCheckpointDescriptors,
+  type RememberedActionHistoryCheckpoint,
   type ActionHistoryCheckpointSelection,
   type CapturedActionHistoryCheckpoint,
   type CapturedRecoveryCheckpoint,
@@ -1391,6 +1395,21 @@ void captureActionHistoryCheckpoint(
   void captured.executions.payload.effectSets[0]?.executions;
   const sequence: string | undefined = captured.actions.payload.actions[0]?.seq;
   void sequence;
+  const descriptors: ActionHistoryCheckpointDescriptors = {
+    local: captured.local.checkpoint,
+    shared: captured.shared.checkpoint,
+    executions: captured.executions.checkpoint,
+    actions: captured.actions.checkpoint,
+  };
+  void rememberActionHistoryCheckpoint(db, descriptors).then(
+    (saved: RememberedActionHistoryCheckpoint) => {
+      const changed: boolean = saved.changed;
+      void changed;
+      // @ts-expect-error Registered checkpoint receipts are immutable.
+      saved.changed = false;
+    },
+  );
+  void withTx(db, (tx) => rememberActionHistoryCheckpointInTx(tx, descriptors));
   // @ts-expect-error Captured original inventories are immutable.
   captured.actions.payload.actions.push({});
 });
