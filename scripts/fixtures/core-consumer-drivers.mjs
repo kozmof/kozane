@@ -18,6 +18,8 @@ import {
   parseRecoveryBundleSources,
   describeRecoveryBundleIndex,
   requireRecoveryBundleCheckpoint,
+  installSharedOnlyRecoverySnapshot,
+  installRecoveryActionHistory,
   rememberActionHistoryCheckpoint,
   requireStoredSharedRecoveryActionCheckpoint,
   parseSharedRecoveryProjection,
@@ -61,10 +63,11 @@ import * as schema from "@kozane/core/schema";
 
 const schemaVersion = migrations.at(-1).idx;
 const wasm = await sqlite3InitModule();
-for (const driver of ["libsql", "wasm"]) {
+let databaseId = 0;
+function openDatabase(driver) {
   const engine =
     driver === "libsql"
-      ? createClient({ url: pathToFileURL(resolve("public-driver.sqlite3")).href })
+      ? createClient({ url: pathToFileURL(resolve(`public-driver-${++databaseId}.sqlite3`)).href })
       : new wasm.oo1.DB(":memory:", "c");
   let handle;
   async function query(sql, args = []) {
@@ -127,6 +130,19 @@ for (const driver of ["libsql", "wasm"]) {
       }
     },
   });
+  return { db, engine };
+}
+for (const driver of ["libsql", "wasm"]) {
+  const { db, engine } = openDatabase(driver);
+  const validationEngines = [];
+  const createValidationDatabase = async () => {
+    const validation = openDatabase(driver);
+    validationEngines.push(validation.engine);
+    if (driver === "libsql") await validation.engine.execute("PRAGMA foreign_keys=ON");
+    else validation.engine.exec("PRAGMA foreign_keys=ON");
+    await applyMigrations(validation.db);
+    return validation.db;
+  };
   try {
     if (driver === "libsql") await engine.execute("PRAGMA foreign_keys=ON");
     else engine.exec("PRAGMA foreign_keys=ON");
@@ -944,6 +960,75 @@ for (const driver of ["libsql", "wasm"]) {
       archivedCheckpoint.local.snapshot.identity,
       bundleContents,
     );
+    const destination = await createValidationDatabase(),
+      expected = archivedCheckpoint.local.snapshot.identity,
+      destinationExpected = { ...expected, deviceId: "packed-receiving-device" },
+      mode = "shared-only";
+    await installSharedOnlyRecoverySnapshot(
+      destination,
+      createValidationDatabase,
+      bundleContents.sharedHistory,
+      bundle.checkpoint,
+      expected,
+      destinationExpected,
+    );
+    const cp = bundle.checkpoint,
+      digest = new Uint8Array(
+        await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(
+            JSON.stringify([
+              mode,
+              cp.version,
+              cp.byteLength,
+              cp.sha256,
+              destinationExpected.workspaceId,
+              destinationExpected.deviceId,
+              destinationExpected.epochId,
+              destinationExpected.checkpointId,
+              destinationExpected.schemaId,
+            ]),
+          ),
+        ),
+      ),
+      owner =
+        "installed-recovery:v1:" +
+        Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    await destination.run(
+      sql`INSERT INTO local_asset_manifest(owner_kind,owner_id,manifest,state,created_at,verified_at) VALUES('recovery',${owner},${JSON.stringify(bundle.index.manifest)},'retained',1,1)`,
+    );
+    const request = {
+        index: bundle.index,
+        checkpoint: cp,
+        expected,
+        destinationExpected,
+        mode,
+        contents: bundleContents,
+      },
+      installed = await installRecoveryActionHistory(
+        destination,
+        createValidationDatabase,
+        request,
+      );
+    assert.equal(installed.changed, true);
+    assert.equal(installed.actionCount, 2);
+    assert.equal(installed.executionCount, 4);
+    assert.deepEqual(
+      await readActionHistoryRoot(destination, retained.root.id),
+      await readActionHistoryRoot(db, retained.root.id),
+    );
+    assert.equal(
+      (
+        await installRecoveryActionHistory(
+          destination,
+          async () => {
+            throw Error("Unexpected retry allocation");
+          },
+          request,
+        )
+      ).changed,
+      false,
+    );
     assert.deepEqual(await rememberActionHistoryCheckpoint(db, checkpointDescriptors), {
       checkpoints: checkpointDescriptors,
       changed: true,
@@ -958,6 +1043,7 @@ for (const driver of ["libsql", "wasm"]) {
     );
     assert.deepEqual(await taskspaces.prune(db, context, "already-absent"), { ok: true });
   } finally {
+    for (const validation of validationEngines) validation.close();
     engine.close();
   }
 }

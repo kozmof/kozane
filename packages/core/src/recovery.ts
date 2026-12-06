@@ -320,3 +320,10 @@ export {
   describeActionHistoryArchiveAssets,
   type ActionHistoryArchiveAssetSources,
 } from "./actions/action-history-archive-assets.js";
+
+export {
+  installRecoveryActionHistory,
+  RecoveryActionHistoryError,
+  type RecoveryActionHistoryOptions,
+  type RecoveryActionHistoryInstallation,
+} from "./actions/recovery-action-history.js";

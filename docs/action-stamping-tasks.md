@@ -68,8 +68,15 @@ The destination staging coordinator now connects complete or shared-only rows,
 protected image installation and artifact retention under an explicit receiving
 identity. It verifies the completed destination before success, preserves earlier
 durable stages and later edits on retry, and revalidates complete artifact sets
-without the source workspace. Production history installation, bookkeeping and
-activation remain pending.
+without the source workspace.
+Canonical history restoration now installs archived originals and sealed runs
+from those destination artifacts. It validates complete origins and independent
+SQL endpoints, preserves exact sequence integers and effect attribution, and
+rolls back ledger and sequence changes together. Matching retries preserve later
+history and receiving edits. The Node host rechecks all nine files, retained
+destination protection and physical image bytes under the writer lock.
+Materialization bookkeeping and activation remain pending. See
+[canonical history restoration](recovery-action-history.md).
 Version 1 client envelopes and sync classifications have compile-time coverage.
 Versioned registry selection, complete routing checks, replay-safe allocation
 bindings, import timestamp resolution and the tagged row codec are implemented
@@ -1308,7 +1315,8 @@ changed evidence, exact source bindings, unsafe or missing images, competing
 writers, owner publication changes and failed commits. Earlier pending and
 retained protection survives failures. Registered bundle publication now uses
 the host workflow described below. Image installation now uses the destination workflow below.
-Retained history installation remains pending. See
+Retained history installation now uses
+[canonical history restoration](recovery-action-history.md). See
 [broader run images](recovery-checkpoint-images.md#check-saved-broader-run-images).
 
 Core now prepares recovery bundle indexes from all eight original payloads.
@@ -1321,7 +1329,8 @@ inventories, historical metadata, unsafe transport, input ownership and exact
 source verification. Indexes remain metadata without authorizing publication or
 installation. Registered bundle publication now uses the host workflow described
 below. Image installation now uses the destination workflow below. Retained history
-installation remains pending. See [bundle indexes](recovery-bundle-indexes.md).
+installation now uses [canonical history restoration](recovery-action-history.md).
+See [bundle indexes](recovery-bundle-indexes.md).
 
 The Node host now publishes registered bundle indexes only after validating all
 eight saved payloads, independent manifest coverage and protected image bytes.
@@ -1334,7 +1343,8 @@ not bypass pending-owner refusal. Explicit retries preserve interruption evidenc
 and earlier pins. Native tests cover missing sources, changed evidence, invalid
 limits, unsafe paths, publication and commit failures, cleanup handoff and
 competing writes. Image installation now uses the destination workflow below.
-Default capture routing, retained history installation and activation remain pending.
+Retained history now uses [canonical history restoration](recovery-action-history.md).
+Default capture routing and activation remain pending.
 See [published bundles](recovery-bundles.md).
 
 Migration 0037 adds destination-owned local installation authority. The singleton
@@ -1364,7 +1374,8 @@ reopening source files. Both destination records stay outside portable snapshots
 shared projections and JSON exports. Native and Node WASM tests cover exact
 values, invalid final states, rollback and metadata isolation. Native tests cover
 competing connections, restart and complete published-bundle integration. Required
-history, materialization bookkeeping and activation remain pending. Image
+history now uses [canonical history restoration](recovery-action-history.md).
+Materialization bookkeeping and activation remain pending. Image
 installation now uses the destination workflow below. See [shared installation](shared-recovery-installation.md).
 
 Migration 0039 adds explicit shared-only staging under a separately trusted
@@ -1380,7 +1391,8 @@ projections and version 26 JSON exports. Native and Node WASM tests cover exact
 values, constraints, identity checks, metadata isolation and rollback. Native
 tests cover competing connections, restart and complete published-bundle
 integration. Image installation now uses the destination workflow below. Required
-history and activation remain pending.
+history now uses [canonical history restoration](recovery-action-history.md).
+Activation remains pending.
 See [shared-only installation](shared-only-recovery-installation.md).
 
 Staged complete recovery now exposes read-only pending file-operation inspection.
@@ -1407,7 +1419,9 @@ protection in the same transaction as its checks. Failed commits leave earlier
 pending pins and reusable published bytes intact. Source protection is not
 released. Native tests cover both modes, interrupted publication, rollback,
 cleanup and competing writes. Schema, portable snapshot and JSON versions remain
-unchanged. Required history, bookkeeping and activation remain pending. See
+unchanged. Required history now uses
+[canonical history restoration](recovery-action-history.md). Bookkeeping and
+activation remain pending. See
 [destination images](recovery-image-installation.md).
 
 Staged destinations now retain all eight bundle payloads and their index after
@@ -1419,7 +1433,8 @@ states, retained destination images and file identities before success. Temporar
 evidence, changed bytes, concurrent releases and failed commits refuse success
 while preserving earlier files and protection. Shared-only retention keeps local
 snapshot bytes as artifacts without installing source attachments or catalogs.
-Schema and transport versions remain unchanged. Production history installation,
+Schema and transport versions remain unchanged. Production history now uses
+[canonical history restoration](recovery-action-history.md). Materialization
 bookkeeping and activation remain pending. See [staged bundle retention](staged-recovery-bundles.md).
 
 The capture prototype now exercises durable epoch transitions. Persistent guards
@@ -1878,6 +1893,8 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Refuse manifest publication when triggers or host byte reads change other owners or upload records. Preserve exact unrelated SQL values across every owner and upload state, including unsafe integer timestamps, adjacent REAL values, text and blobs. Verify rollback on native and Node WASM adapters and keep explicit multi-owner transfers within one transaction.
 - [x] Copy complete published-bundle image requirements into a staged destination under explicit complete or shared-only identities. Commit protection before file creation, publish exact immutable bytes without overwrites, reuse verified finals and archives, preserve interruption evidence and pending pins after failures, and serialize final retention with cleanup.
 - [x] Retain all eight bundle payloads and their index in staged complete or shared-only destinations after image installation. Reopen without source catalogs or files, verify trusted descriptors and exact SQL states, preserve interrupted evidence and recheck file identities and destination protection without installing production history or activating writes.
+- [x] Restore canonical originals, executions and sealed effects from staged bundles in complete and shared-only modes. Require complete origins, validate isolated run endpoints and a temporary ledger, preserve exact sequence integers and tagged attribution, and roll back ledger and sequence changes together. Recheck destination artifact identities, retained protection and physical images under the writer lock without source access. Refuse partial or conflicting ledgers and preserve later history and receiving edits on matching retries.
+- [ ] Install persistent materialization selection and bookkeeping from the verified staged bundle before recovery activation.
 - [x] Expose opt-in canonical SQL capture through the public actions entry and connect it to the Node effect-set image host. Own metadata and catalogs eagerly, select invocation and complete effect image requirements, preserve immutable image identities and verify real repair, finalized composition plans, transient images, file refusals and atomic commit rollback. Require portable coverage in native, WASM and browser CI gates and packed public consumers.
 - [x] Connect prototype baseline and effect-set publication to local manifest ownership. Verify protected files, atomic staging handoff and upload completion, cleanup contention and retained images after history is deselected.
 - [x] Recheck capture receipts after prototype baseline and action ownership publication. Preserve exact history, execution metadata, schema, guards, epochs, migration state, sequence and shared rows. Verify callback and ledger-trigger rollback, earlier retained history and connection flags on native and Node WASM, and require the suite in every capture gate.

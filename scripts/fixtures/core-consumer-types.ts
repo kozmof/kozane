@@ -264,6 +264,9 @@ import {
   parseRecoveryBundleIndex,
   parseRecoveryBundleCheckpoint,
   parseRecoveryBundleSources,
+  installRecoveryActionHistory,
+  type RecoveryActionHistoryOptions,
+  type RecoveryActionHistoryInstallation,
   requireRecoveryBundleCheckpoint,
   type RecoveryBundleIndex,
   type RecoveryBundleCheckpoint,
@@ -1442,7 +1445,26 @@ void captureActionHistoryArchives(
         currentAssets: assets.currentAssets.payload,
         runAssets: assets.runAssets.payload,
       });
-      void describeRecoveryBundleIndex(assets.runAssets.checkpoint, contents);
+      void describeRecoveryBundleIndex(assets.runAssets.checkpoint, contents).then((bundle) => {
+        const request: RecoveryActionHistoryOptions = {
+          index: bundle.index,
+          checkpoint: bundle.checkpoint,
+          expected: captured.local.snapshot.identity,
+          destinationExpected: captured.local.snapshot.identity,
+          mode: "complete",
+          contents,
+          verify: async (tx) => {
+            void tx;
+          },
+        };
+        void installRecoveryActionHistory(db, async () => db, request).then((result) => {
+          const installed: RecoveryActionHistoryInstallation = result;
+          const changed: boolean = installed.changed;
+          void changed;
+          // @ts-expect-error Installed inventories are immutable.
+          installed.effectSetIds.push("changed");
+        });
+      });
       // @ts-expect-error Parsed source inventories are immutable.
       contents.runAssets = assets.runAssets.payload;
       // @ts-expect-error Parsed local rows remain immutable.

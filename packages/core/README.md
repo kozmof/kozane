@@ -110,6 +110,11 @@ eight-file save and protected verification workflow.
 source contents or publication state. The Node host can
 [assemble the registered canonical bundle](../../docs/action-history-recovery-bundles.md)
 and return only after published files and image protection pass a fresh read.
+`installRecoveryActionHistory` restores originals and sealed runs into matching
+staged destinations after isolated SQL validation. It preserves exact sequence
+integers, tagged attribution and later receiving edits on retry. The Node host
+also verifies destination artifacts and protected images under the writer lock.
+See [canonical history restoration](../../docs/recovery-action-history.md).
 See [durable history storage](../../docs/action-history-storage.md) and
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 
@@ -172,7 +177,8 @@ payload references and their exact combined image requirements to an independent
 content descriptor. The Node host can
 [publish registered bundles](../../docs/recovery-bundles.md) after verifying all
 source contents, exact original bindings and protected image bytes. Destination
-image installation is described below. Required history and activation remain pending.
+image installation and canonical history restoration are described below.
+Activation remains pending.
 
 [One-time local installation](../../docs/local-recovery-installation.md) stages
 exact local rows and a destination-owned record in one commit. It requires an
@@ -181,7 +187,8 @@ validate a published bundle before this step. Matching retries preserve later
 edits. Continue with [shared projection staging](../../docs/shared-recovery-installation.md)
 after matching local installation. It preserves current local metadata and commits
 exact shared rows with its own immutable destination record. Continue with
-destination images below. Required history, bookkeeping and activation remain pending.
+destination images below. Canonical history restoration follows artifact
+retention. Bookkeeping and activation remain pending.
 [Shared-only staging](../../docs/shared-only-recovery-installation.md) uses an
 independently trusted receiving identity and starts without source-device local
 attachments. It requires a new empty destination and preserves later edits on

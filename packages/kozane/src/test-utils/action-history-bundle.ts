@@ -4,7 +4,9 @@ import { describeActionHistoryArchiveAssets } from "../../../core/src/actions/ac
 import { describeRecoveryBundleIndex } from "../../../core/src/actions/recovery-bundle-index.js";
 import type { AssetManifest } from "../../../core/src/actions/asset-manifest.js";
 
-export async function actionHistoryBundleFixture(options: { catalog?: AssetManifest } = {}) {
+export async function actionHistoryBundleFixture(
+  options: { catalog?: AssetManifest; baselineOnly?: boolean; noRuns?: boolean } = {},
+) {
   const source = await actionHistoryArchiveImageFixture(options),
     assets = await describeActionHistoryArchiveAssets(source.sources, source.catalog),
     contents = {

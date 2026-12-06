@@ -106,4 +106,6 @@ An index file is not an installation receipt. A retained image owner is not
 activation authority. Every load verifies the complete artifact set and the
 chosen destination root again. Retention does not install production history
 tables or materialization bookkeeping, select an epoch, join a sync hub or
-activate application writes. Those steps remain pending.
+activate application writes. Use [canonical history restoration](recovery-action-history.md)
+to install the archived ledger from destination artifacts. Materialization
+bookkeeping and activation remain separate work.

@@ -1,0 +1,420 @@
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { sql } from "drizzle-orm";
+import { actionHistoryBundleFixture } from "../../test-utils/action-history-bundle.js";
+import { createTestDB } from "../../test-utils/db.js";
+import { captureHistoryWriterState as snapshot } from "../../test-utils/action-history-writer.js";
+import {
+  createDatabaseAdapter,
+  withReadTx,
+  withTx,
+  type DB,
+  type DatabaseHandle,
+} from "../../../../core/src/database.js";
+import {
+  installRecoveryActionHistory,
+  type RecoveryActionHistoryOptions,
+} from "../../../../core/src/actions/recovery-action-history.js";
+import { installLocalRecoverySnapshot } from "../../../../core/src/actions/local-recovery-installation.js";
+import { installSharedRecoverySnapshot } from "../../../../core/src/actions/shared-recovery-installation.js";
+import { installSharedOnlyRecoverySnapshot } from "../../../../core/src/actions/shared-only-recovery-installation.js";
+import { readActionHistoryReceipt } from "../../../../core/src/actions/history-writer.js";
+import { readActionHistoryRoot } from "../../../../core/src/actions/history-reader.js";
+import { actionHistoryTableNames } from "../../../../core/src/actions/history-tables.js";
+import { defineActionRegistry } from "../../../../core/src/actions/registry.js";
+import { runActionGroup } from "../../../../core/src/actions/execution.js";
+import { createActionBindings } from "../../../../core/src/actions/bindings.js";
+import { createActionHistoryCaptureHooks } from "../../../../core/src/actions/history-capture.js";
+import { migrations } from "../../../../core/src/generated/migrations.js";
+
+beforeEach(async () => {
+  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+const database = async () => (await createTestDB()) as unknown as DB;
+async function fixture(
+  mode: "complete" | "shared-only" = "complete",
+  options: { noOrigins?: boolean; unprepared?: boolean } = {},
+) {
+  const source = await actionHistoryBundleFixture(
+      options.noOrigins ? { baselineOnly: true, noRuns: true } : {},
+    ),
+    destination = await database(),
+    expected = source.captured.local.snapshot.identity,
+    destinationExpected = mode === "complete" ? expected : { ...expected, deviceId: "receiving" },
+    factory = vi.fn(database),
+    checkpoint = source.bundle.checkpoint;
+  if (!options.unprepared) {
+    if (mode === "complete") {
+      await installLocalRecoverySnapshot(
+        destination,
+        factory,
+        source.contents.localSnapshot,
+        checkpoint,
+        expected,
+      );
+      await installSharedRecoverySnapshot(
+        destination,
+        factory,
+        source.contents.sharedHistory,
+        checkpoint,
+        expected,
+      );
+    } else
+      await installSharedOnlyRecoverySnapshot(
+        destination,
+        factory,
+        source.contents.sharedHistory,
+        checkpoint,
+        expected,
+        destinationExpected,
+      );
+  }
+  const digest = new Uint8Array(
+      await globalThis.crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(
+          JSON.stringify([
+            mode,
+            checkpoint.version,
+            checkpoint.byteLength,
+            checkpoint.sha256,
+            destinationExpected.workspaceId,
+            destinationExpected.deviceId,
+            destinationExpected.epochId,
+            destinationExpected.checkpointId,
+            destinationExpected.schemaId,
+          ]),
+        ),
+      ),
+    ),
+    owner =
+      "installed-recovery:v1:" +
+      Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  if (!options.unprepared)
+    await destination.run(
+      sql`INSERT INTO local_asset_manifest(owner_kind,owner_id,manifest,state,created_at,verified_at) VALUES('recovery',${owner},${JSON.stringify(source.bundle.index.manifest)},'retained',9007199254740993,9007199254740995)`,
+    );
+  factory.mockClear();
+  const request: RecoveryActionHistoryOptions = {
+    index: source.bundle.index,
+    checkpoint,
+    expected,
+    destinationExpected,
+    mode,
+    contents: source.contents,
+  };
+  return { source, destination, factory, request, owner };
+}
+async function receipt(db: DB) {
+  return withReadTx(db, (tx) => readActionHistoryReceipt(tx as any));
+}
+const protectedState = (value: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(value).filter(
+      ([name]) => !actionHistoryTableNames.includes(name) && name !== "sequence",
+    ),
+  );
+it.each(["complete", "shared-only"] as const)(
+  "restores exact canonical %s history, effect attribution and unsafe sequence integers",
+  async (mode) => {
+    const f = await fixture(mode),
+      before = await snapshot(f.destination),
+      source = await receipt(f.source.db),
+      installed = await installRecoveryActionHistory(f.destination, f.factory, f.request);
+    expect(installed).toMatchObject({
+      changed: true,
+      mode,
+      actionCount: 4,
+      executionCount: 6,
+      rootIds: ["image-root", "unselected-image-root"],
+      selectedEffectSetIds: ["later"],
+    });
+    expect(installed.effectSetIds).toEqual(["unselected-origin", "origin", "later"]);
+    const restored = await receipt(f.destination);
+    // Recovery payloads canonicalize tagged JSON field order. SQL identity and execution rows remain exact.
+    expect({ ...restored, action_effect: [] }).toEqual({ ...source, action_effect: [] });
+    for (const rootId of installed.rootIds)
+      expect(await readActionHistoryRoot(f.destination, rootId)).toEqual(
+        await readActionHistoryRoot(f.source.db, rootId),
+      );
+    expect(protectedState(await snapshot(f.destination))).toEqual(protectedState(before));
+    expect(
+      (
+        await f.destination.values(
+          sql`SELECT CAST(seq AS TEXT),typeof(seq) FROM sqlite_sequence WHERE name='action'`,
+        )
+      )[0],
+    ).toMatchObject({ 0: "9007199254740996", 1: "integer" });
+    const root = (await readActionHistoryRoot(f.destination, "image-root"))!;
+    expect(root.actions[2].input).toEqual({
+      reference: "kozane-image:/api/images/00000000-0000-4000-8000-000000000004.svg",
+    });
+    expect(root.effectSets.find((set) => set.id === "later")!.execution.executions).toHaveLength(2);
+    expect(Object.isFrozen(installed.effectSetIds)).toBe(true);
+  },
+);
+it("acknowledges exact rows without validation allocation and preserves later capture and local edits", async () => {
+  const f = await fixture("shared-only");
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await f.destination.run(sql`UPDATE card SET content='Later shared edit' WHERE id='retained'`);
+  await f.destination.run(
+    sql`INSERT INTO taskspace_local VALUES('receiving','local/later','workspace_relative',9007199254740995)`,
+  );
+  const schemaVersion = migrations.at(-1)!.idx,
+    registry = defineActionRegistry<{ noop: unknown }, {}>({
+      contractVersion: 1,
+      schemaVersions: [schemaVersion],
+      definitions: {
+        noop: { eligibility: "syncable", prepare: (input) => input, replay: async () => null },
+      },
+    });
+  await runActionGroup({
+    db: f.destination,
+    registry,
+    schemaVersion,
+    invocation: { id: "after-recovery", kind: "noop", contractVersion: 1, input: {} },
+    bindings: createActionBindings({
+      mode: "record",
+      allocateId: () => {
+        throw Error("Unexpected ID");
+      },
+      now: () => {
+        throw Error("Unexpected clock");
+      },
+    }),
+    createContext: () => ({}),
+    ...createActionHistoryCaptureHooks({
+      id: "after-recovery-set",
+      source: "origin",
+      deviceId: "receiving",
+      epochId: f.request.expected.epochId,
+      hlc: "after",
+      schemaVersion,
+    }),
+  });
+  const before = await snapshot(f.destination),
+    factory = vi.fn(async () => {
+      throw Error("Unexpected validation");
+    }),
+    verify = vi.fn(async () => {});
+  const result = await installRecoveryActionHistory(f.destination, factory, {
+    ...f.request,
+    verify,
+  });
+  expect(result.changed).toBe(false);
+  expect(factory).not.toHaveBeenCalled();
+  expect(verify).toHaveBeenCalledOnce();
+  expect(await snapshot(f.destination)).toEqual(before);
+  expect((await readActionHistoryRoot(f.destination, "after-recovery"))!.root.seq).toBe(
+    "9007199254740997",
+  );
+});
+it("rolls back history and sequence changes when the host verification refuses commit", async () => {
+  const f = await fixture(),
+    before = await snapshot(f.destination),
+    failure = Error("Physical evidence changed");
+  await expect(
+    installRecoveryActionHistory(f.destination, f.factory, {
+      ...f.request,
+      verify: async () => {
+        throw failure;
+      },
+    }),
+  ).rejects.toBe(failure);
+  expect(await snapshot(f.destination)).toEqual(before);
+  expect((await installRecoveryActionHistory(f.destination, f.factory, f.request)).changed).toBe(
+    true,
+  );
+});
+it("refuses host changes to exact protected observations and rolls back the entire attempt", async () => {
+  const f = await fixture(),
+    before = await snapshot(f.destination);
+  await expect(
+    installRecoveryActionHistory(f.destination, f.factory, {
+      ...f.request,
+      verify: async (tx) => {
+        await tx.run(sql`UPDATE taskspace_local SET last_seen_at=9007199254740995`);
+      },
+    }),
+  ).rejects.toThrow("protected rows");
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("preserves a matching acknowledgement when its host callback fails", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  const before = await snapshot(f.destination),
+    failure = Error("Revalidation failed");
+  await expect(
+    installRecoveryActionHistory(f.destination, f.factory, {
+      ...f.request,
+      verify: async () => {
+        throw failure;
+      },
+    }),
+  ).rejects.toBe(failure);
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("refuses unrelated or partial existing history before validation and never merges it", async () => {
+  const f = await fixture();
+  await f.destination.run(
+    sql`INSERT INTO action(seq,id,root_id,parent_id,kind,contract_ver,input,generated,hlc,device_id,epoch_id,schema_ver) VALUES(1,'foreign','foreign',NULL,'noop',1,'{}','{}','clock','device','epoch',${migrations.at(-1)!.idx})`,
+  );
+  const before = await snapshot(f.destination);
+  await expect(installRecoveryActionHistory(f.destination, f.factory, f.request)).rejects.toThrow(
+    "partial or conflicting",
+  );
+  expect(f.factory).not.toHaveBeenCalled();
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it.each([false, true])(
+  "refuses an invalid sequence high-water mark after restoration=%s",
+  async (restored) => {
+    const f = await fixture("shared-only");
+    if (restored) {
+      await installRecoveryActionHistory(f.destination, f.factory, f.request);
+      await f.destination.run(sql`UPDATE sqlite_sequence SET seq=1 WHERE name='action'`);
+    } else {
+      await f.destination.run(
+        sql`INSERT INTO sqlite_sequence(name,seq) VALUES('action',9007199254740995)`,
+      );
+    }
+    f.factory.mockClear();
+    const before = await snapshot(f.destination);
+    await expect(installRecoveryActionHistory(f.destination, f.factory, f.request)).rejects.toThrow(
+      "high-water mark",
+    );
+    expect(f.factory).not.toHaveBeenCalled();
+    expect(await snapshot(f.destination)).toEqual(before);
+  },
+);
+it("requires matching committed staging metadata", async () => {
+  const f = await fixture("complete", { unprepared: true }),
+    before = await snapshot(f.destination);
+  await expect(installRecoveryActionHistory(f.destination, f.factory, f.request)).rejects.toThrow(
+    "matching local and shared",
+  );
+  expect(f.factory).not.toHaveBeenCalled();
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("requires the original staging mode and independently chosen receiving identity", async () => {
+  const f = await fixture(),
+    before = await snapshot(f.destination);
+  await expect(
+    installRecoveryActionHistory(f.destination, f.factory, { ...f.request, mode: "shared-only" }),
+  ).rejects.toThrow("conflicts");
+  await expect(
+    installRecoveryActionHistory(f.destination, f.factory, {
+      ...f.request,
+      destinationExpected: { ...f.request.destinationExpected, deviceId: "foreign" },
+    }),
+  ).rejects.toThrow("originating device");
+  expect(f.factory).not.toHaveBeenCalled();
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("refuses released destination protection without reactivating the owner", async () => {
+  const f = await fixture();
+  await f.destination.run(
+    sql`UPDATE local_asset_manifest SET state='released',released_at=123,release_reason='Reviewed release' WHERE owner_id=${f.owner}`,
+  );
+  const before = await snapshot(f.destination);
+  await expect(installRecoveryActionHistory(f.destination, f.factory, f.request)).rejects.toThrow(
+    "retained destination",
+  );
+  expect(f.factory).not.toHaveBeenCalled();
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("refuses archives without complete origins before SQL validation", async () => {
+  const f = await fixture("shared-only", { noOrigins: true }),
+    before = await snapshot(f.destination);
+  await expect(installRecoveryActionHistory(f.destination, f.factory, f.request)).rejects.toThrow(
+    "exactly one origin",
+  );
+  expect(f.factory).not.toHaveBeenCalled();
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("refuses changed source bytes against their independent bundle expectation before SQL allocation", async () => {
+  const f = await fixture(),
+    request = structuredClone(f.request) as any;
+  request.contents.originalActions.actions[1].input.reference = "Changed";
+  await expect(installRecoveryActionHistory(f.destination, f.factory, request)).rejects.toThrow();
+  expect(f.factory).not.toHaveBeenCalled();
+  expect((await f.destination.values(sql`SELECT count(*) FROM action`))[0][0]).toBe(0);
+});
+it("owns every expectation, source and verification callback before hashing yields", async () => {
+  const f = await fixture(),
+    request = structuredClone(f.request) as any,
+    verify = vi.fn(async () => {}),
+    unexpected = vi.fn(async () => {
+      throw Error("Unexpected callback");
+    });
+  request.verify = verify;
+  const digest = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle);
+  let changed = false;
+  vi.spyOn(globalThis.crypto.subtle, "digest").mockImplementation(async (algorithm, bytes) => {
+    if (!changed) {
+      changed = true;
+      request.contents.runArchive.effectSets.length = 0;
+      request.destinationExpected.deviceId = "changed";
+      request.checkpoint.sha256 = "f".repeat(64);
+      request.verify = unexpected;
+    }
+    return digest(algorithm, bytes);
+  });
+  const result = await installRecoveryActionHistory(f.destination, f.factory, request);
+  expect(result.actionCount).toBe(4);
+  expect(verify).toHaveBeenCalledOnce();
+  expect(unexpected).not.toHaveBeenCalled();
+});
+it("refuses the live destination as a validation database", async () => {
+  const f = await fixture(),
+    before = await snapshot(f.destination);
+  await expect(
+    installRecoveryActionHistory(f.destination, async () => f.destination, f.request),
+  ).rejects.toThrow("separate database");
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("rolls back commit failure and permits a fresh complete retry", async () => {
+  const f = await fixture(),
+    before = await snapshot(f.destination),
+    db = createDatabaseAdapter(new Proxy(f.destination, {}), {
+      read: (work) => withReadTx(f.destination, (tx) => work(tx as unknown as DatabaseHandle)),
+      write: (work) =>
+        withTx(f.destination, async (tx) => {
+          const result = await work(tx);
+          if ((result as any)?.changed === true) {
+            await tx.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
+            await tx.run(
+              sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+            );
+            await tx.run(sql`INSERT INTO deferred_child VALUES('absent')`);
+          }
+          return result;
+        }),
+    });
+  await expect(installRecoveryActionHistory(db, f.factory, f.request)).rejects.toThrow();
+  expect(await snapshot(f.destination)).toEqual(before);
+  expect((await installRecoveryActionHistory(f.destination, f.factory, f.request)).changed).toBe(
+    true,
+  );
+});
+it("withholds live writes after isolated validation transaction completion fails", async () => {
+  const f = await fixture(),
+    factory = async () => {
+      const validation = await database();
+      return createDatabaseAdapter(new Proxy(validation, {}), {
+        read: (work) => withReadTx(validation, (tx) => work(tx as unknown as DatabaseHandle)),
+        write: (work) =>
+          withTx(validation, async (tx) => {
+            await work(tx);
+            throw Error("Validation commit failed");
+          }),
+      });
+    };
+  await expect(installRecoveryActionHistory(f.destination, factory, f.request)).rejects.toThrow(
+    "Validation commit failed",
+  );
+  expect((await f.destination.values(sql`SELECT count(*) FROM action`))[0][0]).toBe(0);
+});

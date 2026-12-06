@@ -305,14 +305,16 @@ failed commits and refuses changed source, directory and file identities.
 The [destination staging workflow](action-history-recovery-staging.md) then
 coordinates complete or shared-only rows, protected images and retained
 artifacts. Matching retries preserve later edits, and completed destinations can
-be revalidated without the source workspace. Production history installation and
-activation remain separate work.
+be revalidated without the source workspace.
+[Canonical history restoration](recovery-action-history.md) then installs the
+archived originals and sealed runs while preserving receiving rows and later
+history. Materialization bookkeeping and activation remain separate work.
 
 ## Remaining integration
 
 Production integration must bind workspace and epoch authority and enroll capture.
 Initial baseline activation and image retention, default application routing,
-migration transitions, durable outcomes, restoration installation and sync
+migration transitions, durable outcomes, materialization selection and sync
 bookkeeping remain separate work.
 
 The fixed native, WASM and browser capture gates include storage constraints,

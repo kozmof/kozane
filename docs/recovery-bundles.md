@@ -167,6 +167,8 @@ the complete artifacts without the original workspace database or files.
 The [canonical staging workflow](action-history-recovery-staging.md) coordinates
 these row, image and artifact phases and verifies the completed destination
 before returning success. It preserves earlier stages for matching retries.
-Automatic capture, required history, bookkeeping and
-activation remain separate requirements. Pending filesystem operations remain
+Continue with [canonical history restoration](recovery-action-history.md) to
+install originals and sealed runs from the staged destination artifacts.
+Automatic capture, materialization bookkeeping and activation remain separate
+requirements. Pending filesystem operations remain
 recovery data and are not executed by publication or loading.

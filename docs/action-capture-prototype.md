@@ -44,7 +44,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 76 suite files from
+All three commands use the same 77 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -640,3 +640,11 @@ catalog bindings, temporary destination evidence, eager input ownership, all
 nine read limits and separate validation factories. A WASM destination and WASM
 validation databases use the same staged artifact workflow. See
 [canonical destination staging](action-history-recovery-staging.md).
+
+The portable history restoration suite installs complete origins, archived runs
+and exact unsafe sequence integers into both staging modes. It checks rollback,
+conflicting ledgers, retained image authority, validation failures and retries
+that preserve later captured history and receiving edits. The Node staging suite
+also restores history after the source goes offline and refuses changed artifact
+identities and protected image bytes. See
+[canonical history restoration](recovery-action-history.md).

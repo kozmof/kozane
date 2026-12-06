@@ -125,9 +125,10 @@ never clears interruption evidence or replaces conflicting bytes automatically.
 Shared-only staging retains the originating local snapshot as an artifact but
 does not install its paths, uploads, pending operations or catalog authority.
 Complete staging preserves the original local data. Both modes retain archived
-originals and runs as verified files without installing production history or
-materialization bookkeeping.
+originals and runs as verified files. Continue with
+[canonical history restoration](recovery-action-history.md) to install the sealed
+ledger from those destination artifacts.
 
 The workflow performs no pending filesystem operations and grants no epoch or
-write authority. Workspace enrollment, production guards, required history and
-bookkeeping installation, and recovery activation remain separate work.
+write authority. Workspace enrollment, production guards, materialization
+bookkeeping and recovery activation remain separate work.
