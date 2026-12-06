@@ -38,11 +38,16 @@ live reconstruction before hashing and preserves the existing payload formats.
 The four checkpoint descriptors can now register atomically with exact catalog
 and canonical-row receipts. Matching retries preserve opaque metadata, partial
 chains can be completed, and conflicting contents, trigger interference and
-failed commits roll back all new registrations. Host baseline authority, image
-retention and activation remain pending. The Node host can now validate and save
+failed commits roll back all new registrations. Host baseline authority and
+activation remain pending. The Node host can now validate and save
 the four registered checkpoint payloads together, retain immutable files after
 interruption or a failed commit, and reopen them without source arrays. Image
-protection, complete bundle publication and activation remain separate work.
+requirements can now be derived from all four verified sources and an immutable
+catalog, including skipped originals, transient effects and active local pins.
+The existing Node workflow saves the asset payload and commits protection before
+byte verification. Missing-byte and failed-commit retries retain pending pins
+after prior transfer release and cleanup. Baseline authority, broader retained
+history integration, complete bundle publication and activation remain separate work.
 Version 1 client envelopes and sync classifications have compile-time coverage.
 Versioned registry selection, complete routing checks, replay-safe allocation
 bindings, import timestamp resolution and the tagged row codec are implemented
@@ -1740,6 +1745,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Connect canonical action history to combined recovery capture through a public consistent-read boundary. Own a trusted baseline and ordered expected counts, load selected roots on the same snapshot, preserve skipped originals and exact global sequences, verify live reconstruction before hashing and return the four existing local, shared, execution and original descriptors. Refuse stale, partial or incompatible selections without writes. Verify native competing commits, hashing after read completion and public packed libsql/WASM consumers. Preserve existing parent-relation limits and leave baseline authority, image retention, publication and activation separate.
 - [x] Register the four trusted local, shared, execution and original-action checkpoint descriptors atomically. Own and validate identity, selection and nested source bindings before SQL, preserve matching existing records and opaque timestamps, complete partial matching chains and recheck exact catalog, canonical-row, migration, schema and sequence receipts. Verify trigger interference, failed commits, owning-transaction rollback, concurrent file connections and restart retries. Keep payload retention, image protection and activation separate.
 - [x] Save and reopen the four registered canonical checkpoint payloads through one Node host workflow. Own inputs, identity and independent limits before asynchronous work, verify the complete source chain and all hashes before isolated SQL validation, bind workspace and recovery directories, and recheck all files and catalog expectations before success. Preserve immutable prefixes and temporary evidence after failures, support matching explicit retries, withhold success after failed commits and verify native/WASM validation and existing loader compatibility. Keep image protection, broader retained history, complete bundles and activation separate.
+- [x] Derive existing recovery asset payloads from all four verified canonical checkpoint sources and independently trusted descriptors. Own sources and catalogs before hashing, cover baseline rows, complete selected effects, actual inputs, skipped originals and active local requirements, refuse missing descriptors and immutable local collisions, and omit unrelated catalog entries. Verify native/WASM and packed public consumers. Save and reserve through the existing Node workflow, release prior transfer protection only after reservation commits, and preserve pending pins through cleanup, missing-byte refusals and failed final commits. Keep unselected row runs, baseline authority, complete bundles and activation separate.
 - [x] Add an internal versioned local snapshot format and capture helper with complete table coverage, exact tagged values, checkpoint selection and identity checks. Verify concurrent checkpoint reads and refuse malformed transport without changing source data.
 - [x] Validate local snapshot rows in a separate empty database under canonical SQL constraints. Compare exact tagged read-back, roll back temporary rows and refuse success after connection, cleanup or commit failures.
 - [x] Refuse temporary objects and incomplete or mismatched migration history before local validation. Recheck capture schema after checkpoint readers, read main local tables explicitly, preserve evidence after refused validation or reader-side schema changes, and require native and Node WASM coverage in the fixed capture gates.

@@ -54,7 +54,9 @@ const catalogs = [
 ] as const;
 const excluded = new Set(catalogs.map((entry) => entry.table));
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
-function descriptors(input: unknown): ActionHistoryCheckpointDescriptors {
+export function parseActionHistoryCheckpointDescriptors(
+  input: unknown,
+): ActionHistoryCheckpointDescriptors {
   const value = fields(input, ["local", "shared", "executions", "actions"]);
   const local = parseLocalRecoveryCheckpoint(value.local),
     shared = parseSharedRecoveryCheckpoint(value.shared),
@@ -115,7 +117,7 @@ export function rememberActionHistoryCheckpoint(
   db: DB,
   input: ActionHistoryCheckpointDescriptors,
 ): Promise<RememberedActionHistoryCheckpoint> {
-  const owned = descriptors(input);
+  const owned = parseActionHistoryCheckpointDescriptors(input);
   return withTx(db, (tx) => register(tx, owned));
 }
 /** The caller owns commit and must propagate failures so the owning transaction rolls back. */
@@ -125,7 +127,7 @@ export function rememberActionHistoryCheckpointInTx(
 ): Promise<RememberedActionHistoryCheckpoint> {
   if (isDatabaseHandle(tx))
     throw new SharedRecoveryError("Checkpoint registration requires an owning transaction");
-  return register(tx, descriptors(input));
+  return register(tx, parseActionHistoryCheckpointDescriptors(input));
 }
 async function requireStorage(tx: Tx) {
   if ((await tx.values(sql`SELECT 1 FROM sqlite_temp_schema LIMIT 1`)).length)

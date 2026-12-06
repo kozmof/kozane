@@ -118,7 +118,7 @@ The payload formats and areas remain unchanged. Existing registered payload
 loaders can read these files. The workflow changes no application rows or
 checkpoint registrations and invokes no pending file-operation handlers.
 
-Image manifests, protected image bytes, broader retained history, complete bundle
-publication and recovery activation remain separate steps. Continue with
-[checkpoint images](recovery-checkpoint-images.md) after establishing those
-requirements. A successful four-file save is not a complete bundle receipt.
+Continue with [canonical checkpoint images](action-history-checkpoint-images.md)
+to derive manifests from these four verified sources and protect their bytes.
+Broader retained history, complete bundle publication and recovery activation
+remain separate steps. A successful four-file save is not a complete bundle receipt.

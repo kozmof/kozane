@@ -7,6 +7,10 @@ Use `reserveRegisteredRecoveryCheckpointImages` and
 [local snapshot](local-recovery-payloads.md) and
 [shared row history](shared-recovery-payloads.md).
 
+For canonical action history, first
+[derive the asset payload from the four checkpoint sources](action-history-checkpoint-images.md).
+That workflow includes skipped original inputs and active local requirements.
+
 ## Prepare trusted requirements
 
 Supply `root`, the trusted catalog `db`, the host's `expected` checkpoint identity

@@ -22,6 +22,7 @@ pnpm exec vitest run --config vitest.source.config.ts --maxWorkers=1 \
   packages/kozane/src/lib/server/action-history-checkpoint.test.ts \
   packages/kozane/src/lib/server/action-history-checkpoint-store.test.ts \
   packages/kozane/src/lib/server/action-history-checkpoint-payloads.test.ts \
+  packages/kozane/src/lib/server/action-history-checkpoint-images.test.ts \
   packages/kozane/src/cli/lib/action-history-image-capture.test.ts \
   packages/kozane/src/lib/server/image-crash.test.ts \
   packages/kozane/src/services/action-projection.test.ts \
@@ -40,7 +41,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 72 suite files from
+All three commands use the same 73 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -585,3 +586,13 @@ prefixes and temporary evidence, failed commits, source changes, file and
 workspace replacement and complete refusal when any file is missing. This Node
 host suite runs separately from browser capture checks. See
 [complete checkpoint payloads](action-history-checkpoint-payloads.md).
+
+The portable checkpoint asset suite derives exact baseline, selected-set and
+combined requirements from verified canonical sources. It covers transient
+effects, changed actual inputs, skipped originals, active local pins, inactive
+identity collisions, missing descriptors and caller mutation while hashing.
+Packed consumers verify the public recovery export on libsql and WASM. The
+separate Node image suite saves all sources and manifests, commits pending
+protection before prior transfer release, verifies cleanup protection and
+retains pending owners after missing-byte and failed-commit refusals. See
+[canonical checkpoint images](action-history-checkpoint-images.md).

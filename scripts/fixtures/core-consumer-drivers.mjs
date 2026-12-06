@@ -10,6 +10,7 @@ import { getTableConfig } from "drizzle-orm/sqlite-core";
 import { prepareSharedImportInput } from "@kozane/core";
 import {
   captureActionHistoryCheckpoint,
+  describeActionHistoryCheckpointAssets,
   rememberActionHistoryCheckpoint,
   requireStoredSharedRecoveryActionCheckpoint,
   parseSharedRecoveryProjection,
@@ -814,6 +815,18 @@ for (const driver of ["libsql", "wasm"]) {
       executions: canonicalCheckpoint.executions.checkpoint,
       actions: canonicalCheckpoint.actions.checkpoint,
     };
+    const checkpointAssets = await describeActionHistoryCheckpointAssets(
+      {
+        localSnapshot: canonicalCheckpoint.local.snapshot,
+        sharedHistory: canonicalCheckpoint.shared.payload,
+        executions: canonicalCheckpoint.executions.payload,
+        actions: canonicalCheckpoint.actions.payload,
+        checkpoints: checkpointDescriptors,
+      },
+      { version: 1, entries: [] },
+    );
+    assert.deepEqual(checkpointAssets.payload.manifest, { version: 1, entries: [] });
+    assert.deepEqual(checkpointAssets.checkpoint.binding.checkpoint, checkpointDescriptors.shared);
     assert.deepEqual(await rememberActionHistoryCheckpoint(db, checkpointDescriptors), {
       checkpoints: checkpointDescriptors,
       changed: true,
@@ -832,5 +845,5 @@ for (const driver of ["libsql", "wasm"]) {
   }
 }
 console.log(
-  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay, durable SQL capture, retained-history reading and replay, canonical recovery checkpoint capture and atomic registration, and rollback checks.",
+  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay, durable SQL capture, retained-history reading and replay, canonical recovery checkpoint capture, image manifests, atomic registration, and rollback checks.",
 );

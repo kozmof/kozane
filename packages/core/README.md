@@ -88,6 +88,12 @@ for the existing parent-relation limit and host responsibilities.
 transaction. It completes matching partial chains, preserves existing metadata
 and refuses conflicting contents or changed SQL receipts. Retain payloads and
 images separately. See [checkpoint registration](../../docs/recovery-checkpoint-capture.md#register-a-complete-checkpoint).
+`describeActionHistoryCheckpointAssets` derives the existing recovery asset
+payload from all four verified contents, independently trusted descriptors and
+an image catalog. It includes transient effects, skipped original inputs and
+active local requirements. It performs no SQL or image reads. See
+[checkpoint image protection](../../docs/action-history-checkpoint-images.md)
+for the Node save, reserve and verify sequence and broader-history limits.
 See [durable history storage](../../docs/action-history-storage.md) and
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 

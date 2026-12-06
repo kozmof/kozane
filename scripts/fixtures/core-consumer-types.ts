@@ -86,6 +86,8 @@ import {
   captureLocalRecoveryCheckpoint,
   captureRecoveryCheckpoint,
   captureActionHistoryCheckpoint,
+  describeActionHistoryCheckpointAssets,
+  type ActionHistoryCheckpointAssetSources,
   rememberActionHistoryCheckpoint,
   rememberActionHistoryCheckpointInTx,
   type ActionHistoryCheckpointDescriptors,
@@ -1401,6 +1403,21 @@ void captureActionHistoryCheckpoint(
     executions: captured.executions.checkpoint,
     actions: captured.actions.checkpoint,
   };
+  const assetSources: ActionHistoryCheckpointAssetSources = {
+    localSnapshot: captured.local.snapshot,
+    sharedHistory: captured.shared.payload,
+    executions: captured.executions.payload,
+    actions: captured.actions.payload,
+    checkpoints: descriptors,
+  };
+  void describeActionHistoryCheckpointAssets(assetSources, { version: 1, entries: [] }).then(
+    (assets) => {
+      const hash: string = assets.checkpoint.sha256;
+      void hash;
+      // @ts-expect-error Derived image manifests are immutable.
+      assets.payload.manifest.entries.push({});
+    },
+  );
   void rememberActionHistoryCheckpoint(db, descriptors).then(
     (saved: RememberedActionHistoryCheckpoint) => {
       const changed: boolean = saved.changed;

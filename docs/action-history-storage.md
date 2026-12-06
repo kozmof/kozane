@@ -285,8 +285,10 @@ and partial matching chains can be completed in one commit. See
 [complete checkpoint registration](recovery-checkpoint-capture.md#register-a-complete-checkpoint).
 The Node [complete payload workflow](action-history-checkpoint-payloads.md)
 validates and saves all four registered files, preserves interruption evidence
-and reopens without captured arrays. Image protection and complete bundle
-publication remain separate steps.
+and reopens without captured arrays. The public
+[checkpoint image producer](action-history-checkpoint-images.md) derives their
+baseline, selected-set, original-input and active local requirements for existing
+protected byte verification. Complete bundle publication remains separate work.
 
 ## Remaining integration
 
