@@ -78,6 +78,12 @@ in one snapshot. It preserves exact sequence strings and full tagged effects
 and refuses pending or malformed history. Replay uses the original root
 invocation and its complete binding map. Hosts still select the baseline and
 materialization order and validate the complete projection.
+`captureActionHistoryCheckpoint` in the recovery entry captures matching local
+rows, selected canonical effects, actual executions and original actions in one
+read snapshot. Supply a trusted baseline and ordered expected counts. The helper
+verifies exact live reconstruction before hashing four existing descriptors.
+See [canonical checkpoint capture](../../docs/recovery-checkpoint-capture.md#capture-from-canonical-action-history)
+for the existing parent-relation limit and host responsibilities.
 See [durable history storage](../../docs/action-history-storage.md) and
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 

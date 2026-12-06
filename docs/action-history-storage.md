@@ -269,6 +269,16 @@ verify a complete shared state. Recovery still needs a trusted baseline,
 independently chosen sets and full projection reconstruction and validation.
 The reader supplies no workspace, epoch, image-file or replay authority.
 
+## Capture a canonical recovery checkpoint
+
+Use `captureActionHistoryCheckpoint` from `@kozane/core/recovery` to combine
+selected canonical effects, execution records and originals with a local
+snapshot. The host supplies a trusted baseline, materialization order and
+expected counts through the same read snapshot. The helper verifies the exact
+live shared rows and returns four existing content descriptors after read
+completion. See [canonical checkpoint capture](recovery-checkpoint-capture.md#capture-from-canonical-action-history)
+for ownership, source admission and the existing parent-relation limit.
+
 ## Remaining integration
 
 Production integration must bind workspace and epoch authority and enroll capture.

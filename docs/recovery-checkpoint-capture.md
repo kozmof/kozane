@@ -17,6 +17,62 @@ const captured = await captureRecoveryCheckpoint(
 );
 ```
 
+## Capture from canonical action history
+
+Use `captureActionHistoryCheckpoint` from `@kozane/core/recovery` when the source
+uses canonical action history. It returns the existing local and shared results
+plus `executions` and `actions`, each with its existing payload and descriptor.
+All four contents come from one read transaction. Hashing starts after that read
+and adapter cleanup succeed.
+
+Supply a trusted baseline and ordered selection through the read callback.
+
+```ts
+const captured = await captureActionHistoryCheckpoint(
+  db,
+  expectedIdentity,
+  readBaselineAndMaterialization,
+);
+```
+
+`readBaselineAndMaterialization(tx)` returns an
+`ActionHistoryCheckpointSelection`. Its `baseline` has `id` and a complete
+`projection`. Its ordered `effectSets` entries contain `id`, `rootId`,
+`effectCount` and a positive `executionCount`. Establish counts from trusted
+completed records independently of the arrays that the helper loads. Keep
+mutable source reads on the supplied facade. Independently retained immutable
+baseline artifacts must already be verified and protected by the host.
+
+The helper owns the callback result before reading canonical roots on the same
+snapshot. It requires the exact canonical schema, complete migration history,
+no temporary objects and a clear record context, including for baseline-only
+capture. It repeats admission after owning the callback result. Extra host
+schema objects are outside this boundary's contract. The generic callback API
+below still supports independent host history tables.
+
+Every selected set must belong to its declared root and have the expected row
+and execution counts. Roots must belong to the checkpoint's epoch and schema.
+Their original device metadata can differ from the checkpoint device. A pending
+set on a selected root refuses capture. Selection order controls reconstruction
+and local snapshot IDs. Original actions follow exact first-record sequence
+order across roots, including children skipped by selected later executions.
+
+The selected row effects must reconstruct every current shared row exactly from
+the baseline. Wrong before images, stale selections, unsupported values and
+changed live rows refuse capture before hashing. Baseline-only selections and
+sets with no row effects remain valid. No-effect sets still retain their actual
+executions and original records.
+
+The existing original-action payload requires actual parents to match original
+parents. Canonical history can retain a later execution with a different parent,
+but this combined export refuses that case before hashing. It preserves the
+existing recovery format and its validation rules.
+
+The returned descriptors use the existing canonical formats and version numbers.
+They can enter the existing catalog and payload workflows. The helper performs
+no registration, image reservation, publication or installation. The host still
+owns baseline retention, materialization authority and recovery activation.
+
 ## Supply a trusted history reader
 
 The host establishes the workspace, device, epoch, checkpoint and current bundled

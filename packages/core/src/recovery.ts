@@ -290,3 +290,9 @@ export {
   inspectRecoveryStagingDestination,
   type RecoveryStagingDestination,
 } from "./actions/recovery-staging-destination.js";
+
+export {
+  captureActionHistoryCheckpoint,
+  type ActionHistoryCheckpointSelection,
+  type CapturedActionHistoryCheckpoint,
+} from "./actions/action-history-checkpoint.js";

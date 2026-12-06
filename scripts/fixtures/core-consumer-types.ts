@@ -85,6 +85,9 @@ import {
 import {
   captureLocalRecoveryCheckpoint,
   captureRecoveryCheckpoint,
+  captureActionHistoryCheckpoint,
+  type ActionHistoryCheckpointSelection,
+  type CapturedActionHistoryCheckpoint,
   type CapturedRecoveryCheckpoint,
   type RecoveryCheckpointHistory,
   validateStoredLocalRecoveryCheckpoint,
@@ -1371,4 +1374,23 @@ void readActionHistoryRoot(db, "root").then((history) => {
   history.root.seq = "1";
   // @ts-expect-error Returned set inventories are immutable.
   history.effectSets.push({});
+});
+
+const canonicalHistorySelection: ActionHistoryCheckpointSelection = {
+  baseline: { id: "baseline", projection: sharedProjection },
+  effectSets: [{ id: "set", rootId: "root", effectCount: 0, executionCount: 1 }],
+};
+void captureActionHistoryCheckpoint(
+  db,
+  checkpoint.identity,
+  async () => canonicalHistorySelection,
+).then((result) => {
+  const captured: CapturedActionHistoryCheckpoint = result;
+  void captured.local.snapshot.selection;
+  void captured.shared.projection;
+  void captured.executions.payload.effectSets[0]?.executions;
+  const sequence: string | undefined = captured.actions.payload.actions[0]?.seq;
+  void sequence;
+  // @ts-expect-error Captured original inventories are immutable.
+  captured.actions.payload.actions.push({});
 });

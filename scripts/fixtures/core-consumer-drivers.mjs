@@ -9,6 +9,11 @@ import { sql } from "drizzle-orm";
 import { getTableConfig } from "drizzle-orm/sqlite-core";
 import { prepareSharedImportInput } from "@kozane/core";
 import {
+  captureActionHistoryCheckpoint,
+  parseSharedRecoveryProjection,
+  requireSharedRecoveryActionCheckpoint,
+} from "@kozane/core/recovery";
+import {
   createActionBindings,
   createActionHistoryCaptureHooks,
   readActionHistoryRoot,
@@ -738,11 +743,74 @@ for (const driver of ["libsql", "wasm"]) {
       }),
     );
     assert.equal((await readActionHistoryRoot(db, retained.root.id)).effectSets.length, 2);
+    const canonicalCheckpoint = await captureActionHistoryCheckpoint(
+      db,
+      {
+        workspaceId: "packed-workspace",
+        deviceId: "packed-device",
+        epochId: "packed-epoch",
+        checkpointId: `packed-checkpoint-${driver}`,
+        schemaId: migrations.at(-1).id,
+      },
+      async (tx) => {
+        const count = (
+          await tx.values(
+            sql`SELECT (SELECT count(*) FROM action_effect WHERE effect_set_id=${publication.id}),(SELECT count(*) FROM action_execution WHERE effect_set_id=${publication.id})`,
+          )
+        )[0];
+        return {
+          baseline: {
+            id: "packed-baseline",
+            projection: parseSharedRecoveryProjection({
+              version: 1,
+              rowEncodingVersion: 1,
+              schemaId: migrations.at(-1).id,
+              tables: [
+                "namespace",
+                "scope",
+                "scope_area",
+                "partition",
+                "layer",
+                "warp",
+                "inventory",
+                "taskspace",
+                "card",
+                "glue",
+                "glue_rel",
+                "scope_rel",
+              ].map((name) => ({
+                name,
+                rows: publication.baseline
+                  .filter((entry) => entry.table === name)
+                  .map((entry) => entry.row),
+              })),
+            }),
+          },
+          effectSets: [
+            {
+              id: publication.id,
+              rootId: retained.root.id,
+              effectCount: Number(count[0]),
+              executionCount: Number(count[1]),
+            },
+          ],
+        };
+      },
+    );
+    assert.equal(canonicalCheckpoint.actions.payload.actions.length, 2);
+    assert.equal(canonicalCheckpoint.executions.payload.effectSets[0].id, publication.id);
+    await requireSharedRecoveryActionCheckpoint(
+      canonicalCheckpoint.actions.payload,
+      canonicalCheckpoint.actions.checkpoint,
+      canonicalCheckpoint.local.snapshot.identity,
+      canonicalCheckpoint.executions.payload,
+      canonicalCheckpoint.shared.payload,
+    );
     assert.deepEqual(await taskspaces.prune(db, context, "already-absent"), { ok: true });
   } finally {
     engine.close();
   }
 }
 console.log(
-  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay, durable SQL capture, retained-history reading and replay, and rollback checks.",
+  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay, durable SQL capture, retained-history reading and replay, canonical recovery checkpoints, and rollback checks.",
 );

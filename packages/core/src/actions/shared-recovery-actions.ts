@@ -238,7 +238,7 @@ function requireOriginals(
 /** Internal relation check shared by selected and retained execution preparation. Inputs are already owned. */
 export function requireRecoveryActionOriginals(
   actions: readonly SharedRecoveryActionRecord[],
-  executions: SharedRecoveryExecutionHistory,
+  executions: Pick<SharedRecoveryExecutionHistory, "effectSets">,
 ) {
   const originals = new Map(actions.map((original) => [original.id, original]));
   for (const set of executions.effectSets) {

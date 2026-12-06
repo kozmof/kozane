@@ -81,7 +81,8 @@ export async function readActionHistoryRoot(
     ? withReadTx(db as DB, (tx) => readRoot(tx, wanted))
     : readRoot(db as Tx | ReadTx, wanted);
 }
-async function readRoot(tx: Tx | ReadTx, rootId: string): Promise<ActionHistoryRoot | null> {
+/** Internal admission shared by canonical root and checkpoint readers. */
+export async function requireActionHistoryReadState(tx: Tx | ReadTx): Promise<void> {
   await requireRecoveryDestinationSchema(tx);
   const context = await rows(tx, "action_context", sql``);
   if (
@@ -95,6 +96,9 @@ async function readRoot(tx: Tx | ReadTx, rootId: string): Promise<ActionHistoryR
     count(context[0], "next_execution_ord") !== 0
   )
     throw new ActionHistoryReadError("History inspection requires a clear record context");
+}
+async function readRoot(tx: Tx | ReadTx, rootId: string): Promise<ActionHistoryRoot | null> {
+  await requireActionHistoryReadState(tx);
   const originals = await rows(
     tx,
     "action",
