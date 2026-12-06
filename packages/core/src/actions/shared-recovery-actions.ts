@@ -140,7 +140,7 @@ export function parseRecoveryOriginalActionRecords(
   input: unknown,
   selectedIdsInOrder: readonly string[],
   rootIds: readonly string[],
-  identity: LocalRecoveryIdentity,
+  identity: Pick<LocalRecoveryIdentity, "epochId" | "schemaId">,
 ): readonly SharedRecoveryActionRecord[] {
   const selectedIds = new Set(selectedIdsInOrder),
     byId = new Map<string, SharedRecoveryActionRecord>();

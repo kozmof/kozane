@@ -225,6 +225,50 @@ epoch metadata. It does not discover descriptors or retain the initial baseline.
 See [captured standalone repair](action-execution-scopes.md#run-standalone-inventory-repair-through-capture)
 for the owning host boundary.
 
+## Read retained roots
+
+Import `readActionHistoryRoot` from `@kozane/core/actions` to read a root's
+original actions and completed execution sets. Pass a registered database to open
+one read snapshot, or pass an existing read or owning transaction to reuse its
+snapshot. The reader changes no rows or connection flags. Reading inside an
+owning transaction does not establish that its commit will succeed.
+
+A missing root returns `null`. A child ID, pending set, missing origin or malformed
+record refuses the read. Inspection requires the canonical current schema,
+complete migration history, no temporary objects and a clear record context.
+Historical records from another schema remain outside this reader's contract.
+
+The immutable result contains `root`, `actions` and `effectSets`. Originals follow
+first-record sequence order and keep `seq` as a decimal string. Each set retains
+its source, complete row `effects` and an `execution` with actual invocations,
+used bindings and effect attribution. Later sets preserve changed child inputs
+and skipped children without replacing original records. Sets are sorted by ID
+for inspection. Choose materialization order explicitly in the host.
+
+The reader checks metadata against the original root, origin membership,
+parent and binding relations, consecutive ordinals, complete row images, key
+agreement and each touched row's image chain within a set. SQL storage classes,
+int64 values, REAL bits, Unicode, embedded NULs and BLOBs remain tagged. Ambiguous
+or noncanonical stored JSON refuses inspection.
+
+For replay, extract the invocation fields and create fresh bindings from the
+original root's complete map.
+
+```ts
+const history = await readActionHistoryRoot(db, rootId);
+if (history) {
+  const { id, kind, contractVersion, input, generated } = history.root;
+  const invocation = { id, kind, contractVersion, input };
+  const bindings = createActionBindings({ mode: "replay", bindings: generated });
+  // Supply invocation and bindings to the trusted host's replay session.
+}
+```
+
+Structural inspection does not authenticate externally supplied history or
+verify a complete shared state. Recovery still needs a trusted baseline,
+independently chosen sets and full projection reconstruction and validation.
+The reader supplies no workspace, epoch, image-file or replay authority.
+
 ## Remaining integration
 
 Production integration must bind workspace and epoch authority and enroll capture.

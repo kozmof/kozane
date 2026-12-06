@@ -31,7 +31,7 @@ import { createActionHistoryCaptureHooks } from "../../../core/src/actions/histo
 type Context = { db: Tx; actions: ActionFrameAccess };
 type Effect = OriginHistoryPublication["effects"][number];
 const metadata = { deviceId: "device", epochId: "epoch", hlc: "1:0", schemaVersion: 40 };
-export async function captureHistorySharedRows(tx: Tx): Promise<ProjectionRow[]> {
+export async function captureHistorySharedRows(tx: Tx | ReadTx): Promise<ProjectionRow[]> {
   const rows: ProjectionRow[] = [];
   for (const table of sharedRecoveryPlan.loadOrder) {
     for (const row of await tx.values(

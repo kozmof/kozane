@@ -49,6 +49,7 @@ import { cards, namespaces, taskspaces } from "@kozane/core/services";
 import {
   createActionBindings,
   createActionHistoryCaptureHooks,
+  readActionHistoryRoot,
   effectAssetNames,
   selectAssetManifest,
   type ActionHistoryCaptureReceipt,
@@ -1359,3 +1360,15 @@ const oldExact: CompositionOptionsV6<typeof context, {}> = {
   },
 };
 void oldExact;
+
+void readActionHistoryRoot(db, "root").then((history) => {
+  if (!history) return;
+  const seq: string = history.root.seq;
+  void createActionBindings({ mode: "replay", bindings: history.root.generated });
+  void seq;
+  void history.effectSets[0]?.effects[0]?.before;
+  // @ts-expect-error Read snapshots preserve immutable first-record sequences.
+  history.root.seq = "1";
+  // @ts-expect-error Returned set inventories are immutable.
+  history.effectSets.push({});
+});

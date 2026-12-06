@@ -73,6 +73,11 @@ durable publication. An optional trusted callback receives an immutable
 invocations and full before and after images. Hosts still supply trusted
 metadata, verify files and own commit. Workspace enrollment, default capture
 routing, baseline activation and sync queues remain pending.
+`readActionHistoryRoot` reads immutable originals and completed execution sets
+in one snapshot. It preserves exact sequence strings and full tagged effects
+and refuses pending or malformed history. Replay uses the original root
+invocation and its complete binding map. Hosts still select the baseline and
+materialization order and validate the complete projection.
 See [durable history storage](../../docs/action-history-storage.md) and
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 

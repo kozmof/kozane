@@ -37,7 +37,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 69 suite files from
+All three commands use the same 70 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -548,3 +548,11 @@ through the serialized host. They verify retained images after the last live
 reference disappears, missing, changed and symlinked bytes, and failed outer
 commits. Packed libsql and WASM consumers also exercise the public capture hooks.
 See [canonical image capture](action-history-storage.md#retain-images-with-canonical-capture).
+
+The canonical reader suite verifies one-snapshot inspection, unchanged database
+state, exact first-record sequences and full SQL images, immutable results,
+no-effect executions and changed or skipped later children. It refuses pending
+sets, missing root executions, malformed metadata, duplicate JSON,
+invalid bindings, broken image chains and effect attribution. Packed libsql and
+WASM consumers replay a root loaded from canonical history. See
+[retained-root reading](action-history-storage.md#read-retained-roots).

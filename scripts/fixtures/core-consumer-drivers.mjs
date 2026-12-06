@@ -11,6 +11,7 @@ import { prepareSharedImportInput } from "@kozane/core";
 import {
   createActionBindings,
   createActionHistoryCaptureHooks,
+  readActionHistoryRoot,
   effectAssetNames,
   selectAssetManifest,
   createServiceActionRegistryV3,
@@ -706,11 +707,42 @@ for (const driver of ["libsql", "wasm"]) {
       )[0][0],
       1,
     );
+    const retained = await readActionHistoryRoot(db, captured.invocation.id);
+    assert.equal(retained.actions.length, 2);
+    assert.equal(retained.root.seq, "1");
+    assert.deepEqual(retained.root.input, captured.invocation.input);
+    assert.deepEqual(retained.root.generated, captured.generated);
+    assert.equal(retained.effectSets[0].source, "origin");
+    assert.ok(retained.effectSets[0].effects.length > 0);
+    assert.equal(await readActionHistoryRoot(db, "absent-history-root"), null);
+    await withActionReplayTransaction(db, (session) =>
+      session.replay({
+        registry,
+        schemaVersion,
+        invocation: {
+          id: retained.root.id,
+          kind: retained.root.kind,
+          contractVersion: retained.root.contractVersion,
+          input: retained.root.input,
+        },
+        bindings: createActionBindings({ mode: "replay", bindings: retained.root.generated }),
+        createContext,
+        ...createActionHistoryCaptureHooks({
+          id: `packed-rebase-${driver}`,
+          source: "rebase",
+          deviceId: retained.root.deviceId,
+          epochId: retained.root.epochId,
+          hlc: retained.root.hlc,
+          schemaVersion,
+        }),
+      }),
+    );
+    assert.equal((await readActionHistoryRoot(db, retained.root.id)).effectSets.length, 2);
     assert.deepEqual(await taskspaces.prune(db, context, "already-absent"), { ok: true });
   } finally {
     engine.close();
   }
 }
 console.log(
-  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay, durable SQL capture and rollback checks.",
+  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay, durable SQL capture, retained-history reading and replay, and rollback checks.",
 );
