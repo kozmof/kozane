@@ -111,6 +111,13 @@ export {
 export { ActionContractRequiredError } from "./actions/registry.js";
 export { ActionScopeRequiredError } from "./actions/allocations.js";
 export { ActionWriteError } from "./actions/write-policy.js";
+export { effectAssetNames, selectAssetManifest } from "./actions/asset-manifest.js";
+export {
+  createActionHistoryCaptureHooks,
+  ActionHistoryCaptureError,
+  type ActionHistoryCaptureOptions,
+  type ActionHistoryCaptureReceipt,
+} from "./actions/history-capture.js";
 export { composeActionsV3 } from "./actions/composition-v3.js";
 export {
   defineCompositionReader,

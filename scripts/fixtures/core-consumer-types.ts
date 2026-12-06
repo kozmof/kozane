@@ -48,6 +48,10 @@ import { createServiceContext, withTx, withReadTx, records, type DB } from "@koz
 import { cards, namespaces, taskspaces } from "@kozane/core/services";
 import {
   createActionBindings,
+  createActionHistoryCaptureHooks,
+  effectAssetNames,
+  selectAssetManifest,
+  type ActionHistoryCaptureReceipt,
   createServiceActionRegistryV3,
   createServiceActionRegistryV4,
   createServiceActionRegistryV5,
@@ -1203,6 +1207,28 @@ void runActionGroup(actionOptions).then((group: ActionGroupResult) => {
   // @ts-expect-error Recorded root inputs and identities are immutable.
   group.invocation.id = "changed";
 });
+const historyCapture = createActionHistoryCaptureHooks(
+  {
+    id: "captured-import",
+    source: "origin",
+    deviceId: "device",
+    epochId: "epoch",
+    hlc: "1:0",
+    schemaVersion: 40,
+  },
+  async (tx, receipt: ActionHistoryCaptureReceipt) => {
+    void tx.values;
+    void receipt.invocation.input;
+    void receipt.effects[0]?.before;
+    const required = effectAssetNames([receipt.invocation, ...receipt.executions], receipt.effects);
+    void selectAssetManifest({ version: 1, entries: [] }, required);
+    // @ts-expect-error Capture identities and image inventories are immutable.
+    receipt.id = "changed";
+    // @ts-expect-error Capture effects cannot be appended by the local publisher.
+    receipt.effects.push({});
+  },
+);
+void runActionGroup({ ...actionOptions, ...historyCapture });
 const actionComposition: CompositionOptionsV3<typeof context, {}> = {
   db,
   id: "composition",

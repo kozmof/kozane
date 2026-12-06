@@ -19,6 +19,7 @@ pnpm exec vitest run --config vitest.source.config.ts --maxWorkers=1 \
   packages/kozane/src/lib/server/action-epoch-restart.test.ts \
   packages/kozane/src/lib/server/action-epoch-image-retention.test.ts \
   packages/kozane/src/lib/server/action-initialization.test.ts \
+  packages/kozane/src/cli/lib/action-history-image-capture.test.ts \
   packages/kozane/src/lib/server/image-crash.test.ts \
   packages/kozane/src/services/action-projection.test.ts \
   packages/kozane/src/services/action-restoration-plan.test.ts
@@ -36,7 +37,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 68 suite files from
+All three commands use the same 69 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -534,7 +535,16 @@ original inputs, bindings and sequences. It covers changed and skipped children,
 no-effect roots, replay savepoint rollback, failed commits and trusted local
 publication. See [later execution sets](action-history-storage.md#publish-later-execution-sets).
 
-The automatic history capture suite verifies internal temporary SQL guards across
+The automatic history capture suite verifies temporary SQL guards across
 all 12 shared tables, handler attribution, exact intermediate images, physical
 trigger order and publication into canonical history. It requires rollback and
 temporary-object cleanup on failure. See [capture hooks](action-history-storage.md#capture-sql-while-handlers-run).
+
+The portable canonical image bridge suite verifies public composition capture,
+finalized child-plan validation, invocation and intermediate image selection,
+owned catalogs, missing descriptors and released-owner identity collisions.
+Separate native filesystem tests run real standalone repair and composition
+through the serialized host. They verify retained images after the last live
+reference disappears, missing, changed and symlinked bytes, and failed outer
+commits. Packed libsql and WASM consumers also exercise the public capture hooks.
+See [canonical image capture](action-history-storage.md#retain-images-with-canonical-capture).

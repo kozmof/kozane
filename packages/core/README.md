@@ -64,11 +64,16 @@ the five local file recovery handlers explicitly. Use persistence hooks to publi
 captured history in the owning transaction. Schema 40 adds durable history tables,
 and internal history writers publish trusted origin, rebase and authoritative
 capture receipts in the owning transaction while preserving original records.
-Internal opt-in capture hooks now collect these receipts with temporary SQL
-guards and remove the capture objects before durable publication.
-Production capture integration, enrollment and sync queues remain pending.
-See [durable history storage](../../docs/action-history-storage.md). Production routing
-remains pending. See
+Import `createActionHistoryCaptureHooks` from `@kozane/core/actions` to collect
+these receipts with temporary SQL guards. Pass its hooks to the owning group or
+composition and propagate failures. The hooks remove temporary objects before
+durable publication. An optional trusted callback receives an immutable
+`ActionHistoryCaptureReceipt` for local publication in the same transaction.
+`effectAssetNames` and `selectAssetManifest` select image descriptors from
+invocations and full before and after images. Hosts still supply trusted
+metadata, verify files and own commit. Workspace enrollment, default capture
+routing, baseline activation and sync queues remain pending.
+See [durable history storage](../../docs/action-history-storage.md) and
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 
 The recovery entry prepares shared projections and local checkpoints for trusted

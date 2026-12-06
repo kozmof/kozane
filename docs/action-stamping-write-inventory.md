@@ -84,13 +84,17 @@ and rolls back rows, history and ownership after image, SQL, publication or comm
 failures. No-op requests retain their execution with an empty manifest. Native
 process tests cover six crash boundaries, exact signed 64-bit timestamps, cleanup
 contention and restart without duplicate captured execution. Production CLI
-capture routing remains pending. See
+capture routing remains pending. The canonical
+`createActionHistoryImageCapture` factory now supplies public SQL capture hooks
+to this runner and to the shared image host. It selects required invocation and
+effect images from an owned catalog and retains them with canonical history.
+See [canonical image capture](action-history-storage.md#retain-images-with-canonical-capture) and
 [captured standalone repair](action-execution-scopes.md#run-standalone-inventory-repair-through-capture).
 
 Production capture routing, config and taskspace
-observation envelopes remain pending. Contract version persistence and
-group dispatch integration also remain pending. Do not submit work based only on
-a declaration's sync classification.
+observation envelopes remain pending. Canonical capture persists contract
+versions for opted-in groups. Default group publication remains pending. Do not
+submit work based only on a declaration's sync classification.
 
 The public `@kozane/core/actions` entry now exposes opt-in version 3 and 4 service
 execution, bindings, composition and replay sessions. Host integration can use

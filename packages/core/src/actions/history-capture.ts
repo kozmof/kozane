@@ -1,10 +1,11 @@
-/** Internal capture for one owning transaction. Workspace enrollment and persistent guards are separate. */
+/** Opt-in capture for one owning transaction. Workspace enrollment and persistent guards are separate. */
 import { sql } from "drizzle-orm";
 import type { Tx } from "../database.js";
 import { isDatabaseHandle } from "../database-handles.js";
 import { migrations } from "../generated/migrations.js";
 import { normalizeSchemaSql } from "../migrations/schema-reader.js";
-import { fields, id, integer, invocation } from "./recovery-action-data.js";
+import { array, fields, id, integer, invocation } from "./recovery-action-data.js";
+import { actionBindingPath, type ActionBindingMap } from "./bindings.js";
 import { configureActionConnection, verifyActionConnection } from "./connection.js";
 import { requireRecoveryDestinationSchema } from "./recovery-destination.js";
 import { sharedRecoveryPlan } from "./shared-recovery.js";
@@ -27,6 +28,8 @@ export interface ActionHistoryCaptureOptions {
   readonly hlc: string;
   readonly schemaVersion: number;
 }
+/** Immutable captured inputs, actual executions and complete shared row images for a trusted host. */
+export type ActionHistoryCaptureReceipt = OriginHistoryPublication;
 export class ActionHistoryCaptureError extends Error {
   override readonly name = "ActionHistoryCaptureError";
 }
@@ -179,10 +182,53 @@ function entryData(input: Entry): Entry {
   });
 }
 
+/** Recording fills the composition plan only after its direct children have completed. */
+function finalizedCompositionEntry(
+  entered: Entry,
+  input: unknown,
+  entries: readonly Entry[],
+  generated: ActionBindingMap,
+): Entry {
+  if (
+    entered.kind !== "system.compose" ||
+    entered.contractVersion > 7 ||
+    JSON.stringify(entered.input) !== '{"args":{},"body":{"children":[]}}'
+  )
+    return entered;
+  const value = fields(input, ["args", "body"]);
+  fields(value.args, []);
+  const children = array(fields(value.body, ["children"]).children);
+  const direct = entries.filter((entry) => entry.parentId === entered.id);
+  if (children.length !== direct.length)
+    throw new ActionHistoryCaptureError("Composition completion differs from its entered children");
+  for (const [n, input] of children.entries()) {
+    const child = fields(input, ["id", "path", "kind", "input"]),
+      entry = direct[n],
+      path = array(child.path);
+    if (
+      !path.length ||
+      path.some((key) => typeof key !== "string" || !key) ||
+      child.id !== entry.id ||
+      child.kind !== entry.kind ||
+      JSON.stringify(child.input) !== JSON.stringify(entry.input)
+    )
+      throw new ActionHistoryCaptureError("Composition completion differs from its entered child");
+    const binding =
+      generated[
+        actionBindingPath(entry.kind, "root", entered.kind, "child", ...(path as string[]))
+      ];
+    if (binding?.type !== "child-id" || binding.value !== entry.id)
+      throw new ActionHistoryCaptureError(
+        "Composition completion differs from its child binding path",
+      );
+  }
+  return Object.freeze({ ...entered, input });
+}
+
 /** Fresh hooks for one recording or replay attempt. The caller must propagate errors and own commit. */
 export function createActionHistoryCaptureHooks(
   input: ActionHistoryCaptureOptions,
-  publishLocal?: (tx: Tx, publication: OriginHistoryPublication) => Promise<void>,
+  publishLocal?: (tx: Tx, publication: ActionHistoryCaptureReceipt) => Promise<void>,
 ) {
   const value = fields(input, ["id", "source", "deviceId", "epochId", "hlc", "schemaVersion"]);
   if (value.source !== "origin" && value.source !== "rebase" && value.source !== "authoritative")
@@ -360,7 +406,11 @@ export function createActionHistoryCaptureHooks(
       );
       for (const [n, entry] of set.executions.entries()) {
         const { generated: _, ...actual } = entry;
-        if (JSON.stringify(actual) !== JSON.stringify(entries[n]))
+        const expected =
+          source === "origin" && n === 0
+            ? finalizedCompositionEntry(entries[n], actual.input, entries, entry.generated)
+            : entries[n];
+        if (JSON.stringify(actual) !== JSON.stringify(expected))
           throw new ActionHistoryCaptureError(
             "Capture execution differs from the entered invocation",
           );

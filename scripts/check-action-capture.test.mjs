@@ -29,11 +29,16 @@ test("all adapters retain the complete capture, restoration, asset and epoch gat
   );
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/taskspace-removal-action.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/taskspace-action.test.ts"));
-  assert.equal(new Set(captureSuites).size, 68);
+  assert.equal(new Set(captureSuites).size, 69);
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/action-history-schema.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/action-history-writer.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/action-history-later.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/action-history-capture.test.ts"));
+  assert.ok(
+    captureSuites.includes(
+      "packages/kozane/src/lib/server/action-history-image-capture.portable.test.ts",
+    ),
+  );
   assert.ok(captureSuites.includes("packages/kozane/src/cli/lib/namespace-seed-action.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/card-deletion-action.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/cli/lib/layer-move-action.test.ts"));
@@ -103,7 +108,11 @@ test("all adapters retain the complete capture, restoration, asset and epoch gat
       adapter !== "native",
     );
     assert.ok(
-      !args.some((arg) => arg.includes("/lib/server/")),
+      !args.some(
+        (arg) =>
+          arg.includes("/lib/server/") &&
+          arg !== "packages/kozane/src/lib/server/action-history-image-capture.portable.test.ts",
+      ),
       "Browser gate must not load Node host fixtures",
     );
     assert.ok(!args.includes("--passWithNoTests"));

@@ -19,11 +19,15 @@ Internal later-set publication now retains independent rebase and authoritative
 executions from a completed origin. It preserves original inputs, bindings and
 sequences while recording changed or skipped children, and verifies replay
 savepoint rollback, failed commits and local publication receipts.
-Internal opt-in capture hooks now collect SQL effects automatically within the
+Public opt-in capture hooks now collect SQL effects automatically within the
 owning transaction. Temporary guards cover all shared tables, preserve handler
 entry order and exact intermediate images, and publish through the durable
 writers after removing capture objects. Workspace enrollment, persistent guards
-and default application routing remain pending.
+and default application routing remain pending. The Node image adapter now
+connects canonical capture to retained effect-set manifests in the same
+transaction. Real repair and composition tests cover required, intermediate and
+input-only images, file refusal and failed commits. Baseline image activation
+remains separate work.
 Version 1 client envelopes and sync classifications have compile-time coverage.
 Versioned registry selection, complete routing checks, replay-safe allocation
 bindings, import timestamp resolution and the tagged row codec are implemented
@@ -1823,6 +1827,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Refuse manifest publication when triggers or host byte reads change other owners or upload records. Preserve exact unrelated SQL values across every owner and upload state, including unsafe integer timestamps, adjacent REAL values, text and blobs. Verify rollback on native and Node WASM adapters and keep explicit multi-owner transfers within one transaction.
 - [x] Copy complete published-bundle image requirements into a staged destination under explicit complete or shared-only identities. Commit protection before file creation, publish exact immutable bytes without overwrites, reuse verified finals and archives, preserve interruption evidence and pending pins after failures, and serialize final retention with cleanup.
 - [x] Retain all eight bundle payloads and their index in staged complete or shared-only destinations after image installation. Reopen without source catalogs or files, verify trusted descriptors and exact SQL states, preserve interrupted evidence and recheck file identities and destination protection without installing production history or activating writes.
+- [x] Expose opt-in canonical SQL capture through the public actions entry and connect it to the Node effect-set image host. Own metadata and catalogs eagerly, select invocation and complete effect image requirements, preserve immutable image identities and verify real repair, finalized composition plans, transient images, file refusals and atomic commit rollback. Require portable coverage in native, WASM and browser CI gates and packed public consumers.
 - [x] Connect prototype baseline and effect-set publication to local manifest ownership. Verify protected files, atomic staging handoff and upload completion, cleanup contention and retained images after history is deselected.
 - [x] Recheck capture receipts after prototype baseline and action ownership publication. Preserve exact history, execution metadata, schema, guards, epochs, migration state, sequence and shared rows. Verify callback and ledger-trigger rollback, earlier retained history and connection flags on native and Node WASM, and require the suite in every capture gate.
 - [x] Connect prototype epoch candidates to durable baseline image owners. Reserve protection before image reads, retain it with candidate publication, require exact retained protection at activation and preserve earlier owners and pins after failed validation or commits. Verify restart, cleanup contention and protection after the last live reference disappears.

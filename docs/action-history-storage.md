@@ -107,7 +107,7 @@ Propagate any publication error out of the owning transaction. A successful
 function return still requires the caller's commit to succeed. The writer accepts
 an existing transaction and refuses an ordinary database handle. It does not
 allocate identities or clocks, install capture triggers, enroll a workspace or
-track handler entry while handlers run. Use the internal capture hooks below to
+track handler entry while handlers run. Use the public capture hooks below to
 collect effects during handler execution. Workspace enrollment remains pending.
 
 ## Publish later execution sets
@@ -148,11 +148,10 @@ replay or activate capture or sync.
 
 ## Capture SQL while handlers run
 
-The internal `actions/history-capture.ts` module provides
-`createActionHistoryCaptureHooks`. Supply owned recording metadata and an explicit
-origin, rebase or authoritative source, then pass the returned `enter`, `leave`
-and `complete` hooks to the existing action group boundary. Use fresh hooks and
-bindings for every attempt.
+Import `createActionHistoryCaptureHooks` from `@kozane/core/actions`. Supply
+recording metadata and an explicit origin, rebase or authoritative source. Pass
+the returned `enter`, `leave` and `complete` hooks to the existing action group
+boundary. Use fresh hooks and bindings for every attempt.
 
 At root entry, the hooks require the canonical schema, complete migration history,
 both action connection flags, a clear persistent context and no existing temporary
@@ -168,7 +167,10 @@ marker cannot legitimize effects attributed to an inactive parent or returned
 child. Primary-key changes are refused, and writes after root leave are blocked
 until capture completes.
 
-Completion checks the entered invocations against the scope's execution records,
+Completion checks the entered invocations against the scope's execution records.
+For a recorded composition, it accepts the finalized root plan only when every
+direct child matches its entered identity, kind and input, in order, with the
+same child binding path. Other entered inputs must remain unchanged. It then
 normalizes every image through the tagged row codec and removes all temporary
 capture objects. The durable origin or later-set writer then verifies projection
 reconstruction and publishes in the same transaction. Unsupported intermediate
@@ -176,10 +178,12 @@ values refuse the root even when later SQL would cancel them out. Missing or
 changed guards, discontinuous counters and suppressed cleanup also refuse
 publication.
 
-The optional trusted local publisher receives an immutable capture receipt after
-temporary objects are removed. Keep image ownership and other local SQL work in
-that callback. Shared rows, history, migration rows and schema remain protected by
-publication receipts. The host still verifies image coverage and files.
+The optional trusted local publisher receives an immutable
+`ActionHistoryCaptureReceipt` after temporary objects are removed. The public
+entry also exports `ActionHistoryCaptureOptions` and `ActionHistoryCaptureError`.
+Keep image ownership and other local SQL work in that callback. Shared rows,
+history, migration rows and schema remain protected by publication receipts.
+The host still verifies image coverage and files.
 
 Handler failure, caught SQL errors, outstanding work, publication failure and a
 failed outer commit roll back application rows and history. Capture installation
@@ -187,18 +191,46 @@ and removal also belong to the transaction or replay savepoint, so failed attemp
 leave no capture objects behind. A failed replay root can be retried with fresh
 hooks after its savepoint rolls back.
 
-These hooks are opt-in and internal. They do not change the permanent schema,
+These hooks are opt-in. They do not change the permanent schema,
 install workspace-wide guards, enroll a workspace, replace historical timestamp
 fallbacks or block ordinary writes outside a captured group. Workspace and epoch
 authority, durable baseline activation and default application routing remain
 separate integration work. Browser execution of this path runs in CI.
 
+## Retain images with canonical capture
+
+The Node host's `createActionHistoryImageCapture(metadata, catalog)` connects
+these public hooks to the serialized image publication boundary. Pass its
+`ActionCaptureFactory` to `runWithCapturedActionImages` or
+`runCapturedInventoryRepair`. Create a fresh factory for each root attempt.
+The factory owns the metadata and validates and copies the complete catalog
+before asynchronous work. It accepts one owning publisher.
+
+At completion, it uses the public `effectAssetNames` and `selectAssetManifest`
+helpers to select descriptors required by the original root invocation, actual
+execution inputs and every full before and after image. This includes references
+used only by an invocation or an intermediate update. Unrelated catalog entries
+are omitted. A missing descriptor refuses publication.
+
+The owning host reserves the selected manifest, verifies physical image bytes
+and retains the effect-set owner in the same transaction as application rows and
+canonical history. Existing immutable name identities still apply after an owner
+is released. A no-effect root retains an empty manifest when it requires no
+invocation images. Missing, changed or symlinked files and failed commits roll
+back rows, history and new ownership together. Retained images remain protected
+from cleanup after their last live reference disappears.
+
+This adapter requires an explicitly supplied catalog and trusted workspace and
+epoch metadata. It does not discover descriptors or retain the initial baseline.
+See [captured standalone repair](action-execution-scopes.md#run-standalone-inventory-repair-through-capture)
+for the owning host boundary.
+
 ## Remaining integration
 
-Production integration must bind workspace and epoch authority, enroll capture
-and connect image retention. Initial baseline
-activation, migration transitions, durable outcomes,
-restoration installation and sync bookkeeping remain separate work.
+Production integration must bind workspace and epoch authority and enroll capture.
+Initial baseline activation and image retention, default application routing,
+migration transitions, durable outcomes, restoration installation and sync
+bookkeeping remain separate work.
 
 The fixed native, WASM and browser capture gates include storage constraints,
 publication, immutability, failed transaction and upgrade tests. Browser runtime

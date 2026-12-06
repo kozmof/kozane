@@ -10,6 +10,9 @@ import { getTableConfig } from "drizzle-orm/sqlite-core";
 import { prepareSharedImportInput } from "@kozane/core";
 import {
   createActionBindings,
+  createActionHistoryCaptureHooks,
+  effectAssetNames,
+  selectAssetManifest,
   createServiceActionRegistryV3,
   createServiceActionRegistryV4,
   createServiceActionRegistryV5,
@@ -516,7 +519,6 @@ for (const driver of ["libsql", "wasm"]) {
       undefined,
     );
     assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), retainedLocal);
-    assert.deepEqual(await taskspaces.prune(db, context, "already-absent"), { ok: true });
     const reattachRegistry = createServiceActionRegistryV6({
       "taskspaces.createFile": { recover },
       "taskspaces.saveFile": { recover },
@@ -648,10 +650,67 @@ for (const driver of ["libsql", "wasm"]) {
       exactRows,
     );
     assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), retainedLocal);
+    let publication;
+    let captureId = 0;
+    const capture = createActionHistoryCaptureHooks(
+      {
+        id: `packed-capture-${driver}`,
+        source: "origin",
+        deviceId: "packed-device",
+        epochId: "packed-epoch",
+        hlc: "1:0",
+        schemaVersion,
+      },
+      async (tx, receipt) => {
+        publication = receipt;
+        assert.equal((await tx.values(sql`SELECT count(*) FROM sqlite_temp_schema`))[0][0], 0);
+        assert.ok(Object.isFrozen(receipt.effects));
+        const required = effectAssetNames(
+          [receipt.invocation, ...receipt.executions],
+          receipt.effects,
+        );
+        assert.deepEqual(selectAssetManifest({ version: 1, entries: [] }, required), {
+          version: 1,
+          entries: [],
+        });
+      },
+    );
+    const captured = await composeActionsV3({
+      db,
+      id: `packed-capture-root-${driver}`,
+      registry,
+      schemaVersion,
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => `packed-capture-child-${++captureId}`,
+        now: () => 1700000000,
+      }),
+      value: context,
+      readers: {},
+      operation: async (actions) => {
+        await actions.dispatch(["rename"], "namespaces.rename", {
+          args: { namespaceId: ns.id },
+          body: { name: `Captured ${driver}` },
+        });
+      },
+      ...capture,
+    });
+    assert.equal(publication.invocation.id, captured.invocation.id);
+    assert.equal(publication.executions.length, 2);
+    assert.ok(publication.effects.length > 0);
+    assert.equal(
+      (
+        await db.values(
+          sql`SELECT count(*) FROM action_effect_set WHERE id=${`packed-capture-${driver}`} AND complete=1`,
+        )
+      )[0][0],
+      1,
+    );
+    assert.deepEqual(await taskspaces.prune(db, context, "already-absent"), { ok: true });
   } finally {
     engine.close();
   }
 }
 console.log(
-  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay and rollback checks.",
+  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay, durable SQL capture and rollback checks.",
 );
