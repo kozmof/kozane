@@ -23,6 +23,7 @@ pnpm exec vitest run --config vitest.source.config.ts --maxWorkers=1 \
   packages/kozane/src/lib/server/action-history-checkpoint-store.test.ts \
   packages/kozane/src/lib/server/action-history-checkpoint-payloads.test.ts \
   packages/kozane/src/lib/server/action-history-checkpoint-images.test.ts \
+  packages/kozane/src/lib/server/action-history-archive-images.test.ts \
   packages/kozane/src/cli/lib/action-history-image-capture.test.ts \
   packages/kozane/src/lib/server/image-crash.test.ts \
   packages/kozane/src/services/action-projection.test.ts \
@@ -41,7 +42,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 74 suite files from
+All three commands use the same 75 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -606,3 +607,13 @@ verification and isolated SQL endpoint validation accept the results. Separate
 Node file tests verify one snapshot across competing commits and hashing after
 read completion. Packed libsql and WASM consumers use the public capture API.
 See [canonical archive capture](action-history-archives.md).
+
+The portable archive asset suite derives current and broader manifests from all
+six verified sources. It checks independent per-run requirements, superseded
+transient images, unselected inputs, skipped originals, active local pins, exact
+unions, immutable identity collisions, changed contents and expectations, caller
+mutation and baseline-only or empty run selections. Packed consumers verify the
+public helper and existing broader manifest verification on libsql and WASM.
+Separate Node tests reopen all eight saved files, transfer image protection
+before cleanup and preserve pending owners after missing-byte and failed-commit
+refusals. See [canonical archive images](action-history-archive-images.md).

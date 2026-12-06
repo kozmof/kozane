@@ -99,6 +99,12 @@ an image catalog. It includes transient effects, skipped original inputs and
 active local requirements. It performs no SQL or image reads. See
 [checkpoint image protection](../../docs/action-history-checkpoint-images.md)
 for the Node save, reserve and verify sequence and broader-history limits.
+`describeActionHistoryArchiveAssets` derives both current and broader image
+manifests from the six archive sources and their independently trusted
+descriptors. It keeps per-run baselines, full effects, actual inputs and every
+archived original input beside current local requirements. See
+[canonical archive images](../../docs/action-history-archive-images.md) for the
+eight-file save and protected verification workflow.
 See [durable history storage](../../docs/action-history-storage.md) and
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 

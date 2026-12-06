@@ -314,3 +314,8 @@ export {
   type ActionHistoryArchivesSelection,
   type CapturedActionHistoryArchives,
 } from "./actions/action-history-archives.js";
+
+export {
+  describeActionHistoryArchiveAssets,
+  type ActionHistoryArchiveAssetSources,
+} from "./actions/action-history-archive-assets.js";

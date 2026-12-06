@@ -117,6 +117,7 @@ export async function actionHistoryCheckpointImageFixture(
     schemaVersion,
   };
   let initial = await baseline();
+  const originBaseline = initial;
   const original = await runActionGroup({
     db,
     registry,
@@ -179,5 +180,13 @@ export async function actionHistoryCheckpointImageFixture(
     actions: captured.actions.payload,
     checkpoints,
   };
-  return { db, captured, checkpoints, sources, catalog, original: original as ActionGroupResult };
+  return {
+    db,
+    captured,
+    checkpoints,
+    sources,
+    catalog,
+    original: original as ActionGroupResult,
+    baselines: { origin: originBaseline, selected: initial },
+  };
 }

@@ -294,6 +294,10 @@ Use [canonical archive capture](action-history-archives.md) to read broader
 originals and requested independent run contexts on the same snapshot as the
 current checkpoint. It preserves unselected roots and superseded runs without
 applying them. Hosts supply the original inventory, run counts and baselines.
+The [archive image producer](action-history-archive-images.md) derives current
+and broader manifests from those six sources. Existing saved-file and image
+workflows verify and protect the complete requirements before prior transfer
+owners are released.
 
 ## Remaining integration
 

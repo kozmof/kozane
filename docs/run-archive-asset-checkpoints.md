@@ -4,6 +4,10 @@ Run archive asset checkpoints bind image requirements to broader archived runs
 and first-recorded actions. They preserve each run's manifests beside the current
 shared and local requirements. Import the helpers from `@kozane/core/recovery`.
 
+For canonical archives, use the
+[archive image producer](action-history-archive-images.md) to derive current,
+per-run and original-input manifests from six verified sources and an image catalog.
+
 ## Prepare complete requirements
 
 Supply the exact [run archive binding](shared-recovery-run-archives.md#retain-trusted-run-descriptors)

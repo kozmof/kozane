@@ -187,6 +187,10 @@ coverage policy or complete bundle publication.
 
 ## Check saved broader run images
 
+For canonical history, first
+[derive the current and broader asset payloads](action-history-archive-images.md)
+from the six captured archive sources and their independently trusted descriptors.
+
 Save the matching [broader original-action archive](shared-recovery-action-archive-payloads.md),
 [run archive](shared-recovery-run-archive-payloads.md) and
 [run manifests](run-archive-asset-payloads.md). Add `actionArchiveMaxBytes`,

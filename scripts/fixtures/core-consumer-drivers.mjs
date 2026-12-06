@@ -13,6 +13,8 @@ import {
   captureActionHistoryArchives,
   requireSharedRecoveryRunArchiveCheckpoint,
   describeActionHistoryCheckpointAssets,
+  describeActionHistoryArchiveAssets,
+  requireRunArchiveAssetCheckpoint,
   rememberActionHistoryCheckpoint,
   requireStoredSharedRecoveryActionCheckpoint,
   parseSharedRecoveryProjection,
@@ -885,6 +887,37 @@ for (const driver of ["libsql", "wasm"]) {
     );
     assert.deepEqual(checkpointAssets.payload.manifest, { version: 1, entries: [] });
     assert.deepEqual(checkpointAssets.checkpoint.binding.checkpoint, checkpointDescriptors.shared);
+    const archiveAssets = await describeActionHistoryArchiveAssets(
+      {
+        localSnapshot: archivedCheckpoint.local.snapshot,
+        sharedHistory: archivedCheckpoint.shared.payload,
+        executions: archivedCheckpoint.executions.payload,
+        actions: archivedCheckpoint.actions.payload,
+        checkpoints: checkpointDescriptors,
+        actionArchive: archivedCheckpoint.actionArchive.payload,
+        runArchive: archivedCheckpoint.runArchive.payload,
+        actionArchiveCheckpoint: archivedCheckpoint.actionArchive.checkpoint,
+        runArchiveCheckpoint: archivedCheckpoint.runArchive.checkpoint,
+      },
+      { version: 1, entries: [] },
+    );
+    assert.deepEqual(archiveAssets.currentAssets, checkpointAssets);
+    assert.deepEqual(archiveAssets.runAssets.payload.manifest, { version: 1, entries: [] });
+    assert.equal(archiveAssets.runAssets.payload.history.effectSets.length, 2);
+    await requireRunArchiveAssetCheckpoint(
+      archiveAssets.runAssets.payload,
+      archiveAssets.runAssets.checkpoint,
+      archivedCheckpoint.local.snapshot.identity,
+      {
+        localSnapshot: archivedCheckpoint.local.snapshot,
+        sharedHistory: archivedCheckpoint.shared.payload,
+        executions: archivedCheckpoint.executions.payload,
+        originalActions: archivedCheckpoint.actions.payload,
+        actionArchive: archivedCheckpoint.actionArchive.payload,
+        runArchive: archivedCheckpoint.runArchive.payload,
+        currentAssets: archiveAssets.currentAssets.payload,
+      },
+    );
     assert.deepEqual(await rememberActionHistoryCheckpoint(db, checkpointDescriptors), {
       checkpoints: checkpointDescriptors,
       changed: true,
@@ -903,5 +936,5 @@ for (const driver of ["libsql", "wasm"]) {
   }
 }
 console.log(
-  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay, durable SQL capture, retained-history reading and replay, canonical recovery checkpoint and archive capture, image manifests, atomic registration, and rollback checks.",
+  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay, durable SQL capture, retained-history reading and replay, canonical recovery checkpoint and archive capture, current and broader image manifests, atomic registration, and rollback checks.",
 );

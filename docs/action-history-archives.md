@@ -106,8 +106,9 @@ trusted descriptors independently of transported contents. Capture performs no
 registration, image reservation, file publication or row installation.
 
 The [current checkpoint image producer](action-history-checkpoint-images.md)
-covers current selected effects and originals. Archived row runs require their
-own [run manifests](run-archive-asset-checkpoints.md) and
-[broader image protection](recovery-checkpoint-images.md#check-saved-broader-run-images).
+covers current selected effects and originals. Use the
+[archive image producer](action-history-archive-images.md) to derive both current
+and broader manifests from all six verified sources and an image catalog, then
+protect the complete requirements through the existing Node workflow.
 Complete bundle assembly, baseline activation, workspace enrollment and recovery
 activation remain separate work.

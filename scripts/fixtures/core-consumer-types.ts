@@ -90,6 +90,8 @@ import {
   type ActionHistoryArchivesSelection,
   type CapturedActionHistoryArchives,
   describeActionHistoryCheckpointAssets,
+  describeActionHistoryArchiveAssets,
+  type ActionHistoryArchiveAssetSources,
   type ActionHistoryCheckpointAssetSources,
   rememberActionHistoryCheckpoint,
   rememberActionHistoryCheckpointInTx,
@@ -1409,6 +1411,32 @@ void captureActionHistoryArchives(
   const sequence: string | undefined = captured.actionArchive.payload.actions[0]?.seq;
   void sequence;
   void captured.runArchive.checkpoint.sha256;
+  const archiveAssetSources: ActionHistoryArchiveAssetSources = {
+    localSnapshot: captured.local.snapshot,
+    sharedHistory: captured.shared.payload,
+    executions: captured.executions.payload,
+    actions: captured.actions.payload,
+    checkpoints: {
+      local: captured.local.checkpoint,
+      shared: captured.shared.checkpoint,
+      executions: captured.executions.checkpoint,
+      actions: captured.actions.checkpoint,
+    },
+    actionArchive: captured.actionArchive.payload,
+    runArchive: captured.runArchive.payload,
+    actionArchiveCheckpoint: captured.actionArchive.checkpoint,
+    runArchiveCheckpoint: captured.runArchive.checkpoint,
+  };
+  void describeActionHistoryArchiveAssets(archiveAssetSources, { version: 1, entries: [] }).then(
+    (assets) => {
+      const sha256: string = assets.runAssets.checkpoint.sha256;
+      void sha256;
+      // @ts-expect-error Broader manifest entries are immutable.
+      assets.runAssets.payload.manifest.entries.push({});
+      // @ts-expect-error Current manifest results are immutable.
+      assets.currentAssets.checkpoint.sha256 = "changed";
+    },
+  );
   // @ts-expect-error Captured run inventories are immutable.
   captured.runArchive.payload.effectSets.push({});
   // @ts-expect-error Captured original sequences are immutable.
