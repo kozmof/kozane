@@ -78,7 +78,18 @@ known historical expectations inspectable. Parsing alone does not establish
 source authenticity or coverage. Preparation and verification require the
 bundled schema. Unknown action kinds and positive contract versions remain data.
 
+`parseRecoveryBundleSources(input)` owns and freezes all eight source payloads.
+It requires the closed field inventory shown above and refuses getters without
+invoking them. It checks structure without authenticating hashes, source
+relations, image bytes or publication state. Use independently trusted
+expectations with preparation or verification to establish those relations.
+
 ## Continue bundle assembly
+
+For canonical history, use the
+[complete Node assembly workflow](action-history-recovery-bundles.md) after
+registering all eight source descriptors. It saves the original payloads,
+publishes the index and verifies the complete result before success.
 
 These helpers prepare and verify metadata. They perform no SQL validation,
 physical image reads, file publication, installation or activation.

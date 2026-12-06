@@ -123,5 +123,6 @@ unselected images through cleanup and refused retention.
 See [saved broader manifests](run-archive-asset-payloads.md) and
 [broader image protection](recovery-checkpoint-images.md#check-saved-broader-run-images)
 for file, archive and retry rules. This workflow covers the trusted archive
-inventory. Complete bundle assembly, baseline authority, workspace enrollment
-and recovery activation remain separate work.
+inventory. Continue with [complete bundle assembly](action-history-recovery-bundles.md)
+to save all eight registered payloads and publish a verified index. Baseline
+authority, workspace enrollment and recovery activation remain separate work.

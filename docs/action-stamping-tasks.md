@@ -46,8 +46,8 @@ requirements can now be derived from all four verified sources and an immutable
 catalog, including skipped originals, transient effects and active local pins.
 The existing Node workflow saves the asset payload and commits protection before
 byte verification. Missing-byte and failed-commit retries retain pending pins
-after prior transfer release and cleanup. Baseline authority, complete bundle
-assembly and activation remain separate work.
+after prior transfer release and cleanup. Baseline authority and activation
+remain separate work.
 Canonical archive capture now combines those four current sources with broader
 originals and explicitly requested run contexts under one read snapshot. It
 preserves unselected roots and skipped inputs, checks independent run baselines,
@@ -58,6 +58,12 @@ all six verified sources. It preserves per-run coverage and all archived inputs,
 omits unrelated catalog entries and feeds the existing eight-file image workflow.
 Native checks reopen the saved sources, commit broader protection before transfer
 release and preserve pending pins through cleanup, missing bytes and failed commits.
+The complete Node assembly workflow now saves all eight registered canonical
+payloads, publishes their index and reopens the full bundle before success. It
+owns inputs and limits eagerly, validates every SQL endpoint before file work,
+tracks source and directory identities and preserves interruption evidence and
+prior image owners for explicit retries. Workspace enrollment and activation
+remain pending.
 Version 1 client envelopes and sync classifications have compile-time coverage.
 Versioned registry selection, complete routing checks, replay-safe allocation
 bindings, import timestamp resolution and the tagged row codec are implemented
@@ -1758,6 +1764,7 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Derive existing recovery asset payloads from all four verified canonical checkpoint sources and independently trusted descriptors. Own sources and catalogs before hashing, cover baseline rows, complete selected effects, actual inputs, skipped originals and active local requirements, refuse missing descriptors and immutable local collisions, and omit unrelated catalog entries. Verify native/WASM and packed public consumers. Save and reserve through the existing Node workflow, release prior transfer protection only after reservation commits, and preserve pending pins through cleanup, missing-byte refusals and failed final commits. Keep unselected row runs, baseline authority, complete bundles and activation separate.
 - [x] Capture broader canonical originals and independent run contexts alongside all four current checkpoint sources in one consistent read. Own trusted original and run inventories and complete per-run baselines before further reads, require current selection coverage and exact counts and provenance, preserve unselected roots, skipped inputs and exact global sequences, and verify archived reconstruction and selected before-states without applying extra runs. Hash only after read commit and cleanup, preserve existing archive formats and parent-relation limits, and verify native/WASM, competing file commits and packed public consumers. Keep SQL endpoint validation, archive retention, image manifests and activation separate.
 - [x] Derive current and broader image manifests from six verified canonical checkpoint and archive sources and independently trusted expectations. Own all inputs and catalogs before hashing, retain independent run baselines, full effects, actual invocations and every archived original input, enforce exact unions and immutable local identities, and omit unrelated catalog entries. Verify native/WASM and packed public consumers. Reopen all eight saved payloads, commit broader reservation before transfer release and preserve archived-only bytes and pending pins through cleanup, missing-byte refusal and failed final commits. Keep complete bundle assembly, baseline authority and activation separate.
+- [x] Assemble all eight registered canonical payloads and publish their complete bundle index through one Node workflow. Own contents, identity, limits and callbacks before asynchronous work, verify every hash before isolated SQL validation and validate all current and archived endpoints before saving a prefix. Preflight all nine file roles, bind directories and file identities across phases, recheck all eight catalogs and reopen the published bundle before success. Preserve matching prefixes, temporary evidence and prior image pins after interruption, missing bytes, changed bindings or identities, failed publication commits and final read failures. Verify matching retries, cleanup protection, portable source ownership and packed libsql/WASM index consumers. Keep enrollment, baseline authority and activation separate.
 - [x] Add an internal versioned local snapshot format and capture helper with complete table coverage, exact tagged values, checkpoint selection and identity checks. Verify concurrent checkpoint reads and refuse malformed transport without changing source data.
 - [x] Validate local snapshot rows in a separate empty database under canonical SQL constraints. Compare exact tagged read-back, roll back temporary rows and refuse success after connection, cleanup or commit failures.
 - [x] Refuse temporary objects and incomplete or mismatched migration history before local validation. Recheck capture schema after checkpoint readers, read main local tables explicitly, preserve evidence after refused validation or reader-side schema changes, and require native and Node WASM coverage in the fixed capture gates.

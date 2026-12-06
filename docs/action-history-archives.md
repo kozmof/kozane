@@ -110,5 +110,6 @@ covers current selected effects and originals. Use the
 [archive image producer](action-history-archive-images.md) to derive both current
 and broader manifests from all six verified sources and an image catalog, then
 protect the complete requirements through the existing Node workflow.
-Complete bundle assembly, baseline activation, workspace enrollment and recovery
-activation remain separate work.
+Continue with [complete bundle assembly](action-history-recovery-bundles.md)
+after preparing image requirements and registering the eight descriptors.
+Baseline activation, workspace enrollment and recovery activation remain separate work.

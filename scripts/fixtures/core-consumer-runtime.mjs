@@ -783,7 +783,7 @@ await assert.rejects(
   ),
   recovery.SharedRecoveryError,
 );
-assert.equal("parseRecoveryBundleSources" in recovery, false);
+assert.equal(typeof recovery.parseRecoveryBundleSources, "function");
 assert.equal(typeof recovery.captureRecoveryCheckpoint, "function");
 assert.equal("readLocalRecoverySnapshot" in recovery, false);
 await assert.rejects(

@@ -15,6 +15,9 @@ import {
   describeActionHistoryCheckpointAssets,
   describeActionHistoryArchiveAssets,
   requireRunArchiveAssetCheckpoint,
+  parseRecoveryBundleSources,
+  describeRecoveryBundleIndex,
+  requireRecoveryBundleCheckpoint,
   rememberActionHistoryCheckpoint,
   requireStoredSharedRecoveryActionCheckpoint,
   parseSharedRecoveryProjection,
@@ -918,6 +921,29 @@ for (const driver of ["libsql", "wasm"]) {
         currentAssets: archiveAssets.currentAssets.payload,
       },
     );
+    const bundleContents = parseRecoveryBundleSources({
+      localSnapshot: archivedCheckpoint.local.snapshot,
+      sharedHistory: archivedCheckpoint.shared.payload,
+      executions: archivedCheckpoint.executions.payload,
+      originalActions: archivedCheckpoint.actions.payload,
+      actionArchive: archivedCheckpoint.actionArchive.payload,
+      runArchive: archivedCheckpoint.runArchive.payload,
+      currentAssets: archiveAssets.currentAssets.payload,
+      runAssets: archiveAssets.runAssets.payload,
+    });
+    const bundle = await describeRecoveryBundleIndex(
+      archiveAssets.runAssets.checkpoint,
+      bundleContents,
+    );
+    assert.equal(bundle.index.payloads.length, 8);
+    assert.ok(Object.isFrozen(bundleContents));
+    assert.deepEqual(bundle.index.manifest, archiveAssets.runAssets.payload.manifest);
+    await requireRecoveryBundleCheckpoint(
+      bundle.index,
+      bundle.checkpoint,
+      archivedCheckpoint.local.snapshot.identity,
+      bundleContents,
+    );
     assert.deepEqual(await rememberActionHistoryCheckpoint(db, checkpointDescriptors), {
       checkpoints: checkpointDescriptors,
       changed: true,
@@ -936,5 +962,5 @@ for (const driver of ["libsql", "wasm"]) {
   }
 }
 console.log(
-  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay, durable SQL capture, retained-history reading and replay, canonical recovery checkpoint and archive capture, current and broader image manifests, atomic registration, and rollback checks.",
+  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay, durable SQL capture, retained-history reading and replay, canonical recovery checkpoint and archive capture, current and broader image manifests, complete bundle indexes, atomic registration, and rollback checks.",
 );

@@ -53,7 +53,8 @@ function bindings(checkpoint: RecoveryBundleCheckpoint) {
     runAssetCheckpoint: cp,
   };
 }
-function context(options: Options) {
+/** Internal owned publication context shared by complete payload assembly. */
+export function recoveryBundleContext(options: Options) {
   const {
     root,
     db,
@@ -118,7 +119,7 @@ function context(options: Options) {
     owner: registeredLocalRecoveryImageOwner(expected),
   };
 }
-type Context = ReturnType<typeof context>;
+type Context = ReturnType<typeof recoveryBundleContext>;
 function prepared(ctx: Context, index: RecoveryBundleIndex) {
   return {
     ...ctx.bindings,
@@ -172,7 +173,7 @@ export async function inspectRecoveryBundlePublication(
 }
 /** Source validation precedes durable image reservation. Failure preserves every earlier pin and file. */
 export async function saveRegisteredRecoveryBundle(options: Options & { input: unknown }) {
-  const ctx = context(options),
+  const ctx = recoveryBundleContext(options),
     { index, bytes } = canonical(options.input, ctx.checkpoint);
   await requireBindings(ctx);
   await sources(ctx, index);
@@ -210,7 +211,7 @@ async function requireRetained(tx: Tx, ctx: Context, index: RecoveryBundleIndex)
 }
 /** Revalidate all payloads and physical bytes. Pending or released owners never become usable by loading. */
 export async function loadRegisteredRecoveryBundle(options: Options & { maxBytes: number }) {
-  const ctx = context(options),
+  const ctx = recoveryBundleContext(options),
     { maxBytes } = options;
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
     throw new RecoveryBundleError("Payload read limit must be a positive safe integer");

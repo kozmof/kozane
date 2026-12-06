@@ -263,6 +263,7 @@ import {
   describeRecoveryBundleIndex,
   parseRecoveryBundleIndex,
   parseRecoveryBundleCheckpoint,
+  parseRecoveryBundleSources,
   requireRecoveryBundleCheckpoint,
   type RecoveryBundleIndex,
   type RecoveryBundleCheckpoint,
@@ -1431,6 +1432,21 @@ void captureActionHistoryArchives(
     (assets) => {
       const sha256: string = assets.runAssets.checkpoint.sha256;
       void sha256;
+      const contents = parseRecoveryBundleSources({
+        localSnapshot: captured.local.snapshot,
+        sharedHistory: captured.shared.payload,
+        executions: captured.executions.payload,
+        originalActions: captured.actions.payload,
+        actionArchive: captured.actionArchive.payload,
+        runArchive: captured.runArchive.payload,
+        currentAssets: assets.currentAssets.payload,
+        runAssets: assets.runAssets.payload,
+      });
+      void describeRecoveryBundleIndex(assets.runAssets.checkpoint, contents);
+      // @ts-expect-error Parsed source inventories are immutable.
+      contents.runAssets = assets.runAssets.payload;
+      // @ts-expect-error Parsed local rows remain immutable.
+      contents.localSnapshot.tables.push({});
       // @ts-expect-error Broader manifest entries are immutable.
       assets.runAssets.payload.manifest.entries.push({});
       // @ts-expect-error Current manifest results are immutable.

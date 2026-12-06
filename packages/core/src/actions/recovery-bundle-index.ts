@@ -115,7 +115,8 @@ export function parseRecoveryBundleIndex(input: unknown): RecoveryBundleIndex {
     manifest: parseAssetManifest(value.manifest),
   });
 }
-function sources(input: RecoveryBundleSources) {
+/** Own all eight plain payloads. Parsing establishes no authenticity or publication authority. */
+export function parseRecoveryBundleSources(input: unknown) {
   const value = fields(input, [
     "localSnapshot",
     "sharedHistory",
@@ -126,7 +127,7 @@ function sources(input: RecoveryBundleSources) {
     "currentAssets",
     "runAssets",
   ]);
-  return {
+  return Object.freeze({
     ...parseRunArchiveAssetSources({
       localSnapshot: value.localSnapshot,
       sharedHistory: value.sharedHistory,
@@ -137,9 +138,9 @@ function sources(input: RecoveryBundleSources) {
       currentAssets: value.currentAssets,
     }),
     runAssets: parseRunArchiveAssetPayload(value.runAssets),
-  };
+  });
 }
-type Sources = ReturnType<typeof sources>;
+type Sources = ReturnType<typeof parseRecoveryBundleSources>;
 async function requireSources(
   index: RecoveryBundleIndex,
   source: Sources,
@@ -175,7 +176,7 @@ export async function describeRecoveryBundleIndex(
   contents: RecoveryBundleSources,
 ) {
   const wanted = parseRunArchiveAssetCheckpoint(checkpoint),
-    source = sources(contents),
+    source = parseRecoveryBundleSources(contents),
     identity = parseLocalRecoveryIdentity(wanted.binding.localCheckpoint.identity),
     index = parseRecoveryBundleIndex({
       version: RECOVERY_BUNDLE_INDEX_VERSION,
@@ -196,7 +197,7 @@ export async function requireRecoveryBundleCheckpoint(
   const wanted = parseRecoveryBundleCheckpoint(checkpoint),
     index = parseRecoveryBundleIndex(input),
     identity = parseLocalRecoveryIdentity(expected),
-    source = sources(contents);
+    source = parseRecoveryBundleSources(contents);
   if (
     !same(wanted.runAssetCheckpoint.binding.localCheckpoint.identity, identity) ||
     !same(index.runAssetCheckpoint.binding.localCheckpoint.identity, identity)

@@ -249,6 +249,7 @@ export {
   RECOVERY_BUNDLE_CHECKPOINT_VERSION,
   parseRecoveryBundleIndex,
   parseRecoveryBundleCheckpoint,
+  parseRecoveryBundleSources,
   describeRecoveryBundleIndex,
   requireRecoveryBundleCheckpoint,
   type RecoveryBundlePayloadKind,

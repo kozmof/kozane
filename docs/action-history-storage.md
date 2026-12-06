@@ -298,6 +298,10 @@ The [archive image producer](action-history-archive-images.md) derives current
 and broader manifests from those six sources. Existing saved-file and image
 workflows verify and protect the complete requirements before prior transfer
 owners are released.
+The [complete bundle workflow](action-history-recovery-bundles.md) saves all eight
+registered payloads, publishes their index and reopens the bundle before success.
+It preserves completed prefixes and pending protection after interruption or
+failed commits and refuses changed source, directory and file identities.
 
 ## Remaining integration
 

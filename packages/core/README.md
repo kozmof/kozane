@@ -105,6 +105,11 @@ descriptors. It keeps per-run baselines, full effects, actual inputs and every
 archived original input beside current local requirements. See
 [canonical archive images](../../docs/action-history-archive-images.md) for the
 eight-file save and protected verification workflow.
+`parseRecoveryBundleSources` owns and freezes the eight payloads used by
+`describeRecoveryBundleIndex`. Parsing checks structure without authenticating
+source contents or publication state. The Node host can
+[assemble the registered canonical bundle](../../docs/action-history-recovery-bundles.md)
+and return only after published files and image protection pass a fresh read.
 See [durable history storage](../../docs/action-history-storage.md) and
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 

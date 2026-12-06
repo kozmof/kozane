@@ -24,6 +24,7 @@ pnpm exec vitest run --config vitest.source.config.ts --maxWorkers=1 \
   packages/kozane/src/lib/server/action-history-checkpoint-payloads.test.ts \
   packages/kozane/src/lib/server/action-history-checkpoint-images.test.ts \
   packages/kozane/src/lib/server/action-history-archive-images.test.ts \
+  packages/kozane/src/lib/server/action-history-recovery-bundle.test.ts \
   packages/kozane/src/cli/lib/action-history-image-capture.test.ts \
   packages/kozane/src/lib/server/image-crash.test.ts \
   packages/kozane/src/services/action-projection.test.ts \
@@ -42,7 +43,7 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 75 suite files from
+All three commands use the same 76 suite files from
 `scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
@@ -617,3 +618,14 @@ public helper and existing broader manifest verification on libsql and WASM.
 Separate Node tests reopen all eight saved files, transfer image protection
 before cleanup and preserve pending owners after missing-byte and failed-commit
 refusals. See [canonical archive images](action-history-archive-images.md).
+
+The portable canonical bundle suite prepares the eight-source index and checks
+owned immutable source parsing, getter refusal and separate authentication.
+Packed public libsql and WASM consumers verify the same index chain. The Node
+assembly suite saves all eight payloads, publishes and reopens the bundle,
+retains archived-only images through transfer release and cleanup, and verifies
+matching retries. It covers changed source hashes, all nine read limits, invalid
+archived SQL endpoints, directory and file replacement, changed catalogs,
+interrupted prefixes, temporary evidence, missing images, failed publication
+commits and final verification failures. See
+[complete canonical bundle assembly](action-history-recovery-bundles.md).

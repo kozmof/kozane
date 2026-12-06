@@ -5,6 +5,11 @@ and protected image bytes. Use `saveRegisteredRecoveryBundle`,
 `loadRegisteredRecoveryBundle` and `inspectRecoveryBundlePublication` in
 `lib/server/recovery-bundle.ts` for registered checkpoints.
 
+For canonical sources, the
+[complete assembly workflow](action-history-recovery-bundles.md) saves all eight
+registered payloads, publishes the index and reopens the complete bundle before
+returning success. It preserves partial files and image protection for retries.
+
 A bundle consists of the published index, its eight referenced payload files and
 protected images in the workspace root. The index alone is not a portable backup
 or an installation receipt. Keep all referenced files and image protection until
