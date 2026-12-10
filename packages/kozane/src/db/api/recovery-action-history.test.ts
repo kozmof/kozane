@@ -15,6 +15,8 @@ import {
   inspectRecoveryMaterialization,
   installRecoveryMaterialization,
   verifyRecoveryActivation,
+  blockRecoveryWrites,
+  readRecoveryWriteBlock,
   readRecoveryMaterializationInstallation,
   type RecoveryActionHistoryOptions,
 } from "../../../../core/src/actions/recovery-action-history.js";
@@ -123,6 +125,175 @@ const protectedState = (value: Record<string, unknown>) =>
       ([name]) => !actionHistoryTableNames.includes(name) && name !== "sequence",
     ),
   );
+it.each(["complete", "shared-only"] as const)(
+  "blocks %s shared and history writes while preserving local observations",
+  async (mode) => {
+    const f = await fixture(mode);
+    await installRecoveryActionHistory(f.destination, f.factory, f.request);
+    await installRecoveryMaterialization(f.destination, f.request);
+    const before = await snapshot(f.destination),
+      result = await blockRecoveryWrites(f.destination, f.request),
+      { changed: _changed, ...record } = result;
+    expect(result.changed).toBe(true);
+    expect(await readRecoveryWriteBlock(f.destination)).toEqual(record);
+    expect({ ...(await snapshot(f.destination)), recovery_write_block: [] }).toEqual({
+      ...before,
+      recovery_write_block: [],
+    });
+    for (const statement of [
+      "UPDATE card SET content='Blocked' WHERE id='retained'",
+      "INSERT INTO namespace VALUES('blocked','Blocked',0)",
+      "DELETE FROM card WHERE id='retained'",
+      "UPDATE action_context SET mode='restore'",
+    ])
+      await expect(f.destination.run(sql.raw(statement))).rejects.toThrow();
+    for (const statement of [
+      "UPDATE recovery_write_block SET blocked_at=2",
+      "DELETE FROM recovery_write_block",
+      "INSERT OR REPLACE INTO recovery_write_block SELECT * FROM recovery_write_block",
+    ])
+      await expect(f.destination.run(sql.raw(statement))).rejects.toThrow();
+    await f.destination.run(
+      sql`INSERT INTO taskspace_local VALUES('receiving-later','later/path','workspace_relative',9007199254740995)`,
+    );
+    const local = await snapshot(f.destination);
+    expect((await blockRecoveryWrites(f.destination, f.request)).changed).toBe(false);
+    expect(await verifyRecoveryActivation(f.destination, f.request)).toEqual(record);
+    expect(await snapshot(f.destination)).toEqual(local);
+  },
+);
+it("rolls back the recovery block on host refusal and protected changes", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  const before = await snapshot(f.destination),
+    failure = Error("Changed image");
+  await expect(
+    blockRecoveryWrites(f.destination, {
+      ...f.request,
+      verify: async () => {
+        throw failure;
+      },
+    }),
+  ).rejects.toBe(failure);
+  await expect(
+    blockRecoveryWrites(f.destination, {
+      ...f.request,
+      verify: async (tx) => {
+        await tx.run(sql`UPDATE taskspace_local SET last_seen_at=9007199254740995`);
+      },
+    }),
+  ).rejects.toThrow("protected rows");
+  expect(await snapshot(f.destination)).toEqual(before);
+  expect((await blockRecoveryWrites(f.destination, f.request)).changed).toBe(true);
+});
+it("blocks captured no-op roots before handler entry", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  await blockRecoveryWrites(f.destination, f.request);
+  const before = await snapshot(f.destination),
+    handler = vi.fn(async () => null),
+    schemaVersion = migrations.at(-1)!.idx,
+    registry = defineActionRegistry<{ noop: unknown }, {}>({
+      contractVersion: 1,
+      schemaVersions: [schemaVersion],
+      definitions: {
+        noop: { eligibility: "syncable", prepare: (input) => input, replay: handler },
+      },
+    });
+  await expect(
+    runActionGroup({
+      db: f.destination,
+      registry,
+      schemaVersion,
+      invocation: { id: "blocked-noop", kind: "noop", contractVersion: 1, input: {} },
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => {
+          throw Error("Unexpected ID");
+        },
+        now: () => {
+          throw Error("Unexpected clock");
+        },
+      }),
+      createContext: () => ({}),
+      ...createActionHistoryCaptureHooks({
+        id: "blocked-noop-set",
+        source: "origin",
+        deviceId: "device",
+        epochId: f.request.expected.epochId,
+        hlc: "blocked",
+        schemaVersion,
+      }),
+    }),
+  ).rejects.toThrow("Recovery writes are blocked");
+  expect(handler).not.toHaveBeenCalled();
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("protects block identity when a callback restores altered guards", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  const before = await snapshot(f.destination);
+  await expect(
+    blockRecoveryWrites(f.destination, {
+      ...f.request,
+      verify: async (tx) => {
+        const original = (
+          await tx.values(
+            sql`SELECT sql FROM sqlite_schema WHERE name='recovery_write_block_no_update'`,
+          )
+        )[0][0];
+        await tx.run(sql`DROP TRIGGER recovery_write_block_no_update`);
+        await tx.run(sql`PRAGMA ignore_check_constraints=ON`);
+        await tx.run(sql`UPDATE recovery_write_block SET id=2`);
+        await tx.run(sql`PRAGMA ignore_check_constraints=OFF`);
+        await tx.run(sql.raw(String(original)));
+      },
+    }),
+  ).rejects.toThrow("protected rows");
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("refuses conflicting write blocks without changing their exact observations", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  const record = (await readRecoveryMaterializationInstallation(f.destination))!;
+  await f.destination.run(
+    sql`INSERT INTO recovery_write_block VALUES(1,${JSON.stringify({ ...record, selection: { ...record.selection, baseline: { ...record.selection.baseline, id: "foreign" } } })},9223372036854775807)`,
+  );
+  const before = await snapshot(f.destination);
+  await expect(blockRecoveryWrites(f.destination, f.request)).rejects.toThrow(
+    "conflicting recovery write block",
+  );
+  await expect(verifyRecoveryActivation(f.destination, f.request)).rejects.toThrow(
+    "conflicting recovery write block",
+  );
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("rolls back the write block when transaction commit fails", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  const before = await snapshot(f.destination),
+    db = createDatabaseAdapter(new Proxy(f.destination, {}), {
+      read: (work) => withReadTx(f.destination, (tx) => work(tx as unknown as DatabaseHandle)),
+      write: (work) =>
+        withTx(f.destination, async (tx) => {
+          const result = await work(tx);
+          await tx.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
+          await tx.run(
+            sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+          );
+          await tx.run(sql`INSERT INTO deferred_child VALUES('absent')`);
+          return result;
+        }),
+    });
+  await expect(blockRecoveryWrites(db, f.request)).rejects.toThrow();
+  expect(await snapshot(f.destination)).toEqual(before);
+  expect((await blockRecoveryWrites(f.destination, f.request)).changed).toBe(true);
+});
 it.each(["complete", "shared-only"] as const)(
   "verifies current %s activation prerequisites without changing SQL",
   async (mode) => {

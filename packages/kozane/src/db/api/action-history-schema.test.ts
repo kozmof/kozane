@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { sql } from "drizzle-orm";
+import { UNDO_RECOVERY_WRITE_GUARDS_SQL } from "../../test-utils/legacy-migrations.js";
 import { withTx, type Tx, type DB } from "@kozane/core/database";
 import { applyMigrations, migrations } from "@kozane/core/migrations";
 import { createTestDB } from "../../test-utils/db.js";
@@ -80,7 +81,7 @@ async function complete(db: DB) {
 
 it("creates empty history and a clear context without activating capture or changing application coverage", async () => {
   const db = await createTestDB();
-  expect(migrations.at(-1)!.idx).toBe(41);
+  expect(migrations.at(-1)!.idx).toBe(42);
   expect(capturedTables).toHaveLength(12);
   expect(sharedRecoveryPlan.loadOrder).toHaveLength(12);
   for (const table of sharedRecoveryPlan.loadOrder)
@@ -307,7 +308,9 @@ it("upgrades schema 39 without changing existing application or local values", a
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('orphan','local/keep','workspace_relative',9223372036854775807)`,
   );
+  for (const statement of UNDO_RECOVERY_WRITE_GUARDS_SQL) await db.run(sql.raw(statement));
   for (const name of [
+    "recovery_write_block",
     "recovery_materialization_installation",
     "action_context",
     "action_effect",
@@ -328,18 +331,23 @@ it("upgrades schema 39 without changing existing application or local values", a
 });
 it("upgrades schema 40 with exact existing history and no materialization authority", async () => {
   const db = await createTestDB(),
-    migration = migrations.at(-1)!;
+    migration = migrations.find((record) => record.idx === 41)!;
   await db.run(
     sql`INSERT INTO action(seq,id,root_id,kind,contract_ver,input,generated,hlc,device_id,epoch_id,schema_ver) VALUES(9007199254740993,'legacy','legacy','system.compose',3,'{}','{}','clock','device','epoch',40)`,
   );
   const read = () =>
       db.values(sql`SELECT CAST(seq AS TEXT),id,input,generated,schema_ver FROM action`),
     before = await read();
+  for (const statement of UNDO_RECOVERY_WRITE_GUARDS_SQL) await db.run(sql.raw(statement));
   await db.run(sql`DROP TABLE recovery_materialization_installation`);
-  await db.run(sql`DELETE FROM __drizzle_migrations WHERE hash=${migration.hash}`);
-  expect((await applyMigrations(db)).appliedIds).toEqual([migration.id]);
+  await db.run(sql`DROP TABLE recovery_write_block`);
+  await db.run(sql`DELETE FROM __drizzle_migrations WHERE created_at>=${migration.when}`);
+  expect((await applyMigrations(db)).appliedIds).toEqual(
+    migrations.filter((record) => record.idx >= 41).map((record) => record.id),
+  );
   expect(await read()).toEqual(before);
   expect(
     (await db.values(sql`SELECT count(*) FROM recovery_materialization_installation`))[0][0],
   ).toBe(0);
+  expect((await db.values(sql`SELECT count(*) FROM recovery_write_block`))[0][0]).toBe(0);
 });

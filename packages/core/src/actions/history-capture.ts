@@ -306,6 +306,8 @@ export function createActionHistoryCaptureHooks(
         rootId = entry.id;
         await configureActionConnection((query) => tx.values(sql.raw(query)));
         await requireRecoveryDestinationSchema(tx);
+        if ((await tx.values(sql`SELECT 1 FROM recovery_write_block LIMIT 1`)).length)
+          throw new ActionHistoryCaptureError("Recovery writes are blocked");
         const clear = await tx.values(
           sql`SELECT count(*) FROM action_context WHERE singleton=1 AND root_id IS NULL AND action_id IS NULL AND effect_set_id IS NULL AND next_ord=0 AND next_execution_ord=0 AND mode='record'`,
         );

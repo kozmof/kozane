@@ -44,7 +44,7 @@ const metadata: ActionHistoryCaptureOptions = {
   deviceId: "device",
   epochId: "epoch",
   hlc: "1:0",
-  schemaVersion: 41,
+  schemaVersion: 42,
 };
 async function fixture() {
   const f = await originHistoryWriterFixture();
@@ -73,7 +73,7 @@ async function fixture() {
       // Vitest aliases public core imports to this fixture's source types.
       db: f.db as unknown as DB,
       id: "images-root",
-      schemaVersion: 41,
+      schemaVersion: 42,
       registry,
       bindings: bindings(),
       value: createServiceContext(),
@@ -125,7 +125,7 @@ it("requires images referenced only by an invocation with no effects", async () 
     persistence = await createActionHistoryImageCapture(metadata, catalog)(publish);
   const registry = defineActionRegistry<{ noop: unknown }, {}>({
     contractVersion: 1,
-    schemaVersions: [41],
+    schemaVersions: [42],
     definitions: {
       noop: { eligibility: "syncable", prepare: (input) => input, replay: async () => null },
     },
@@ -133,7 +133,7 @@ it("requires images referenced only by an invocation with no effects", async () 
   await runActionGroup({
     db: f.db as unknown as DB,
     registry,
-    schemaVersion: 41,
+    schemaVersion: 42,
     bindings: f.bindings(),
     invocation: {
       id: "input-only",

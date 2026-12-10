@@ -548,6 +548,7 @@ it.each([false, true])(
       migration = migrations.find(({ id }) => id === "0031_local_recovery_actions")!;
     await withMigration(f.db, async () => [
       ...UNDO_ACTION_HISTORY_SQL.map((sql) => ({ sql, args: [] })),
+      { sql: "DROP TABLE recovery_write_block", args: [] },
       { sql: "DROP TABLE recovery_materialization_installation", args: [] },
       { sql: "DROP TABLE shared_only_recovery_installation", args: [] },
       { sql: "DROP TABLE shared_recovery_installation", args: [] },

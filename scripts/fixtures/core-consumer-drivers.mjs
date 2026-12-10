@@ -23,6 +23,8 @@ import {
   inspectRecoveryMaterialization,
   installRecoveryMaterialization,
   verifyRecoveryActivation,
+  blockRecoveryWrites,
+  readRecoveryWriteBlock,
   readRecoveryMaterializationInstallation,
   rememberActionHistoryCheckpoint,
   requireStoredSharedRecoveryActionCheckpoint,
@@ -1062,6 +1064,10 @@ for (const driver of ["libsql", "wasm"]) {
       canonicalCheckpoint.executions.payload,
       canonicalCheckpoint.shared.payload,
     );
+    assert.equal((await blockRecoveryWrites(destination, request)).changed, true);
+    assert.deepEqual((await readRecoveryWriteBlock(destination)).selection, inspected.selection);
+    await assert.rejects(destination.run(sql`UPDATE namespace SET name='Blocked'`));
+    assert.equal((await blockRecoveryWrites(destination, request)).changed, false);
     assert.deepEqual(await taskspaces.prune(db, context, "already-absent"), { ok: true });
   } finally {
     for (const validation of validationEngines) validation.close();

@@ -127,6 +127,11 @@ rechecks artifacts and images before publication. See
 ledger, sequence head and current shared rows under the writer lock. The Node
 preflight also checks staged artifacts and image bytes. The returned snapshot
 does not grant epoch or write authority.
+`blockRecoveryWrites` persists a verified destination's write block. SQL guards
+hold shared rows and canonical history across connections and restarts while
+local observations remain writable. Read intent with `readRecoveryWriteBlock`.
+See [recovery write blocking](../../docs/recovery-write-block.md). Unblocking
+and epoch activation remain separate work.
 See [durable history storage](../../docs/action-history-storage.md) and
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 

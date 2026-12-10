@@ -1708,6 +1708,7 @@ describe("export table list", () => {
             ...actionHistoryTableNames,
             "local_recovery_installation",
             "shared_recovery_installation",
+            "recovery_write_block",
             "recovery_materialization_installation",
             "shared_only_recovery_installation",
           ].includes(table.name),
@@ -2458,6 +2459,7 @@ it("excludes destination authority from JSON and preserves it through imports in
     expect("shared_recovery_installation" in dump.tables).toBe(false);
     expect("shared_only_recovery_installation" in dump.tables).toBe(false);
     expect("recovery_materialization_installation" in dump.tables).toBe(false);
+    expect("recovery_write_block" in dump.tables).toBe(false);
     const transported = {
       ...dump,
       tables: {
@@ -2470,6 +2472,7 @@ it("excludes destination authority from JSON and preserves it through imports in
         recovery_materialization_installation: [
           { id: 1, descriptor: materializationDescriptor, installed_at: 1 },
         ],
+        recovery_write_block: [{ id: 1, descriptor: materializationDescriptor, blocked_at: 1 }],
       },
     };
     await importDbJson(targetUrl, transported);
@@ -2502,6 +2505,7 @@ it("excludes destination authority from JSON and preserves it through imports in
       for (const table of [
         "local_recovery_installation",
         "shared_recovery_installation",
+        "recovery_write_block",
         "recovery_materialization_installation",
         "shared_only_recovery_installation",
       ])

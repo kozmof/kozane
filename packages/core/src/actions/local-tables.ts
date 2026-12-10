@@ -22,4 +22,5 @@ export const recoveryDestinationTableNames: readonly string[] = Object.freeze([
   "shared_recovery_installation",
   "shared_only_recovery_installation",
   "recovery_materialization_installation",
+  "recovery_write_block",
 ]);

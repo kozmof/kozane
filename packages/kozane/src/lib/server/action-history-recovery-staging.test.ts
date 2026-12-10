@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { sql } from "drizzle-orm";
 import {
   createDatabaseAdapter,
@@ -33,6 +34,7 @@ import {
   installStagedRecoveryActionHistory,
   installStagedRecoveryMaterialization,
   verifyStagedRecoveryActivation,
+  blockStagedRecoveryWrites,
 } from "./recovery-action-history-installation.js";
 
 vi.mock("./recovery-bundle-installation.js", async (original) => ({
@@ -530,6 +532,40 @@ it("refuses matching-byte staged file replacement during history validation befo
   expect(await count(f.destination, "action")).toBe(0);
   expect((await installStagedRecoveryActionHistory(options)).changed).toBe(true);
 }, 120_000);
+it("blocks staged recovery writes across fresh processes and retains receiving observations", async () => {
+  const f = await fixture("shared-only");
+  await stage(f.options);
+  const options = { ...f.options, db: f.destination, root: f.destinationRoot };
+  await installStagedRecoveryActionHistory(options);
+  await installStagedRecoveryMaterialization(options);
+  expect((await blockStagedRecoveryWrites(options)).changed).toBe(true);
+  const script = `
+    import assert from 'node:assert/strict';
+    import {createClient} from '@libsql/client';
+    const db=createClient({url:process.argv[1]});
+    try {
+      await db.execute('PRAGMA recursive_triggers=OFF');
+      await db.execute('PRAGMA foreign_keys=OFF');
+      await assert.rejects(db.execute("UPDATE card SET content='Blocked' WHERE id='retained'"),/Recovery writes are blocked/);
+      await assert.rejects(db.execute("UPDATE action_context SET mode='restore'"),/Recovery writes are blocked/);
+      await db.execute("INSERT OR REPLACE INTO taskspace_local VALUES('receiving-observation','local/later','workspace_relative',9007199254740995)");
+      assert.equal((await db.execute("SELECT CAST(last_seen_at AS TEXT) AS observation FROM taskspace_local WHERE taskspace_id='receiving-observation'")).rows[0].observation,'9007199254740995');
+    } finally {db.close();}
+  `;
+  for (let attempt = 0; attempt < 2; attempt++)
+    execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        script,
+        `file:${join(f.destinationRoot, "destination.sqlite")}`,
+      ],
+      { stdio: "pipe" },
+    );
+  expect((await blockStagedRecoveryWrites(options)).changed).toBe(false);
+  expect((await verifyStagedRecoveryActivation(options)).mode).toBe("shared-only");
+}, 120_000);
 it("refuses activation verification if protected image bytes change after the staged load", async () => {
   const f = await fixture("shared-only");
   await stage(f.options);
@@ -554,6 +590,15 @@ it("refuses activation verification if protected image bytes change after the st
   expect(await read()).toEqual(before);
   await fs.writeFile(path, f.bytes[10]);
   expect((await verifyStagedRecoveryActivation(options)).mode).toBe("shared-only");
+  vi.spyOn(artifacts, "loadStagedRecoveryBundle").mockImplementationOnce(async (options) => {
+    const loaded = await original(options);
+    await fs.writeFile(path, "Changed image bytes");
+    return loaded;
+  });
+  await expect(blockStagedRecoveryWrites(options)).rejects.toThrow();
+  expect(await count(f.destination, "recovery_write_block")).toBe(0);
+  await fs.writeFile(path, f.bytes[10]);
+  expect((await blockStagedRecoveryWrites(options)).changed).toBe(true);
 }, 120_000);
 it("rolls back initial bookkeeping after protected image bytes change during the staged load", async () => {
   const f = await fixture("shared-only");

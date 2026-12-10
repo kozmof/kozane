@@ -115,8 +115,10 @@ checks, or use the Node helper for filesystem verification.
 
 The result describes the checked snapshot. Later SQL writes, image changes or
 owner release can invalidate it. Future epoch activation must repeat the checks
-inside the transaction that grants authority. Durable epoch guards, capture
-enrollment and write activation remain pending.
+inside the transaction that grants authority. Use
+[durable recovery write blocking](recovery-write-block.md) to hold a completed
+destination afterward. Epoch activation, capture enrollment and unblocking
+remain pending.
 
 ## Use the portable boundary
 

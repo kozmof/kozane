@@ -37,6 +37,24 @@ export const recoveryMaterializationInstallationTable = sqliteTable(
   ],
 );
 
+/** An immutable opt-in recovery write block. Epoch activation is separate. */
+export const recoveryWriteBlockTable = sqliteTable(
+  "recovery_write_block",
+  {
+    id: integer("id").primaryKey().notNull(),
+    descriptor: text("descriptor").notNull(),
+    blockedAt: integer("blocked_at").notNull(),
+  },
+  (t) => [
+    check("recovery_write_block_singleton", sql`${t.id} IS 1`),
+    check("recovery_write_block_time", sql`typeof(${t.blockedAt})='integer' AND ${t.blockedAt}>=0`),
+    check(
+      "recovery_write_block_descriptor",
+      sql`json_valid(${t.descriptor}) AND json_type(${t.descriptor},'$.version') IS 'integer' AND json_extract(${t.descriptor},'$.version') IS 1 AND json_type(${t.descriptor},'$.checkpoint') IS 'object' AND json_type(${t.descriptor},'$.destinationIdentity') IS 'object' AND json_type(${t.descriptor},'$.mode') IS 'text' AND json_extract(${t.descriptor},'$.mode') IN ('complete','shared-only') AND json_type(${t.descriptor},'$.selection.baseline') IS 'object' AND json_type(${t.descriptor},'$.selection.effectSets') IS 'array'`,
+    ),
+  ],
+);
+
 export const namespaceTable = sqliteTable(
   "namespace",
   {

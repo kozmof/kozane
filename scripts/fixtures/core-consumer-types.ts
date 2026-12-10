@@ -268,6 +268,9 @@ import {
   inspectRecoveryMaterialization,
   installRecoveryMaterialization,
   verifyRecoveryActivation,
+  blockRecoveryWrites,
+  readRecoveryWriteBlock,
+  type RecoveryWriteBlockInstallation,
   readRecoveryMaterializationInstallation,
   type RecoveryMaterializationInstallation,
   type RecoveryMaterializationOptions,
@@ -1488,6 +1491,13 @@ void captureActionHistoryArchives(
           },
         );
         void readRecoveryMaterializationInstallation(db);
+        void blockRecoveryWrites(db, request).then((blocked: RecoveryWriteBlockInstallation) => {
+          const changed: boolean = blocked.changed;
+          void changed;
+          // @ts-expect-error Blocking intent retains an immutable selection.
+          blocked.selection.effectSets.push({});
+        });
+        void readRecoveryWriteBlock(db);
         void verifyRecoveryActivation(db, request).then((result) => {
           const selection: ActionHistoryCheckpointSelection = result.selection;
           void selection;

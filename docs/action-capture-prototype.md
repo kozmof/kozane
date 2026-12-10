@@ -648,3 +648,10 @@ that preserve later captured history and receiving edits. The Node staging suite
 also restores history after the source goes offline and refuses changed artifact
 identities and protected image bytes. See
 [canonical history restoration](recovery-action-history.md).
+
+The same portable recovery suite covers persistent write blocks in complete and
+shared-only destinations, SQL refusal, captured no-op entry, local observations,
+conflicting intent and callback and commit rollback. Node artifact tests verify
+the guards from fresh processes with foreign keys and recursive triggers disabled
+and refuse changed protected bytes before blocking. See
+[recovery write blocking](recovery-write-block.md).

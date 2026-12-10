@@ -295,6 +295,13 @@
       "when": 1796937908822,
       "tag": "0041_recovery_materialization_installation",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1796939749372,
+      "tag": "0042_recovery_write_block",
+      "breakpoints": true
     }
   ]
 }

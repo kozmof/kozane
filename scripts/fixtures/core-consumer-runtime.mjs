@@ -788,6 +788,8 @@ assert.equal(typeof recovery.installRecoveryActionHistory, "function");
 assert.equal(typeof recovery.inspectRecoveryMaterialization, "function");
 assert.equal(typeof recovery.installRecoveryMaterialization, "function");
 assert.equal(typeof recovery.verifyRecoveryActivation, "function");
+assert.equal(typeof recovery.blockRecoveryWrites, "function");
+assert.equal(typeof recovery.readRecoveryWriteBlock, "function");
 assert.equal(typeof recovery.readRecoveryMaterializationInstallation, "function");
 assert.equal(typeof recovery.RecoveryActionHistoryError, "function");
 assert.equal(typeof recovery.captureRecoveryCheckpoint, "function");
@@ -1255,6 +1257,7 @@ try {
     "local_recovery_run_assets",
     "local_recovery_installation",
     "shared_recovery_installation",
+    "recovery_write_block",
     "recovery_materialization_installation",
     "shared_only_recovery_installation",
   ])

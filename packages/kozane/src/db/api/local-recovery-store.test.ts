@@ -236,6 +236,7 @@ it.each([false, true])(
     const migration = migrations.find((row) => row.tag === "0027_local_recovery_checkpoint")!;
     await withMigration(db, async () => [
       ...UNDO_ACTION_HISTORY_SQL.map((sql) => ({ sql, args: [] })),
+      { sql: "DROP TABLE recovery_write_block", args: [] },
       { sql: "DROP TABLE recovery_materialization_installation", args: [] },
       { sql: "DROP TABLE shared_only_recovery_installation", args: [] },
       { sql: "DROP TABLE shared_recovery_installation", args: [] },

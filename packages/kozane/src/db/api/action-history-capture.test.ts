@@ -34,7 +34,7 @@ const options: ActionHistoryCaptureOptions = {
   deviceId: "device",
   epochId: "epoch",
   hlc: "1:0",
-  schemaVersion: 41,
+  schemaVersion: 42,
 };
 const contextName = "kozane_action_capture_context";
 type Context = { db: Tx; actions: ActionFrameAccess };
@@ -58,7 +58,7 @@ async function custom(
   let allocated = 0;
   const registry = defineActionRegistry<{ root: unknown; child: unknown }, Context>({
     contractVersion: 1,
-    schemaVersions: [41],
+    schemaVersions: [42],
     definitions: {
       root: {
         eligibility: "syncable",
@@ -77,7 +77,7 @@ async function custom(
     runActionGroup({
       db: f.db,
       registry,
-      schemaVersion: 41,
+      schemaVersion: 42,
       invocation: { id: "automatic-root", kind: "root", contractVersion: 1, input: {} },
       bindings: createActionBindings({
         mode: "record",

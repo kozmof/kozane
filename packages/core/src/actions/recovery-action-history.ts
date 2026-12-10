@@ -273,6 +273,24 @@ export async function verifyRecoveryActivation(
   destination: DB,
   input: RecoveryActionHistoryOptions,
 ): Promise<RecoveryMaterializationRecord> {
+  return (await verifyActivation(destination, input, false)).record;
+}
+export interface RecoveryWriteBlockInstallation extends RecoveryMaterializationRecord {
+  readonly changed: boolean;
+}
+/** Block shared and canonical history writes durably after verifying the restored destination. */
+export async function blockRecoveryWrites(
+  destination: DB,
+  input: RecoveryActionHistoryOptions,
+): Promise<RecoveryWriteBlockInstallation> {
+  const result = await verifyActivation(destination, input, true);
+  return Object.freeze({ ...result.record, changed: result.changed });
+}
+async function verifyActivation(
+  destination: DB,
+  input: RecoveryActionHistoryOptions,
+  block: boolean,
+) {
   const request = own(input);
   await requireRecoveryBundleCheckpoint(
     request.index,
@@ -308,26 +326,55 @@ export async function verifyRecoveryActivation(
         request.contents.sharedHistory.selection,
       ),
     );
-    const before = await captureRecoveryDestinationRows(tx, new Set());
+    const existing = await readRecoveryWriteBlock(tx);
+    if (existing && !same(existing, record))
+      throw new RecoveryActionHistoryError("Destination has a conflicting recovery write block");
+    const excluded = new Set(block ? ["recovery_write_block"] : []),
+      before = await captureRecoveryDestinationRows(tx, excluded);
+    if (block && !existing)
+      await tx.run(
+        sql`INSERT INTO recovery_write_block(id,descriptor,blocked_at) VALUES(1,${JSON.stringify(record)},${Math.floor(Date.now() / 1000)})`,
+      );
+    const blockReceipt = async () =>
+        (
+          await tx.values(
+            sql`SELECT descriptor,typeof(blocked_at),CAST(blocked_at AS TEXT),typeof(id),CAST(id AS TEXT) FROM recovery_write_block ORDER BY id`,
+          )
+        ).map((row) => [row[0], row[1], row[2], row[3], row[4]]),
+      blocked = block ? await blockReceipt() : null;
     await request.verify?.(tx);
     await staged(tx, request, owner);
     if (
-      !same(await captureRecoveryDestinationRows(tx, new Set()), before) ||
-      !same(await sequences(tx), sequence)
+      !same(await captureRecoveryDestinationRows(tx, excluded), before) ||
+      !same(await sequences(tx), sequence) ||
+      (block && !same(await blockReceipt(), blocked))
     )
       throw new RecoveryActionHistoryError(
         "Activation verification changed protected rows or sequences",
       );
     await verifyActionConnection(execute);
-    return record;
+    return Object.freeze({ record, changed: block && !existing });
   });
 }
 /** Metadata inspection alone never establishes current projection or activation authority. */
 export async function readRecoveryMaterializationInstallation(
   db: DB | Tx | ReadTx,
 ): Promise<RecoveryMaterializationRecord | null> {
+  return readInstallation(db, "recovery_materialization_installation", "installed_at");
+}
+/** Inspect immutable blocking intent. This never grants activation authority. */
+export async function readRecoveryWriteBlock(
+  db: DB | Tx | ReadTx,
+): Promise<RecoveryMaterializationRecord | null> {
+  return readInstallation(db, "recovery_write_block", "blocked_at");
+}
+async function readInstallation(
+  db: DB | Tx | ReadTx,
+  table: "recovery_materialization_installation" | "recovery_write_block",
+  time: "installed_at" | "blocked_at",
+): Promise<RecoveryMaterializationRecord | null> {
   const rows = await db.values(
-    sql`SELECT descriptor,typeof(installed_at),CAST(installed_at AS TEXT) FROM recovery_materialization_installation WHERE id=1`,
+    sql`SELECT descriptor,typeof(${sql.identifier(time)}),CAST(${sql.identifier(time)} AS TEXT) FROM ${sql.identifier(table)} WHERE id=1`,
   );
   if (!rows.length) return null;
   if (

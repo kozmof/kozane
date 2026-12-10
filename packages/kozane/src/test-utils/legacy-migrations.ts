@@ -1,5 +1,10 @@
 /** Remove durable history only when constructing historical migration fixtures. */
+import { canonicalSchemaManifest } from "../../../core/src/generated/schema-manifest.js";
+export const UNDO_RECOVERY_WRITE_GUARDS_SQL = canonicalSchemaManifest
+  .filter((entry) => entry.type === "trigger" && entry.name.startsWith("recovery_write_block_"))
+  .map((entry) => `DROP TRIGGER "${entry.name}"`);
 export const UNDO_ACTION_HISTORY_SQL = [
+  ...UNDO_RECOVERY_WRITE_GUARDS_SQL,
   "DROP TABLE action_context",
   "DROP TABLE action_effect",
   "DROP TABLE action_execution",
@@ -10,6 +15,7 @@ export const UNDO_ACTION_HISTORY_SQL = [
 /** Undo schema 20 only when building historical migration fixtures. */
 export const UNDO_TASKSPACE_LOCAL_SQL = [
   ...UNDO_ACTION_HISTORY_SQL,
+  "DROP TABLE recovery_write_block",
   "DROP TABLE recovery_materialization_installation",
   "DROP TABLE shared_only_recovery_installation",
   "DROP TABLE shared_recovery_installation",

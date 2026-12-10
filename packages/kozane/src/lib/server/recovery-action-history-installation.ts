@@ -5,6 +5,7 @@ import {
   installRecoveryActionHistory,
   installRecoveryMaterialization,
   verifyRecoveryActivation,
+  blockRecoveryWrites,
   parseLocalRecoveryIdentity,
   type RecoveryActionHistoryOptions,
 } from "@kozane/core/recovery";
@@ -31,6 +32,10 @@ export function installStagedRecoveryMaterialization(options: StagedRecoveryBund
 /** Verify current activation prerequisites and physical artifacts without activating writes. */
 export function verifyStagedRecoveryActivation(options: StagedRecoveryBundleOptions) {
   return install(options, (db, _factory, request) => verifyRecoveryActivation(db, request));
+}
+/** Verify the staged destination and persist its write block without activating an epoch. */
+export function blockStagedRecoveryWrites(options: StagedRecoveryBundleOptions) {
+  return install(options, (db, _factory, request) => blockRecoveryWrites(db, request));
 }
 async function install<T>(
   options: StagedRecoveryBundleOptions,
