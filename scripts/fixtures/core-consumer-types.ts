@@ -265,6 +265,9 @@ import {
   parseRecoveryBundleCheckpoint,
   parseRecoveryBundleSources,
   installRecoveryActionHistory,
+  inspectRecoveryMaterialization,
+  type RecoveryMaterializationOptions,
+  type RecoveryMaterializationInspection,
   type RecoveryActionHistoryOptions,
   type RecoveryActionHistoryInstallation,
   requireRecoveryBundleCheckpoint,
@@ -1464,6 +1467,22 @@ void captureActionHistoryArchives(
           // @ts-expect-error Installed inventories are immutable.
           installed.effectSetIds.push("changed");
         });
+        const inspection: RecoveryMaterializationOptions = {
+          index: request.index,
+          checkpoint: request.checkpoint,
+          expected: request.expected,
+          destinationExpected: request.destinationExpected,
+          mode: request.mode,
+          contents,
+        };
+        void inspectRecoveryMaterialization(db, inspection).then(
+          (result: RecoveryMaterializationInspection) => {
+            const selection: ActionHistoryCheckpointSelection = result.selection;
+            void selection;
+            // @ts-expect-error Inspected materialization order is immutable.
+            result.selection.effectSets.push({});
+          },
+        );
       });
       // @ts-expect-error Parsed source inventories are immutable.
       contents.runAssets = assets.runAssets.payload;

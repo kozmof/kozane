@@ -115,6 +115,9 @@ staged destinations after isolated SQL validation. It preserves exact sequence
 integers, tagged attribution and later receiving edits on retry. The Node host
 also verifies destination artifacts and protected images under the writer lock.
 See [canonical history restoration](../../docs/recovery-action-history.md).
+`inspectRecoveryMaterialization` checks restored history and current shared rows
+in one read snapshot, then returns the original baseline and ordered selection.
+It prepares bookkeeping without persisting a selection or authorizing activation.
 See [durable history storage](../../docs/action-history-storage.md) and
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 

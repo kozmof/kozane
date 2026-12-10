@@ -103,6 +103,34 @@ committed if evidence changes immediately afterward. Retry with the same trusted
 expectations after review. Matching rows acknowledge the earlier commit without
 inserting duplicates. The installer does not repair files or release owners.
 
+## Inspect the restored materialization
+
+Call `inspectRecoveryMaterialization(destination, options)` from
+`@kozane/core/recovery` with the same independently trusted bundle expectations
+and eight contents. Its `RecoveryMaterializationOptions` omit the writer
+callback. Supplying that callback at runtime is refused.
+
+The inspector authenticates the bundle before opening one destination read
+snapshot. It requires matching staging metadata, retained image ownership,
+every expected restored SQL row and a valid action sequence high-water mark.
+It reads all archived roots through the canonical reader, reconstructs the
+selected shared projection and compares its exact tagged rows with the current
+shared tables. Changed shared rows refuse the inspection. Receiving local
+observations remain independent of the shared projection.
+
+The immutable `RecoveryMaterializationInspection` contains the staging identity
+and an `ActionHistoryCheckpointSelection` in `selection`. The selection retains
+the original baseline, selected set order, root IDs, effect counts and execution
+counts. Superseded runs and unselected roots stay archived without joining that
+selection. The inspector performs no SQL writes, handler execution or validation
+database allocation.
+
+This is a snapshot for preparing persistent bookkeeping. It does not persist a
+selection or authorize activation, and later writes can invalidate it. Physical
+artifact checks remain the host's responsibility. Revalidate all authority and
+rows under the transaction that eventually installs bookkeeping or activates
+the destination.
+
 ## Use the portable core boundary
 
 `installRecoveryActionHistory` is exported from `@kozane/core/recovery`, together

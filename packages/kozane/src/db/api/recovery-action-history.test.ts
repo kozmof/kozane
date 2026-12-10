@@ -12,6 +12,7 @@ import {
 } from "../../../../core/src/database.js";
 import {
   installRecoveryActionHistory,
+  inspectRecoveryMaterialization,
   type RecoveryActionHistoryOptions,
 } from "../../../../core/src/actions/recovery-action-history.js";
 import { installLocalRecoverySnapshot } from "../../../../core/src/actions/local-recovery-installation.js";
@@ -36,10 +37,12 @@ afterEach(() => {
 const database = async () => (await createTestDB()) as unknown as DB;
 async function fixture(
   mode: "complete" | "shared-only" = "complete",
-  options: { noOrigins?: boolean; unprepared?: boolean } = {},
+  options: { noOrigins?: boolean; unprepared?: boolean; baselineOnly?: boolean } = {},
 ) {
   const source = await actionHistoryBundleFixture(
-      options.noOrigins ? { baselineOnly: true, noRuns: true } : {},
+      options.noOrigins
+        ? { baselineOnly: true, noRuns: true }
+        : { baselineOnly: options.baselineOnly },
     ),
     destination = await database(),
     expected = source.captured.local.snapshot.identity,
@@ -117,6 +120,72 @@ const protectedState = (value: Record<string, unknown>) =>
       ([name]) => !actionHistoryTableNames.includes(name) && name !== "sequence",
     ),
   );
+it.each(["complete", "shared-only"] as const)(
+  "inspects the exact restored %s materialization without changing SQL",
+  async (mode) => {
+    const f = await fixture(mode);
+    await installRecoveryActionHistory(f.destination, f.factory, f.request);
+    await f.destination.run(
+      sql`INSERT INTO taskspace_local VALUES('later-device','later/path','workspace_relative',9007199254740995)`,
+    );
+    const before = await snapshot(f.destination),
+      result = await inspectRecoveryMaterialization(f.destination, f.request);
+    expect(result.selection.baseline).toEqual(f.source.contents.sharedHistory.history.baseline);
+    expect(result.selection.effectSets).toEqual(
+      f.source.contents.executions.selection.effectSets.map((set, index) => ({
+        ...set,
+        effectCount: f.source.contents.sharedHistory.selection.effectSets[index].effectCount,
+      })),
+    );
+    expect(result.selection.effectSets.map((set) => set.id)).toEqual(["later"]);
+    expect(Object.isFrozen(result.selection.effectSets[0])).toBe(true);
+    expect(Object.isFrozen(result.selection.baseline.projection.tables)).toBe(true);
+    expect(await snapshot(f.destination)).toEqual(before);
+  },
+);
+it("refuses materialization inspection before canonical history is restored", async () => {
+  const f = await fixture(),
+    before = await snapshot(f.destination);
+  await expect(inspectRecoveryMaterialization(f.destination, f.request)).rejects.toThrow(
+    "restored canonical history",
+  );
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("keeps a baseline-only materialization empty while retaining archived history", async () => {
+  const f = await fixture("shared-only", { baselineOnly: true });
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  const before = await snapshot(f.destination),
+    result = await inspectRecoveryMaterialization(f.destination, f.request);
+  expect(result.selection.effectSets).toEqual([]);
+  expect(result.selection.baseline).toEqual(f.source.contents.sharedHistory.history.baseline);
+  expect((await readActionHistoryRoot(f.destination, "image-root"))!.effectSets.length).toBe(2);
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("refuses changed shared rows instead of assigning the bundle selection to later edits", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await f.destination.run(sql`UPDATE card SET content='Later edit' WHERE id='retained'`);
+  const before = await snapshot(f.destination);
+  await expect(inspectRecoveryMaterialization(f.destination, f.request)).rejects.toThrow();
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("refuses writer callbacks and released image authority during read-only inspection", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  const verify = vi.fn(async () => {});
+  await expect(
+    inspectRecoveryMaterialization(f.destination, { ...f.request, verify } as any),
+  ).rejects.toThrow("writer callbacks");
+  expect(verify).not.toHaveBeenCalled();
+  await f.destination.run(
+    sql`UPDATE local_asset_manifest SET state='released',released_at=123,release_reason='Reviewed release' WHERE owner_id=${f.owner}`,
+  );
+  const before = await snapshot(f.destination);
+  await expect(inspectRecoveryMaterialization(f.destination, f.request)).rejects.toThrow(
+    "retained destination",
+  );
+  expect(await snapshot(f.destination)).toEqual(before);
+});
 it.each(["complete", "shared-only"] as const)(
   "restores exact canonical %s history, effect attribution and unsafe sequence integers",
   async (mode) => {

@@ -26,6 +26,14 @@ import { hasEmptyActionHistory } from "./history-storage.js";
 import { actionHistoryTableNames } from "./history-tables.js";
 import { parseTaggedRow, taggedRowKey, type TaggedRow, type TaggedValue } from "./row-codec.js";
 import { installationInsert, type InstallationValue } from "./sql-codec.js";
+import {
+  reconstructSharedRecoveryProjection,
+  verifySharedRecoveryProjection,
+} from "./shared-recovery.js";
+import {
+  parseActionHistoryCheckpointSelection,
+  type ActionHistoryCheckpointSelection,
+} from "./action-history-checkpoint.js";
 
 export interface RecoveryActionHistoryOptions {
   readonly index: unknown;
@@ -193,6 +201,51 @@ function plan(request: Request) {
   };
 }
 type Plan = ReturnType<typeof plan>;
+
+export type RecoveryMaterializationOptions = Omit<RecoveryActionHistoryOptions, "verify">;
+export interface RecoveryMaterializationInspection extends RecoveryStagingDestination {
+  readonly selection: ActionHistoryCheckpointSelection;
+}
+
+/** Inspect one SQL snapshot. This neither persists a selection nor grants activation authority. */
+export async function inspectRecoveryMaterialization(
+  destination: DB,
+  input: RecoveryMaterializationOptions,
+): Promise<RecoveryMaterializationInspection> {
+  if (Object.hasOwn(input, "verify"))
+    throw new RecoveryActionHistoryError(
+      "Materialization inspection does not accept writer callbacks",
+    );
+  const request = own(input);
+  await requireRecoveryBundleCheckpoint(
+    request.index,
+    request.checkpoint,
+    request.expected,
+    request.contents,
+  );
+  const wanted = plan(request),
+    owner = await imageOwner(request),
+    shared = request.contents.sharedHistory,
+    projection = reconstructSharedRecoveryProjection(shared.history, shared.selection),
+    selection = parseActionHistoryCheckpointSelection({
+      baseline: shared.history.baseline,
+      effectSets: request.contents.executions.selection.effectSets.map((set, index) => ({
+        ...set,
+        effectCount: shared.selection.effectSets[index].effectCount,
+      })),
+    });
+  return withReadTx(destination, async (tx) => {
+    const staging = await staged(tx, request, owner);
+    if (!(await state(tx, wanted)))
+      throw new RecoveryActionHistoryError(
+        "Materialization inspection requires restored canonical history",
+      );
+    for (const rootId of request.contents.actionArchive.selection.rootIds)
+      await readActionHistoryRoot(tx, rootId);
+    await verifySharedRecoveryProjection(tx, projection);
+    return Object.freeze({ ...staging, selection });
+  });
+}
 function statement(value: InstallationValue) {
   const parts = value.sql.split("?");
   if (parts.length !== value.args.length + 1)

@@ -20,6 +20,7 @@ import {
   requireRecoveryBundleCheckpoint,
   installSharedOnlyRecoverySnapshot,
   installRecoveryActionHistory,
+  inspectRecoveryMaterialization,
   rememberActionHistoryCheckpoint,
   requireStoredSharedRecoveryActionCheckpoint,
   parseSharedRecoveryProjection,
@@ -1013,6 +1014,12 @@ for (const driver of ["libsql", "wasm"]) {
     assert.equal(installed.changed, true);
     assert.equal(installed.actionCount, 2);
     assert.equal(installed.executionCount, 4);
+    const inspected = await inspectRecoveryMaterialization(destination, request);
+    assert.deepEqual(inspected.selection.baseline, bundleContents.sharedHistory.history.baseline);
+    assert.deepEqual(
+      inspected.selection.effectSets.map((set) => set.id),
+      [publication.id],
+    );
     assert.deepEqual(
       await readActionHistoryRoot(destination, retained.root.id),
       await readActionHistoryRoot(db, retained.root.id),

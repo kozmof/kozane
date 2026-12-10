@@ -785,6 +785,7 @@ await assert.rejects(
 );
 assert.equal(typeof recovery.parseRecoveryBundleSources, "function");
 assert.equal(typeof recovery.installRecoveryActionHistory, "function");
+assert.equal(typeof recovery.inspectRecoveryMaterialization, "function");
 assert.equal(typeof recovery.RecoveryActionHistoryError, "function");
 assert.equal(typeof recovery.captureRecoveryCheckpoint, "function");
 assert.equal("readLocalRecoverySnapshot" in recovery, false);

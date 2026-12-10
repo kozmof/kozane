@@ -323,6 +323,9 @@ export {
 
 export {
   installRecoveryActionHistory,
+  inspectRecoveryMaterialization,
+  type RecoveryMaterializationOptions,
+  type RecoveryMaterializationInspection,
   RecoveryActionHistoryError,
   type RecoveryActionHistoryOptions,
   type RecoveryActionHistoryInstallation,
