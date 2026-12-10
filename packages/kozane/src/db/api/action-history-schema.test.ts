@@ -81,7 +81,7 @@ async function complete(db: DB) {
 
 it("creates empty history and a clear context without activating capture or changing application coverage", async () => {
   const db = await createTestDB();
-  expect(migrations.at(-1)!.idx).toBe(42);
+  expect(migrations.at(-1)!.idx).toBe(43);
   expect(capturedTables).toHaveLength(12);
   expect(sharedRecoveryPlan.loadOrder).toHaveLength(12);
   for (const table of sharedRecoveryPlan.loadOrder)
@@ -310,6 +310,7 @@ it("upgrades schema 39 without changing existing application or local values", a
   );
   for (const statement of UNDO_RECOVERY_WRITE_GUARDS_SQL) await db.run(sql.raw(statement));
   for (const name of [
+    "action_capture_scope",
     "recovery_write_block",
     "recovery_materialization_installation",
     "action_context",
@@ -340,6 +341,7 @@ it("upgrades schema 40 with exact existing history and no materialization author
     before = await read();
   for (const statement of UNDO_RECOVERY_WRITE_GUARDS_SQL) await db.run(sql.raw(statement));
   await db.run(sql`DROP TABLE recovery_materialization_installation`);
+  await db.run(sql`DROP TABLE action_capture_scope`);
   await db.run(sql`DROP TABLE recovery_write_block`);
   await db.run(sql`DELETE FROM __drizzle_migrations WHERE created_at>=${migration.when}`);
   expect((await applyMigrations(db)).appliedIds).toEqual(

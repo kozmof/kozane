@@ -256,6 +256,30 @@ export function createActionHistoryCaptureHooks(
     protectedRows = "",
     rootId = "";
   let baseline: readonly ProjectionRow[] = [];
+  const scope = async (
+    tx: Tx,
+    phase: "between" | "handler" | "publication",
+    actionId: string | null,
+  ) => {
+    const rows = await tx.values(
+      sql`SELECT singleton,root_id,action_id,effect_set_id,device_id,epoch_id,CAST(schema_ver AS TEXT),phase,typeof(schema_ver) FROM action_capture_scope`,
+    );
+    const expected = [
+      1,
+      rootId,
+      actionId,
+      metadata.id,
+      metadata.deviceId,
+      metadata.epochId,
+      String(metadata.schemaVersion),
+      phase,
+      "integer",
+    ];
+    if (rows.length !== 1 || !expected.every((value, index) => rows[0][index] === value))
+      throw new ActionHistoryCaptureError(
+        "Durable capture scope differs from its owning execution",
+      );
+  };
   const checkOwner = (tx: Tx) => {
     if (!owner || tx !== owner || closed)
       throw new ActionHistoryCaptureError("Capture hooks are not active in this transaction");
@@ -271,6 +295,7 @@ export function createActionHistoryCaptureHooks(
     if ((await temporarySchema(tx)) !== expectedTemp)
       throw new ActionHistoryCaptureError("Capture temporary schema changed");
     const active = stack.at(-1) ?? null;
+    await scope(tx, active === null ? "between" : "handler", active);
     const marker = await tx.values(
       sql`SELECT root_id,action_id,CAST(execution_ord AS TEXT),CAST(next_execution_ord AS TEXT),CAST(next_ord AS TEXT) FROM temp.${sql.identifier(contextName)} WHERE singleton=1`,
     );
@@ -308,6 +333,8 @@ export function createActionHistoryCaptureHooks(
         await requireRecoveryDestinationSchema(tx);
         if ((await tx.values(sql`SELECT 1 FROM recovery_write_block LIMIT 1`)).length)
           throw new ActionHistoryCaptureError("Recovery writes are blocked");
+        if ((await tx.values(sql`SELECT 1 FROM action_capture_scope LIMIT 1`)).length)
+          throw new ActionHistoryCaptureError("Capture requires an empty durable scope");
         const clear = await tx.values(
           sql`SELECT count(*) FROM action_context WHERE singleton=1 AND root_id IS NULL AND action_id IS NULL AND effect_set_id IS NULL AND next_ord=0 AND next_execution_ord=0 AND mode='record'`,
         );
@@ -319,6 +346,9 @@ export function createActionHistoryCaptureHooks(
         for (const item of definitions) await tx.run(sql.raw(item.statement));
         await tx.run(
           sql`INSERT INTO temp.${sql.identifier(contextName)}(singleton,root_id) VALUES(1,${entry.id})`,
+        );
+        await tx.run(
+          sql`INSERT INTO action_capture_scope(singleton,root_id,action_id,effect_set_id,device_id,epoch_id,schema_ver,phase) VALUES(1,${rootId},NULL,${metadata.id},${metadata.deviceId},${metadata.epochId},${metadata.schemaVersion},'between')`,
         );
       }
       const nextOrd = await verifyLive(tx);
@@ -337,6 +367,9 @@ export function createActionHistoryCaptureHooks(
       await tx.run(
         sql`UPDATE temp.${sql.identifier(contextName)} SET action_id=${entry.id},execution_ord=${entry.executionOrd},next_execution_ord=${entries.length} WHERE singleton=1`,
       );
+      await tx.run(
+        sql`UPDATE action_capture_scope SET action_id=${entry.id},phase='handler' WHERE singleton=1`,
+      );
       if ((await verifyLive(tx)) !== nextOrd)
         throw new ActionHistoryCaptureError("Capture entry changed application rows");
     },
@@ -348,6 +381,9 @@ export function createActionHistoryCaptureHooks(
       ownership.push({ ord: nextOrd, actionId: parentId });
       await tx.run(
         sql`UPDATE temp.${sql.identifier(contextName)} SET action_id=${parentId},execution_ord=${parentId === null ? null : byId.get(parentId)!.executionOrd} WHERE singleton=1`,
+      );
+      await tx.run(
+        sql`UPDATE action_capture_scope SET action_id=${parentId},phase=${parentId === null ? "between" : "handler"} WHERE singleton=1`,
       );
       if ((await verifyLive(tx)) !== nextOrd)
         throw new ActionHistoryCaptureError("Capture leave changed application rows");
@@ -431,8 +467,12 @@ export function createActionHistoryCaptureHooks(
       await tx.run(sql.raw(`DROP TABLE temp.${quote(effectsName)}`));
       await tx.run(sql.raw(`DROP TABLE temp.${quote(contextName)}`));
       await verifyProtected(tx);
+      await scope(tx, "between", null);
+      await tx.run(sql`UPDATE action_capture_scope SET phase='publication' WHERE singleton=1`);
       const publish = async (tx: Tx) => {
+        await scope(tx, "publication", null);
         await publishLocal?.(tx, publication);
+        await scope(tx, "publication", null);
         if ((await stableReceipt(tx)) !== stable)
           throw new ActionHistoryCaptureError(
             "Local publication changed capture schema or migrations",
@@ -440,6 +480,10 @@ export function createActionHistoryCaptureHooks(
       };
       if (source === "origin") await publishOriginActionHistory(tx, publication, publish);
       else await publishLaterActionHistory(tx, Object.freeze({ ...publication, source }), publish);
+      await scope(tx, "publication", null);
+      await tx.run(sql`DELETE FROM action_capture_scope WHERE singleton=1`);
+      if ((await tx.values(sql`SELECT 1 FROM action_capture_scope LIMIT 1`)).length)
+        throw new ActionHistoryCaptureError("Capture did not clear its durable scope");
     },
   });
 }

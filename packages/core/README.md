@@ -132,6 +132,9 @@ hold shared rows and canonical history across connections and restarts while
 local observations remain writable. Read intent with `readRecoveryWriteBlock`.
 See [recovery write blocking](../../docs/recovery-write-block.md). Unblocking
 and epoch activation remain separate work.
+Opt-in capture records its transaction-owned handler and publication scope in
+schema 43 and clears it before success. Recovery refuses an unfinished scope.
+See [capture scope ownership](../../docs/action-capture-scope.md).
 See [durable history storage](../../docs/action-history-storage.md) and
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 

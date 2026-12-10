@@ -34,7 +34,7 @@ const options: ActionHistoryCaptureOptions = {
   deviceId: "device",
   epochId: "epoch",
   hlc: "1:0",
-  schemaVersion: 42,
+  schemaVersion: 43,
 };
 const contextName = "kozane_action_capture_context";
 type Context = { db: Tx; actions: ActionFrameAccess };
@@ -58,7 +58,7 @@ async function custom(
   let allocated = 0;
   const registry = defineActionRegistry<{ root: unknown; child: unknown }, Context>({
     contractVersion: 1,
-    schemaVersions: [42],
+    schemaVersions: [43],
     definitions: {
       root: {
         eligibility: "syncable",
@@ -77,7 +77,7 @@ async function custom(
     runActionGroup({
       db: f.db,
       registry,
-      schemaVersion: 42,
+      schemaVersion: 43,
       invocation: { id: "automatic-root", kind: "root", contractVersion: 1, input: {} },
       bindings: createActionBindings({
         mode: "record",
@@ -100,6 +100,73 @@ async function custom(
 async function temporaryCount(db: Parameters<typeof state>[0]) {
   return (await db.values(sql`SELECT count(*) FROM sqlite_temp_schema`))[0][0];
 }
+async function durableScope(tx: Tx) {
+  return (
+    await tx.values(
+      sql`SELECT root_id,action_id,effect_set_id,device_id,epoch_id,CAST(schema_ver AS TEXT),phase FROM main.action_capture_scope`,
+    )
+  ).map((row) => [row[0], row[1], row[2], row[3], row[4], row[5], row[6]]);
+}
+it("tracks durable nested handler ownership and publication then clears the scope", async () => {
+  const observations: unknown[] = [];
+  const f = await custom(
+    async ({ context }) => {
+      observations.push(await durableScope(context.db));
+      await context.actions.dispatch(["child"], "child", {});
+      observations.push(await durableScope(context.db));
+    },
+    {
+      child: async ({ context }) => {
+        observations.push(await durableScope(context.db));
+      },
+      publish: async (tx) => {
+        observations.push(await durableScope(tx));
+      },
+    },
+  );
+  await f.run();
+  expect(observations).toEqual([
+    [["automatic-root", "automatic-root", "automatic-set", "device", "epoch", "43", "handler"]],
+    [["automatic-root", "child-1", "automatic-set", "device", "epoch", "43", "handler"]],
+    [["automatic-root", "automatic-root", "automatic-set", "device", "epoch", "43", "handler"]],
+    [["automatic-root", null, "automatic-set", "device", "epoch", "43", "publication"]],
+  ]);
+  expect(await f.db.values(sql`SELECT 1 FROM action_capture_scope`)).toHaveLength(0);
+});
+it.each(["handler", "publication", "schema storage"] as const)(
+  "rolls back forged durable %s scope",
+  async (phase) => {
+    const alter = async (tx: Tx) => {
+      if (phase === "schema storage") {
+        await tx.run(sql`PRAGMA ignore_check_constraints=ON`);
+        await tx.run(
+          sql`UPDATE action_capture_scope SET schema_ver=CAST(${String(options.schemaVersion)} AS BLOB)`,
+        );
+        await tx.run(sql`PRAGMA ignore_check_constraints=OFF`);
+      } else await tx.run(sql`UPDATE action_capture_scope SET effect_set_id='forged'`);
+    };
+    const f = await custom(
+      async (_execution, tx) => {
+        if (phase !== "publication") await alter(tx);
+      },
+      { publish: phase === "publication" ? alter : undefined },
+    );
+    const before = await state(f.db);
+    await expect(f.run()).rejects.toThrow("Durable capture scope");
+    expect(await state(f.db)).toEqual(before);
+  },
+);
+it("refuses a pre-existing durable scope before handler entry", async () => {
+  const handler = vi.fn(async () => null),
+    f = await custom(handler);
+  await f.db.run(
+    sql`INSERT INTO action_capture_scope VALUES(1,'foreign',NULL,'foreign-set','device','epoch',43,'between')`,
+  );
+  const before = await state(f.db);
+  await expect(f.run()).rejects.toThrow("empty durable scope");
+  expect(handler).not.toHaveBeenCalled();
+  expect(await state(f.db)).toEqual(before);
+});
 
 it("automatically captures real nested service actions and publishes canonical origin history", async () => {
   const f = await fixture(),

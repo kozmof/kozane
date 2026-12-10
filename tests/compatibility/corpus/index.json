@@ -112,6 +112,10 @@
     {
       "id": "core-0.2.0-migration42-wasm",
       "sha256": "4886479adf2c87d5ac6eb70b1612a4dcf9ae05caa22c6ad148b02433a21822ec"
+    },
+    {
+      "id": "core-0.2.0-migration43-wasm",
+      "sha256": "559aad7d183b3a3a2c120441421a5f88bbf1d7eb20d7765a7dc3eed20db31f39"
     }
   ]
 }

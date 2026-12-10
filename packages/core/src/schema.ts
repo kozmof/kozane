@@ -16,6 +16,36 @@ import { PATH_KINDS } from "./constants/workspace.js";
 export { PATH_KINDS, type PathKind } from "./constants/workspace.js";
 export * from "./actions/history-schema.js";
 
+/** Transaction-owned capture scope. Successful capture removes this row before commit. */
+export const actionCaptureScopeTable = sqliteTable(
+  "action_capture_scope",
+  {
+    singleton: integer("singleton").primaryKey().notNull(),
+    rootId: text("root_id").notNull(),
+    actionId: text("action_id"),
+    effectSetId: text("effect_set_id").notNull(),
+    deviceId: text("device_id").notNull(),
+    epochId: text("epoch_id").notNull(),
+    schemaVersion: integer("schema_ver").notNull(),
+    phase: text("phase", { enum: ["between", "handler", "publication"] }).notNull(),
+  },
+  (t) => [
+    check("action_capture_scope_singleton", sql`${t.singleton} IS 1`),
+    check(
+      "action_capture_scope_identity",
+      sql`length(trim(${t.rootId})) BETWEEN 1 AND 1000 AND instr(${t.rootId},char(0))=0 AND length(trim(${t.effectSetId})) BETWEEN 1 AND 1000 AND instr(${t.effectSetId},char(0))=0 AND length(trim(${t.deviceId})) BETWEEN 1 AND 1000 AND instr(${t.deviceId},char(0))=0 AND length(trim(${t.epochId})) BETWEEN 1 AND 1000 AND instr(${t.epochId},char(0))=0`,
+    ),
+    check(
+      "action_capture_scope_schema",
+      sql`typeof(${t.schemaVersion})='integer' AND ${t.schemaVersion}>=0`,
+    ),
+    check(
+      "action_capture_scope_phase",
+      sql`(${t.phase}='handler' AND ${t.actionId} IS NOT NULL AND length(trim(${t.actionId})) BETWEEN 1 AND 1000 AND instr(${t.actionId},char(0))=0) OR (${t.phase} IN ('between','publication') AND ${t.actionId} IS NULL)`,
+    ),
+  ],
+);
+
 /** Initial destination bookkeeping, never transported or used as write authority. */
 export const recoveryMaterializationInstallationTable = sqliteTable(
   "recovery_materialization_installation",

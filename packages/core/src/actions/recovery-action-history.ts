@@ -533,6 +533,8 @@ async function staged(tx: Tx | ReadTx, request: Request, owner: string) {
     request.mode,
   );
   await requireActionHistoryReadState(tx);
+  if ((await tx.values(sql`SELECT 1 FROM action_capture_scope LIMIT 1`)).length)
+    throw new RecoveryActionHistoryError("Recovery requires an empty durable capture scope");
   const rows = await tx.values(
     sql`SELECT state,manifest FROM local_asset_manifest WHERE owner_kind='recovery' AND owner_id=${owner}`,
   );

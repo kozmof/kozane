@@ -302,6 +302,13 @@
       "when": 1796939749372,
       "tag": "0042_recovery_write_block",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1796941128843,
+      "tag": "0043_action_capture_scope",
+      "breakpoints": true
     }
   ]
 }

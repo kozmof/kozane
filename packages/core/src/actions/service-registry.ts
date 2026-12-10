@@ -259,7 +259,7 @@ function databaseHandlers<C extends ServiceContext>(): ServiceHandlers<C> {
   };
 }
 
-/** Internal opt-in registry for schemas 19 through 42. Hosts supply local recovery explicitly. */
+/** Internal opt-in registry for schemas 19 through 43. Hosts supply local recovery explicitly. */
 export function createServiceActionRegistryV1<C extends ServiceContext = ServiceContext>(
   recoveryHandlers: LocalRecoveryHandlersV1<C>,
 ) {

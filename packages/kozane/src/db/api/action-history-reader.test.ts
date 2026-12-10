@@ -266,7 +266,7 @@ it("reads full SQL images with signed int64 boundaries, adjacent REAL bits and B
   const f = await fixture();
   const registry = defineActionRegistry<{ opaque: unknown }, { db: Tx }>({
     contractVersion: 1,
-    schemaVersions: [42],
+    schemaVersions: [43],
     definitions: {
       opaque: {
         eligibility: "syncable",
@@ -281,7 +281,7 @@ it("reads full SQL images with signed int64 boundaries, adjacent REAL bits and B
   await runActionGroup({
     db: f.db,
     registry,
-    schemaVersion: 42,
+    schemaVersion: 43,
     invocation: { id: "opaque", kind: "opaque", contractVersion: 1, input: {} },
     bindings: createActionBindings({
       mode: "record",
@@ -299,7 +299,7 @@ it("reads full SQL images with signed int64 boundaries, adjacent REAL bits and B
       deviceId: "device",
       epochId: "epoch",
       hlc: "1:0",
-      schemaVersion: 42,
+      schemaVersion: 43,
     }),
   });
   const effect = (await readActionHistoryRoot(f.db, "opaque"))!.effectSets[0].effects[0];

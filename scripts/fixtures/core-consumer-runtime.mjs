@@ -1257,6 +1257,7 @@ try {
     "local_recovery_run_assets",
     "local_recovery_installation",
     "shared_recovery_installation",
+    "action_capture_scope",
     "recovery_write_block",
     "recovery_materialization_installation",
     "shared_only_recovery_installation",

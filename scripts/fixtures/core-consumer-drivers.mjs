@@ -701,6 +701,14 @@ for (const driver of ["libsql", "wasm"]) {
       },
       async (tx, receipt) => {
         publication = receipt;
+        assert.deepEqual(
+          (
+            await tx.values(
+              sql`SELECT root_id,action_id,effect_set_id,phase FROM action_capture_scope`,
+            )
+          ).map((row) => [row[0], row[1], row[2], row[3]]),
+          [[receipt.invocation.id, null, receipt.id, "publication"]],
+        );
         assert.equal((await tx.values(sql`SELECT count(*) FROM sqlite_temp_schema`))[0][0], 0);
         assert.ok(Object.isFrozen(receipt.effects));
         const required = effectAssetNames(
@@ -734,6 +742,7 @@ for (const driver of ["libsql", "wasm"]) {
       ...capture,
     });
     assert.equal(publication.invocation.id, captured.invocation.id);
+    assert.equal((await db.values(sql`SELECT count(*) FROM action_capture_scope`))[0][0], 0);
     assert.equal(publication.executions.length, 2);
     assert.ok(publication.effects.length > 0);
     assert.equal(

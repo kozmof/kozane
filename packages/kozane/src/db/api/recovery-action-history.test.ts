@@ -361,6 +361,22 @@ it("requires the exact restored sequence head before activation verification", a
   );
   expect(await snapshot(f.destination)).toEqual(before);
 });
+it("refuses recovery readiness with a nonempty durable capture scope", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  await f.destination.run(
+    sql`INSERT INTO action_capture_scope VALUES(1,'foreign',NULL,'foreign-set','device','epoch',43,'between')`,
+  );
+  const before = await snapshot(f.destination);
+  await expect(verifyRecoveryActivation(f.destination, f.request)).rejects.toThrow(
+    "empty durable capture scope",
+  );
+  await expect(blockRecoveryWrites(f.destination, f.request)).rejects.toThrow(
+    "empty durable capture scope",
+  );
+  expect(await snapshot(f.destination)).toEqual(before);
+});
 it.each(["complete", "shared-only"] as const)(
   "inspects the exact restored %s materialization without changing SQL",
   async (mode) => {

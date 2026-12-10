@@ -525,6 +525,7 @@ it("migration 39 preserves earlier staging records and starts without shared-onl
   );
   await withMigration(f.destination, async () => [
     ...UNDO_ACTION_HISTORY_SQL.map((sql) => ({ sql, args: [] })),
+    { sql: "DROP TABLE action_capture_scope", args: [] },
     { sql: "DROP TABLE recovery_write_block", args: [] },
     { sql: "DROP TABLE recovery_materialization_installation", args: [] },
     { sql: "DROP TABLE shared_only_recovery_installation", args: [] },

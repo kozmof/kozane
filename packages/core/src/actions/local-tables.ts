@@ -16,11 +16,12 @@ export const localTableNames: readonly string[] = Object.freeze([
   "local_recovery_run_assets",
 ]);
 
-/** Destination authority cannot be transported or become shared application data. */
+/** Runtime execution and destination authority never belong to transport or shared application rows. */
 export const recoveryDestinationTableNames: readonly string[] = Object.freeze([
   "local_recovery_installation",
   "shared_recovery_installation",
   "shared_only_recovery_installation",
   "recovery_materialization_installation",
   "recovery_write_block",
+  "action_capture_scope",
 ]);

@@ -655,3 +655,9 @@ conflicting intent and callback and commit rollback. Node artifact tests verify
 the guards from fresh processes with foreign keys and recursive triggers disabled
 and refuse changed protected bytes before blocking. See
 [recovery write blocking](recovery-write-block.md).
+
+Canonical capture tests also check persistent root and child ownership, publication
+phase, cleanup and rejection of pre-existing or forged runtime markers. The
+packed libsql and WASM consumers observe the publication scope and verify that
+it is cleared after successful capture. See
+[transaction-owned capture scope](action-capture-scope.md).
