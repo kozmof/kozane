@@ -21,6 +21,8 @@ import {
   installSharedOnlyRecoverySnapshot,
   installRecoveryActionHistory,
   inspectRecoveryMaterialization,
+  installRecoveryMaterialization,
+  readRecoveryMaterializationInstallation,
   rememberActionHistoryCheckpoint,
   requireStoredSharedRecoveryActionCheckpoint,
   parseSharedRecoveryProjection,
@@ -1015,6 +1017,13 @@ for (const driver of ["libsql", "wasm"]) {
     assert.equal(installed.actionCount, 2);
     assert.equal(installed.executionCount, 4);
     const inspected = await inspectRecoveryMaterialization(destination, request);
+    const materialization = await installRecoveryMaterialization(destination, request);
+    assert.equal(materialization.changed, true);
+    assert.deepEqual(
+      (await readRecoveryMaterializationInstallation(destination)).selection,
+      inspected.selection,
+    );
+    assert.equal((await installRecoveryMaterialization(destination, request)).changed, false);
     assert.deepEqual(inspected.selection.baseline, bundleContents.sharedHistory.history.baseline);
     assert.deepEqual(
       inspected.selection.effectSets.map((set) => set.id),

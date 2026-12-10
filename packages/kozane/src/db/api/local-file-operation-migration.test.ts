@@ -23,6 +23,7 @@ it.each([
     const start = migrations.findIndex(({ tag }) => tag === "0021_local_file_operation");
     await withMigration(db, async () => [
       ...UNDO_ACTION_HISTORY_SQL.map((sql) => ({ sql, args: [] })),
+      { sql: "DROP TABLE recovery_materialization_installation", args: [] },
       { sql: "DROP TABLE shared_only_recovery_installation", args: [] },
       { sql: "DROP TABLE shared_recovery_installation", args: [] },
       { sql: "DROP TABLE local_recovery_installation", args: [] },

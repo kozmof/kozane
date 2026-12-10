@@ -288,6 +288,13 @@
       "when": 1796466435218,
       "tag": "0040_action_history",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1796937908822,
+      "tag": "0041_recovery_materialization_installation",
+      "breakpoints": true
     }
   ]
 }

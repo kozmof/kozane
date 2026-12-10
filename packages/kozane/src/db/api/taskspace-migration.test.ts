@@ -5,6 +5,8 @@ import { withMigration, type DB } from "../../../../core/src/database.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
 import { canonicalSchemaManifest } from "../../../../core/src/generated/schema-manifest.js";
 import { createRestorationPlan } from "../../../../core/src/actions/restoration-plan.js";
+import { actionHistoryTableNames } from "../../../../core/src/actions/history-tables.js";
+import { UNDO_ACTION_HISTORY_SQL } from "../../test-utils/legacy-migrations.js";
 import { applyMigrations } from "../../../../core/src/migrations/apply.js";
 import {
   getTaskspace,
@@ -24,6 +26,7 @@ it.each([false, true])(
         ({ type, name }) =>
           type === "table" &&
           ![
+            ...actionHistoryTableNames,
             "__drizzle_migrations",
             "taskspace_local",
             "local_file_operation",
@@ -41,6 +44,7 @@ it.each([false, true])(
             "local_recovery_run_assets",
             "local_recovery_installation",
             "shared_recovery_installation",
+            "recovery_materialization_installation",
             "shared_only_recovery_installation",
           ].includes(name),
       )
@@ -48,6 +52,7 @@ it.each([false, true])(
     const plan = createRestorationPlan(canonicalSchemaManifest, names);
     // Rebuild this empty test database with the exact retained schema-19 migration prefix.
     await withMigration(db, async () => [
+      ...UNDO_ACTION_HISTORY_SQL.map((sql) => ({ sql, args: [] })),
       ...[
         "local_recovery_shared_history",
         "local_recovery_assets",
@@ -60,6 +65,7 @@ it.each([false, true])(
         "local_recovery_run_assets",
         "local_recovery_installation",
         "shared_recovery_installation",
+        "recovery_materialization_installation",
         "shared_only_recovery_installation",
         "local_asset_manifest",
         "local_recovery_checkpoint",

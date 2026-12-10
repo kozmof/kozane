@@ -13,6 +13,8 @@ import {
 import {
   installRecoveryActionHistory,
   inspectRecoveryMaterialization,
+  installRecoveryMaterialization,
+  readRecoveryMaterializationInstallation,
   type RecoveryActionHistoryOptions,
 } from "../../../../core/src/actions/recovery-action-history.js";
 import { installLocalRecoverySnapshot } from "../../../../core/src/actions/local-recovery-installation.js";
@@ -150,6 +152,143 @@ it("refuses materialization inspection before canonical history is restored", as
     "restored canonical history",
   );
   expect(await snapshot(f.destination)).toEqual(before);
+});
+it.each(["complete", "shared-only"] as const)(
+  "persists immutable initial %s bookkeeping and acknowledges later edits",
+  async (mode) => {
+    const f = await fixture(mode);
+    await installRecoveryActionHistory(f.destination, f.factory, f.request);
+    const before = await snapshot(f.destination),
+      result = await installRecoveryMaterialization(f.destination, f.request);
+    expect(result.changed).toBe(true);
+    expect(result.selection.effectSets.map((set) => set.id)).toEqual(["later"]);
+    expect(Object.isFrozen(result.selection.baseline)).toBe(true);
+    const installed = await snapshot(f.destination);
+    expect({ ...installed, recovery_materialization_installation: [] }).toEqual({
+      ...before,
+      recovery_materialization_installation: [],
+    });
+    const { changed: _changed, ...record } = result;
+    expect(await readRecoveryMaterializationInstallation(f.destination)).toEqual(record);
+    for (const statement of [
+      "UPDATE recovery_materialization_installation SET installed_at=2",
+      "DELETE FROM recovery_materialization_installation",
+      "INSERT OR REPLACE INTO recovery_materialization_installation SELECT * FROM recovery_materialization_installation",
+    ])
+      await expect(f.destination.run(sql.raw(statement))).rejects.toThrow();
+    await f.destination.run(sql`UPDATE card SET content='Later shared edit' WHERE id='retained'`);
+    await f.destination.run(
+      sql`INSERT INTO taskspace_local VALUES('later-device','later/path','workspace_relative',9007199254740995)`,
+    );
+    const later = await snapshot(f.destination),
+      verify = vi.fn(async () => {});
+    expect(
+      (await installRecoveryMaterialization(f.destination, { ...f.request, verify })).changed,
+    ).toBe(false);
+    expect(verify).toHaveBeenCalledOnce();
+    expect(await snapshot(f.destination)).toEqual(later);
+  },
+);
+it("rolls back initial bookkeeping after callback refusal or protected row changes", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  const before = await snapshot(f.destination),
+    failure = Error("Changed file");
+  await expect(
+    installRecoveryMaterialization(f.destination, {
+      ...f.request,
+      verify: async () => {
+        throw failure;
+      },
+    }),
+  ).rejects.toBe(failure);
+  await expect(
+    installRecoveryMaterialization(f.destination, {
+      ...f.request,
+      verify: async (tx) => {
+        await tx.run(sql`UPDATE taskspace_local SET last_seen_at=9007199254740995`);
+      },
+    }),
+  ).rejects.toThrow("protected rows");
+  expect(await snapshot(f.destination)).toEqual(before);
+  expect((await installRecoveryMaterialization(f.destination, f.request)).changed).toBe(true);
+});
+it("protects exact bookkeeping observations even if a callback restores altered guards", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  const before = await snapshot(f.destination);
+  await expect(
+    installRecoveryMaterialization(f.destination, {
+      ...f.request,
+      verify: async (tx) => {
+        const original = (
+          await tx.values(
+            sql`SELECT sql FROM sqlite_schema WHERE name='recovery_materialization_installation_no_update'`,
+          )
+        )[0][0];
+        await tx.run(sql`DROP TRIGGER recovery_materialization_installation_no_update`);
+        await tx.run(
+          sql`UPDATE recovery_materialization_installation SET installed_at=9223372036854775807`,
+        );
+        await tx.run(sql.raw(String(original)));
+      },
+    }),
+  ).rejects.toThrow("protected rows");
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("refuses bookkeeping before restored history and after unrecorded shared changes", async () => {
+  const f = await fixture();
+  await expect(installRecoveryMaterialization(f.destination, f.request)).rejects.toThrow(
+    "restored canonical history",
+  );
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await f.destination.run(sql`UPDATE card SET content='Later edit' WHERE id='retained'`);
+  const before = await snapshot(f.destination);
+  await expect(installRecoveryMaterialization(f.destination, f.request)).rejects.toThrow();
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("refuses conflicting bookkeeping and preserves its exact existing timestamp", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  const inspected = await inspectRecoveryMaterialization(f.destination, f.request),
+    record = {
+      ...inspected,
+      version: 1,
+      selection: {
+        ...inspected.selection,
+        baseline: { ...inspected.selection.baseline, id: "foreign" },
+      },
+    };
+  await f.destination.run(
+    sql`INSERT INTO recovery_materialization_installation VALUES(1,${JSON.stringify(record)},9223372036854775807)`,
+  );
+  const before = await snapshot(f.destination);
+  await expect(installRecoveryMaterialization(f.destination, f.request)).rejects.toThrow(
+    "conflicting",
+  );
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("rolls back bookkeeping after deferred commit failure and permits a fresh retry", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  const before = await snapshot(f.destination),
+    db = createDatabaseAdapter(new Proxy(f.destination, {}), {
+      read: (work) => withReadTx(f.destination, (tx) => work(tx as unknown as DatabaseHandle)),
+      write: (work) =>
+        withTx(f.destination, async (tx) => {
+          const result = await work(tx);
+          await tx.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
+          await tx.run(
+            sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+          );
+          await tx.run(sql`INSERT INTO deferred_child VALUES('absent')`);
+          return result;
+        }),
+    });
+  await expect(installRecoveryMaterialization(db, f.request)).rejects.toThrow();
+  expect(await snapshot(f.destination)).toEqual(before);
+  expect((await installRecoveryMaterialization(f.destination, f.request)).changed).toBe(true);
 });
 it("keeps a baseline-only materialization empty while retaining archived history", async () => {
   const f = await fixture("shared-only", { baselineOnly: true });

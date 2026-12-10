@@ -183,7 +183,7 @@ it("requires a completed origin before recording a later execution", async () =>
     original = await source.run(),
     f = await fixture();
   await f.db.run(
-    sql`INSERT INTO action(id,root_id,kind,contract_ver,input,generated,hlc,device_id,epoch_id,schema_ver) VALUES(${original.invocation.id},${original.invocation.id},'root',1,'{}',${JSON.stringify(original.generated)},'1:0','device','epoch',40)`,
+    sql`INSERT INTO action(id,root_id,kind,contract_ver,input,generated,hlc,device_id,epoch_id,schema_ver) VALUES(${original.invocation.id},${original.invocation.id},'root',1,'{}',${JSON.stringify(original.generated)},'1:0','device','epoch',41)`,
   );
   const before = await state(f.db);
   await expect(

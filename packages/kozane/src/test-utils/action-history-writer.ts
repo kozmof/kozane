@@ -30,7 +30,7 @@ import { createActionHistoryCaptureHooks } from "../../../core/src/actions/histo
 
 type Context = { db: Tx; actions: ActionFrameAccess };
 type Effect = OriginHistoryPublication["effects"][number];
-const metadata = { deviceId: "device", epochId: "epoch", hlc: "1:0", schemaVersion: 40 };
+const metadata = { deviceId: "device", epochId: "epoch", hlc: "1:0", schemaVersion: 41 };
 export async function captureHistorySharedRows(tx: Tx | ReadTx): Promise<ProjectionRow[]> {
   const rows: ProjectionRow[] = [];
   for (const table of sharedRecoveryPlan.loadOrder) {
@@ -139,7 +139,7 @@ export async function originHistoryWriterFixture() {
       Context
     >({
       contractVersion: 1,
-      schemaVersions: [40],
+      schemaVersions: [41],
       definitions: {
         root: {
           eligibility: "syncable",
@@ -187,7 +187,7 @@ export async function originHistoryWriterFixture() {
     });
     const groupOptions = {
       registry,
-      schemaVersion: 40,
+      schemaVersion: 41,
       invocation: options.later?.original.invocation ?? {
         id: runId,
         kind: "root",

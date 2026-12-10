@@ -1,4 +1,5 @@
 import { createClient } from "@libsql/client";
+import type { SharedRecoveryExecutionSelection } from "@kozane/core/recovery";
 import { actionHistoryTableNames } from "../../../../core/src/actions/history-tables.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1707,6 +1708,7 @@ describe("export table list", () => {
             ...actionHistoryTableNames,
             "local_recovery_installation",
             "shared_recovery_installation",
+            "recovery_materialization_installation",
             "shared_only_recovery_installation",
           ].includes(table.name),
       );
@@ -2430,12 +2432,32 @@ it("excludes destination authority from JSON and preserves it through imports in
       sql: "INSERT INTO shared_only_recovery_installation VALUES(1,?,?,9223372036854775807)",
       args: [descriptor, destinationIdentity],
     });
+    const materializationDescriptor = JSON.stringify({
+      version: 1,
+      checkpoint: bundle.checkpoint,
+      destinationIdentity: JSON.parse(destinationIdentity),
+      mode: "shared-only",
+      selection: {
+        baseline: source.sharedHistory.history.baseline,
+        effectSets: source.executions.selection.effectSets.map(
+          (set: SharedRecoveryExecutionSelection["effectSets"][number], index: number) => ({
+            ...set,
+            effectCount: source.sharedHistory.selection.effectSets[index].effectCount,
+          }),
+        ),
+      },
+    });
+    await client.execute({
+      sql: "INSERT INTO recovery_materialization_installation VALUES(1,?,9223372036854775807)",
+      args: [materializationDescriptor],
+    });
     const dump = await exportDbJson(targetUrl);
     expect(dump.version).toBe(26);
     expect(Object.keys(dump.tables)).toHaveLength(26);
     expect("local_recovery_installation" in dump.tables).toBe(false);
     expect("shared_recovery_installation" in dump.tables).toBe(false);
     expect("shared_only_recovery_installation" in dump.tables).toBe(false);
+    expect("recovery_materialization_installation" in dump.tables).toBe(false);
     const transported = {
       ...dump,
       tables: {
@@ -2445,9 +2467,19 @@ it("excludes destination authority from JSON and preserves it through imports in
         shared_only_recovery_installation: [
           { id: 1, descriptor, destination_identity: destinationIdentity, installed_at: 1 },
         ],
+        recovery_materialization_installation: [
+          { id: 1, descriptor: materializationDescriptor, installed_at: 1 },
+        ],
       },
     };
     await importDbJson(targetUrl, transported);
+    expect(
+      (
+        await client.execute(
+          "SELECT descriptor,CAST(installed_at AS TEXT) AS value FROM recovery_materialization_installation",
+        )
+      ).rows.map((row) => [row.descriptor, row.value]),
+    ).toEqual([[materializationDescriptor, "9223372036854775807"]]);
     for (const table of [
       "local_recovery_installation",
       "shared_recovery_installation",
@@ -2470,6 +2502,7 @@ it("excludes destination authority from JSON and preserves it through imports in
       for (const table of [
         "local_recovery_installation",
         "shared_recovery_installation",
+        "recovery_materialization_installation",
         "shared_only_recovery_installation",
       ])
         expect((await other.execute(`SELECT 1 FROM ${table}`)).rows).toEqual([]);

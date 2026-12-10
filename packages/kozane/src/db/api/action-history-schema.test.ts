@@ -80,7 +80,7 @@ async function complete(db: DB) {
 
 it("creates empty history and a clear context without activating capture or changing application coverage", async () => {
   const db = await createTestDB();
-  expect(migrations.at(-1)!.idx).toBe(40);
+  expect(migrations.at(-1)!.idx).toBe(41);
   expect(capturedTables).toHaveLength(12);
   expect(sharedRecoveryPlan.loadOrder).toHaveLength(12);
   for (const table of sharedRecoveryPlan.loadOrder)
@@ -308,6 +308,7 @@ it("upgrades schema 39 without changing existing application or local values", a
     sql`INSERT INTO taskspace_local VALUES('orphan','local/keep','workspace_relative',9223372036854775807)`,
   );
   for (const name of [
+    "recovery_materialization_installation",
     "action_context",
     "action_effect",
     "action_execution",
@@ -315,8 +316,8 @@ it("upgrades schema 39 without changing existing application or local values", a
     "action",
   ])
     await db.run(sql.raw(`DROP TABLE "${name}"`));
-  const latest = migrations.at(-1)!;
-  await db.run(sql`DELETE FROM __drizzle_migrations WHERE hash=${latest.hash}`);
+  const latest = migrations.find((record) => record.idx === 40)!;
+  await db.run(sql`DELETE FROM __drizzle_migrations WHERE created_at>=${latest.when}`);
   await applyMigrations(db);
   expect((await db.values(sql`SELECT name FROM namespace`))[0][0]).toBe("Keep");
   expect((await db.values(sql`SELECT CAST(last_seen_at AS TEXT) FROM taskspace_local`))[0][0]).toBe(
@@ -324,4 +325,21 @@ it("upgrades schema 39 without changing existing application or local values", a
   );
   expect((await db.values(sql`SELECT count(*) FROM action_context`))[0][0]).toBe(1);
   expect((await db.values(sql`SELECT count(*) FROM action`))[0][0]).toBe(0);
+});
+it("upgrades schema 40 with exact existing history and no materialization authority", async () => {
+  const db = await createTestDB(),
+    migration = migrations.at(-1)!;
+  await db.run(
+    sql`INSERT INTO action(seq,id,root_id,kind,contract_ver,input,generated,hlc,device_id,epoch_id,schema_ver) VALUES(9007199254740993,'legacy','legacy','system.compose',3,'{}','{}','clock','device','epoch',40)`,
+  );
+  const read = () =>
+      db.values(sql`SELECT CAST(seq AS TEXT),id,input,generated,schema_ver FROM action`),
+    before = await read();
+  await db.run(sql`DROP TABLE recovery_materialization_installation`);
+  await db.run(sql`DELETE FROM __drizzle_migrations WHERE hash=${migration.hash}`);
+  expect((await applyMigrations(db)).appliedIds).toEqual([migration.id]);
+  expect(await read()).toEqual(before);
+  expect(
+    (await db.values(sql`SELECT count(*) FROM recovery_materialization_installation`))[0][0],
+  ).toBe(0);
 });

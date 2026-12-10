@@ -427,6 +427,7 @@ it.each([false, true])(
     const migration = migrations.find(({ tag }) => tag === "0029_local_recovery_assets")!;
     await withMigration(f.db, async () => [
       ...UNDO_ACTION_HISTORY_SQL.map((sql) => ({ sql, args: [] })),
+      { sql: "DROP TABLE recovery_materialization_installation", args: [] },
       { sql: "DROP TABLE shared_only_recovery_installation", args: [] },
       { sql: "DROP TABLE shared_recovery_installation", args: [] },
       { sql: "DROP TABLE local_recovery_installation", args: [] },

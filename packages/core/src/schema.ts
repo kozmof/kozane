@@ -16,6 +16,27 @@ import { PATH_KINDS } from "./constants/workspace.js";
 export { PATH_KINDS, type PathKind } from "./constants/workspace.js";
 export * from "./actions/history-schema.js";
 
+/** Initial destination bookkeeping, never transported or used as write authority. */
+export const recoveryMaterializationInstallationTable = sqliteTable(
+  "recovery_materialization_installation",
+  {
+    id: integer("id").primaryKey().notNull(),
+    descriptor: text("descriptor").notNull(),
+    installedAt: integer("installed_at").notNull(),
+  },
+  (t) => [
+    check("recovery_materialization_installation_singleton", sql`${t.id} IS 1`),
+    check(
+      "recovery_materialization_installation_time",
+      sql`typeof(${t.installedAt})='integer' AND ${t.installedAt}>=0`,
+    ),
+    check(
+      "recovery_materialization_installation_descriptor",
+      sql`json_valid(${t.descriptor}) AND json_type(${t.descriptor},'$.version') IS 'integer' AND json_extract(${t.descriptor},'$.version') IS 1 AND json_type(${t.descriptor},'$.checkpoint') IS 'object' AND json_type(${t.descriptor},'$.destinationIdentity') IS 'object' AND json_type(${t.descriptor},'$.mode') IS 'text' AND json_extract(${t.descriptor},'$.mode') IN ('complete','shared-only') AND json_type(${t.descriptor},'$.selection.baseline') IS 'object' AND json_type(${t.descriptor},'$.selection.effectSets') IS 'array'`,
+    ),
+  ],
+);
+
 export const namespaceTable = sqliteTable(
   "namespace",
   {

@@ -130,5 +130,7 @@ originals and runs as verified files. Continue with
 ledger from those destination artifacts.
 
 The workflow performs no pending filesystem operations and grants no epoch or
-write authority. Workspace enrollment, production guards, materialization
-bookkeeping and recovery activation remain separate work.
+write authority. Continue with
+[initial recovery bookkeeping](recovery-materialization-installation.md) after
+history restoration. Workspace enrollment, production guards and recovery
+activation remain separate work.

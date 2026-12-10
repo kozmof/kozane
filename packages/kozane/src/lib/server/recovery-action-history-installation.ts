@@ -1,7 +1,13 @@
 /** Restore a staged bundle's canonical ledger while its artifacts and images remain verified. */
 import * as fs from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { installRecoveryActionHistory, parseLocalRecoveryIdentity } from "@kozane/core/recovery";
+import {
+  installRecoveryActionHistory,
+  installRecoveryMaterialization,
+  parseLocalRecoveryIdentity,
+  type RecoveryActionHistoryOptions,
+} from "@kozane/core/recovery";
+import type { DB } from "@kozane/core/database";
 import { recoveryBundleContext } from "./recovery-bundle.js";
 import {
   loadStagedRecoveryBundle,
@@ -14,7 +20,21 @@ export class RecoveryActionHistoryInstallationError extends Error {
   override readonly name = "RecoveryActionHistoryInstallationError";
 }
 /** This reads destination artifacts only and does not activate the destination or install selections. */
-export async function installStagedRecoveryActionHistory(options: StagedRecoveryBundleOptions) {
+export function installStagedRecoveryActionHistory(options: StagedRecoveryBundleOptions) {
+  return install(options, installRecoveryActionHistory);
+}
+/** Persist initial bookkeeping from destination artifacts without activating the workspace. */
+export function installStagedRecoveryMaterialization(options: StagedRecoveryBundleOptions) {
+  return install(options, (db, _factory, request) => installRecoveryMaterialization(db, request));
+}
+async function install<T>(
+  options: StagedRecoveryBundleOptions,
+  operation: (
+    db: DB,
+    factory: () => Promise<DB>,
+    request: RecoveryActionHistoryOptions,
+  ) => Promise<T>,
+) {
   const owned = recoveryBundleContext(options),
     mode = options.mode,
     maxBytes = options.maxBytes,
@@ -129,7 +149,7 @@ export async function installStagedRecoveryActionHistory(options: StagedRecovery
     createValidationDatabase,
   });
   await assertFiles();
-  const result = await installRecoveryActionHistory(owned.db, createValidationDatabase, {
+  const result = await operation(owned.db, createValidationDatabase, {
     index: bundle.index,
     checkpoint: owned.checkpoint,
     expected: owned.expected,

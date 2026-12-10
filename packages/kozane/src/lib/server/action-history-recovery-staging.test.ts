@@ -29,7 +29,10 @@ import * as installations from "./recovery-bundle-installation.js";
 import * as artifacts from "./staged-recovery-bundle.js";
 import { stageRegisteredActionHistoryRecoveryBundle as stage } from "./action-history-recovery-staging.js";
 import { collectUnusedImages } from "./image-assets.js";
-import { installStagedRecoveryActionHistory } from "./recovery-action-history-installation.js";
+import {
+  installStagedRecoveryActionHistory,
+  installStagedRecoveryMaterialization,
+} from "./recovery-action-history-installation.js";
 
 vi.mock("./recovery-bundle-installation.js", async (original) => ({
   ...(await original<typeof import("./recovery-bundle-installation.js")>()),
@@ -503,6 +506,9 @@ it("restores canonical history from completed destination artifacts after the so
     )[0][0],
   ).toBe("9007199254740996");
   expect((await installStagedRecoveryActionHistory(options)).changed).toBe(false);
+  expect((await installStagedRecoveryMaterialization(options)).changed).toBe(true);
+  await f.destination.run(sql`UPDATE card SET content='Later receiving edit' WHERE id='retained'`);
+  expect((await installStagedRecoveryMaterialization(options)).changed).toBe(false);
   expect((await stage(f.options)).changed).toBe(false);
 }, 120_000);
 it("refuses matching-byte staged file replacement during history validation before writing the ledger", async () => {
@@ -518,6 +524,23 @@ it("refuses matching-byte staged file replacement during history validation befo
   await expect(installStagedRecoveryActionHistory(options)).rejects.toThrow("identity changed");
   expect(await count(f.destination, "action")).toBe(0);
   expect((await installStagedRecoveryActionHistory(options)).changed).toBe(true);
+}, 120_000);
+it("rolls back initial bookkeeping after protected image bytes change during the staged load", async () => {
+  const f = await fixture("shared-only");
+  await stage(f.options);
+  const options = { ...f.options, db: f.destination, root: f.destinationRoot };
+  await installStagedRecoveryActionHistory(options);
+  const original = artifacts.loadStagedRecoveryBundle,
+    path = join(f.destinationRoot, f.catalog.entries[10].name);
+  vi.spyOn(artifacts, "loadStagedRecoveryBundle").mockImplementationOnce(async (options) => {
+    const result = await original(options);
+    await fs.writeFile(path, "Changed image bytes");
+    return result;
+  });
+  await expect(installStagedRecoveryMaterialization(options)).rejects.toThrow();
+  expect(await count(f.destination, "recovery_materialization_installation")).toBe(0);
+  await fs.writeFile(path, f.bytes[10]);
+  expect((await installStagedRecoveryMaterialization(options)).changed).toBe(true);
 }, 120_000);
 it("rolls back canonical history if protected image bytes change after the initial staged load", async () => {
   const f = await fixture("shared-only");

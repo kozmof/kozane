@@ -266,6 +266,9 @@ import {
   parseRecoveryBundleSources,
   installRecoveryActionHistory,
   inspectRecoveryMaterialization,
+  installRecoveryMaterialization,
+  readRecoveryMaterializationInstallation,
+  type RecoveryMaterializationInstallation,
   type RecoveryMaterializationOptions,
   type RecoveryMaterializationInspection,
   type RecoveryActionHistoryOptions,
@@ -1475,6 +1478,15 @@ void captureActionHistoryArchives(
           mode: request.mode,
           contents,
         };
+        void installRecoveryMaterialization(db, request).then(
+          (installed: RecoveryMaterializationInstallation) => {
+            const changed: boolean = installed.changed;
+            void changed;
+            // @ts-expect-error Persisted initial selections are immutable.
+            installed.selection.effectSets.push({});
+          },
+        );
+        void readRecoveryMaterializationInstallation(db);
         void inspectRecoveryMaterialization(db, inspection).then(
           (result: RecoveryMaterializationInspection) => {
             const selection: ActionHistoryCheckpointSelection = result.selection;

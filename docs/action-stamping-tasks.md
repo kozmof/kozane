@@ -75,8 +75,12 @@ SQL endpoints, preserves exact sequence integers and effect attribution, and
 rolls back ledger and sequence changes together. Matching retries preserve later
 history and receiving edits. The Node host rechecks all nine files, retained
 destination protection and physical image bytes under the writer lock.
-Materialization bookkeeping and activation remain pending. See
-[canonical history restoration](recovery-action-history.md).
+Schema 41 now persists immutable initial materialization bookkeeping after exact
+projection and restored-history verification. The Node host rechecks destination
+artifacts and images before commit. Matching retries preserve later receiving
+edits, and the record stays outside portable snapshots and JSON exports. Epoch
+activation and mutable sync selections remain pending. See
+[initial recovery bookkeeping](recovery-materialization-installation.md).
 Version 1 client envelopes and sync classifications have compile-time coverage.
 Versioned registry selection, complete routing checks, replay-safe allocation
 bindings, import timestamp resolution and the tagged row codec are implemented
@@ -1895,7 +1899,8 @@ prototype in phase 2 as a gate before finalizing the log format.
 - [x] Retain all eight bundle payloads and their index in staged complete or shared-only destinations after image installation. Reopen without source catalogs or files, verify trusted descriptors and exact SQL states, preserve interrupted evidence and recheck file identities and destination protection without installing production history or activating writes.
 - [x] Restore canonical originals, executions and sealed effects from staged bundles in complete and shared-only modes. Require complete origins, validate isolated run endpoints and a temporary ledger, preserve exact sequence integers and tagged attribution, and roll back ledger and sequence changes together. Recheck destination artifact identities, retained protection and physical images under the writer lock without source access. Refuse partial or conflicting ledgers and preserve later history and receiving edits on matching retries.
 - [x] Inspect a restored destination's baseline and ordered selection from independently verified bundle contents in one read snapshot. Require matching staging metadata, retained image authority, exact canonical ledger rows and sequence high-water mark. Verify every archived root and exact current shared projection, preserve local observations and return immutable checkpoint selection without SQL writes or activation authority.
-- [ ] Install persistent materialization selection and bookkeeping from the verified staged bundle before recovery activation.
+- [x] Install immutable initial materialization bookkeeping from the verified staged bundle. Persist the baseline and ordered selected sets under destination authority after checking exact shared rows, restored history and image protection. Preserve all other rows, sequence counters and exact installation observations through callbacks and failed commits. Verify destination artifacts and image bytes in the Node host and preserve later receiving edits on matching retries. Keep the record outside portable snapshots and JSON exports.
+- [ ] Activate the recovered epoch and write authority after verifying current materialization, initial bookkeeping, retained history and image protection together.
 - [x] Expose opt-in canonical SQL capture through the public actions entry and connect it to the Node effect-set image host. Own metadata and catalogs eagerly, select invocation and complete effect image requirements, preserve immutable image identities and verify real repair, finalized composition plans, transient images, file refusals and atomic commit rollback. Require portable coverage in native, WASM and browser CI gates and packed public consumers.
 - [x] Connect prototype baseline and effect-set publication to local manifest ownership. Verify protected files, atomic staging handoff and upload completion, cleanup contention and retained images after history is deselected.
 - [x] Recheck capture receipts after prototype baseline and action ownership publication. Preserve exact history, execution metadata, schema, guards, epochs, migration state, sequence and shared rows. Verify callback and ledger-trigger rollback, earlier retained history and connection flags on native and Node WASM, and require the suite in every capture gate.

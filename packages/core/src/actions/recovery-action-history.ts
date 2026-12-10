@@ -202,6 +202,17 @@ function plan(request: Request) {
 }
 type Plan = ReturnType<typeof plan>;
 
+function materializationSelection(request: Request) {
+  const shared = request.contents.sharedHistory;
+  return parseActionHistoryCheckpointSelection({
+    baseline: shared.history.baseline,
+    effectSets: request.contents.executions.selection.effectSets.map((set, index) => ({
+      ...set,
+      effectCount: shared.selection.effectSets[index].effectCount,
+    })),
+  });
+}
+
 export type RecoveryMaterializationOptions = Omit<RecoveryActionHistoryOptions, "verify">;
 export interface RecoveryMaterializationInspection extends RecoveryStagingDestination {
   readonly selection: ActionHistoryCheckpointSelection;
@@ -227,13 +238,7 @@ export async function inspectRecoveryMaterialization(
     owner = await imageOwner(request),
     shared = request.contents.sharedHistory,
     projection = reconstructSharedRecoveryProjection(shared.history, shared.selection),
-    selection = parseActionHistoryCheckpointSelection({
-      baseline: shared.history.baseline,
-      effectSets: request.contents.executions.selection.effectSets.map((set, index) => ({
-        ...set,
-        effectCount: shared.selection.effectSets[index].effectCount,
-      })),
-    });
+    selection = materializationSelection(request);
   return withReadTx(destination, async (tx) => {
     const staging = await staged(tx, request, owner);
     if (!(await state(tx, wanted)))
@@ -244,6 +249,134 @@ export async function inspectRecoveryMaterialization(
       await readActionHistoryRoot(tx, rootId);
     await verifySharedRecoveryProjection(tx, projection);
     return Object.freeze({ ...staging, selection });
+  });
+}
+
+export interface RecoveryMaterializationRecord extends RecoveryMaterializationInspection {
+  readonly version: 1;
+}
+export interface RecoveryMaterializationInstallation extends RecoveryMaterializationRecord {
+  readonly changed: boolean;
+}
+/** Metadata inspection alone never establishes current projection or activation authority. */
+export async function readRecoveryMaterializationInstallation(
+  db: DB | Tx | ReadTx,
+): Promise<RecoveryMaterializationRecord | null> {
+  const rows = await db.values(
+    sql`SELECT descriptor,typeof(installed_at),CAST(installed_at AS TEXT) FROM recovery_materialization_installation WHERE id=1`,
+  );
+  if (!rows.length) return null;
+  if (
+    typeof rows[0][0] !== "string" ||
+    rows[0][1] !== "integer" ||
+    !/^(0|[1-9][0-9]*)$/.test(String(rows[0][2]))
+  )
+    throw new RecoveryActionHistoryError("Invalid materialization installation record");
+  const value = fields(JSON.parse(rows[0][0]), [
+    "version",
+    "checkpoint",
+    "destinationIdentity",
+    "mode",
+    "selection",
+  ]);
+  if (value.version !== 1 || (value.mode !== "complete" && value.mode !== "shared-only"))
+    throw new RecoveryActionHistoryError("Unsupported materialization installation record");
+  return Object.freeze({
+    version: 1,
+    checkpoint: parseRecoveryBundleCheckpoint(value.checkpoint),
+    destinationIdentity: parseLocalRecoveryIdentity(value.destinationIdentity),
+    mode: value.mode,
+    selection: parseActionHistoryCheckpointSelection(value.selection),
+  });
+}
+
+/** Persist the initial recovery baseline and ordered selection once, without activating writes. */
+export async function installRecoveryMaterialization(
+  destination: DB,
+  input: RecoveryActionHistoryOptions,
+): Promise<RecoveryMaterializationInstallation> {
+  const request = own(input);
+  await requireRecoveryBundleCheckpoint(
+    request.index,
+    request.checkpoint,
+    request.expected,
+    request.contents,
+  );
+  const wanted = plan(request),
+    owner = await imageOwner(request),
+    record: RecoveryMaterializationRecord = Object.freeze({
+      version: 1,
+      checkpoint: request.checkpoint,
+      destinationIdentity: request.destinationExpected,
+      mode: request.mode,
+      selection: materializationSelection(request),
+    });
+  const check = async (tx: Tx | ReadTx) => {
+    await staged(tx, request, owner);
+    if (!(await state(tx, wanted)))
+      throw new RecoveryActionHistoryError(
+        "Materialization installation requires restored canonical history",
+      );
+    const existing = await readRecoveryMaterializationInstallation(tx);
+    if (existing && !same(existing, record))
+      throw new RecoveryActionHistoryError(
+        "Destination has conflicting materialization bookkeeping",
+      );
+    for (const rootId of request.contents.actionArchive.selection.rootIds)
+      await readActionHistoryRoot(tx, rootId);
+    if (!existing)
+      await verifySharedRecoveryProjection(
+        tx,
+        reconstructSharedRecoveryProjection(
+          request.contents.sharedHistory.history,
+          request.contents.sharedHistory.selection,
+        ),
+      );
+    return existing;
+  };
+  await withReadTx(destination, check);
+  return withTx(destination, async (tx) => {
+    const execute = (query: string) => tx.values(sql.raw(query));
+    await configureActionConnection(execute);
+    await tx.run(
+      sql`UPDATE recovery_materialization_installation SET descriptor=descriptor WHERE 0`,
+    );
+    const existing = await check(tx),
+      protectedRows = await captureRecoveryDestinationRows(
+        tx,
+        new Set(["recovery_materialization_installation"]),
+      ),
+      sequence = await sequences(tx);
+    if (!existing)
+      await tx.run(
+        sql`INSERT INTO recovery_materialization_installation(id,descriptor,installed_at) VALUES(1,${JSON.stringify(record)},${Math.floor(Date.now() / 1000)})`,
+      );
+    const installationReceipt = async () =>
+        (
+          await tx.values(
+            sql`SELECT descriptor,typeof(installed_at),CAST(installed_at AS TEXT) FROM recovery_materialization_installation ORDER BY id`,
+          )
+        ).map((row) => [row[0], row[1], row[2]]),
+      installed = await installationReceipt();
+    await request.verify?.(tx);
+    await staged(tx, request, owner);
+    if (
+      !same(await readRecoveryMaterializationInstallation(tx), record) ||
+      !same(await installationReceipt(), installed) ||
+      !same(
+        await captureRecoveryDestinationRows(
+          tx,
+          new Set(["recovery_materialization_installation"]),
+        ),
+        protectedRows,
+      ) ||
+      !same(await sequences(tx), sequence)
+    )
+      throw new RecoveryActionHistoryError(
+        "Materialization installation changed protected rows or its receipt",
+      );
+    await verifyActionConnection(execute);
+    return Object.freeze({ ...record, changed: !existing });
   });
 }
 function statement(value: InstallationValue) {

@@ -118,6 +118,11 @@ See [canonical history restoration](../../docs/recovery-action-history.md).
 `inspectRecoveryMaterialization` checks restored history and current shared rows
 in one read snapshot, then returns the original baseline and ordered selection.
 It prepares bookkeeping without persisting a selection or authorizing activation.
+`installRecoveryMaterialization` then persists that initial baseline and ordered
+selection once. Matching retries preserve later receiving edits. Read the
+immutable metadata with `readRecoveryMaterializationInstallation`. The Node host
+rechecks artifacts and images before publication. See
+[initial recovery bookkeeping](../../docs/recovery-materialization-installation.md).
 See [durable history storage](../../docs/action-history-storage.md) and
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 

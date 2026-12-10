@@ -107,5 +107,6 @@ activation authority. Every load verifies the complete artifact set and the
 chosen destination root again. Retention does not install production history
 tables or materialization bookkeeping, select an epoch, join a sync hub or
 activate application writes. Use [canonical history restoration](recovery-action-history.md)
-to install the archived ledger from destination artifacts. Materialization
-bookkeeping and activation remain separate work.
+to install the archived ledger from destination artifacts, then persist
+[initial recovery bookkeeping](recovery-materialization-installation.md).
+Activation remains separate work.

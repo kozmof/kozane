@@ -146,7 +146,9 @@ the live writer lock. Core receipts recheck history, protected rows, schema,
 connection flags and sequences after that callback. Use the Node installer for
 filesystem verification.
 
-This adds no schema migration, JSON version or separate history installation
-receipt. Existing staging metadata binds the bundle and receiving identity.
-Materialization selection and bookkeeping, enrollment, epoch authority and write
-activation remain separate work. Default capture remains disabled.
+History restoration adds no separate history installation receipt. Existing
+staging metadata binds the bundle and receiving identity. Continue with
+[initial materialization bookkeeping](recovery-materialization-installation.md)
+to persist the verified baseline and selection under schema 41. Enrollment,
+epoch authority and write activation remain separate work. Default capture
+remains disabled.
