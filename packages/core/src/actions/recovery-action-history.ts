@@ -258,6 +258,70 @@ export interface RecoveryMaterializationRecord extends RecoveryMaterializationIn
 export interface RecoveryMaterializationInstallation extends RecoveryMaterializationRecord {
   readonly changed: boolean;
 }
+function materializationRecord(request: Request): RecoveryMaterializationRecord {
+  return Object.freeze({
+    version: 1,
+    checkpoint: request.checkpoint,
+    destinationIdentity: request.destinationExpected,
+    mode: request.mode,
+    selection: materializationSelection(request),
+  });
+}
+
+/** Verify current activation prerequisites under a writer lock. This grants no write or epoch authority. */
+export async function verifyRecoveryActivation(
+  destination: DB,
+  input: RecoveryActionHistoryOptions,
+): Promise<RecoveryMaterializationRecord> {
+  const request = own(input);
+  await requireRecoveryBundleCheckpoint(
+    request.index,
+    request.checkpoint,
+    request.expected,
+    request.contents,
+  );
+  const wanted = plan(request),
+    owner = await imageOwner(request),
+    record = materializationRecord(request);
+  return withTx(destination, async (tx) => {
+    const execute = (query: string) => tx.values(sql.raw(query));
+    await configureActionConnection(execute);
+    await tx.run(
+      sql`UPDATE recovery_materialization_installation SET descriptor=descriptor WHERE 0`,
+    );
+    await staged(tx, request, owner);
+    if (!same(await readRecoveryMaterializationInstallation(tx), record))
+      throw new RecoveryActionHistoryError(
+        "Activation verification requires matching installed materialization bookkeeping",
+      );
+    await verifyRows(tx, wanted);
+    const sequence = await sequences(tx),
+      head = sequence.find((row) => row[0] === "action");
+    if (wanted.maxSequence === null && head && (head[1] !== "integer" || head[2] !== "0"))
+      throw new RecoveryActionHistoryError(
+        "Activation verification found an unexpected action sequence high-water mark",
+      );
+    await verifySharedRecoveryProjection(
+      tx,
+      reconstructSharedRecoveryProjection(
+        request.contents.sharedHistory.history,
+        request.contents.sharedHistory.selection,
+      ),
+    );
+    const before = await captureRecoveryDestinationRows(tx, new Set());
+    await request.verify?.(tx);
+    await staged(tx, request, owner);
+    if (
+      !same(await captureRecoveryDestinationRows(tx, new Set()), before) ||
+      !same(await sequences(tx), sequence)
+    )
+      throw new RecoveryActionHistoryError(
+        "Activation verification changed protected rows or sequences",
+      );
+    await verifyActionConnection(execute);
+    return record;
+  });
+}
 /** Metadata inspection alone never establishes current projection or activation authority. */
 export async function readRecoveryMaterializationInstallation(
   db: DB | Tx | ReadTx,
@@ -304,13 +368,7 @@ export async function installRecoveryMaterialization(
   );
   const wanted = plan(request),
     owner = await imageOwner(request),
-    record: RecoveryMaterializationRecord = Object.freeze({
-      version: 1,
-      checkpoint: request.checkpoint,
-      destinationIdentity: request.destinationExpected,
-      mode: request.mode,
-      selection: materializationSelection(request),
-    });
+    record = materializationRecord(request);
   const check = async (tx: Tx | ReadTx) => {
     await staged(tx, request, owner);
     if (!(await state(tx, wanted)))

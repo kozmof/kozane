@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import {
   installRecoveryActionHistory,
   installRecoveryMaterialization,
+  verifyRecoveryActivation,
   parseLocalRecoveryIdentity,
   type RecoveryActionHistoryOptions,
 } from "@kozane/core/recovery";
@@ -26,6 +27,10 @@ export function installStagedRecoveryActionHistory(options: StagedRecoveryBundle
 /** Persist initial bookkeeping from destination artifacts without activating the workspace. */
 export function installStagedRecoveryMaterialization(options: StagedRecoveryBundleOptions) {
   return install(options, (db, _factory, request) => installRecoveryMaterialization(db, request));
+}
+/** Verify current activation prerequisites and physical artifacts without activating writes. */
+export function verifyStagedRecoveryActivation(options: StagedRecoveryBundleOptions) {
+  return install(options, (db, _factory, request) => verifyRecoveryActivation(db, request));
 }
 async function install<T>(
   options: StagedRecoveryBundleOptions,

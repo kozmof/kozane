@@ -123,6 +123,10 @@ selection once. Matching retries preserve later receiving edits. Read the
 immutable metadata with `readRecoveryMaterializationInstallation`. The Node host
 rechecks artifacts and images before publication. See
 [initial recovery bookkeeping](../../docs/recovery-materialization-installation.md).
+`verifyRecoveryActivation` checks that bookkeeping against the exact restored
+ledger, sequence head and current shared rows under the writer lock. The Node
+preflight also checks staged artifacts and image bytes. The returned snapshot
+does not grant epoch or write authority.
 See [durable history storage](../../docs/action-history-storage.md) and
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 

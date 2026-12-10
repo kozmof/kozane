@@ -267,6 +267,7 @@ import {
   installRecoveryActionHistory,
   inspectRecoveryMaterialization,
   installRecoveryMaterialization,
+  verifyRecoveryActivation,
   readRecoveryMaterializationInstallation,
   type RecoveryMaterializationInstallation,
   type RecoveryMaterializationOptions,
@@ -1487,6 +1488,12 @@ void captureActionHistoryArchives(
           },
         );
         void readRecoveryMaterializationInstallation(db);
+        void verifyRecoveryActivation(db, request).then((result) => {
+          const selection: ActionHistoryCheckpointSelection = result.selection;
+          void selection;
+          // @ts-expect-error Verified selection snapshots are immutable.
+          result.selection.effectSets.push({});
+        });
         void inspectRecoveryMaterialization(db, inspection).then(
           (result: RecoveryMaterializationInspection) => {
             const selection: ActionHistoryCheckpointSelection = result.selection;

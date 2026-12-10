@@ -787,6 +787,7 @@ assert.equal(typeof recovery.parseRecoveryBundleSources, "function");
 assert.equal(typeof recovery.installRecoveryActionHistory, "function");
 assert.equal(typeof recovery.inspectRecoveryMaterialization, "function");
 assert.equal(typeof recovery.installRecoveryMaterialization, "function");
+assert.equal(typeof recovery.verifyRecoveryActivation, "function");
 assert.equal(typeof recovery.readRecoveryMaterializationInstallation, "function");
 assert.equal(typeof recovery.RecoveryActionHistoryError, "function");
 assert.equal(typeof recovery.captureRecoveryCheckpoint, "function");

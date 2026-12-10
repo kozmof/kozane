@@ -325,6 +325,7 @@ export {
   installRecoveryActionHistory,
   inspectRecoveryMaterialization,
   installRecoveryMaterialization,
+  verifyRecoveryActivation,
   readRecoveryMaterializationInstallation,
   type RecoveryMaterializationRecord,
   type RecoveryMaterializationInstallation,

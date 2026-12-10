@@ -87,6 +87,37 @@ initial materialization authority. The record stays outside portable local
 snapshots, shared projections and version 26 JSON exports. JSON imports preserve
 an existing destination record and cannot transport one into another destination.
 
+## Verify current activation prerequisites
+
+Call `verifyStagedRecoveryActivation` from the same Node module with the same
+destination options after bookkeeping installation. The originating workspace
+can remain offline. The helper reloads all nine artifacts, validates isolated
+SQL states and verifies physical images before entering the destination writer.
+
+The preflight requires matching installed bookkeeping and the exact original
+ledger, including every archived run and the restored action sequence head.
+It reconstructs the selected shared projection and compares current SQL rows.
+Later appended history, including no-effect runs, refuses verification even
+when an installation retry can still acknowledge its original record. Later
+shared edits also refuse verification. Existing local observations remain intact.
+
+Under the writer lock, the host verifies file identities, retained image
+protection and actual bytes again. Exact SQL receipts protect every managed
+table and sequence counter through that callback. Callback changes or refusal,
+schema changes and failed transaction completion withhold the result. The
+preflight creates no installation record or activation marker.
+
+The portable `verifyRecoveryActivation(destination, options)` uses
+`RecoveryActionHistoryOptions` and returns an immutable
+`RecoveryMaterializationRecord` after transaction completion. It authenticates
+the eight contents and SQL state. Supply trusted `verify(tx)` for host physical
+checks, or use the Node helper for filesystem verification.
+
+The result describes the checked snapshot. Later SQL writes, image changes or
+owner release can invalidate it. Future epoch activation must repeat the checks
+inside the transaction that grants authority. Durable epoch guards, capture
+enrollment and write activation remain pending.
+
 ## Use the portable boundary
 
 `installRecoveryMaterialization(destination, options)` is exported from

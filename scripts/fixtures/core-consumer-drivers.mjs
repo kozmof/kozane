@@ -22,6 +22,7 @@ import {
   installRecoveryActionHistory,
   inspectRecoveryMaterialization,
   installRecoveryMaterialization,
+  verifyRecoveryActivation,
   readRecoveryMaterializationInstallation,
   rememberActionHistoryCheckpoint,
   requireStoredSharedRecoveryActionCheckpoint,
@@ -1019,6 +1020,10 @@ for (const driver of ["libsql", "wasm"]) {
     const inspected = await inspectRecoveryMaterialization(destination, request);
     const materialization = await installRecoveryMaterialization(destination, request);
     assert.equal(materialization.changed, true);
+    assert.deepEqual(
+      (await verifyRecoveryActivation(destination, request)).selection,
+      inspected.selection,
+    );
     assert.deepEqual(
       (await readRecoveryMaterializationInstallation(destination)).selection,
       inspected.selection,

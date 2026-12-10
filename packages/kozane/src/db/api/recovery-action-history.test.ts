@@ -14,6 +14,7 @@ import {
   installRecoveryActionHistory,
   inspectRecoveryMaterialization,
   installRecoveryMaterialization,
+  verifyRecoveryActivation,
   readRecoveryMaterializationInstallation,
   type RecoveryActionHistoryOptions,
 } from "../../../../core/src/actions/recovery-action-history.js";
@@ -122,6 +123,73 @@ const protectedState = (value: Record<string, unknown>) =>
       ([name]) => !actionHistoryTableNames.includes(name) && name !== "sequence",
     ),
   );
+it.each(["complete", "shared-only"] as const)(
+  "verifies current %s activation prerequisites without changing SQL",
+  async (mode) => {
+    const f = await fixture(mode);
+    await installRecoveryActionHistory(f.destination, f.factory, f.request);
+    const installed = await installRecoveryMaterialization(f.destination, f.request),
+      before = await snapshot(f.destination),
+      verify = vi.fn(async () => {});
+    const result = await verifyRecoveryActivation(f.destination, { ...f.request, verify });
+    const { changed: _changed, ...record } = installed;
+    expect(result).toEqual(record);
+    expect(Object.isFrozen(result.selection.effectSets)).toBe(true);
+    expect(verify).toHaveBeenCalledOnce();
+    expect(await snapshot(f.destination)).toEqual(before);
+  },
+);
+it("requires initial bookkeeping and refuses later shared edits during activation verification", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await expect(verifyRecoveryActivation(f.destination, f.request)).rejects.toThrow(
+    "matching installed materialization",
+  );
+  await installRecoveryMaterialization(f.destination, f.request);
+  await f.destination.run(sql`UPDATE card SET content='Later receiving edit' WHERE id='retained'`);
+  const before = await snapshot(f.destination);
+  expect((await installRecoveryMaterialization(f.destination, f.request)).changed).toBe(false);
+  await expect(verifyRecoveryActivation(f.destination, f.request)).rejects.toThrow();
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("rolls back activation verification callback refusal and protected row changes", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  const before = await snapshot(f.destination),
+    failure = Error("Changed physical evidence");
+  await expect(
+    verifyRecoveryActivation(f.destination, {
+      ...f.request,
+      verify: async () => {
+        throw failure;
+      },
+    }),
+  ).rejects.toBe(failure);
+  await expect(
+    verifyRecoveryActivation(f.destination, {
+      ...f.request,
+      verify: async (tx) => {
+        await tx.run(sql`UPDATE taskspace_local SET last_seen_at=9007199254740995`);
+      },
+    }),
+  ).rejects.toThrow("protected rows");
+  expect(await snapshot(f.destination)).toEqual(before);
+  expect(await verifyRecoveryActivation(f.destination, f.request)).toEqual(
+    await readRecoveryMaterializationInstallation(f.destination),
+  );
+});
+it("requires the exact restored sequence head before activation verification", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  await f.destination.run(sql`UPDATE sqlite_sequence SET seq=9007199254740997 WHERE name='action'`);
+  const before = await snapshot(f.destination);
+  await expect(verifyRecoveryActivation(f.destination, f.request)).rejects.toThrow(
+    "exact sequence integers",
+  );
+  expect(await snapshot(f.destination)).toEqual(before);
+});
 it.each(["complete", "shared-only"] as const)(
   "inspects the exact restored %s materialization without changing SQL",
   async (mode) => {
@@ -367,6 +435,7 @@ it.each(["complete", "shared-only"] as const)(
 it("acknowledges exact rows without validation allocation and preserves later capture and local edits", async () => {
   const f = await fixture("shared-only");
   await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
   await f.destination.run(sql`UPDATE card SET content='Later shared edit' WHERE id='retained'`);
   await f.destination.run(
     sql`INSERT INTO taskspace_local VALUES('receiving','local/later','workspace_relative',9007199254740995)`,
@@ -403,6 +472,9 @@ it("acknowledges exact rows without validation allocation and preserves later ca
       schemaVersion,
     }),
   });
+  await expect(verifyRecoveryActivation(f.destination, f.request)).rejects.toThrow(
+    "exact SQL receipt",
+  );
   const before = await snapshot(f.destination),
     factory = vi.fn(async () => {
       throw Error("Unexpected validation");

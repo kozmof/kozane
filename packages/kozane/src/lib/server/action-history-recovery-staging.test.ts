@@ -32,6 +32,7 @@ import { collectUnusedImages } from "./image-assets.js";
 import {
   installStagedRecoveryActionHistory,
   installStagedRecoveryMaterialization,
+  verifyStagedRecoveryActivation,
 } from "./recovery-action-history-installation.js";
 
 vi.mock("./recovery-bundle-installation.js", async (original) => ({
@@ -507,7 +508,11 @@ it("restores canonical history from completed destination artifacts after the so
   ).toBe("9007199254740996");
   expect((await installStagedRecoveryActionHistory(options)).changed).toBe(false);
   expect((await installStagedRecoveryMaterialization(options)).changed).toBe(true);
+  expect(
+    (await verifyStagedRecoveryActivation(options)).selection.effectSets.map((set) => set.id),
+  ).toEqual(["later"]);
   await f.destination.run(sql`UPDATE card SET content='Later receiving edit' WHERE id='retained'`);
+  await expect(verifyStagedRecoveryActivation(options)).rejects.toThrow();
   expect((await installStagedRecoveryMaterialization(options)).changed).toBe(false);
   expect((await stage(f.options)).changed).toBe(false);
 }, 120_000);
@@ -524,6 +529,31 @@ it("refuses matching-byte staged file replacement during history validation befo
   await expect(installStagedRecoveryActionHistory(options)).rejects.toThrow("identity changed");
   expect(await count(f.destination, "action")).toBe(0);
   expect((await installStagedRecoveryActionHistory(options)).changed).toBe(true);
+}, 120_000);
+it("refuses activation verification if protected image bytes change after the staged load", async () => {
+  const f = await fixture("shared-only");
+  await stage(f.options);
+  const options = { ...f.options, db: f.destination, root: f.destinationRoot };
+  await installStagedRecoveryActionHistory(options);
+  await installStagedRecoveryMaterialization(options);
+  const read = async () =>
+      (
+        await f.destination.values(
+          sql`SELECT descriptor,CAST(installed_at AS TEXT) FROM recovery_materialization_installation`,
+        )
+      ).map((row) => [row[0], row[1]]),
+    before = await read(),
+    original = artifacts.loadStagedRecoveryBundle,
+    path = join(f.destinationRoot, f.catalog.entries[10].name);
+  vi.spyOn(artifacts, "loadStagedRecoveryBundle").mockImplementationOnce(async (options) => {
+    const result = await original(options);
+    await fs.writeFile(path, "Changed image bytes");
+    return result;
+  });
+  await expect(verifyStagedRecoveryActivation(options)).rejects.toThrow();
+  expect(await read()).toEqual(before);
+  await fs.writeFile(path, f.bytes[10]);
+  expect((await verifyStagedRecoveryActivation(options)).mode).toBe("shared-only");
 }, 120_000);
 it("rolls back initial bookkeeping after protected image bytes change during the staged load", async () => {
   const f = await fixture("shared-only");
