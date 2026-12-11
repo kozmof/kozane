@@ -792,6 +792,7 @@ assert.equal(typeof recovery.blockRecoveryWrites, "function");
 assert.equal(typeof recovery.activateRecoveryEpoch, "function");
 assert.equal(typeof recovery.readRecoveryEpochActivation, "function");
 assert.equal(typeof recovery.readActiveRecoveryMaterialization, "function");
+assert.equal(typeof recovery.captureActiveRecoveryCheckpoint, "function");
 assert.equal(typeof recovery.readRecoveryWriteBlock, "function");
 assert.equal(typeof recovery.readRecoveryMaterializationInstallation, "function");
 assert.equal(typeof recovery.RecoveryActionHistoryError, "function");

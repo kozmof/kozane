@@ -341,4 +341,7 @@ export {
   type RecoveryActionHistoryOptions,
   type RecoveryActionHistoryInstallation,
 } from "./actions/recovery-action-history.js";
-export { readActiveRecoveryMaterialization } from "./actions/recovery-materialization.js";
+export {
+  readActiveRecoveryMaterialization,
+  captureActiveRecoveryCheckpoint,
+} from "./actions/recovery-materialization.js";

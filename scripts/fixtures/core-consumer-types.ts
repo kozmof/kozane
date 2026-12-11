@@ -272,6 +272,7 @@ import {
   activateRecoveryEpoch,
   readRecoveryEpochActivation,
   readActiveRecoveryMaterialization,
+  captureActiveRecoveryCheckpoint,
   type RecoveryEpochActivation,
   readRecoveryWriteBlock,
   type RecoveryWriteBlockInstallation,
@@ -1509,6 +1510,12 @@ void captureActionHistoryArchives(
           active.selection.effectSets.push({});
         });
         void readRecoveryEpochActivation(db);
+        void captureActiveRecoveryCheckpoint(db, request.destinationExpected, "next").then(
+          (captured) => {
+            const checkpoint: CapturedActionHistoryCheckpoint = captured;
+            void checkpoint;
+          },
+        );
         void readActiveRecoveryMaterialization(db, request.destinationExpected).then(
           (selection) => {
             const current: ActionHistoryCheckpointSelection = selection;

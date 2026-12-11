@@ -8,25 +8,30 @@ selection arrays.
 
 Complete [recovery epoch activation](recovery-epoch-activation.md) first. Pass
 the independently trusted receiving identity used for activation to
-`readActiveRecoveryMaterialization`.
+`captureActiveRecoveryCheckpoint`, followed by a new checkpoint ID.
 
-Read the selection inside the checkpoint's supplied snapshot.
+Capture all four canonical checkpoint formats from one read snapshot.
 
 ```ts
-import {
-  captureActionHistoryCheckpoint,
-  readActiveRecoveryMaterialization,
-} from "@kozane/core/recovery";
+import { captureActiveRecoveryCheckpoint } from "@kozane/core/recovery";
 
-const nextCheckpoint = await captureActionHistoryCheckpoint(
+const nextCheckpoint = await captureActiveRecoveryCheckpoint(
   destination,
-  { ...receivingIdentity, checkpointId: "next-checkpoint" },
-  (tx) => readActiveRecoveryMaterialization(tx, receivingIdentity),
+  receivingIdentity,
+  "next-checkpoint",
 );
 ```
 
-The receiving identity still identifies the original activation. Choose a new
-checkpoint ID separately for the captured output. The reader accepts a database,
+The receiving identity still identifies the original activation. The helper owns
+it before asynchronous work, requires a different checkpoint ID and preserves
+its workspace, device, epoch and schema in the output. It verifies the current
+selection and reads local rows, effects, executions and originals in one snapshot.
+Hashing starts after that snapshot completes. Capture writes no rows or files.
+Register and save the result through the existing
+[checkpoint payload workflow](action-history-checkpoint-payloads.md).
+
+For selection inspection, use `readActiveRecoveryMaterialization` with the same
+independently trusted activation identity. The reader accepts a database,
 write transaction or read transaction. A database opens one read snapshot. A
 supplied transaction is reused. The result is an immutable
 `ActionHistoryCheckpointSelection`.

@@ -34,8 +34,10 @@ import { runActionGroup } from "../../../../core/src/actions/execution.js";
 import { createActionBindings } from "../../../../core/src/actions/bindings.js";
 import { createActionHistoryCaptureHooks } from "../../../../core/src/actions/history-capture.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
-import { readActiveRecoveryMaterialization } from "../../../../core/src/actions/recovery-materialization.js";
-import { captureActionHistoryCheckpoint } from "../../../../core/src/actions/action-history-checkpoint.js";
+import {
+  readActiveRecoveryMaterialization,
+  captureActiveRecoveryCheckpoint,
+} from "../../../../core/src/actions/recovery-materialization.js";
 
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
@@ -239,10 +241,10 @@ it.each(["complete", "shared-only"] as const)(
       f.request.destinationExpected,
     );
     expect(current.effectSets.map((set) => set.id)).toEqual(["later", "activated-origin"]);
-    const checkpoint = await captureActionHistoryCheckpoint(
+    const checkpoint = await captureActiveRecoveryCheckpoint(
       f.destination,
-      { ...f.request.destinationExpected, checkpointId: "after-active" },
-      (tx) => readActiveRecoveryMaterialization(tx, f.request.destinationExpected),
+      f.request.destinationExpected,
+      "after-active",
     );
     expect(checkpoint.shared.payload.selection.effectSets.map((set) => set.id)).toEqual([
       "later",
@@ -278,13 +280,75 @@ it("retains repeated-root runs in applied order and captures them from one snaps
     "activated-root",
     "activated-root",
   ]);
-  const checkpoint = await captureActionHistoryCheckpoint(
+  const checkpoint = await captureActiveRecoveryCheckpoint(
     f.destination,
-    { ...f.request.destinationExpected, checkpointId: "after-rebase" },
-    (tx) => readActiveRecoveryMaterialization(tx, f.request.destinationExpected),
+    f.request.destinationExpected,
+    "after-rebase",
   );
   expect(checkpoint.executions.payload.effectSets).toHaveLength(3);
   expect(Object.isFrozen(current.effectSets)).toBe(true);
+});
+it("owns active checkpoint identity before yielding and uses one read without writes", async () => {
+  const f = await fixture("shared-only");
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  await blockRecoveryWrites(f.destination, f.request);
+  await activateRecoveryEpoch(f.destination, f.request);
+  const before = await snapshot(f.destination);
+  let reads = 0;
+  const db = createDatabaseAdapter(new Proxy(f.destination, {}), {
+    read: (work) => {
+      reads++;
+      return withReadTx(f.destination, (tx) => work(tx as unknown as DatabaseHandle));
+    },
+    write: async () => {
+      throw Error("Checkpoint attempted a write");
+    },
+  });
+  const expected = { ...f.request.destinationExpected };
+  const pending = captureActiveRecoveryCheckpoint(db, expected, "owned-next");
+  expected.deviceId = "changed";
+  expected.workspaceId = "changed";
+  expected.checkpointId = "changed";
+  const captured = await pending;
+  expect(captured.local.snapshot.identity).toEqual({
+    ...f.request.destinationExpected,
+    checkpointId: "owned-next",
+  });
+  expect(reads).toBe(1);
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("refuses active checkpoint capture without authority or with conflicting identity", async () => {
+  const f = await fixture("shared-only");
+  const expected = f.request.destinationExpected;
+  const staged = await snapshot(f.destination);
+  await expect(captureActiveRecoveryCheckpoint(f.destination, expected, "next")).rejects.toThrow(
+    "activated recovery epoch",
+  );
+  expect(await snapshot(f.destination)).toEqual(staged);
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  await blockRecoveryWrites(f.destination, f.request);
+  await activateRecoveryEpoch(f.destination, f.request);
+  const before = await snapshot(f.destination);
+  for (const checkpointId of ["", expected.checkpointId])
+    await expect(
+      captureActiveRecoveryCheckpoint(f.destination, expected, checkpointId),
+    ).rejects.toThrow();
+  for (const field of ["workspaceId", "deviceId", "epochId", "schemaId", "checkpointId"] as const)
+    await expect(
+      captureActiveRecoveryCheckpoint(
+        f.destination,
+        {
+          ...expected,
+          [field]: "foreign",
+        },
+        "next",
+      ),
+    ).rejects.toThrow(
+      field === "schemaId" ? "Unsupported local recovery schema" : "identity mismatch",
+    );
+  expect(await snapshot(f.destination)).toEqual(before);
 });
 it("rolls captured rows and history back if local publication appends the owned set", async () => {
   const f = await fixture();

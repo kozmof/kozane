@@ -142,19 +142,21 @@ Read initial metadata with `readRecoveryEpochActivation`. See
 [recovery epoch activation](../../docs/recovery-epoch-activation.md).
 `readActiveRecoveryMaterialization` verifies the initial baseline and ordered
 applied runs against the live shared projection. Use it inside the checkpoint
-reader's supplied snapshot to capture subsequent checkpoints. See
+reader's supplied snapshot, or call `captureActiveRecoveryCheckpoint` with the
+trusted activation identity and a new checkpoint ID. The helper captures all four
+formats in one snapshot without a selection callback. See
 [current recovery materialization](../../docs/current-recovery-materialization.md).
 See [durable history storage](../../docs/action-history-storage.md) and
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 
-The recovery entry prepares shared projections and local checkpoints for trusted
-hosts. It does not enroll a workspace, activate a destination or publish complete
-recovery bundles.
+The recovery entry provides portable staging, activation and checkpoint operations
+for trusted hosts. Workspace enrollment and complete bundle file publication
+remain host responsibilities.
 Hosts retain the expected descriptor independently of received snapshot data and
 own filesystem access and validation database disposal. See
 [local recovery snapshots](../../docs/local-recovery-snapshots.md) and
 [shared recovery projections](../../docs/shared-recovery-projections.md) for the
-current contracts and remaining activation work.
+current contracts and remaining integration work.
 
 [Combined checkpoint capture](../../docs/recovery-checkpoint-capture.md) reads
 local rows and complete selected shared history in one consistent snapshot.

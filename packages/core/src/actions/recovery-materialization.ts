@@ -6,6 +6,7 @@ import { migrations } from "../generated/migrations.js";
 import { parseLocalRecoveryIdentity, type LocalRecoveryIdentity } from "./local-recovery.js";
 import { readRecoveryEpochActivation } from "./recovery-action-history.js";
 import {
+  captureActionHistoryCheckpoint,
   parseActionHistoryCheckpointSelection,
   type ActionHistoryCheckpointSelection,
 } from "./action-history-checkpoint.js";
@@ -117,6 +118,20 @@ export async function readActiveRecoveryMaterialization(
     return verifiedRecoveryMaterialization(tx, identity);
   };
   return isDatabaseHandle(db as DB) ? withReadTx(db as DB, read) : read(db as Tx | ReadTx);
+}
+/** Capture a subsequent checkpoint bound to independently trusted activation identity. */
+export async function captureActiveRecoveryCheckpoint(
+  db: DB,
+  expected: LocalRecoveryIdentity,
+  checkpointId: string,
+) {
+  const identity = parseLocalRecoveryIdentity(expected);
+  const next = parseLocalRecoveryIdentity({ ...identity, checkpointId });
+  if (next.checkpointId === identity.checkpointId)
+    throw Error("Active recovery capture requires a new checkpoint ID");
+  return captureActionHistoryCheckpoint(db, next, (tx) =>
+    readActiveRecoveryMaterialization(tx, identity),
+  );
 }
 export async function appendRecoveryMaterialization(tx: Tx, rootId: string, effectSetId: string) {
   const rows = await recoveryMaterializationReceipt(tx);
