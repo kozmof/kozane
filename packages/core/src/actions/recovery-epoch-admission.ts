@@ -1,6 +1,6 @@
 /** Bind capture admission and authority receipts without changing durable epoch records. */
 import { sql } from "drizzle-orm";
-import type { Tx } from "../database.js";
+import type { Tx, ReadTx } from "../database.js";
 import { migrations } from "../generated/migrations.js";
 import { parseLocalRecoveryIdentity } from "./local-recovery.js";
 
@@ -22,7 +22,7 @@ export async function recoveryEpochReceipt(tx: Tx) {
   return JSON.stringify([result, schema.map((row) => [row[0], row[1]])]);
 }
 export async function requireRecoveryCaptureAdmission(
-  tx: Tx,
+  tx: Tx | ReadTx,
   metadata: { deviceId: string; epochId: string; schemaVersion: number },
   source: string,
 ) {
@@ -50,4 +50,5 @@ export async function requireRecoveryCaptureAdmission(
     (source === "origin" && identity.deviceId !== metadata.deviceId)
   )
     throw Error("Capture identity differs from the activated recovery epoch");
+  return true;
 }

@@ -25,4 +25,5 @@ export const recoveryDestinationTableNames: readonly string[] = Object.freeze([
   "recovery_write_block",
   "action_capture_scope",
   "recovery_epoch_activation",
+  "recovery_materialization",
 ]);

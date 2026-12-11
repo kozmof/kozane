@@ -394,6 +394,7 @@ it("migration 37 preserves portable metadata and starts without installation aut
     migration = migrations.find((record) => record.idx === 37)!;
   await withMigration(f.source, async () => [
     ...UNDO_ACTION_HISTORY_SQL.map((sql) => ({ sql, args: [] })),
+    { sql: "DROP TABLE recovery_materialization", args: [] },
     { sql: "DROP TABLE recovery_epoch_activation", args: [] },
     { sql: "DROP TABLE action_capture_scope", args: [] },
     { sql: "DROP TABLE recovery_write_block", args: [] },

@@ -85,6 +85,10 @@ materialization record and `changed`. Read metadata with
 the current materialization after later capture. Strict activation preflight
 continues to refuse changes from the original recovered snapshot.
 
+Use `readActiveRecoveryMaterialization` for the verified current baseline and
+ordered applied sets. See [current recovery materialization](current-recovery-materialization.md)
+for checkpoint capture inside one snapshot.
+
 The final Node file check can withhold success after a committed activation if
 artifact identities change immediately afterward. Revalidate with the same
 expectations after reviewing the cause. A matching retry acknowledges the commit
@@ -102,5 +106,5 @@ boundary authenticates the eight contents and SQL state. Use the Node helper
 for filesystem verification.
 
 Activation enables explicit canonical capture only. Default application capture
-routing, migration to another epoch, evolving materialization selections and
-sync queues remain separate work. There is no general unblock API for raw writes.
+routing, migration to another epoch, reconciliation and sync queues remain
+separate work. There is no general unblock API for raw writes.

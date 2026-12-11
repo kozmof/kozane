@@ -34,6 +34,8 @@ import { runActionGroup } from "../../../../core/src/actions/execution.js";
 import { createActionBindings } from "../../../../core/src/actions/bindings.js";
 import { createActionHistoryCaptureHooks } from "../../../../core/src/actions/history-capture.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
+import { readActiveRecoveryMaterialization } from "../../../../core/src/actions/recovery-materialization.js";
+import { captureActionHistoryCheckpoint } from "../../../../core/src/actions/action-history-checkpoint.js";
 
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
@@ -127,6 +129,11 @@ async function activatedCapture(
   publish?: (tx: Tx) => Promise<void>,
   device = f.request.destinationExpected.deviceId,
   inside?: (tx: Tx) => Promise<void>,
+  run = {
+    setId: "activated-origin",
+    source: "origin" as "origin" | "rebase",
+    content: "Captured after activation",
+  },
 ) {
   const schemaVersion = migrations.at(-1)!.idx,
     registry = defineActionRegistry<{ edit: unknown }, { db: Tx }>({
@@ -137,9 +144,7 @@ async function activatedCapture(
           eligibility: "syncable",
           prepare: (input) => input,
           replay: async (_input, { context }) => {
-            await context.db.run(
-              sql`UPDATE card SET content='Captured after activation' WHERE id='retained'`,
-            );
+            await context.db.run(sql`UPDATE card SET content=${run.content} WHERE id='retained'`);
             await inside?.(context.db);
           },
         },
@@ -162,8 +167,8 @@ async function activatedCapture(
     createContext: (_actions, db) => ({ db }),
     ...createActionHistoryCaptureHooks(
       {
-        id: "activated-origin",
-        source: "origin",
+        id: run.setId,
+        source: run.source,
         deviceId: device,
         epochId: f.request.destinationExpected.epochId,
         hlc: "activated",
@@ -189,9 +194,14 @@ it.each(["complete", "shared-only"] as const)(
     expect((await readRecoveryEpochActivation(f.destination))!.destinationIdentity).toEqual(
       f.request.destinationExpected,
     );
-    expect({ ...(await snapshot(f.destination)), recovery_epoch_activation: [] }).toEqual({
+    expect({
+      ...(await snapshot(f.destination)),
+      recovery_epoch_activation: [],
+      recovery_materialization: [],
+    }).toEqual({
       ...before,
       recovery_epoch_activation: [],
+      recovery_materialization: [],
     });
     await expect(
       f.destination.run(sql`UPDATE card SET content='Uncaptured' WHERE id='retained'`),
@@ -199,6 +209,21 @@ it.each(["complete", "shared-only"] as const)(
     await expect(
       f.destination.run(sql`UPDATE action_context SET mode='restore'`),
     ).rejects.toThrow();
+    await expect(
+      f.destination.run(sql`UPDATE recovery_materialization SET position=1`),
+    ).rejects.toThrow();
+    await expect(f.destination.run(sql`DELETE FROM recovery_materialization`)).rejects.toThrow();
+    await expect(
+      f.destination.run(
+        sql`INSERT INTO recovery_materialization SELECT 1,root_id,effect_set_id FROM recovery_materialization`,
+      ),
+    ).rejects.toThrow();
+    await expect(
+      readActiveRecoveryMaterialization(f.destination, {
+        ...f.request.destinationExpected,
+        checkpointId: "wrong-activation",
+      }),
+    ).rejects.toThrow("identity mismatch");
     const denied = await snapshot(f.destination);
     await expect(activatedCapture(f, undefined, "foreign-device")).rejects.toThrow(
       "Capture identity differs",
@@ -209,11 +234,126 @@ it.each(["complete", "shared-only"] as const)(
       (await readActionHistoryRoot(f.destination, "activated-root"))!.effectSets[0].effects,
     ).toHaveLength(1);
     expect(await f.destination.values(sql`SELECT 1 FROM action_capture_scope`)).toHaveLength(0);
+    const current = await readActiveRecoveryMaterialization(
+      f.destination,
+      f.request.destinationExpected,
+    );
+    expect(current.effectSets.map((set) => set.id)).toEqual(["later", "activated-origin"]);
+    const checkpoint = await captureActionHistoryCheckpoint(
+      f.destination,
+      { ...f.request.destinationExpected, checkpointId: "after-active" },
+      (tx) => readActiveRecoveryMaterialization(tx, f.request.destinationExpected),
+    );
+    expect(checkpoint.shared.payload.selection.effectSets.map((set) => set.id)).toEqual([
+      "later",
+      "activated-origin",
+    ]);
     const later = await snapshot(f.destination);
     expect((await activateRecoveryEpoch(f.destination, f.request)).changed).toBe(false);
     expect(await snapshot(f.destination)).toEqual(later);
   },
 );
+it("retains repeated-root runs in applied order and captures them from one snapshot", async () => {
+  const f = await fixture("shared-only");
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  await blockRecoveryWrites(f.destination, f.request);
+  await activateRecoveryEpoch(f.destination, f.request);
+  await activatedCapture(f);
+  await activatedCapture(f, undefined, f.request.destinationExpected.deviceId, undefined, {
+    setId: "activated-rebase",
+    source: "rebase",
+    content: "Second materialized edit",
+  });
+  const current = await readActiveRecoveryMaterialization(
+    f.destination,
+    f.request.destinationExpected,
+  );
+  expect(current.effectSets.map((set) => set.id)).toEqual([
+    "later",
+    "activated-origin",
+    "activated-rebase",
+  ]);
+  expect(current.effectSets.slice(1).map((set) => set.rootId)).toEqual([
+    "activated-root",
+    "activated-root",
+  ]);
+  const checkpoint = await captureActionHistoryCheckpoint(
+    f.destination,
+    { ...f.request.destinationExpected, checkpointId: "after-rebase" },
+    (tx) => readActiveRecoveryMaterialization(tx, f.request.destinationExpected),
+  );
+  expect(checkpoint.executions.payload.effectSets).toHaveLength(3);
+  expect(Object.isFrozen(current.effectSets)).toBe(true);
+});
+it("rolls captured rows and history back if local publication appends the owned set", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  await blockRecoveryWrites(f.destination, f.request);
+  await activateRecoveryEpoch(f.destination, f.request);
+  const before = await snapshot(f.destination);
+  await expect(
+    activatedCapture(f, async (tx) => {
+      await tx.run(
+        sql`INSERT INTO recovery_materialization VALUES(1,'activated-root','activated-origin')`,
+      );
+    }),
+  ).rejects.toThrow("changed current materialization");
+  expect(await snapshot(f.destination)).toEqual(before);
+  await activatedCapture(f);
+});
+it("refuses unlogged shared edits before admitting a captured handler", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  await blockRecoveryWrites(f.destination, f.request);
+  await activateRecoveryEpoch(f.destination, f.request);
+  await withTx(f.destination, async (tx) => {
+    const trigger = (
+      await tx.values(
+        sql`SELECT sql FROM sqlite_schema WHERE name='recovery_write_block_card_update'`,
+      )
+    )[0][0];
+    await tx.run(sql`DROP TRIGGER recovery_write_block_card_update`);
+    await tx.run(sql`UPDATE card SET content='Unlogged' WHERE id='retained'`);
+    await tx.run(sql.raw(String(trigger)));
+  });
+  const before = await snapshot(f.destination),
+    inside = vi.fn(async () => {});
+  await expect(
+    readActiveRecoveryMaterialization(f.destination, f.request.destinationExpected),
+  ).rejects.toThrow();
+  await expect(
+    activatedCapture(f, undefined, f.request.destinationExpected.deviceId, inside),
+  ).rejects.toThrow();
+  expect(inside).not.toHaveBeenCalled();
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it("rolls current materialization back with a failed capture commit", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  await blockRecoveryWrites(f.destination, f.request);
+  await activateRecoveryEpoch(f.destination, f.request);
+  const before = await snapshot(f.destination),
+    destination = createDatabaseAdapter(new Proxy(f.destination, {}), {
+      read: (work) => withReadTx(f.destination, (tx) => work(tx as unknown as DatabaseHandle)),
+      write: (work) =>
+        withTx(f.destination, async (tx) => {
+          const result = await work(tx);
+          await tx.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
+          await tx.run(
+            sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+          );
+          await tx.run(sql`INSERT INTO deferred_child VALUES('absent')`);
+          return result;
+        }),
+    });
+  await expect(activatedCapture({ ...f, destination })).rejects.toThrow();
+  expect(await snapshot(f.destination)).toEqual(before);
+  await activatedCapture(f);
+});
 it("keeps recovery blocked after failed activation verification and commit", async () => {
   const f = await fixture();
   await installRecoveryActionHistory(f.destination, f.factory, f.request);

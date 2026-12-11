@@ -548,6 +548,15 @@ it("blocks staged recovery writes across fresh processes and retains receiving o
     try {
       await db.execute('PRAGMA recursive_triggers=OFF');
       await db.execute('PRAGMA foreign_keys=OFF');
+      const active=(await db.execute('SELECT 1 FROM recovery_epoch_activation')).rows.length;
+      const selected=(await db.execute('SELECT CAST(position AS TEXT) AS position,effect_set_id FROM recovery_materialization ORDER BY position')).rows;
+      assert.equal(selected.length,active?1:0);
+      if(active){
+        assert.equal(selected[0].effect_set_id,'later');
+        await assert.rejects(db.execute('DELETE FROM recovery_materialization'),/append-only/);
+        await assert.rejects(db.execute('UPDATE recovery_materialization SET position=1'),/append-only/);
+        await assert.rejects(db.execute('INSERT INTO recovery_materialization SELECT 1,root_id,effect_set_id FROM recovery_materialization'),/publication ownership/);
+      }
       await assert.rejects(db.execute("UPDATE card SET content='Blocked' WHERE id='retained'"),/Recovery writes are blocked/);
       await assert.rejects(db.execute("UPDATE action_context SET mode='restore'"),/Recovery writes are blocked/);
       await db.execute("INSERT OR REPLACE INTO taskspace_local VALUES('receiving-observation','local/later','workspace_relative',9007199254740995)");

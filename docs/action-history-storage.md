@@ -68,7 +68,7 @@ this empty state before isolated validation. They accept the default context and
 refuse retained actions or another context mode. Shared and portable local coverage remains
 12 and 14 tables, with three separate destination authorities.
 
-Action contracts 1–7 now accept schemas 40–44 while retaining their earlier supported
+Action contracts 1–7 now accept schemas 40–45 while retaining their earlier supported
 schemas and handler meanings. The compatibility corpus verifies upgrades from
 retained earlier databases. No action contract or JSON format version changes.
 
@@ -309,8 +309,11 @@ be revalidated without the source workspace.
 [Canonical history restoration](recovery-action-history.md) then installs the
 archived originals and sealed runs while preserving receiving rows and later
 history. [Initial recovery bookkeeping](recovery-materialization-installation.md)
-persists the recovered baseline and ordered selection next. Activation remains
-separate work.
+persists the recovered baseline and ordered selection next.
+[Recovery epoch activation](recovery-epoch-activation.md) admits canonical captured
+writes. [Current materialization](current-recovery-materialization.md) retains
+every applied run in order and verifies subsequent checkpoint selections against
+the live shared projection.
 
 ## Remaining integration
 

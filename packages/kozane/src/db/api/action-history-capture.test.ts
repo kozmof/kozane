@@ -34,7 +34,7 @@ const options: ActionHistoryCaptureOptions = {
   deviceId: "device",
   epochId: "epoch",
   hlc: "1:0",
-  schemaVersion: 44,
+  schemaVersion: 45,
 };
 const contextName = "kozane_action_capture_context";
 type Context = { db: Tx; actions: ActionFrameAccess };
@@ -58,7 +58,7 @@ async function custom(
   let allocated = 0;
   const registry = defineActionRegistry<{ root: unknown; child: unknown }, Context>({
     contractVersion: 1,
-    schemaVersions: [44],
+    schemaVersions: [45],
     definitions: {
       root: {
         eligibility: "syncable",
@@ -77,7 +77,7 @@ async function custom(
     runActionGroup({
       db: f.db,
       registry,
-      schemaVersion: 44,
+      schemaVersion: 45,
       invocation: { id: "automatic-root", kind: "root", contractVersion: 1, input: {} },
       bindings: createActionBindings({
         mode: "record",
@@ -126,10 +126,10 @@ it("tracks durable nested handler ownership and publication then clears the scop
   );
   await f.run();
   expect(observations).toEqual([
-    [["automatic-root", "automatic-root", "automatic-set", "device", "epoch", "44", "handler"]],
-    [["automatic-root", "child-1", "automatic-set", "device", "epoch", "44", "handler"]],
-    [["automatic-root", "automatic-root", "automatic-set", "device", "epoch", "44", "handler"]],
-    [["automatic-root", null, "automatic-set", "device", "epoch", "44", "publication"]],
+    [["automatic-root", "automatic-root", "automatic-set", "device", "epoch", "45", "handler"]],
+    [["automatic-root", "child-1", "automatic-set", "device", "epoch", "45", "handler"]],
+    [["automatic-root", "automatic-root", "automatic-set", "device", "epoch", "45", "handler"]],
+    [["automatic-root", null, "automatic-set", "device", "epoch", "45", "publication"]],
   ]);
   expect(await f.db.values(sql`SELECT 1 FROM action_capture_scope`)).toHaveLength(0);
 });

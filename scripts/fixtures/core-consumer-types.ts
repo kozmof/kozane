@@ -271,6 +271,7 @@ import {
   blockRecoveryWrites,
   activateRecoveryEpoch,
   readRecoveryEpochActivation,
+  readActiveRecoveryMaterialization,
   type RecoveryEpochActivation,
   readRecoveryWriteBlock,
   type RecoveryWriteBlockInstallation,
@@ -1508,6 +1509,14 @@ void captureActionHistoryArchives(
           active.selection.effectSets.push({});
         });
         void readRecoveryEpochActivation(db);
+        void readActiveRecoveryMaterialization(db, request.destinationExpected).then(
+          (selection) => {
+            const current: ActionHistoryCheckpointSelection = selection;
+            void current;
+            // @ts-expect-error Current materialization snapshots remain immutable.
+            selection.effectSets.push({});
+          },
+        );
         void verifyRecoveryActivation(db, request).then((result) => {
           const selection: ActionHistoryCheckpointSelection = result.selection;
           void selection;

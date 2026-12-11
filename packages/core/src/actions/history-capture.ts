@@ -13,6 +13,11 @@ import {
   requireRecoveryCaptureAdmission,
 } from "./recovery-epoch-admission.js";
 import { sharedRecoveryPlan } from "./shared-recovery.js";
+import {
+  recoveryMaterializationReceipt,
+  verifiedRecoveryMaterialization,
+  appendRecoveryMaterialization,
+} from "./recovery-materialization.js";
 import { parseRecoveryExecutionSet } from "./shared-recovery-executions.js";
 import { captureRowSql, decodeCapturedRow } from "./sql-codec.js";
 import type { ProjectionRow } from "./projection.js";
@@ -259,6 +264,8 @@ export function createActionHistoryCaptureHooks(
     stable = "",
     protectedRows = "",
     epochReceipt = "",
+    materializationReceipt = "",
+    activated = false,
     rootId = "";
   let baseline: readonly ProjectionRow[] = [];
   const scope = async (
@@ -295,6 +302,8 @@ export function createActionHistoryCaptureHooks(
       throw new ActionHistoryCaptureError("Capture changed protected history or schema");
     if ((await recoveryEpochReceipt(tx)) !== epochReceipt)
       throw new ActionHistoryCaptureError("Capture changed recovery epoch authority");
+    if (JSON.stringify(await recoveryMaterializationReceipt(tx)) !== materializationReceipt)
+      throw new ActionHistoryCaptureError("Capture changed current materialization");
   };
   const verifyLive = async (tx: Tx) => {
     checkOwner(tx);
@@ -339,7 +348,7 @@ export function createActionHistoryCaptureHooks(
         await configureActionConnection((query) => tx.values(sql.raw(query)));
         await requireRecoveryDestinationSchema(tx);
         try {
-          await requireRecoveryCaptureAdmission(tx, metadata, source);
+          activated = (await requireRecoveryCaptureAdmission(tx, metadata, source)) === true;
         } catch (error) {
           throw new ActionHistoryCaptureError(
             error instanceof Error ? error.message : "Recovery capture admission failed",
@@ -355,6 +364,8 @@ export function createActionHistoryCaptureHooks(
         stable = await stableReceipt(tx);
         protectedRows = await protectedReceipt(tx);
         epochReceipt = await recoveryEpochReceipt(tx);
+        if (activated) await verifiedRecoveryMaterialization(tx);
+        materializationReceipt = JSON.stringify(await recoveryMaterializationReceipt(tx));
         baseline = await baselineRows(tx);
         for (const item of definitions) await tx.run(sql.raw(item.statement));
         await tx.run(
@@ -487,6 +498,8 @@ export function createActionHistoryCaptureHooks(
         if ((await recoveryEpochReceipt(tx)) !== epochReceipt)
           throw new ActionHistoryCaptureError("Local publication changed recovery epoch authority");
         await publishLocal?.(tx, publication);
+        if (JSON.stringify(await recoveryMaterializationReceipt(tx)) !== materializationReceipt)
+          throw new ActionHistoryCaptureError("Local publication changed current materialization");
         await scope(tx, "publication", null);
         if ((await stableReceipt(tx)) !== stable)
           throw new ActionHistoryCaptureError(
@@ -495,6 +508,10 @@ export function createActionHistoryCaptureHooks(
       };
       if (source === "origin") await publishOriginActionHistory(tx, publication, publish);
       else await publishLaterActionHistory(tx, Object.freeze({ ...publication, source }), publish);
+      if (activated) {
+        await appendRecoveryMaterialization(tx, rootId, metadata.id);
+        materializationReceipt = JSON.stringify(await recoveryMaterializationReceipt(tx));
+      }
       await scope(tx, "publication", null);
       if ((await recoveryEpochReceipt(tx)) !== epochReceipt)
         throw new ActionHistoryCaptureError("Publication changed recovery epoch authority");

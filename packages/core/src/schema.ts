@@ -10,11 +10,33 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { v7 as uuidv7 } from "uuid";
 import { PATH_KINDS } from "./constants/workspace.js";
+import { actionTable, actionEffectSetTable } from "./actions/history-schema.js";
 
 // Preserve schema exports without loading runtime compatibility entries during code generation.
 // Path resolution shares these definitions without importing the database schema.
 export { PATH_KINDS, type PathKind } from "./constants/workspace.js";
 export * from "./actions/history-schema.js";
+
+/** Ordered applied sets in an activated recovery epoch. Capture appends under publication ownership. */
+export const recoveryMaterializationTable = sqliteTable(
+  "recovery_materialization",
+  {
+    position: integer("position").primaryKey().notNull(),
+    rootId: text("root_id")
+      .notNull()
+      .references(() => actionTable.id),
+    effectSetId: text("effect_set_id")
+      .notNull()
+      .references(() => actionEffectSetTable.id),
+  },
+  (t) => [
+    uniqueIndex("recovery_materialization_effect_set").on(t.effectSetId),
+    check(
+      "recovery_materialization_position",
+      sql`typeof(${t.position})='integer' AND ${t.position} BETWEEN 0 AND 9007199254740991`,
+    ),
+  ],
+);
 
 /** Transaction-owned capture scope. Successful capture removes this row before commit. */
 export const actionCaptureScopeTable = sqliteTable(

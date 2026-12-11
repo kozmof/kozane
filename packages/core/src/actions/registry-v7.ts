@@ -29,7 +29,7 @@ export function createActionRegistryV7<C>(handlers: ActionHandlersV7<C>) {
     throw new TypeError("Unknown version 7 action handler");
   return defineActionRegistry<ActionInputsV7, C>({
     contractVersion: ACTION_CONTRACT_VERSION_V7,
-    schemaVersions: [39, 40, 41, 42, 43, 44],
+    schemaVersions: [39, 40, 41, 42, 43, 44, 45],
     definitions: Object.fromEntries(entries) as ActionDefinitions<ActionInputsV7, C>,
   });
 }

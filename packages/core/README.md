@@ -140,6 +140,10 @@ authority. Handlers can change shared rows and publication can append history.
 Direct writes stay blocked, and matching retries preserve later captured work.
 Read initial metadata with `readRecoveryEpochActivation`. See
 [recovery epoch activation](../../docs/recovery-epoch-activation.md).
+`readActiveRecoveryMaterialization` verifies the initial baseline and ordered
+applied runs against the live shared projection. Use it inside the checkpoint
+reader's supplied snapshot to capture subsequent checkpoints. See
+[current recovery materialization](../../docs/current-recovery-materialization.md).
 See [durable history storage](../../docs/action-history-storage.md) and
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 

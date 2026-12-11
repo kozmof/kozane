@@ -26,6 +26,7 @@ import {
   blockRecoveryWrites,
   activateRecoveryEpoch,
   readRecoveryEpochActivation,
+  readActiveRecoveryMaterialization,
   readRecoveryWriteBlock,
   readRecoveryMaterializationInstallation,
   rememberActionHistoryCheckpoint,
@@ -1112,6 +1113,17 @@ for (const driver of ["libsql", "wasm"]) {
       }),
     });
     assert.equal((await activateRecoveryEpoch(destination, request)).changed, false);
+    const current = await readActiveRecoveryMaterialization(destination, destinationExpected);
+    assert.deepEqual(
+      current.effectSets.map((set) => set.id),
+      [publication.id, `packed-active-set-${driver}`],
+    );
+    const currentCheckpoint = await captureActionHistoryCheckpoint(
+      destination,
+      { ...destinationExpected, checkpointId: `packed-current-${driver}` },
+      (tx) => readActiveRecoveryMaterialization(tx, destinationExpected),
+    );
+    assert.equal(currentCheckpoint.executions.payload.effectSets.length, 2);
     await assert.rejects(destination.run(sql`UPDATE namespace SET name='Uncaptured'`));
     assert.deepEqual(await taskspaces.prune(db, context, "already-absent"), { ok: true });
   } finally {

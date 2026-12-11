@@ -1,5 +1,10 @@
 /** Restore verified sealed ledger records into an independently staged destination. */
 import { sql } from "drizzle-orm";
+import {
+  initializeRecoveryMaterialization,
+  recoveryMaterializationReceipt,
+  verifiedRecoveryMaterialization,
+} from "./recovery-materialization.js";
 import { withReadTx, withTx, type DB, type Tx, type ReadTx } from "../database.js";
 import { migrations } from "../generated/migrations.js";
 import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
@@ -334,6 +339,7 @@ async function verifyActivation(
         throw new RecoveryActionHistoryError("Activated recovery history is missing");
       for (const rootId of request.contents.actionArchive.selection.rootIds)
         await readActionHistoryRoot(tx, rootId);
+      await verifiedRecoveryMaterialization(tx, request.destinationExpected);
     } else await verifyRows(tx, wanted);
     const sequence = await sequences(tx),
       head = sequence.find((row) => row[0] === "action");
@@ -364,8 +370,11 @@ async function verifyActivation(
     const excluded = new Set([
         ...(block ? ["recovery_write_block"] : []),
         ...(activate ? ["recovery_epoch_activation"] : []),
+        ...(activate && !active ? ["recovery_materialization"] : []),
       ]),
       before = await captureRecoveryDestinationRows(tx, excluded);
+    if (activate && !active && (await recoveryMaterializationReceipt(tx)).length)
+      throw new RecoveryActionHistoryError("Initial materialization is already populated");
     if (block && !existing)
       await tx.run(
         sql`INSERT INTO recovery_write_block(id,descriptor,blocked_at) VALUES(1,${JSON.stringify(record)},${Math.floor(Date.now() / 1000)})`,
@@ -395,10 +404,12 @@ async function verifyActivation(
       throw new RecoveryActionHistoryError(
         "Activation verification changed protected rows or sequences",
       );
-    if (activate && !active)
+    if (activate && !active) {
       await tx.run(
         sql`INSERT INTO recovery_epoch_activation(id,descriptor,schema_ver,activated_at) VALUES(1,${JSON.stringify(record)},${migrations.at(-1)!.idx},${Math.floor(Date.now() / 1000)})`,
       );
+      await initializeRecoveryMaterialization(tx);
+    }
     await staged(tx, request, owner);
     if (
       (activate && !same(await readRecoveryEpochActivation(tx), record)) ||
