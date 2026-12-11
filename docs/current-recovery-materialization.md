@@ -69,3 +69,19 @@ authority on another destination.
 This append-only workflow retains the initial baseline. Reconciliation that
 reorders or removes applied runs, baseline replacement, general epoch
 transitions and default application capture routing remain separate work.
+
+## Check native crash recovery
+
+Run the activated capture process-death cases.
+
+```sh
+pnpm exec vitest run --config vitest.source.config.ts packages/kozane/src/lib/server/action-history-recovery-staging.test.ts -t 'recovers activated canonical capture' --maxWorkers=1
+```
+
+Workers acknowledge handler completion, retained image ownership, staging
+release, completed capture and both sides of commit before termination. Fresh
+connections check exact SQL state and sequence counters, writer contention,
+image identities and pending deletion requests. Uncommitted attempts roll back
+and permit a fresh capture. Committed history survives with its materialization
+entry and image protection. The source workspace stays offline throughout
+verification, activation retry and subsequent checkpoint capture.

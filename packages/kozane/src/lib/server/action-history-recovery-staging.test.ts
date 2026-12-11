@@ -1,10 +1,12 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import { createClient } from "@libsql/client";
 import { sql } from "drizzle-orm";
 import {
   createDatabaseAdapter,
@@ -150,6 +152,96 @@ async function fixture(mode: "complete" | "shared-only" = "complete", publish = 
 }
 async function count(db: Awaited<ReturnType<typeof createTestDB>>, table: string) {
   return (await db.values(sql`SELECT count(*) FROM ${sql.identifier(table)}`))[0][0];
+}
+async function runRecoveryWorker(
+  destinationRoot: string,
+  operation: string,
+  stop = "",
+  atBoundary?: () => Promise<void>,
+) {
+  const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
+  await new Promise<void>((done, reject) => {
+    const child = spawn(
+      process.execPath,
+      [
+        "--expose-gc",
+        "--import",
+        loader,
+        resolve("packages/kozane/src/test-utils/recovery-capture-crash-worker.ts"),
+        destinationRoot,
+        operation,
+        stop,
+      ],
+      {
+        stdio: ["ignore", "pipe", "pipe", "ipc"],
+        env: { ...process.env, KOZANE_MEMORY_MODE: "0" },
+      },
+    );
+    let output = "",
+      reached = false,
+      complete = false,
+      boundaryFailure: unknown;
+    const timer = setTimeout(() => {
+      boundaryFailure = Error(`Timed out during recovery ${operation} at ${stop}\n${output}`);
+      child.kill("SIGKILL");
+    }, 20000);
+    child.stdout!.on("data", (chunk) => {
+      output += chunk;
+    });
+    child.stderr!.on("data", (chunk) => {
+      output += chunk;
+    });
+    child.on("message", (message: { boundary?: string; complete?: boolean }) => {
+      if (stop && message.boundary === stop && !reached) {
+        reached = true;
+        Promise.resolve()
+          .then(atBoundary)
+          .catch((error) => {
+            boundaryFailure = error;
+          })
+          .finally(() => child.kill("SIGKILL"));
+      }
+      if (message.complete) complete = true;
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      if (boundaryFailure) reject(boundaryFailure);
+      else if (stop ? reached && signal === "SIGKILL" : complete && code === 0) done();
+      else
+        reject(
+          Error(`Unexpected recovery ${operation} exit ${code}/${signal} at ${stop}\n${output}`),
+        );
+    });
+  });
+}
+async function recoveryState(destinationRoot: string) {
+  const connection = createClient({
+    url: `file:${join(destinationRoot, "destination.sqlite")}`,
+    intMode: "bigint",
+  });
+  try {
+    const definitions = (
+      await connection.execute(
+        "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name",
+      )
+    ).rows.map((row) => ({ ...row }));
+    const tables: Record<string, Record<string, unknown>[]> = {};
+    for (const definition of definitions.filter((row) => row.type === "table")) {
+      const name = String(definition.name).replaceAll('"', '""');
+      tables[String(definition.name)] = (
+        await connection.execute(`SELECT * FROM "${name}" ORDER BY 1`)
+      ).rows.map((row) => ({ ...row }));
+    }
+    expect((await connection.execute("PRAGMA integrity_check")).rows[0].integrity_check).toBe("ok");
+    expect((await connection.execute("PRAGMA foreign_key_check")).rows).toEqual([]);
+    return { definitions, tables };
+  } finally {
+    connection.close();
+  }
 }
 it.each(["complete", "shared-only"] as const)(
   "stages canonical %s rows, all required images and nine artifacts",
@@ -644,6 +736,159 @@ it("rolls back initial bookkeeping after protected image bytes change during the
   await fs.writeFile(path, f.bytes[10]);
   expect((await installStagedRecoveryMaterialization(options)).changed).toBe(true);
 }, 120_000);
+it.each([
+  "handler-complete",
+  "owner-retained",
+  "staging-released",
+  "capture-complete",
+  "before-commit",
+  "committed",
+])(
+  "recovers activated canonical capture after process death at %s",
+  async (stop) => {
+    const f = await fixture("shared-only");
+    await stage(f.options);
+    const options = { ...f.options, db: f.destination, root: f.destinationRoot };
+    await installStagedRecoveryActionHistory(options);
+    await installStagedRecoveryMaterialization(options);
+    await blockStagedRecoveryWrites(options);
+    await activateStagedRecoveryEpoch(options);
+    await fs.rename(join(f.sourceRoot, ".kozane"), join(f.sourceRoot, "offline"));
+    const contents = ["<svg>New transient A</svg>", "<svg>New transient B</svg>"];
+    const catalog = {
+      version: 1 as const,
+      entries: contents.map((bytes, index) => ({
+        name: `.kozane/assets/images/00000000-0000-4000-8000-00000000004${index}.svg`,
+        byteLength: Buffer.byteLength(bytes),
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      })),
+    };
+    await reserveAssetManifest(
+      f.destination,
+      { kind: "pending-work", id: "recovery-crash-staging" },
+      catalog,
+    );
+    const deletionRoot = join(f.destinationRoot, ".kozane/assets/images/.pending-delete");
+    await fs.mkdir(deletionRoot, { recursive: true });
+    for (const [index, entry] of catalog.entries.entries()) {
+      await fs.writeFile(join(f.destinationRoot, entry.name), contents[index]);
+      await fs.writeFile(join(deletionRoot, entry.name.split("/").pop()!), "");
+    }
+    await fs.writeFile(
+      join(f.destinationRoot, "capture-request.json"),
+      JSON.stringify({
+        identity: f.options.destinationExpected,
+        catalog,
+      }),
+    );
+    const recovered = await inspectAssetManifest(f.destination, await f.owner());
+    const images = [...recovered.manifest.entries, ...catalog.entries];
+    const identities = await Promise.all(
+      images.map(async (entry) => {
+        const stat = await fs.lstat(join(f.destinationRoot, entry.name), { bigint: true });
+        return [stat.dev, stat.ino, stat.mtimeNs, stat.ctimeNs];
+      }),
+    );
+    const before = await recoveryState(f.destinationRoot);
+    const committed = stop === "committed";
+    let visible: Awaited<ReturnType<typeof recoveryState>> | undefined;
+    await runRecoveryWorker(f.destinationRoot, "capture", stop, async () => {
+      visible = await recoveryState(f.destinationRoot);
+      if (!committed) {
+        expect(visible).toEqual(before);
+        await runRecoveryWorker(f.destinationRoot, "contending-cleanup");
+      }
+    });
+    expect(await recoveryState(f.destinationRoot)).toEqual(visible);
+    await runRecoveryWorker(f.destinationRoot, "verify");
+    if (!committed) {
+      await runRecoveryWorker(f.destinationRoot, "cleanup");
+      expect(await recoveryState(f.destinationRoot)).toEqual(before);
+      await runRecoveryWorker(f.destinationRoot, "capture");
+    }
+    await runRecoveryWorker(f.destinationRoot, "verify");
+    const finished = await recoveryState(f.destinationRoot);
+    expect(finished.definitions).toEqual(before.definitions);
+    for (const [table, rows] of Object.entries(before.tables)) {
+      if (
+        ![
+          "card",
+          "action",
+          "action_effect_set",
+          "action_effect",
+          "action_execution",
+          "local_asset_manifest",
+          "recovery_materialization",
+          "sqlite_sequence",
+        ].includes(table)
+      )
+        expect(finished.tables[table]).toEqual(rows);
+    }
+    expect(finished.tables.card).toEqual(before.tables.card.filter((row) => row.id !== "retained"));
+    for (const table of ["action", "action_effect_set", "action_execution", "action_effect"]) {
+      const earlier = finished.tables[table].filter((row) =>
+        table === "action"
+          ? row.root_id !== "recovery-crash-root"
+          : table === "action_effect_set"
+            ? row.id !== "recovery-crash-set"
+            : row.effect_set_id !== "recovery-crash-set",
+      );
+      expect(earlier).toEqual(before.tables[table]);
+    }
+    const newActions = finished.tables.action.filter(
+      (row) => row.root_id === "recovery-crash-root",
+    );
+    const head = before.tables.sqlite_sequence.find((row) => row.name === "action")!.seq as bigint;
+    expect(newActions).toHaveLength(4);
+    expect(newActions.map((row) => row.seq as bigint).sort((a, b) => (a < b ? -1 : 1))).toEqual(
+      [1n, 2n, 3n, 4n].map((offset) => head + offset),
+    );
+    expect(finished.tables.sqlite_sequence).toEqual(
+      before.tables.sqlite_sequence.map((row) =>
+        row.name === "action" ? { ...row, seq: head + 4n } : row,
+      ),
+    );
+    expect(finished.tables.action_capture_scope).toEqual([]);
+    expect(
+      finished.tables.action_effect_set.filter((row) => row.id === "recovery-crash-set"),
+    ).toMatchObject([{ root_id: "recovery-crash-root", source: "origin", complete: 1n }]);
+    expect(finished.tables.recovery_materialization).toEqual([
+      ...before.tables.recovery_materialization,
+      { position: 1n, root_id: "recovery-crash-root", effect_set_id: "recovery-crash-set" },
+    ]);
+    const retained = finished.tables.local_asset_manifest.find(
+      (row) => row.owner_id === "recovery-crash-set",
+    )!;
+    expect(retained).toMatchObject({ owner_kind: "effect-set", state: "retained" });
+    expect(JSON.parse(String(retained.manifest))).toEqual(catalog);
+    expect(
+      finished.tables.local_asset_manifest.find((row) => row.owner_id === "recovery-crash-staging"),
+    ).toMatchObject({ state: "released", release_reason: "Captured recovery action" });
+    expect(
+      finished.tables.local_asset_manifest.filter(
+        (row) => row.owner_id !== "recovery-crash-staging" && row.owner_id !== "recovery-crash-set",
+      ),
+    ).toEqual(
+      before.tables.local_asset_manifest.filter((row) => row.owner_id !== "recovery-crash-staging"),
+    );
+    expect((await activateStagedRecoveryEpoch(options)).changed).toBe(false);
+    await runRecoveryWorker(f.destinationRoot, "cleanup");
+    expect(await recoveryState(f.destinationRoot)).toEqual(finished);
+    for (const [index, entry] of images.entries()) {
+      const path = join(f.destinationRoot, entry.name);
+      const stat = await fs.lstat(path, { bigint: true });
+      expect([stat.dev, stat.ino, stat.mtimeNs, stat.ctimeNs]).toEqual(identities[index]);
+      expect(
+        createHash("sha256")
+          .update(await fs.readFile(path))
+          .digest("hex"),
+      ).toBe(entry.sha256);
+    }
+    for (const entry of catalog.entries)
+      expect(await fs.readFile(join(deletionRoot, entry.name.split("/").pop()!), "utf8")).toBe("");
+  },
+  120_000,
+);
 it("rolls back canonical history if protected image bytes change after the initial staged load", async () => {
   const f = await fixture("shared-only");
   await stage(f.options);
