@@ -41,8 +41,9 @@ receiving database. Capture APIs and invocation contracts retain their signature
 
 ## Keep activation separate
 
-The marker provides transactional ownership for future persistent capture guards.
-It does not select an active epoch, enroll default application routing or grant
-write authority. Existing [recovery write blocks](recovery-write-block.md)
-continue to refuse shared and history writes, including captured no-op entry.
-Epoch activation and unblocking remain pending.
+The marker provides transactional ownership for
+[captured recovery epoch activation](recovery-epoch-activation.md). A marker
+alone does not grant authority. Existing [write blocks](recovery-write-block.md)
+continue refusing capture until matching activation commits. After activation,
+guards admit handler and publication phases while blocking direct writes.
+Default application capture routing and general epoch transitions remain separate.

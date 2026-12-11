@@ -114,11 +114,12 @@ the eight contents and SQL state. Supply trusted `verify(tx)` for host physical
 checks, or use the Node helper for filesystem verification.
 
 The result describes the checked snapshot. Later SQL writes, image changes or
-owner release can invalidate it. Future epoch activation must repeat the checks
+owner release can invalidate it.
+[Captured recovery activation](recovery-epoch-activation.md) repeats the checks
 inside the transaction that grants authority. Use
 [durable recovery write blocking](recovery-write-block.md) to hold a completed
-destination afterward. Epoch activation, capture enrollment and unblocking
-remain pending.
+destination afterward. Default capture routing and general epoch transitions
+remain separate work.
 
 ## Use the portable boundary
 
@@ -138,4 +139,4 @@ The final Node file check can withhold success after a committed record if
 artifact identities change immediately afterward. A matching retry acknowledges
 that commit after fresh verification. No installer repairs files, releases image
 owners, repeats pending filesystem operations or activates writes. Production
-enrollment, epoch activation and mutable sync selections remain separate work.
+capture routing, epoch migration and mutable sync selections remain separate work.

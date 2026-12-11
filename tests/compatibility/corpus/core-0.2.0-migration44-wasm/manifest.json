@@ -1,0 +1,152 @@
+{
+  "format": 1,
+  "migrationId": "0044_recovery_epoch_activation",
+  "producer": {
+    "scenarios": "basic",
+    "package": "@kozane/core",
+    "version": "0.2.0",
+    "status": "unpublished-candidate",
+    "artifactSha256": "8d640234cbc87b6e62f3db8cacb7abac095a508066155615b78be60315fc7ec1",
+    "artifactBytes": 291920,
+    "drizzleVersion": "0.45.4",
+    "sourceRevision": "637ea2463acd4dd4fe0b6e2e7cc96ef490b43dfe",
+    "driver": {
+      "package": "@sqlite.org/sqlite-wasm",
+      "version": "3.54.1-build1",
+      "engine": "3.54.1",
+      "adapter": "drizzle/sqlite-proxy",
+      "runtime": "v26.13.1"
+    }
+  },
+  "fixtures": [
+    {
+      "id": "empty",
+      "file": "empty.sqlite3",
+      "sha256": "a11e75942c22ae1e7f186ff8bb0044350a547558aba1c4448f539f616b1fde65",
+      "size": 933888,
+      "expected": [
+        {
+          "view": {
+            "version": 1,
+            "kind": "empty"
+          }
+        },
+        {
+          "namespaceId": "absent-id",
+          "view": {
+            "version": 1,
+            "kind": "missing"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sole",
+      "file": "sole.sqlite3",
+      "sha256": "1bb76daefaf0ffcfdc4d426930e5fa86701d5e00b070fce36323ee4b53a166c6",
+      "size": 1531904,
+      "expected": [
+        {
+          "view": {
+            "version": 1,
+            "kind": "selected",
+            "namespaceId": "01a26291-78af-70bf-be11-cf3eb00d05db",
+            "namespaceName": "単一 namespace 😀",
+            "cardCount": 2,
+            "dataHash": "fff9f9490ed51add681457a5a64548e7331cba557a5041e5664cf5dbb396039c"
+          }
+        },
+        {
+          "namespaceId": "01a26291-78af-70bf-be11-cf3eb00d05db",
+          "view": {
+            "version": 1,
+            "kind": "selected",
+            "namespaceId": "01a26291-78af-70bf-be11-cf3eb00d05db",
+            "namespaceName": "単一 namespace 😀",
+            "cardCount": 2,
+            "dataHash": "fff9f9490ed51add681457a5a64548e7331cba557a5041e5664cf5dbb396039c"
+          }
+        },
+        {
+          "namespaceId": "absent-id",
+          "view": {
+            "version": 1,
+            "kind": "missing"
+          }
+        }
+      ]
+    },
+    {
+      "id": "multiple",
+      "file": "multiple.sqlite3",
+      "sha256": "98903dacce8968405b9cf902268f5ec00589902c060015d8659687678f9d0626",
+      "size": 933888,
+      "expected": [
+        {
+          "view": {
+            "version": 1,
+            "kind": "selection_required"
+          }
+        },
+        {
+          "namespaceId": "01a26291-78fb-712e-b11b-c011bc3019a9",
+          "view": {
+            "version": 1,
+            "kind": "selected",
+            "namespaceId": "01a26291-78fb-712e-b11b-c011bc3019a9",
+            "namespaceName": "Alpha",
+            "cardCount": 1,
+            "dataHash": "b07f24586c07671928123655c9a519bf8e9b0768707c6960a1601607a9d532f6"
+          }
+        },
+        {
+          "namespaceId": "01a26291-78fc-70c9-99b7-1d975501c4dc",
+          "view": {
+            "version": 1,
+            "kind": "selected",
+            "namespaceId": "01a26291-78fc-70c9-99b7-1d975501c4dc",
+            "namespaceName": "Beta 日本語",
+            "cardCount": 1,
+            "dataHash": "f8dbe3021f88ec22d15d510f4f00a7e1466f28d8adde0154170f4a8566f26ff4"
+          }
+        },
+        {
+          "namespaceId": "absent-id",
+          "view": {
+            "version": 1,
+            "kind": "missing"
+          }
+        }
+      ]
+    },
+    {
+      "id": "default",
+      "file": "default.sqlite3",
+      "sha256": "3d4100528bb310786220fad619e727ca5a6d8ccb183f18a25cf4ce18b238649f",
+      "size": 933888,
+      "expected": [
+        {
+          "view": {
+            "version": 1,
+            "kind": "selected",
+            "namespaceId": "01a26291-78fc-70c9-99b7-1d975501c4dc",
+            "namespaceName": "Beta 日本語",
+            "cardCount": 1,
+            "dataHash": "fb86a837db50c0b477b1db08f840d38a74e60e2229b81e30ca8bdac3b4ccef1f"
+          }
+        },
+        {
+          "namespaceId": "01a26291-78fb-712e-b11b-c011bc3019a9",
+          "view": {
+            "version": 1,
+            "kind": "selected",
+            "namespaceId": "01a26291-78fb-712e-b11b-c011bc3019a9",
+            "namespaceName": "Alpha",
+            "cardCount": 1,
+            "dataHash": "b07f24586c07671928123655c9a519bf8e9b0768707c6960a1601607a9d532f6"
+          }
+        }
+      ]
+    }
+  ]
+}

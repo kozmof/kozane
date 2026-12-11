@@ -269,6 +269,9 @@ import {
   installRecoveryMaterialization,
   verifyRecoveryActivation,
   blockRecoveryWrites,
+  activateRecoveryEpoch,
+  readRecoveryEpochActivation,
+  type RecoveryEpochActivation,
   readRecoveryWriteBlock,
   type RecoveryWriteBlockInstallation,
   readRecoveryMaterializationInstallation,
@@ -1498,6 +1501,13 @@ void captureActionHistoryArchives(
           blocked.selection.effectSets.push({});
         });
         void readRecoveryWriteBlock(db);
+        void activateRecoveryEpoch(db, request).then((active: RecoveryEpochActivation) => {
+          const changed: boolean = active.changed;
+          void changed;
+          // @ts-expect-error Activation receipts remain immutable.
+          active.selection.effectSets.push({});
+        });
+        void readRecoveryEpochActivation(db);
         void verifyRecoveryActivation(db, request).then((result) => {
           const selection: ActionHistoryCheckpointSelection = result.selection;
           void selection;

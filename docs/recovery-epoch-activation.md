@@ -1,0 +1,106 @@
+# Activate captured writes after recovery
+
+Activate a verified recovery destination for canonical capture. Shared rows stay
+protected from direct writes. Captured handlers can change shared rows, and their
+publication phase can append history in the same transaction.
+
+## Activate the blocked destination
+
+Complete [staging](action-history-recovery-staging.md),
+[history restoration](recovery-action-history.md),
+[initial bookkeeping](recovery-materialization-installation.md) and
+[write blocking](recovery-write-block.md) with the same independent expectations.
+Use the current bundled schema and require an empty runtime capture scope.
+
+Call the Node helper with the destination options.
+
+```ts
+import {
+  activateStagedRecoveryEpoch,
+} from "./lib/server/recovery-action-history-installation.js";
+
+const activation = await activateStagedRecoveryEpoch({
+  db: destination,
+  root: destinationRoot,
+  checkpoint,
+  expected: originatingIdentity,
+  destinationExpected,
+  mode: "shared-only",
+  createValidationDatabase,
+  ...readLimits,
+});
+```
+
+The options use `StagedRecoveryBundleOptions`, including all nine positive safe
+[bundle read limits](recovery-bundles.md#reopen-a-complete-bundle). The source
+workspace can be offline. The helper reloads the destination artifacts, validates
+isolated SQL states and verifies retained image protection and physical bytes.
+The factory owns separate empty validation databases and their disposal.
+
+First activation requires matching installed bookkeeping and write-block intent,
+the exact restored ledger and sequence head and exact current shared rows.
+The writer repeats the checks and verifies destination files and image bytes.
+Only after the host callback and exact row and sequence receipts pass does it
+insert the immutable `recovery_epoch_activation` singleton. Callback refusal,
+changed evidence and failed commits leave the destination blocked.
+
+Schema 44 records the verified initial descriptor, integer schema version and
+activation timestamp. The block and initial bookkeeping remain immutable audit
+records. Activation neither replaces application rows nor releases image owners.
+
+## Keep write admission inside canonical capture
+
+Persistent guards admit shared inserts, updates and deletes only while an active
+epoch matches the block and bookkeeping and the transaction-owned scope is in
+`handler` phase. History writes require `publication` phase. The scope epoch and
+schema version must match the activation record.
+
+Canonical capture checks the receiving device for new origin roots and the
+active epoch and schema for every run before handler entry. Later rebase and
+authoritative runs preserve original device provenance, which the history writer
+checks against the retained originals. Authority receipts protect the activation,
+block and bookkeeping through handlers and local publication, including exact
+integer timestamps.
+
+Use the public canonical capture hooks for every admitted action. For actions
+that reference images, use the Node image capture integration described in
+[durable history storage](action-history-storage.md). The host still owns asset
+retention for later actions. Raw SQL and ordinary application routes without
+capture remain blocked, including on fresh connections with foreign keys and
+recursive triggers disabled. Local observations remain writable.
+
+Trusted hosts must reserve scope and activation records for the capture APIs.
+The supported capture API owns scope creation, validation and cleanup.
+
+## Retry without repeating activation
+
+Matching retries return `changed: false`. They require matching initial authority
+and the restored records as an exact subset of current history. Later captured
+roots, executions and application changes remain intact. The Node host still
+validates retained destination artifacts and images on every retry.
+
+The result is an immutable `RecoveryEpochActivation` containing the initial
+materialization record and `changed`. Read metadata with
+`readRecoveryEpochActivation(dbOrTx)`. This initial descriptor does not certify
+the current materialization after later capture. Strict activation preflight
+continues to refuse changes from the original recovered snapshot.
+
+The final Node file check can withhold success after a committed activation if
+artifact identities change immediately afterward. Revalidate with the same
+expectations after reviewing the cause. A matching retry acknowledges the commit
+without rewriting rows or granting authority again.
+
+The activation row stays outside portable local snapshots, shared projections
+and version 26 JSON exports. Transport cannot activate another destination.
+
+## Use the portable boundary
+
+`activateRecoveryEpoch(destination, options)` is exported from
+`@kozane/core/recovery`. It accepts `RecoveryActionHistoryOptions` and optional
+trusted `verify(tx)` for physical checks under the writer lock. The portable
+boundary authenticates the eight contents and SQL state. Use the Node helper
+for filesystem verification.
+
+Activation enables explicit canonical capture only. Default application capture
+routing, migration to another epoch, evolving materialization selections and
+sync queues remain separate work. There is no general unblock API for raw writes.

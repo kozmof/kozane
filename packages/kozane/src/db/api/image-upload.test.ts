@@ -24,6 +24,7 @@ it.each([false, true])(
     const migration = migrations.find((migration) => migration.tag === "0025_local_image_upload")!;
     await withMigration(db, async () => [
       ...UNDO_ACTION_HISTORY_SQL.map((sql) => ({ sql, args: [] })),
+      { sql: "DROP TABLE recovery_epoch_activation", args: [] },
       { sql: "DROP TABLE action_capture_scope", args: [] },
       { sql: "DROP TABLE recovery_write_block", args: [] },
       { sql: "DROP TABLE recovery_materialization_installation", args: [] },

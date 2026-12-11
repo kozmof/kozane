@@ -92,6 +92,7 @@ Read stored intent with `readRecoveryWriteBlock(dbOrTx)`. Reading metadata alone
 does not verify current rows or physical bytes. Activation preflight remains
 available while blocked through `verifyRecoveryActivation` or the Node helper.
 
-There is no unblock or activation API yet. The block grants no epoch or write
-authority and does not enroll application capture. Unblocking requires the future
-epoch activation protocol. Default capture remains disabled.
+The block alone grants no write authority. Continue with
+[captured recovery epoch activation](recovery-epoch-activation.md) to admit
+canonical handlers and publication while keeping direct writes blocked. There
+is no general unblock API. Default application capture routing remains separate.

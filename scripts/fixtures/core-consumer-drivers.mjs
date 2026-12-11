@@ -24,6 +24,8 @@ import {
   installRecoveryMaterialization,
   verifyRecoveryActivation,
   blockRecoveryWrites,
+  activateRecoveryEpoch,
+  readRecoveryEpochActivation,
   readRecoveryWriteBlock,
   readRecoveryMaterializationInstallation,
   rememberActionHistoryCheckpoint,
@@ -1077,6 +1079,40 @@ for (const driver of ["libsql", "wasm"]) {
     assert.deepEqual((await readRecoveryWriteBlock(destination)).selection, inspected.selection);
     await assert.rejects(destination.run(sql`UPDATE namespace SET name='Blocked'`));
     assert.equal((await blockRecoveryWrites(destination, request)).changed, false);
+    assert.equal((await activateRecoveryEpoch(destination, request)).changed, true);
+    assert.equal(
+      (await readRecoveryEpochActivation(destination)).destinationIdentity.deviceId,
+      destinationExpected.deviceId,
+    );
+    await composeActionsV7({
+      db: destination,
+      id: `packed-active-root-${driver}`,
+      registry: exactRegistry,
+      schemaVersion,
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => `packed-active-child-${driver}`,
+        now: () => 1700000000,
+      }),
+      value: context,
+      readers: {},
+      operation: async (actions) => {
+        await actions.dispatch(["rename"], "namespaces.rename", {
+          args: { namespaceId: ns.id },
+          body: { name: `Activated ${driver}` },
+        });
+      },
+      ...createActionHistoryCaptureHooks({
+        id: `packed-active-set-${driver}`,
+        source: "origin",
+        deviceId: destinationExpected.deviceId,
+        epochId: destinationExpected.epochId,
+        hlc: "active",
+        schemaVersion,
+      }),
+    });
+    assert.equal((await activateRecoveryEpoch(destination, request)).changed, false);
+    await assert.rejects(destination.run(sql`UPDATE namespace SET name='Uncaptured'`));
     assert.deepEqual(await taskspaces.prune(db, context, "already-absent"), { ok: true });
   } finally {
     for (const validation of validationEngines) validation.close();

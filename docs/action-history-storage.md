@@ -68,7 +68,7 @@ this empty state before isolated validation. They accept the default context and
 refuse retained actions or another context mode. Shared and portable local coverage remains
 12 and 14 tables, with three separate destination authorities.
 
-Action contracts 1–7 now accept schemas 40–43 while retaining their earlier supported
+Action contracts 1–7 now accept schemas 40–44 while retaining their earlier supported
 schemas and handler meanings. The compatibility corpus verifies upgrades from
 retained earlier databases. No action contract or JSON format version changes.
 

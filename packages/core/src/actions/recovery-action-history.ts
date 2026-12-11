@@ -278,6 +278,17 @@ export async function verifyRecoveryActivation(
 export interface RecoveryWriteBlockInstallation extends RecoveryMaterializationRecord {
   readonly changed: boolean;
 }
+export interface RecoveryEpochActivation extends RecoveryMaterializationRecord {
+  readonly changed: boolean;
+}
+/** Activate only canonical captured writes in a verified, durably blocked destination. */
+export async function activateRecoveryEpoch(
+  destination: DB,
+  input: RecoveryActionHistoryOptions,
+): Promise<RecoveryEpochActivation> {
+  const result = await verifyActivation(destination, input, false, true);
+  return Object.freeze({ ...result.record, changed: result.changed });
+}
 /** Block shared and canonical history writes durably after verifying the restored destination. */
 export async function blockRecoveryWrites(
   destination: DB,
@@ -290,6 +301,7 @@ async function verifyActivation(
   destination: DB,
   input: RecoveryActionHistoryOptions,
   block: boolean,
+  activate = false,
 ) {
   const request = own(input);
   await requireRecoveryBundleCheckpoint(
@@ -312,24 +324,47 @@ async function verifyActivation(
       throw new RecoveryActionHistoryError(
         "Activation verification requires matching installed materialization bookkeeping",
       );
-    await verifyRows(tx, wanted);
+    const active = await readRecoveryEpochActivation(tx);
+    if (active && !same(active, record))
+      throw new RecoveryActionHistoryError(
+        "Destination has a conflicting recovery epoch activation",
+      );
+    if (activate && active) {
+      if (!(await state(tx, wanted)))
+        throw new RecoveryActionHistoryError("Activated recovery history is missing");
+      for (const rootId of request.contents.actionArchive.selection.rootIds)
+        await readActionHistoryRoot(tx, rootId);
+    } else await verifyRows(tx, wanted);
     const sequence = await sequences(tx),
       head = sequence.find((row) => row[0] === "action");
-    if (wanted.maxSequence === null && head && (head[1] !== "integer" || head[2] !== "0"))
+    if (
+      (!activate || !active) &&
+      wanted.maxSequence === null &&
+      head &&
+      (head[1] !== "integer" || head[2] !== "0")
+    )
       throw new RecoveryActionHistoryError(
         "Activation verification found an unexpected action sequence high-water mark",
       );
-    await verifySharedRecoveryProjection(
-      tx,
-      reconstructSharedRecoveryProjection(
-        request.contents.sharedHistory.history,
-        request.contents.sharedHistory.selection,
-      ),
-    );
+    if (!activate || !active)
+      await verifySharedRecoveryProjection(
+        tx,
+        reconstructSharedRecoveryProjection(
+          request.contents.sharedHistory.history,
+          request.contents.sharedHistory.selection,
+        ),
+      );
     const existing = await readRecoveryWriteBlock(tx);
     if (existing && !same(existing, record))
       throw new RecoveryActionHistoryError("Destination has a conflicting recovery write block");
-    const excluded = new Set(block ? ["recovery_write_block"] : []),
+    if (activate && !existing)
+      throw new RecoveryActionHistoryError(
+        "Recovery activation requires the matching durable write block",
+      );
+    const excluded = new Set([
+        ...(block ? ["recovery_write_block"] : []),
+        ...(activate ? ["recovery_epoch_activation"] : []),
+      ]),
       before = await captureRecoveryDestinationRows(tx, excluded);
     if (block && !existing)
       await tx.run(
@@ -342,18 +377,39 @@ async function verifyActivation(
           )
         ).map((row) => [row[0], row[1], row[2], row[3], row[4]]),
       blocked = block ? await blockReceipt() : null;
+    const activationReceipt = async () =>
+        (
+          await tx.values(
+            sql`SELECT descriptor,typeof(schema_ver),CAST(schema_ver AS TEXT),typeof(activated_at),CAST(activated_at AS TEXT),CAST(id AS TEXT) FROM recovery_epoch_activation ORDER BY id`,
+          )
+        ).map((row) => [row[0], row[1], row[2], row[3], row[4], row[5]]),
+      activationBefore = activate ? await activationReceipt() : null;
     await request.verify?.(tx);
     await staged(tx, request, owner);
     if (
       !same(await captureRecoveryDestinationRows(tx, excluded), before) ||
       !same(await sequences(tx), sequence) ||
-      (block && !same(await blockReceipt(), blocked))
+      (block && !same(await blockReceipt(), blocked)) ||
+      (activate && !same(await activationReceipt(), activationBefore))
     )
       throw new RecoveryActionHistoryError(
         "Activation verification changed protected rows or sequences",
       );
+    if (activate && !active)
+      await tx.run(
+        sql`INSERT INTO recovery_epoch_activation(id,descriptor,schema_ver,activated_at) VALUES(1,${JSON.stringify(record)},${migrations.at(-1)!.idx},${Math.floor(Date.now() / 1000)})`,
+      );
+    await staged(tx, request, owner);
+    if (
+      (activate && !same(await readRecoveryEpochActivation(tx), record)) ||
+      !same(await captureRecoveryDestinationRows(tx, excluded), before) ||
+      !same(await sequences(tx), sequence)
+    )
+      throw new RecoveryActionHistoryError(
+        "Recovery epoch activation changed protected rows or its receipt",
+      );
     await verifyActionConnection(execute);
-    return Object.freeze({ record, changed: block && !existing });
+    return Object.freeze({ record, changed: activate ? !active : block && !existing });
   });
 }
 /** Metadata inspection alone never establishes current projection or activation authority. */
@@ -368,10 +424,27 @@ export async function readRecoveryWriteBlock(
 ): Promise<RecoveryMaterializationRecord | null> {
   return readInstallation(db, "recovery_write_block", "blocked_at");
 }
+/** Read initial activation metadata without certifying current projection or assets. */
+export async function readRecoveryEpochActivation(
+  db: DB | Tx | ReadTx,
+): Promise<RecoveryMaterializationRecord | null> {
+  const record = await readInstallation(db, "recovery_epoch_activation", "activated_at");
+  if (record) {
+    const rows = await db.values(
+      sql`SELECT typeof(schema_ver),CAST(schema_ver AS TEXT) FROM recovery_epoch_activation WHERE id=1`,
+    );
+    if (rows[0]?.[0] !== "integer" || rows[0]?.[1] !== String(migrations.at(-1)!.idx))
+      throw new RecoveryActionHistoryError("Unsupported recovery activation schema");
+  }
+  return record;
+}
 async function readInstallation(
   db: DB | Tx | ReadTx,
-  table: "recovery_materialization_installation" | "recovery_write_block",
-  time: "installed_at" | "blocked_at",
+  table:
+    | "recovery_materialization_installation"
+    | "recovery_write_block"
+    | "recovery_epoch_activation",
+  time: "installed_at" | "blocked_at" | "activated_at",
 ): Promise<RecoveryMaterializationRecord | null> {
   const rows = await db.values(
     sql`SELECT descriptor,typeof(${sql.identifier(time)}),CAST(${sql.identifier(time)} AS TEXT) FROM ${sql.identifier(table)} WHERE id=1`,

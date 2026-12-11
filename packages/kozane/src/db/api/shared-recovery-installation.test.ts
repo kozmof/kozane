@@ -432,6 +432,7 @@ it("migration 38 preserves the original local record and starts without shared a
     migration = migrations.find((record) => record.idx === 38)!;
   await withMigration(f.destination, async () => [
     ...UNDO_ACTION_HISTORY_SQL.map((sql) => ({ sql, args: [] })),
+    { sql: "DROP TABLE recovery_epoch_activation", args: [] },
     { sql: "DROP TABLE action_capture_scope", args: [] },
     { sql: "DROP TABLE recovery_write_block", args: [] },
     { sql: "DROP TABLE recovery_materialization_installation", args: [] },

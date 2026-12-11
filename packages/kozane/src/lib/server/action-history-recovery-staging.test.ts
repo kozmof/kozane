@@ -35,6 +35,7 @@ import {
   installStagedRecoveryMaterialization,
   verifyStagedRecoveryActivation,
   blockStagedRecoveryWrites,
+  activateStagedRecoveryEpoch,
 } from "./recovery-action-history-installation.js";
 
 vi.mock("./recovery-bundle-installation.js", async (original) => ({
@@ -538,6 +539,7 @@ it("blocks staged recovery writes across fresh processes and retains receiving o
   const options = { ...f.options, db: f.destination, root: f.destinationRoot };
   await installStagedRecoveryActionHistory(options);
   await installStagedRecoveryMaterialization(options);
+  await fs.rename(join(f.sourceRoot, ".kozane"), join(f.sourceRoot, "offline"));
   expect((await blockStagedRecoveryWrites(options)).changed).toBe(true);
   const script = `
     import assert from 'node:assert/strict';
@@ -565,6 +567,13 @@ it("blocks staged recovery writes across fresh processes and retains receiving o
     );
   expect((await blockStagedRecoveryWrites(options)).changed).toBe(false);
   expect((await verifyStagedRecoveryActivation(options)).mode).toBe("shared-only");
+  expect((await activateStagedRecoveryEpoch(options)).changed).toBe(true);
+  execFileSync(
+    process.execPath,
+    ["--input-type=module", "-e", script, `file:${join(f.destinationRoot, "destination.sqlite")}`],
+    { stdio: "pipe" },
+  );
+  expect((await activateStagedRecoveryEpoch(options)).changed).toBe(false);
 }, 120_000);
 it("refuses activation verification if protected image bytes change after the staged load", async () => {
   const f = await fixture("shared-only");
@@ -599,6 +608,15 @@ it("refuses activation verification if protected image bytes change after the st
   expect(await count(f.destination, "recovery_write_block")).toBe(0);
   await fs.writeFile(path, f.bytes[10]);
   expect((await blockStagedRecoveryWrites(options)).changed).toBe(true);
+  vi.spyOn(artifacts, "loadStagedRecoveryBundle").mockImplementationOnce(async (options) => {
+    const loaded = await original(options);
+    await fs.writeFile(path, "Changed image bytes");
+    return loaded;
+  });
+  await expect(activateStagedRecoveryEpoch(options)).rejects.toThrow();
+  expect(await count(f.destination, "recovery_epoch_activation")).toBe(0);
+  await fs.writeFile(path, f.bytes[10]);
+  expect((await activateStagedRecoveryEpoch(options)).changed).toBe(true);
 }, 120_000);
 it("rolls back initial bookkeeping after protected image bytes change during the staged load", async () => {
   const f = await fixture("shared-only");

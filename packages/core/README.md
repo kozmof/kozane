@@ -135,6 +135,11 @@ and epoch activation remain separate work.
 Opt-in capture records its transaction-owned handler and publication scope in
 schema 43 and clears it before success. Recovery refuses an unfinished scope.
 See [capture scope ownership](../../docs/action-capture-scope.md).
+`activateRecoveryEpoch` verifies a blocked destination and commits captured-write
+authority. Handlers can change shared rows and publication can append history.
+Direct writes stay blocked, and matching retries preserve later captured work.
+Read initial metadata with `readRecoveryEpochActivation`. See
+[recovery epoch activation](../../docs/recovery-epoch-activation.md).
 See [durable history storage](../../docs/action-history-storage.md) and
 [opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
 
@@ -208,7 +213,7 @@ edits. Continue with [shared projection staging](../../docs/shared-recovery-inst
 after matching local installation. It preserves current local metadata and commits
 exact shared rows with its own immutable destination record. Continue with
 destination images below. Canonical history restoration follows artifact
-retention. Bookkeeping and activation remain pending.
+retention. Continue with initial bookkeeping and captured epoch activation above.
 [Shared-only staging](../../docs/shared-only-recovery-installation.md) uses an
 independently trusted receiving identity and starts without source-device local
 attachments. It requires a new empty destination and preserves later edits on
@@ -219,8 +224,8 @@ evidence and reuses verified files on retry. History, bookkeeping and activation
 remain separate requirements.
 [Staged bundle retention](../../docs/staged-recovery-bundles.md) preserves all
 eight payloads and their index beside the destination images. The Node loader
-revalidates those artifacts without source catalogs or files. Production history
-installation and activation remain pending.
+revalidates those artifacts without source catalogs or files. History restoration,
+initial bookkeeping and captured epoch activation follow these checks.
 [Staged pending-operation inspection](../../docs/recovery-file-operation-inspection.md)
 reads exact journal evidence without replay or confirmation. It requires matching
 local installation authority and preserves values outside the JavaScript date range.

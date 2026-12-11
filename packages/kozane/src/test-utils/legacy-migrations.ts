@@ -15,6 +15,7 @@ export const UNDO_ACTION_HISTORY_SQL = [
 /** Undo schema 20 only when building historical migration fixtures. */
 export const UNDO_TASKSPACE_LOCAL_SQL = [
   ...UNDO_ACTION_HISTORY_SQL,
+  "DROP TABLE recovery_epoch_activation",
   "DROP TABLE action_capture_scope",
   "DROP TABLE recovery_write_block",
   "DROP TABLE recovery_materialization_installation",

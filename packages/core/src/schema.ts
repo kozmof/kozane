@@ -67,6 +67,32 @@ export const recoveryMaterializationInstallationTable = sqliteTable(
   ],
 );
 
+/** Immutable recovery activation, admitted only through canonical capture scopes. */
+export const recoveryEpochActivationTable = sqliteTable(
+  "recovery_epoch_activation",
+  {
+    id: integer("id").primaryKey().notNull(),
+    descriptor: text("descriptor").notNull(),
+    schemaVersion: integer("schema_ver").notNull(),
+    activatedAt: integer("activated_at").notNull(),
+  },
+  (t) => [
+    check(
+      "recovery_epoch_activation_schema",
+      sql`typeof(${t.schemaVersion})='integer' AND ${t.schemaVersion}>=0`,
+    ),
+    check("recovery_epoch_activation_singleton", sql`${t.id} IS 1`),
+    check(
+      "recovery_epoch_activation_time",
+      sql`typeof(${t.activatedAt})='integer' AND ${t.activatedAt}>=0`,
+    ),
+    check(
+      "recovery_epoch_activation_descriptor",
+      sql`json_valid(${t.descriptor}) AND json_type(${t.descriptor},'$.version') IS 'integer' AND json_extract(${t.descriptor},'$.version') IS 1 AND json_type(${t.descriptor},'$.checkpoint') IS 'object' AND json_type(${t.descriptor},'$.destinationIdentity') IS 'object' AND json_type(${t.descriptor},'$.mode') IS 'text' AND json_extract(${t.descriptor},'$.mode') IN ('complete','shared-only') AND json_type(${t.descriptor},'$.selection.baseline') IS 'object' AND json_type(${t.descriptor},'$.selection.effectSets') IS 'array'`,
+    ),
+  ],
+);
+
 /** An immutable opt-in recovery write block. Epoch activation is separate. */
 export const recoveryWriteBlockTable = sqliteTable(
   "recovery_write_block",

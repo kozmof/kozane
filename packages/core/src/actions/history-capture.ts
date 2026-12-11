@@ -8,6 +8,10 @@ import { array, fields, id, integer, invocation } from "./recovery-action-data.j
 import { actionBindingPath, type ActionBindingMap } from "./bindings.js";
 import { configureActionConnection, verifyActionConnection } from "./connection.js";
 import { requireRecoveryDestinationSchema } from "./recovery-destination.js";
+import {
+  recoveryEpochReceipt,
+  requireRecoveryCaptureAdmission,
+} from "./recovery-epoch-admission.js";
 import { sharedRecoveryPlan } from "./shared-recovery.js";
 import { parseRecoveryExecutionSet } from "./shared-recovery-executions.js";
 import { captureRowSql, decodeCapturedRow } from "./sql-codec.js";
@@ -254,6 +258,7 @@ export function createActionHistoryCaptureHooks(
     closed = false,
     stable = "",
     protectedRows = "",
+    epochReceipt = "",
     rootId = "";
   let baseline: readonly ProjectionRow[] = [];
   const scope = async (
@@ -288,6 +293,8 @@ export function createActionHistoryCaptureHooks(
     await verifyActionConnection((query) => tx.values(sql.raw(query)));
     if ((await stableReceipt(tx)) !== stable || (await protectedReceipt(tx)) !== protectedRows)
       throw new ActionHistoryCaptureError("Capture changed protected history or schema");
+    if ((await recoveryEpochReceipt(tx)) !== epochReceipt)
+      throw new ActionHistoryCaptureError("Capture changed recovery epoch authority");
   };
   const verifyLive = async (tx: Tx) => {
     checkOwner(tx);
@@ -331,8 +338,13 @@ export function createActionHistoryCaptureHooks(
         rootId = entry.id;
         await configureActionConnection((query) => tx.values(sql.raw(query)));
         await requireRecoveryDestinationSchema(tx);
-        if ((await tx.values(sql`SELECT 1 FROM recovery_write_block LIMIT 1`)).length)
-          throw new ActionHistoryCaptureError("Recovery writes are blocked");
+        try {
+          await requireRecoveryCaptureAdmission(tx, metadata, source);
+        } catch (error) {
+          throw new ActionHistoryCaptureError(
+            error instanceof Error ? error.message : "Recovery capture admission failed",
+          );
+        }
         if ((await tx.values(sql`SELECT 1 FROM action_capture_scope LIMIT 1`)).length)
           throw new ActionHistoryCaptureError("Capture requires an empty durable scope");
         const clear = await tx.values(
@@ -342,6 +354,7 @@ export function createActionHistoryCaptureHooks(
           throw new ActionHistoryCaptureError("Capture requires a clear history context");
         stable = await stableReceipt(tx);
         protectedRows = await protectedReceipt(tx);
+        epochReceipt = await recoveryEpochReceipt(tx);
         baseline = await baselineRows(tx);
         for (const item of definitions) await tx.run(sql.raw(item.statement));
         await tx.run(
@@ -471,6 +484,8 @@ export function createActionHistoryCaptureHooks(
       await tx.run(sql`UPDATE action_capture_scope SET phase='publication' WHERE singleton=1`);
       const publish = async (tx: Tx) => {
         await scope(tx, "publication", null);
+        if ((await recoveryEpochReceipt(tx)) !== epochReceipt)
+          throw new ActionHistoryCaptureError("Local publication changed recovery epoch authority");
         await publishLocal?.(tx, publication);
         await scope(tx, "publication", null);
         if ((await stableReceipt(tx)) !== stable)
@@ -481,6 +496,8 @@ export function createActionHistoryCaptureHooks(
       if (source === "origin") await publishOriginActionHistory(tx, publication, publish);
       else await publishLaterActionHistory(tx, Object.freeze({ ...publication, source }), publish);
       await scope(tx, "publication", null);
+      if ((await recoveryEpochReceipt(tx)) !== epochReceipt)
+        throw new ActionHistoryCaptureError("Publication changed recovery epoch authority");
       await tx.run(sql`DELETE FROM action_capture_scope WHERE singleton=1`);
       if ((await tx.values(sql`SELECT 1 FROM action_capture_scope LIMIT 1`)).length)
         throw new ActionHistoryCaptureError("Capture did not clear its durable scope");

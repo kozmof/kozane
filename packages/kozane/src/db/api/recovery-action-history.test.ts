@@ -9,6 +9,7 @@ import {
   withTx,
   type DB,
   type DatabaseHandle,
+  type Tx,
 } from "../../../../core/src/database.js";
 import {
   installRecoveryActionHistory,
@@ -17,6 +18,8 @@ import {
   verifyRecoveryActivation,
   blockRecoveryWrites,
   readRecoveryWriteBlock,
+  activateRecoveryEpoch,
+  readRecoveryEpochActivation,
   readRecoveryMaterializationInstallation,
   type RecoveryActionHistoryOptions,
 } from "../../../../core/src/actions/recovery-action-history.js";
@@ -119,6 +122,173 @@ async function fixture(
 async function receipt(db: DB) {
   return withReadTx(db, (tx) => readActionHistoryReceipt(tx as any));
 }
+async function activatedCapture(
+  f: Awaited<ReturnType<typeof fixture>>,
+  publish?: (tx: Tx) => Promise<void>,
+  device = f.request.destinationExpected.deviceId,
+  inside?: (tx: Tx) => Promise<void>,
+) {
+  const schemaVersion = migrations.at(-1)!.idx,
+    registry = defineActionRegistry<{ edit: unknown }, { db: Tx }>({
+      contractVersion: 1,
+      schemaVersions: [schemaVersion],
+      definitions: {
+        edit: {
+          eligibility: "syncable",
+          prepare: (input) => input,
+          replay: async (_input, { context }) => {
+            await context.db.run(
+              sql`UPDATE card SET content='Captured after activation' WHERE id='retained'`,
+            );
+            await inside?.(context.db);
+          },
+        },
+      },
+    });
+  return runActionGroup({
+    db: f.destination,
+    registry,
+    schemaVersion,
+    invocation: { id: "activated-root", kind: "edit", contractVersion: 1, input: {} },
+    bindings: createActionBindings({
+      mode: "record",
+      allocateId: () => {
+        throw Error("Unexpected allocation");
+      },
+      now: () => {
+        throw Error("Unexpected clock");
+      },
+    }),
+    createContext: (_actions, db) => ({ db }),
+    ...createActionHistoryCaptureHooks(
+      {
+        id: "activated-origin",
+        source: "origin",
+        deviceId: device,
+        epochId: f.request.destinationExpected.epochId,
+        hlc: "activated",
+        schemaVersion,
+      },
+      publish,
+    ),
+  });
+}
+it.each(["complete", "shared-only"] as const)(
+  "activates %s recovery only for captured writes and preserves later capture on retry",
+  async (mode) => {
+    const f = await fixture(mode);
+    await installRecoveryActionHistory(f.destination, f.factory, f.request);
+    await installRecoveryMaterialization(f.destination, f.request);
+    await expect(activateRecoveryEpoch(f.destination, f.request)).rejects.toThrow(
+      "matching durable write block",
+    );
+    await blockRecoveryWrites(f.destination, f.request);
+    const before = await snapshot(f.destination),
+      active = await activateRecoveryEpoch(f.destination, f.request);
+    expect(active.changed).toBe(true);
+    expect((await readRecoveryEpochActivation(f.destination))!.destinationIdentity).toEqual(
+      f.request.destinationExpected,
+    );
+    expect({ ...(await snapshot(f.destination)), recovery_epoch_activation: [] }).toEqual({
+      ...before,
+      recovery_epoch_activation: [],
+    });
+    await expect(
+      f.destination.run(sql`UPDATE card SET content='Uncaptured' WHERE id='retained'`),
+    ).rejects.toThrow();
+    await expect(
+      f.destination.run(sql`UPDATE action_context SET mode='restore'`),
+    ).rejects.toThrow();
+    const denied = await snapshot(f.destination);
+    await expect(activatedCapture(f, undefined, "foreign-device")).rejects.toThrow(
+      "Capture identity differs",
+    );
+    expect(await snapshot(f.destination)).toEqual(denied);
+    await activatedCapture(f);
+    expect(
+      (await readActionHistoryRoot(f.destination, "activated-root"))!.effectSets[0].effects,
+    ).toHaveLength(1);
+    expect(await f.destination.values(sql`SELECT 1 FROM action_capture_scope`)).toHaveLength(0);
+    const later = await snapshot(f.destination);
+    expect((await activateRecoveryEpoch(f.destination, f.request)).changed).toBe(false);
+    expect(await snapshot(f.destination)).toEqual(later);
+  },
+);
+it("keeps recovery blocked after failed activation verification and commit", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  await blockRecoveryWrites(f.destination, f.request);
+  const before = await snapshot(f.destination),
+    failure = Error("Changed image");
+  await expect(
+    activateRecoveryEpoch(f.destination, {
+      ...f.request,
+      verify: async () => {
+        throw failure;
+      },
+    }),
+  ).rejects.toBe(failure);
+  const db = createDatabaseAdapter(new Proxy(f.destination, {}), {
+    read: (work) => withReadTx(f.destination, (tx) => work(tx as unknown as DatabaseHandle)),
+    write: (work) =>
+      withTx(f.destination, async (tx) => {
+        const result = await work(tx);
+        await tx.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
+        await tx.run(
+          sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+        );
+        await tx.run(sql`INSERT INTO deferred_child VALUES('absent')`);
+        return result;
+      }),
+  });
+  await expect(activateRecoveryEpoch(db, f.request)).rejects.toThrow();
+  expect(await snapshot(f.destination)).toEqual(before);
+  expect((await activateRecoveryEpoch(f.destination, f.request)).changed).toBe(true);
+});
+it("refuses shared writes during publication and history writes during handlers", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  await blockRecoveryWrites(f.destination, f.request);
+  await activateRecoveryEpoch(f.destination, f.request);
+  const before = await snapshot(f.destination);
+  await expect(
+    activatedCapture(f, async (tx) => {
+      await tx.run(sql`UPDATE card SET content='Uncaptured publication edit' WHERE id='retained'`);
+    }),
+  ).rejects.toThrow();
+  expect(await snapshot(f.destination)).toEqual(before);
+  await expect(
+    activatedCapture(f, undefined, f.request.destinationExpected.deviceId, async (tx) => {
+      await tx.run(sql`UPDATE action_context SET mode='restore'`);
+    }),
+  ).rejects.toThrow();
+  expect(await snapshot(f.destination)).toEqual(before);
+  await activatedCapture(f);
+});
+it("rolls captured writes back when publication changes activated authority", async () => {
+  const f = await fixture();
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  await blockRecoveryWrites(f.destination, f.request);
+  await activateRecoveryEpoch(f.destination, f.request);
+  const before = await snapshot(f.destination);
+  await expect(
+    activatedCapture(f, async (tx) => {
+      const original = (
+        await tx.values(
+          sql`SELECT sql FROM sqlite_schema WHERE name='recovery_epoch_activation_no_update'`,
+        )
+      )[0][0];
+      await tx.run(sql`DROP TRIGGER recovery_epoch_activation_no_update`);
+      await tx.run(sql`UPDATE recovery_epoch_activation SET activated_at=9223372036854775807`);
+      await tx.run(sql.raw(String(original)));
+    }),
+  ).rejects.toThrow("recovery epoch authority");
+  expect(await snapshot(f.destination)).toEqual(before);
+  await activatedCapture(f);
+});
 const protectedState = (value: Record<string, unknown>) =>
   Object.fromEntries(
     Object.entries(value).filter(
