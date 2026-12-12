@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, type BigIntStats } from "node:fs";
 import { join, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createClient } from "@libsql/client";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { sql } from "drizzle-orm";
@@ -39,6 +40,13 @@ afterEach(async () => {
   for (const path of moved.splice(0)) await fs.rm(path, { recursive: true, force: true });
 });
 const roles = ["local", "shared", "executions", "actions"] as const;
+const evidenceIdentity = (stat: BigIntStats) => [
+  stat.dev,
+  stat.ino,
+  stat.size,
+  stat.mtimeNs,
+  stat.ctimeNs,
+];
 async function unregistered() {
   const f = await fixture();
   for (const table of [
@@ -50,6 +58,180 @@ async function unregistered() {
     await f.db.run(sql`DELETE FROM ${sql.identifier(table)}`);
   return f;
 }
+async function checkpointSqlState() {
+  const client = createClient({ url: `file:${join(root, "catalog.sqlite")}`, intMode: "bigint" });
+  try {
+    const definitions = (
+      await client.execute("SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name")
+    ).rows.map((row) => ({ ...row }));
+    const tables: Record<string, unknown[]> = {};
+    for (const definition of definitions.filter((row) => row.type === "table")) {
+      const name = String(definition.name).replaceAll('"', '""');
+      tables[String(definition.name)] = (
+        await client.execute(`SELECT * FROM "${name}" ORDER BY 1`)
+      ).rows.map((row) => ({ ...row }));
+    }
+    expect((await client.execute("PRAGMA integrity_check")).rows[0].integrity_check).toBe("ok");
+    expect((await client.execute("PRAGMA foreign_key_check")).rows).toEqual([]);
+    return { definitions, tables };
+  } finally {
+    client.close();
+  }
+}
+async function killPreparation(request: string, stop: string, observe: () => Promise<void>) {
+  const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
+  await new Promise<void>((done, reject) => {
+    const child = spawn(
+      process.execPath,
+      [
+        "--expose-gc",
+        "--import",
+        loader,
+        resolve("packages/kozane/src/test-utils/prepared-checkpoint-crash-worker.ts"),
+        request,
+        stop,
+      ],
+      { stdio: ["ignore", "pipe", "pipe", "ipc"] },
+    );
+    let output = "",
+      reached = false,
+      failure: unknown;
+    const timer = setTimeout(() => {
+      failure = Error(`Timed out at ${stop}\n${output}`);
+      child.kill("SIGKILL");
+    }, 20000);
+    child.stdout!.on("data", (chunk) => {
+      output += chunk;
+    });
+    child.stderr!.on("data", (chunk) => {
+      output += chunk;
+    });
+    child.on("message", (message: { boundary?: string }) => {
+      if (message.boundary === stop && !reached) {
+        reached = true;
+        observe()
+          .catch((error) => {
+            failure = error;
+          })
+          .finally(() => child.kill("SIGKILL"));
+      }
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      if (failure) reject(failure);
+      else if (reached && signal === "SIGKILL") done();
+      else reject(Error(`Preparation exited ${code}/${signal} before ${stop}\n${output}`));
+    });
+  });
+}
+it.each([
+  "temporary-created",
+  "temporary-written",
+  "temporary-synced",
+  "linked",
+  "local-published",
+  "before-commit",
+  "committed",
+])(
+  "preserves prepared checkpoint evidence after process death at %s",
+  async (stop) => {
+    const f = await unregistered();
+    const request = join(root, "publication-request.json");
+    await fs.writeFile(
+      request,
+      JSON.stringify({
+        url: `file:${join(root, "catalog.sqlite")}`,
+        root,
+        expected: f.options.expected,
+        limits: f.options.limits,
+        checkpoints: f.checkpoints,
+        input: f.input,
+      }),
+    );
+    const before = await checkpointSqlState();
+    await killPreparation(request, stop, async () => {
+      expect(await checkpointSqlState()).toEqual(before);
+    });
+    expect(await checkpointSqlState()).toEqual(before);
+    const temporary = [
+      "temporary-created",
+      "temporary-written",
+      "temporary-synced",
+      "linked",
+    ].includes(stop);
+    const localPublished = ["linked", "local-published", "before-commit", "committed"].includes(
+      stop,
+    );
+    expect(existsSync(f.file("local", true))).toBe(temporary);
+    expect(existsSync(f.file("local"))).toBe(localPublished);
+    if (temporary) {
+      const bytes = await fs.readFile(f.file("local", true));
+      expect(bytes.toString()).toBe(
+        stop === "temporary-created" ? "" : JSON.stringify(f.input.local),
+      );
+      const identity = await fs.stat(f.file("local", true), { bigint: true });
+      if (stop === "linked") {
+        const published = await fs.stat(f.file("local"), { bigint: true });
+        expect([published.dev, published.ino]).toEqual([identity.dev, identity.ino]);
+      }
+      await expect(loadPrepared({ ...f.options, checkpoints: f.checkpoints })).rejects.toThrow(
+        "needs review",
+      );
+      await expect(
+        prepare({ ...f.options, input: f.input, checkpoints: f.checkpoints }),
+      ).rejects.toThrow("needs review");
+      expect(await fs.readFile(f.file("local", true))).toEqual(bytes);
+      expect(evidenceIdentity(await fs.stat(f.file("local", true), { bigint: true }))).toEqual(
+        evidenceIdentity(identity),
+      );
+      expect(await checkpointSqlState()).toEqual(before);
+      return;
+    }
+    const firstIdentity = await fs.stat(f.file("local"), { bigint: true });
+    if (stop === "local-published") {
+      for (const kind of roles.slice(1)) expect(existsSync(f.file(kind))).toBe(false);
+      await expect(loadPrepared({ ...f.options, checkpoints: f.checkpoints })).rejects.toThrow(
+        "needs review",
+      );
+    }
+    const prepared = await prepare({ ...f.options, input: f.input, checkpoints: f.checkpoints });
+    expect(prepared.changed).toBe(stop === "local-published");
+    expect(evidenceIdentity(await fs.stat(f.file("local"), { bigint: true }))).toEqual(
+      evidenceIdentity(firstIdentity),
+    );
+    expect(await checkpointSqlState()).toEqual(before);
+    const trusted = join(root, "trusted-resume.json");
+    await fs.writeFile(
+      trusted,
+      JSON.stringify({
+        url: `file:${join(root, "catalog.sqlite")}`,
+        root,
+        expected: f.options.expected,
+        limits: f.options.limits,
+        checkpoints: f.checkpoints,
+      }),
+    );
+    const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
+    expect(
+      execFileSync(
+        process.execPath,
+        [
+          "--import",
+          loader,
+          resolve("packages/kozane/src/test-utils/prepared-checkpoint-resume.ts"),
+          trusted,
+        ],
+        { encoding: "utf8", timeout: 15000 },
+      ),
+    ).toContain("resumed without captured arrays");
+    expect((await load(f.options)).payloads).toEqual(f.input);
+  },
+  30000,
+);
 it("registers and reopens prepared files in a fresh process without captured arrays", async () => {
   const f = await unregistered();
   const before = await f.catalog();

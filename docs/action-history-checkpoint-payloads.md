@@ -87,6 +87,20 @@ completed files, while temporary evidence still requires explicit review. A
 failed database transaction can leave all four files prepared without catalog
 registration. Recheck them before registering the retained descriptors.
 
+Native process-death tests terminate preparation after temporary creation, write,
+file sync, hard linking, publication of the local file and both sides of the
+database commit. They verify unchanged source SQL state and preserved file
+evidence. A completed prefix is reused with the original payloads. Temporary
+evidence remains blocked from automatic reuse, including matching hard links.
+Complete prepared files are verified and registered from a fresh process using
+retained descriptors alone.
+
+Run the publication crash cases.
+
+```sh
+pnpm exec vitest run --config vitest.source.config.ts packages/kozane/src/lib/server/action-history-checkpoint-payloads.test.ts -t 'preserves prepared checkpoint evidence after process death' --maxWorkers=1
+```
+
 ## Supply the original payloads
 
 Pass the captured local snapshot, shared row history, executions and originals.
