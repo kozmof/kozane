@@ -76,10 +76,75 @@ describe("API key CLI flow", () => {
 });
 
 describe("namespace, status, and doctor CLI flow", () => {
+  it("deletes a namespace with image cards and preserves surviving cards and the replacement default", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const initial = JSON.parse(cli(root, "db", "export")).tables;
+    const target = initial.namespace.find((row: { is_default: number }) => row.is_default === 1);
+    const survivor = outputId(cli(root, "namespace", "create", "Survivor"));
+    cli(root, "namespace", "create", "Later");
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>';
+    const source = join(root, "source.svg");
+    writeFileSync(source, svg);
+    const card = outputId(
+      cli(root, "card", "add", "--type", "image", source, "--namespace", target.id),
+    );
+    const filename = cli(root, "card", "show", card).trim().split("/").pop()!;
+    cli(root, "card", "add", "Retained", "--namespace", survivor);
+    const before = JSON.parse(cli(root, "db", "export")).tables;
+    const output = cli(root, "namespace", "delete", target.id);
+    expect(output).toContain("Namespace deleted.");
+    expect(target.id.replaceAll("-", "").slice(-12).startsWith(outputId(output))).toBe(true);
+    const after = JSON.parse(cli(root, "db", "export")).tables;
+    const surviving = before.namespace.filter((row: { id: string }) => row.id !== target.id);
+    expect(after.namespace.map((row: { id: string }) => row.id).sort()).toEqual(
+      surviving.map((row: { id: string }) => row.id).sort(),
+    );
+    expect(
+      after.namespace
+        .filter((row: { is_default: number }) => row.is_default === 1)
+        .map((row: { id: string }) => row.id),
+    ).toEqual([surviving.map((row: { id: string }) => row.id).sort()[0]]);
+    expect(after.card).toEqual(
+      before.card.filter((row: { content: string }) => row.content === "Retained"),
+    );
+    expect(
+      after.partition.every((row: { namespace_id: string }) => row.namespace_id !== target.id),
+    ).toBe(true);
+    expect(
+      after.layer.every((row: { namespace_id: string }) => row.namespace_id !== target.id),
+    ).toBe(true);
+    expect(() => readFileSync(join(root, ".kozane", "assets", "images", filename))).toThrow();
+    expect(readFileSync(source, "utf8")).toBe(svg);
+    const refused = runCli(root, "namespace", "delete", "missing");
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("Namespace not found: missing");
+    expect(JSON.parse(cli(root, "db", "export")).tables).toEqual(after);
+  }, 30_000);
+
+  it("deletes the final namespace while preserving workspace-wide scopes", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const initial = JSON.parse(cli(root, "db", "export")).tables;
+    cli(root, "scope", "add", "Global scope");
+    expect(cli(root, "namespace", "delete", initial.namespace[0].id)).toContain(
+      "Namespace deleted.",
+    );
+    expect(cli(root, "namespace", "list")).toContain("No namespaces found.");
+    const after = JSON.parse(cli(root, "db", "export")).tables;
+    expect(after.namespace).toEqual([]);
+    expect(after.partition).toEqual([]);
+    expect(after.layer).toEqual([]);
+    expect(after.scope.map((row: { name: string }) => row.name)).toContain("Global scope");
+  }, 30_000);
+
   it("changes the default namespace and uses it for subsequent card commands", () => {
     const root = tempWorkspace();
     cli(root, "init");
-    const namespaceId = outputId(cli(root, "namespace", "create", "New default"));
+    const created = cli(root, "namespace", "create", "  New default  ");
+    const namespaceId = outputId(created);
+    expect(created).toContain("  name:   New default  \n");
 
     expect(cli(root, "namespace", "default", namespaceId)).toContain("Default namespace changed.");
     const namespaces = cli(root, "namespace", "list");
@@ -92,6 +157,41 @@ describe("namespace, status, and doctor CLI flow", () => {
     const missing = runCli(root, "namespace", "default", "ffff");
     expect(missing.status).not.toBe(0);
     expect(missing.stderr).toContain("Namespace not found: ffff");
+  }, 30_000);
+
+  it("creates complete namespaces with duplicate names and preserves the existing default", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const before = JSON.parse(cli(root, "db", "export")).tables;
+    const original = before.namespace.find((row: { is_default: number }) => row.is_default === 1);
+    cli(root, "namespace", "create", original.name);
+    const after = JSON.parse(cli(root, "db", "export")).tables;
+    expect(
+      after.namespace.filter((row: { name: string }) => row.name === original.name),
+    ).toHaveLength(2);
+    expect(after.namespace.filter((row: { is_default: number }) => row.is_default === 1)).toEqual([
+      original,
+    ]);
+    const created = after.namespace.find((row: { id: string }) => row.id !== original.id);
+    expect(
+      after.partition.filter(
+        (row: { namespace_id: string; is_default: number }) =>
+          row.namespace_id === created.id && row.is_default === 1,
+      ),
+    ).toHaveLength(1);
+    expect(
+      after.layer.filter(
+        (row: { namespace_id: string; is_default: number; position: number }) =>
+          row.namespace_id === created.id && row.is_default === 1 && row.position === 0,
+      ),
+    ).toHaveLength(1);
+    const blank = runCli(root, "namespace", "create", "  ");
+    expect(blank.status).toBe(1);
+    expect(blank.stderr).toContain("name is required");
+    const long = runCli(root, "namespace", "create", "x".repeat(256));
+    expect(long.status).toBe(1);
+    expect(long.stderr).toContain("name must be 255 characters or fewer");
+    expect(JSON.parse(cli(root, "db", "export")).tables).toEqual(after);
   }, 30_000);
 
   it("reports workspace entity counts and healthy diagnostics", () => {

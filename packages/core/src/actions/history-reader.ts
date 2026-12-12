@@ -1,0 +1,268 @@
+/** Read canonical retained history in one snapshot. Selection and baseline authority belong to the host. */
+import { sql } from "drizzle-orm";
+import { withReadTx, type DB, type Tx, type ReadTx } from "../database.js";
+import { isDatabaseHandle } from "../database-handles.js";
+import { migrations } from "../generated/migrations.js";
+import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
+import { id, integer, json } from "./recovery-action-data.js";
+import { requireRecoveryDestinationSchema } from "./recovery-destination.js";
+import { captureRowSql, decodeCapturedRow } from "./sql-codec.js";
+import { parseTaggedRow, taggedRowKey, type TaggedRow } from "./row-codec.js";
+import { createRowProjection, type ProjectionRow } from "./projection.js";
+import { sharedRecoveryPlan } from "./shared-recovery.js";
+import {
+  parseRecoveryOriginalActionRecords,
+  type SharedRecoveryActionRecord,
+} from "./shared-recovery-actions.js";
+import {
+  parseRecoveryExecutionSet,
+  type SharedRecoveryExecutionSet,
+} from "./shared-recovery-executions.js";
+import type { OriginHistoryPublication } from "./history-writer.js";
+
+export interface ActionHistoryEffectSet {
+  readonly id: string;
+  readonly source: "origin" | "rebase" | "authoritative";
+  readonly execution: SharedRecoveryExecutionSet;
+  readonly effects: OriginHistoryPublication["effects"];
+}
+export interface ActionHistoryRoot {
+  readonly root: SharedRecoveryActionRecord;
+  /** Originals in exact first-record sequence order, including children omitted by later executions. */
+  readonly actions: readonly SharedRecoveryActionRecord[];
+  /** Sorted by ID for stable inspection. This is not materialization or execution order. */
+  readonly effectSets: readonly ActionHistoryEffectSet[];
+}
+export class ActionHistoryReadError extends Error {
+  override readonly name = "ActionHistoryReadError";
+}
+function text(row: TaggedRow, column: string): string {
+  const value = row[column];
+  if (value?.[0] !== "text") throw new ActionHistoryReadError(`History requires TEXT ${column}`);
+  return value[1];
+}
+function nullableText(row: TaggedRow, column: string): string | null {
+  return row[column]?.[0] === "null" ? null : text(row, column);
+}
+function integerText(row: TaggedRow, column: string): string {
+  const value = row[column];
+  if (value?.[0] !== "integer")
+    throw new ActionHistoryReadError(`History requires INTEGER ${column}`);
+  return value[1];
+}
+function count(row: TaggedRow, column: string, minimum = 0): number {
+  return integer(Number(integerText(row, column)), minimum);
+}
+function data(row: TaggedRow, column: string): unknown {
+  const value = text(row, column),
+    parsed = JSON.parse(value);
+  if (JSON.stringify(parsed) !== value)
+    throw new ActionHistoryReadError(`History requires canonical JSON ${column}`);
+  return json(parsed);
+}
+async function rows(tx: Tx | ReadTx, table: string, where: ReturnType<typeof sql>) {
+  const definition = canonicalSchemaManifest.find(
+    (entry) => entry.type === "table" && entry.name === table,
+  )!;
+  return (
+    await tx.values(
+      sql`SELECT ${sql.raw(captureRowSql(definition.columns!.map((column) => String(column[1]))))} FROM main.${sql.identifier(table)} ${where}`,
+    )
+  ).map((row) => decodeCapturedRow(String(row[0])));
+}
+
+/** Missing roots return null. Child IDs, pending history and unsupported or malformed records refuse the read. */
+export async function readActionHistoryRoot(
+  db: DB | Tx | ReadTx,
+  rootId: string,
+): Promise<ActionHistoryRoot | null> {
+  const wanted = id(rootId);
+  return isDatabaseHandle(db as DB | Tx)
+    ? withReadTx(db as DB, (tx) => readRoot(tx, wanted))
+    : readRoot(db as Tx | ReadTx, wanted);
+}
+/** Internal admission shared by canonical root and checkpoint readers. */
+export async function requireActionHistoryReadState(tx: Tx | ReadTx): Promise<void> {
+  await requireRecoveryDestinationSchema(tx);
+  const context = await rows(tx, "action_context", sql``);
+  if (
+    context.length !== 1 ||
+    count(context[0], "singleton", 1) !== 1 ||
+    text(context[0], "mode") !== "record" ||
+    ["root_id", "action_id", "effect_set_id"].some(
+      (column) => nullableText(context[0], column) !== null,
+    ) ||
+    count(context[0], "next_ord") !== 0 ||
+    count(context[0], "next_execution_ord") !== 0
+  )
+    throw new ActionHistoryReadError("History inspection requires a clear record context");
+}
+async function readRoot(tx: Tx | ReadTx, rootId: string): Promise<ActionHistoryRoot | null> {
+  await requireActionHistoryReadState(tx);
+  const originals = await rows(
+    tx,
+    "action",
+    sql`WHERE root_id=${rootId} OR id=${rootId} ORDER BY seq`,
+  );
+  const storedSets = await rows(
+    tx,
+    "action_effect_set",
+    sql`WHERE root_id=${rootId} ORDER BY id COLLATE BINARY`,
+  );
+  if (!originals.length && !storedSets.length) return null;
+  const first = originals[0],
+    schema = migrations.at(-1)!;
+  if (
+    !first ||
+    text(first, "id") !== rootId ||
+    text(first, "root_id") !== rootId ||
+    nullableText(first, "parent_id") !== null
+  )
+    throw new ActionHistoryReadError("History requires an original root ID");
+  const deviceId = id(text(first, "device_id")),
+    epochId = id(text(first, "epoch_id")),
+    hlc = id(text(first, "hlc"));
+  const actions = parseRecoveryOriginalActionRecords(
+    originals.map((row) => {
+      if (
+        text(row, "root_id") !== rootId ||
+        text(row, "device_id") !== deviceId ||
+        text(row, "epoch_id") !== epochId ||
+        text(row, "hlc") !== hlc ||
+        count(row, "schema_ver") !== schema.idx
+      )
+        throw new ActionHistoryReadError(
+          "History original metadata differs from its root or current schema",
+        );
+      return {
+        id: text(row, "id"),
+        rootId,
+        parentId: nullableText(row, "parent_id"),
+        kind: text(row, "kind"),
+        contractVersion: count(row, "contract_ver", 1),
+        input: data(row, "input"),
+        generated: data(row, "generated"),
+        seq: integerText(row, "seq"),
+        deviceId,
+        epochId,
+        hlc,
+        schemaId: schema.id,
+      };
+    }),
+    originals.map((row) => text(row, "id")),
+    [rootId],
+    { epochId, schemaId: schema.id },
+  );
+  const root = actions[0],
+    byId = new Map(actions.map((action) => [action.id, action]));
+  const effectSets: ActionHistoryEffectSet[] = [];
+  for (const row of storedSets) {
+    const setId = id(text(row, "id")),
+      source = text(row, "source");
+    if (count(row, "complete") !== 1 || !["origin", "rebase", "authoritative"].includes(source))
+      throw new ActionHistoryReadError("History inspection requires completed execution sets");
+    const effects = Object.freeze(
+      (await rows(tx, "action_effect", sql`WHERE effect_set_id=${setId} ORDER BY ord`)).map(
+        (row, ord) => {
+          if (text(row, "root_id") !== rootId || count(row, "ord") !== ord)
+            throw new ActionHistoryReadError(
+              "History effects differ from their root or consecutive order",
+            );
+          const effect = Object.freeze({
+            ord,
+            actionId: id(text(row, "action_id")),
+            // The execution ordinal is resolved below from the stored execution, never inferred from effect order.
+            table: text(row, "tbl"),
+            op: text(row, "op") as "I" | "U" | "D",
+            key: parseTaggedRow(data(row, "row_key")),
+            before:
+              nullableText(row, "before_image") === null
+                ? null
+                : parseTaggedRow(data(row, "before_image")),
+            after:
+              nullableText(row, "after_image") === null
+                ? null
+                : parseTaggedRow(data(row, "after_image")),
+          });
+          return effect;
+        },
+      ),
+    );
+    // Only the first before-image of each touched key is inferred. This does not supply a complete baseline.
+    const firstKeys = new Set<string>(),
+      before: ProjectionRow[] = [];
+    for (const effect of effects) {
+      const key = JSON.stringify([effect.table, taggedRowKey(effect.key)]);
+      if (!firstKeys.has(key)) {
+        firstKeys.add(key);
+        if (effect.before !== null) before.push({ table: effect.table, row: effect.before });
+      }
+    }
+    createRowProjection(sharedRecoveryPlan.loadOrder, before).apply(effects);
+    const executions = (
+      await rows(tx, "action_execution", sql`WHERE effect_set_id=${setId} ORDER BY execution_ord`)
+    ).map((row) => ({
+      id: text(row, "action_id"),
+      parentId: nullableText(row, "parent_id"),
+      kind: text(row, "kind"),
+      contractVersion: count(row, "contract_ver", 1),
+      executionOrd: count(row, "execution_ord"),
+      input: data(row, "input"),
+      generated: data(row, "generated"),
+    }));
+    if (!executions.length) throw new ActionHistoryReadError("History requires a root execution");
+    const ordinals = new Map(executions.map((entry) => [entry.id, entry.executionOrd]));
+    const attributed = Object.freeze(
+      effects.map((effect) =>
+        Object.freeze({ ...effect, executionOrd: ordinals.get(effect.actionId)! }),
+      ),
+    );
+    const execution = parseRecoveryExecutionSet(
+      {
+        id: setId,
+        invocation: {
+          id: root.id,
+          kind: root.kind,
+          contractVersion: root.contractVersion,
+          input: root.input,
+        },
+        generated: root.generated,
+        executions,
+        effects: attributed.map(({ ord, actionId, executionOrd }) => ({
+          ord,
+          actionId,
+          executionOrd,
+        })),
+      },
+      { id: setId, rootId, executionCount: executions.length },
+      attributed.length,
+    );
+    for (const entry of execution.executions) {
+      const original = byId.get(entry.id);
+      if (
+        !original ||
+        entry.kind !== original.kind ||
+        entry.contractVersion !== original.contractVersion ||
+        (source === "origin" &&
+          (entry.parentId !== original.parentId ||
+            JSON.stringify(entry.input) !== JSON.stringify(original.input) ||
+            (entry.parentId !== null &&
+              JSON.stringify(entry.generated) !== JSON.stringify(original.generated))))
+      )
+        throw new ActionHistoryReadError("History execution differs from its original action");
+    }
+    if (source === "origin" && execution.executions.length !== actions.length)
+      throw new ActionHistoryReadError("History origin must execute every original action");
+    effectSets.push(
+      Object.freeze({
+        id: setId,
+        source: source as ActionHistoryEffectSet["source"],
+        execution,
+        effects: attributed,
+      }),
+    );
+  }
+  if (effectSets.filter((set) => set.source === "origin").length !== 1)
+    throw new ActionHistoryReadError("History requires one completed origin");
+  return Object.freeze({ root, actions, effectSets: Object.freeze(effectSets) });
+}

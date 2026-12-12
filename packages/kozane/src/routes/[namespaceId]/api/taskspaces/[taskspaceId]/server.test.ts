@@ -1,3 +1,11 @@
+import * as managedRename from "../../../../../db/managed-taskspace-rename-action.js";
+import * as managedRemoval from "../../../../../db/managed-taskspace-removal-action.js";
+import { recoverDirectoryOperation } from "../../../../../lib/server/taskspace-service/recover-directory.js";
+import * as keptLabels from "../../../../../db/taskspace-kept-label-action.js";
+import { createActionBindings } from "@kozane/core/actions";
+import * as removalActions from "../../../../../db/taskspace-removal-action.js";
+import { installCapturePrototype } from "../../../../../test-utils/action-capture.js";
+import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../../core/src/database.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   chmodSync,
@@ -12,6 +20,7 @@ import {
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
+import { sql } from "drizzle-orm";
 import { DELETE, PATCH } from "./+server.js";
 import { POST as createFile } from "./file/+server.js";
 import { addNamespace } from "$db/api/namespace.js";
@@ -27,21 +36,23 @@ import {
 } from "../../../../../lib/taskspace-marker.js";
 
 /**
- * Set `next` to make the following taskspace update fail, as a database error would. Set
- * `hold` to make updates wait for it, as a slow database would.
+ * Set `next` to fail local path publication after a directory move. Set `hold` to
+ * pause publication while checking that queued file work waits for the move.
  */
 const failUpdate = vi.hoisted(() => ({ next: false, hold: null as Promise<void> | null }));
 vi.mock("$db/api/taskspace", async (importOriginal) => {
   const real = await importOriginal<typeof import("$db/api/taskspace")>();
   return {
     ...real,
-    updateTaskspace: async (args: Parameters<typeof real.updateTaskspace>[0]) => {
+    updateTaskspaceLocationInTx: async (
+      args: Parameters<typeof real.updateTaskspaceLocationInTx>[0],
+    ) => {
       if (failUpdate.hold) await failUpdate.hold;
       if (failUpdate.next) {
         failUpdate.next = false;
         throw new Error("database is down");
       }
-      return real.updateTaskspace(args);
+      return real.updateTaskspaceLocationInTx(args);
     },
   };
 });
@@ -121,6 +132,113 @@ describe("/[namespaceId]/api/taskspaces/[taskspaceId]", () => {
     rmSync(tmpRoot, { recursive: true, force: true });
   });
 
+  async function observations() {
+    return (
+      await db.values(sql`SELECT taskspace_id,typeof(last_seen_at),hex(last_seen_at),
+      CASE WHEN typeof(last_seen_at)='real' THEN last_seen_at ELSE NULL END
+      FROM taskspace_local ORDER BY taskspace_id`)
+    ).map((row) => Array.from(row));
+  }
+
+  describe.each(["PATCH", "DELETE"] as const)("%s observation isolation", (method) => {
+    async function mutate() {
+      return method === "PATCH"
+        ? PATCH(event(db, namespaceId, taskspaceId, method, { name: "final" }))
+        : DELETE(event(db, namespaceId, taskspaceId, method));
+    }
+
+    it.each([
+      "9007199254740993",
+      "-9007199254740995",
+      "1.0000000000000002",
+      "CAST(x'610062' AS TEXT)",
+      "x'80ff00'",
+      "NULL",
+    ])("preserves the target's exact local observation %s", async (value) => {
+      await db.run(sql.raw(`UPDATE taskspace_local SET last_seen_at=${value}`));
+      const before = await observations();
+      const marker = readFileSync(join(tmpRoot, "tasks", "draft", TASKSPACE_MARKER_FILE));
+      const response = await mutate();
+      expect(await response.json()).toEqual(
+        method === "PATCH"
+          ? { id: taskspaceId, name: "final", path: "tasks/final", pathKind: "workspace_relative" }
+          : { ok: true, directory: "deleted" },
+      );
+      expect(await observations()).toEqual(before);
+      expect(existsSync(join(tmpRoot, "tasks", "draft"))).toBe(false);
+      if (method === "PATCH") {
+        expect(readFileSync(join(tmpRoot, "tasks", "final", TASKSPACE_MARKER_FILE))).toEqual(
+          marker,
+        );
+        expect(readFileSync(join(tmpRoot, "tasks", "final", "notes", "a.md"), "utf8")).toBe("a");
+      }
+      expect(
+        (await db.values(sql`SELECT state,error FROM local_file_operation`)).map((row) =>
+          Array.from(row),
+        ),
+      ).toEqual([["confirmed", null]]);
+    });
+
+    it("does not decode unrelated shared or local timestamps during the nesting check", async () => {
+      const other = await addTaskspace({ db, namespaceId, name: "other", path: "tasks/other" });
+      await db.run(sql`UPDATE taskspace SET created_at=9007199254740993,
+      updated_at=-9007199254740995 WHERE id=${other}`);
+      await db.run(sql`UPDATE taskspace_local SET last_seen_at=9007199254740993
+      WHERE taskspace_id=${other}`);
+      const before = await observations();
+      const shared = await db.values(sql`SELECT CAST(created_at AS TEXT),CAST(updated_at AS TEXT)
+      FROM taskspace WHERE id=${other}`);
+      await mutate();
+      expect(await observations()).toEqual(before);
+      expect(
+        await db.values(sql`SELECT CAST(created_at AS TEXT),CAST(updated_at AS TEXT)
+        FROM taskspace WHERE id=${other}`),
+      ).toEqual(shared);
+      expect(existsSync(join(tmpRoot, "tasks", "draft"))).toBe(false);
+    });
+
+    it("still protects a nested taskspace with unsafe observation and shared timestamps", async () => {
+      const inner = await addTaskspace({
+        db,
+        namespaceId,
+        name: "inner",
+        path: "tasks/draft/inner",
+      });
+      mkdirSync(join(tmpRoot, "tasks", "draft", "inner"));
+      writeFileSync(join(tmpRoot, "tasks", "draft", "inner", "keep.md"), "Retained");
+      await db.run(sql`UPDATE taskspace SET created_at=9007199254740993 WHERE id=${inner}`);
+      await db.run(sql`UPDATE taskspace_local SET last_seen_at=-9007199254740995
+      WHERE taskspace_id=${inner}`);
+      const before = await observations();
+      const response = await mutate();
+      expect(await response.json()).toEqual(
+        method === "PATCH"
+          ? { id: taskspaceId, name: "final", path: "tasks/draft", pathKind: "workspace_relative" }
+          : { ok: true, directory: "kept" },
+      );
+      expect(await observations()).toEqual(before);
+      expect(readFileSync(join(tmpRoot, "tasks", "draft", "inner", "keep.md"), "utf8")).toBe(
+        "Retained",
+      );
+      expect(await db.values(sql`SELECT id FROM local_file_operation`)).toEqual([]);
+    });
+
+    it("rejects hidden taskspaces before decoding their shared timestamps", async () => {
+      const otherNamespace = await addNamespace({ db, name: "Other namespace" });
+      await db.run(sql`UPDATE taskspace SET created_at=9007199254740993
+      WHERE id=${taskspaceId}`);
+      await expectHttpRejection(
+        method === "PATCH"
+          ? PATCH(event(db, otherNamespace, taskspaceId, method, { name: "final" }))
+          : DELETE(event(db, otherNamespace, taskspaceId, method)),
+        404,
+        "Taskspace not found",
+      );
+      expect(readFileSync(join(tmpRoot, "tasks", "draft", "notes", "a.md"), "utf8")).toBe("a");
+      expect(await db.values(sql`SELECT id FROM local_file_operation`)).toEqual([]);
+    });
+  });
+
   describe("PATCH", () => {
     it("renames the record and moves its directory", async () => {
       const res = await PATCH(event(db, namespaceId, taskspaceId, "PATCH", { name: "final" }));
@@ -165,15 +283,15 @@ describe("/[namespaceId]/api/taskspaces/[taskspaceId]", () => {
       );
     });
 
-    it("moves the directory back when the record cannot be updated", async () => {
+    it("preserves the moved directory and pending journal when the record cannot be updated", async () => {
       failUpdate.next = true;
 
       await expect(
         PATCH(event(db, namespaceId, taskspaceId, "PATCH", { name: "final" })),
       ).rejects.toBeDefined();
 
-      expect(existsSync(join(tmpRoot, "tasks", "draft", "notes", "a.md"))).toBe(true);
-      expect(existsSync(join(tmpRoot, "tasks", "final"))).toBe(false);
+      expect(existsSync(join(tmpRoot, "tasks", "final", "notes", "a.md"))).toBe(true);
+      expect(existsSync(join(tmpRoot, "tasks", "draft"))).toBe(false);
       expect(await getTaskspace({ db, taskspaceId })).toMatchObject({
         name: "draft",
         path: join("tasks", "draft"),
@@ -324,6 +442,356 @@ describe("/[namespaceId]/api/taskspaces/[taskspaceId]", () => {
       expect(existsSync(join(tmpRoot, "tasks", "renamed"))).toBe(false);
     });
   });
+
+  it.each(["missing", "kept"] as const)(
+    "captures the actual HTTP shared deletion with directory %s",
+    async (outcome) => {
+      if (outcome === "missing") rmSync(join(tmpRoot, "tasks", "draft"), { recursive: true });
+      else useDefaultDir("elsewhere");
+      const history = await installCapturePrototype(db as unknown as SourceDB),
+        hooks = history.hooks("http-remove"),
+        original = removalActions.prepareTaskspaceRemovalAction;
+      const allocate = vi.fn(() => {
+          throw Error("Unexpected allocation");
+        }),
+        now = vi.fn(() => {
+          throw Error("Unexpected clock");
+        });
+      const recording = {
+        id: "http-taskspace-remove",
+        bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
+        persistence: {
+          enter: (tx: SourceTx, entry: Parameters<typeof hooks.enter>[1]) => hooks.enter(tx, entry),
+          leave: hooks.leave,
+          complete: hooks.complete,
+        },
+      };
+      const spy = vi
+        .spyOn(removalActions, "prepareTaskspaceRemovalAction")
+        .mockImplementation((options) =>
+          original({
+            ...options,
+            recording: recording as unknown as removalActions.TaskspaceRemovalRecording,
+          }),
+        );
+      try {
+        const response = await DELETE(event(db, namespaceId, taskspaceId, "DELETE"));
+        expect(await response.json()).toEqual({ ok: true, directory: outcome });
+        const runs = await history.runs();
+        expect(runs).toHaveLength(1);
+        expect(JSON.parse(runs[0].invocation!)).toEqual({
+          id: "http-taskspace-remove",
+          kind: "taskspaces.remove",
+          contractVersion: 3,
+          input: { args: { namespaceId, taskspaceId } },
+        });
+        expect(
+          await db.values(
+            sql`SELECT taskspace_id FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+          ),
+        ).toHaveLength(1);
+        expect(allocate).not.toHaveBeenCalled();
+        expect(now).not.toHaveBeenCalled();
+        expect(existsSync(join(tmpRoot, "tasks", "draft", "notes", "a.md"))).toBe(
+          outcome === "kept",
+        );
+        await history.verify();
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it.each(["kept", "missing", "unchanged"] as const)(
+    "captures a label-only HTTP rename with directory %s",
+    async (outcome) => {
+      if (outcome === "missing") rmSync(join(tmpRoot, "tasks", "draft"), { recursive: true });
+      else if (outcome === "kept") useDefaultDir("elsewhere");
+      await db.run(
+        sql`UPDATE taskspace_local SET last_seen_at=9007199254740993 WHERE taskspace_id=${taskspaceId}`,
+      );
+      const history = await installCapturePrototype(db as unknown as SourceDB),
+        hooks = history.hooks("http-kept-label"),
+        original = keptLabels.prepareKeptTaskspaceLabelAction;
+      const allocate = vi.fn(() => {
+          throw Error("Unexpected allocation");
+        }),
+        now = vi.fn(() => 1700000000);
+      const recording = {
+        id: "http-kept-label",
+        bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
+        persistence: { enter: hooks.enter, leave: hooks.leave, complete: hooks.complete },
+      };
+      const spy = vi
+        .spyOn(keptLabels, "prepareKeptTaskspaceLabelAction")
+        .mockImplementation((options) =>
+          original({
+            ...options,
+            recording: recording as unknown as keptLabels.KeptTaskspaceLabelRecording,
+          }),
+        );
+      const name = outcome === "unchanged" ? " draft " : " final ";
+      try {
+        const response = await PATCH(
+          event(db, namespaceId, taskspaceId, "PATCH", { name, ignored: "compatibility" }),
+        );
+        expect(await response.json()).toEqual({
+          id: taskspaceId,
+          name: name.trim(),
+          path: "tasks/draft",
+          pathKind: "workspace_relative",
+        });
+        const runs = await history.runs();
+        expect(runs).toHaveLength(1);
+        expect(JSON.parse(runs[0].invocation!)).toEqual({
+          id: "http-kept-label",
+          kind: "taskspaces.rename",
+          contractVersion: 3,
+          input: { args: { namespaceId, taskspaceId }, body: { name } },
+        });
+        expect(
+          (
+            await db.values(
+              sql`SELECT CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+            )
+          )[0][0],
+        ).toBe("9007199254740993");
+        expect(allocate).not.toHaveBeenCalled();
+        expect(now).toHaveBeenCalledTimes(1);
+        expect(existsSync(join(tmpRoot, "tasks", "draft", "notes", "a.md"))).toBe(
+          outcome !== "missing",
+        );
+        expect(existsSync(join(tmpRoot, "tasks", "final"))).toBe(false);
+        await history.verify();
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it.each(["success", "publication", "commit"] as const)(
+    "captures managed HTTP deletion after disk work with %s",
+    async (stage) => {
+      await db.run(
+        sql`UPDATE taskspace_local SET last_seen_at=9007199254740993 WHERE taskspace_id=${taskspaceId}`,
+      );
+      if (stage === "commit") {
+        await db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
+        await db.run(
+          sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+        );
+      }
+      const history = await installCapturePrototype(db as unknown as SourceDB),
+        hooks = history.hooks("http-managed-remove"),
+        original = managedRemoval.prepareManagedTaskspaceRemovalAction;
+      const allocate = vi.fn(() => {
+          throw Error("Unexpected allocation");
+        }),
+        now = vi.fn(() => {
+          throw Error("Unexpected clock");
+        });
+      const recording = {
+        id: "http-managed-remove",
+        bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
+        persistence: {
+          enter: async (tx: SourceTx, entry: Parameters<typeof hooks.enter>[1]) => {
+            expect(existsSync(join(tmpRoot, "tasks", "draft"))).toBe(false);
+            expect((await tx.values(sql`SELECT state FROM local_file_operation`))[0][0]).toBe(
+              "pending",
+            );
+            await hooks.enter(tx, entry);
+          },
+          leave: hooks.leave,
+          complete: async (tx: SourceTx, group: Parameters<typeof hooks.complete>[1]) => {
+            expect((await tx.values(sql`SELECT state FROM local_file_operation`))[0][0]).toBe(
+              "confirmed",
+            );
+            await hooks.complete(tx, group);
+            if (stage === "publication") throw Error("Refused publication");
+            if (stage === "commit") await tx.run(sql`INSERT INTO deferred_child VALUES('absent')`);
+          },
+        },
+      };
+      const spy = vi
+        .spyOn(managedRemoval, "prepareManagedTaskspaceRemovalAction")
+        .mockImplementation((options) =>
+          original({
+            ...options,
+            recording: recording as unknown as managedRemoval.ManagedTaskspaceRemovalRecording,
+          }),
+        );
+      try {
+        const response = DELETE(event(db, namespaceId, taskspaceId, "DELETE"));
+        if (stage === "success") {
+          expect(await (await response).json()).toEqual({ ok: true, directory: "deleted" });
+          const runs = await history.runs();
+          expect(runs).toHaveLength(1);
+          expect(JSON.parse(runs[0].invocation!)).toEqual({
+            id: "http-managed-remove",
+            kind: "taskspaces.remove",
+            contractVersion: 3,
+            input: { args: { namespaceId, taskspaceId } },
+          });
+          expect(await getTaskspace({ db, taskspaceId })).toBeUndefined();
+        } else {
+          await expect(response).rejects.toMatchObject({ status: 500 });
+          expect(
+            await db.values(sql`SELECT id FROM taskspace WHERE id=${taskspaceId}`),
+          ).toHaveLength(1);
+          expect(await history.runs()).toEqual([]);
+        }
+        const journal = (
+          await db.values(sql`SELECT id,state,confirmed_at FROM local_file_operation`)
+        )[0];
+        expect(journal[1]).toBe(stage === "success" ? "confirmed" : "pending");
+        if (stage !== "success") {
+          expect(journal[2]).toBeNull();
+          expect((await recoverDirectoryOperation(db, tmpRoot, String(journal[0]))).status).toBe(
+            "confirmable",
+          );
+        }
+        expect(existsSync(join(tmpRoot, "tasks", "draft"))).toBe(false);
+        expect(
+          (
+            await db.values(
+              sql`SELECT CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+            )
+          )[0][0],
+        ).toBe("9007199254740993");
+        expect(allocate).not.toHaveBeenCalled();
+        expect(now).not.toHaveBeenCalled();
+        await history.verify();
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it.each(["success", "publication", "commit"] as const)(
+    "captures managed HTTP rename after disk work with %s",
+    async (stage) => {
+      await db.run(
+        sql`UPDATE taskspace_local SET last_seen_at=9007199254740993 WHERE taskspace_id=${taskspaceId}`,
+      );
+      if (stage === "commit") {
+        await db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
+        await db.run(
+          sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+        );
+      }
+      const history = await installCapturePrototype(db as unknown as SourceDB),
+        hooks = history.hooks("http-managed-rename"),
+        original = managedRename.prepareManagedTaskspaceRenameAction;
+      const allocate = vi.fn(() => {
+          throw Error("Unexpected allocation");
+        }),
+        now = vi.fn(() => 1700000000);
+      const recording = {
+        id: "http-managed-rename",
+        bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
+        persistence: {
+          enter: async (tx: SourceTx, entry: Parameters<typeof hooks.enter>[1]) => {
+            expect(existsSync(join(tmpRoot, "tasks", "draft"))).toBe(false);
+            expect(readFileSync(join(tmpRoot, "tasks", "final", "notes", "a.md"), "utf8")).toBe(
+              "a",
+            );
+            expect((await tx.values(sql`SELECT state FROM local_file_operation`))[0][0]).toBe(
+              "pending",
+            );
+            await hooks.enter(tx, entry);
+          },
+          leave: hooks.leave,
+          complete: async (tx: SourceTx, group: Parameters<typeof hooks.complete>[1]) => {
+            expect((await tx.values(sql`SELECT state FROM local_file_operation`))[0][0]).toBe(
+              "confirmed",
+            );
+            expect(
+              (
+                await tx.values(
+                  sql`SELECT path FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+                )
+              )[0][0],
+            ).toBe("tasks/final");
+            await hooks.complete(tx, group);
+            if (stage === "publication") throw Error("Refused rename publication");
+            if (stage === "commit") await tx.run(sql`INSERT INTO deferred_child VALUES('absent')`);
+          },
+        },
+      };
+      const spy = vi
+        .spyOn(managedRename, "prepareManagedTaskspaceRenameAction")
+        .mockImplementation((options) =>
+          original({
+            ...options,
+            recording: recording as unknown as managedRename.ManagedTaskspaceRenameRecording,
+          }),
+        );
+      try {
+        const response = PATCH(
+          event(db, namespaceId, taskspaceId, "PATCH", {
+            name: " final ",
+            ignored: "compatibility",
+          }),
+        );
+        if (stage === "success") {
+          expect(await (await response).json()).toEqual({
+            id: taskspaceId,
+            name: "final",
+            path: "tasks/final",
+            pathKind: "workspace_relative",
+          });
+          const runs = await history.runs();
+          expect(runs).toHaveLength(1);
+          expect(JSON.parse(runs[0].invocation!)).toEqual({
+            id: "http-managed-rename",
+            kind: "taskspaces.rename",
+            contractVersion: 3,
+            input: { args: { namespaceId, taskspaceId }, body: { name: " final " } },
+          });
+          expect(
+            (await db.values(sql`SELECT updated_at FROM taskspace WHERE id=${taskspaceId}`))[0][0],
+          ).toBe(1700000000);
+        } else {
+          await expect(response).rejects.toMatchObject({ status: 500 });
+          expect(
+            (await db.values(sql`SELECT name FROM taskspace WHERE id=${taskspaceId}`))[0][0],
+          ).toBe("draft");
+          expect(
+            (
+              await db.values(
+                sql`SELECT path FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+              )
+            )[0][0],
+          ).toBe("tasks/draft");
+          expect(await history.runs()).toEqual([]);
+        }
+        const journal = (
+          await db.values(sql`SELECT id,state,confirmed_at FROM local_file_operation`)
+        )[0];
+        expect(journal[1]).toBe(stage === "success" ? "confirmed" : "pending");
+        if (stage !== "success") {
+          expect(journal[2]).toBeNull();
+          expect((await recoverDirectoryOperation(db, tmpRoot, String(journal[0]))).status).toBe(
+            "confirmable",
+          );
+        }
+        expect(existsSync(join(tmpRoot, "tasks", "draft"))).toBe(false);
+        expect(readFileSync(join(tmpRoot, "tasks", "final", "notes", "a.md"), "utf8")).toBe("a");
+        expect(
+          (
+            await db.values(
+              sql`SELECT CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+            )
+          )[0][0],
+        ).toBe("9007199254740993");
+        expect(allocate).not.toHaveBeenCalled();
+        expect(now).toHaveBeenCalledTimes(1);
+        await history.verify();
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
 
   describe("DELETE", () => {
     it("deletes the record and its directory", async () => {

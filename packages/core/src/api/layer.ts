@@ -1,3 +1,4 @@
+import { boundEntityId } from "../actions/allocations.js";
 import { layerTable } from "../schema.js";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type {
@@ -40,7 +41,11 @@ export async function getDefaultLayer({
     .get();
 }
 
-type AddLayer = NeedsNamespace & { name: string; isDefault?: boolean };
+type AddLayer = NeedsNamespace & {
+  name: string;
+  isDefault?: boolean;
+  allocationPath?: readonly string[];
+};
 
 /** Appends the layer on top of the namespace's existing ones (position = current max + 1). */
 export async function addLayer({
@@ -48,6 +53,7 @@ export async function addLayer({
   namespaceId,
   name,
   isDefault = false,
+  allocationPath = [],
 }: AddLayer): Promise<{ id: string; position: number }> {
   assertNameWithinLimit(name, "Layer name");
   // Compute the next position inside INSERT so concurrent creates cannot claim the same
@@ -55,6 +61,7 @@ export async function addLayer({
   const [row] = await db
     .insert(layerTable)
     .values({
+      id: boundEntityId(db, "layer", ...allocationPath),
       namespaceId,
       name,
       isDefault,

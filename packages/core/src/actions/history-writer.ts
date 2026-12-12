@@ -1,0 +1,367 @@
+/** Internal publication of trusted capture receipts. This does not enroll or activate a workspace. */
+import { sql } from "drizzle-orm";
+import type { Tx, ReadTx } from "../database.js";
+import { isDatabaseHandle } from "../database-handles.js";
+import { migrations } from "../generated/migrations.js";
+import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
+import type { ActionGroupResult } from "./execution.js";
+import { fields, array, id, integer, invocation, json, bindings } from "./recovery-action-data.js";
+import { parseRecoveryExecutionSet } from "./shared-recovery-executions.js";
+import { sharedRecoveryPlan } from "./shared-recovery.js";
+import { requireRecoveryDestinationSchema } from "./recovery-destination.js";
+import { verifyActionConnection } from "./connection.js";
+import { createRowProjection, type ProjectionEffect, type ProjectionRow } from "./projection.js";
+import { parseTaggedRow, taggedRowKey } from "./row-codec.js";
+import { captureRowSql, decodeCapturedRow } from "./sql-codec.js";
+import { actionHistoryTableNames } from "./history-tables.js";
+
+export interface OriginHistoryPublication {
+  readonly id: string;
+  readonly deviceId: string;
+  readonly epochId: string;
+  readonly hlc: string;
+  readonly schemaVersion: number;
+  readonly invocation: ActionGroupResult["invocation"];
+  readonly generated: ActionGroupResult["generated"];
+  readonly executions: ActionGroupResult["executions"];
+  /** Complete shared rows immediately before this root. Supplied by a trusted capture owner. */
+  readonly baseline: readonly ProjectionRow[];
+  readonly effects: readonly (ProjectionEffect & {
+    readonly actionId: string;
+    readonly executionOrd: number;
+  })[];
+}
+/** Metadata identifies the retained original root, including its original device and HLC. */
+export interface LaterHistoryPublication extends OriginHistoryPublication {
+  readonly source: "rebase" | "authoritative";
+}
+export class ActionHistoryError extends Error {
+  override readonly name = "ActionHistoryError";
+}
+type Receipt = Record<string, string[]>;
+type StoredRow = Record<string, string | number | bigint | null>;
+const tables = canonicalSchemaManifest.filter(
+  (entry) => entry.type === "table" && actionHistoryTableNames.includes(entry.name),
+);
+function stored(row: StoredRow): string {
+  return taggedRowKey(
+    parseTaggedRow(
+      Object.fromEntries(
+        Object.entries(row).map(([key, value]) => [
+          key,
+          value === null
+            ? ["null"]
+            : typeof value === "string"
+              ? ["text", value]
+              : ["integer", String(value)],
+        ]),
+      ),
+    ),
+  );
+}
+export async function readActionHistoryReceipt(tx: Tx | ReadTx): Promise<Receipt> {
+  const result: Receipt = {};
+  for (const table of tables) {
+    const rows = await tx.values(
+      sql`SELECT ${sql.raw(captureRowSql(table.columns!.map((column) => String(column[1]))))} FROM ${sql.identifier(table.name)}`,
+    );
+    result[table.name] = rows.map((row) => taggedRowKey(decodeCapturedRow(String(row[0])))).sort();
+  }
+  return result;
+}
+function own(input: OriginHistoryPublication | LaterHistoryPublication, origin: boolean) {
+  const value = fields(input, [
+    "id",
+    "deviceId",
+    "epochId",
+    "hlc",
+    "schemaVersion",
+    "invocation",
+    "generated",
+    "executions",
+    "baseline",
+    "effects",
+    ...(origin ? [] : ["source"]),
+  ]);
+  if (!origin && value.source !== "rebase" && value.source !== "authoritative")
+    throw new ActionHistoryError("Later history requires a rebase or authoritative source");
+  const metadata = Object.freeze({
+    id: id(value.id),
+    deviceId: id(value.deviceId),
+    epochId: id(value.epochId),
+    hlc: id(value.hlc),
+    schemaVersion: integer(value.schemaVersion, 0),
+    source: origin ? "origin" : (value.source as LaterHistoryPublication["source"]),
+  });
+  if (metadata.schemaVersion !== migrations.at(-1)!.idx)
+    throw new ActionHistoryError("History publication requires the current schema");
+  const root = invocation(value.invocation);
+  const effects = array(value.effects).map((input, ord) => {
+    const effect = fields(input, [
+      "ord",
+      "actionId",
+      "executionOrd",
+      "table",
+      "key",
+      "op",
+      "before",
+      "after",
+    ]);
+    if (
+      integer(effect.ord, 0) !== ord ||
+      (effect.op !== "I" && effect.op !== "U" && effect.op !== "D")
+    )
+      throw new ActionHistoryError(
+        "History effects require consecutive ordinals and supported operations",
+      );
+    return Object.freeze({
+      ord,
+      actionId: id(effect.actionId),
+      executionOrd: integer(effect.executionOrd, 0),
+      table: id(effect.table),
+      op: effect.op as "I" | "U" | "D",
+      key: parseTaggedRow(effect.key),
+      before: effect.before === null ? null : parseTaggedRow(effect.before),
+      after: effect.after === null ? null : parseTaggedRow(effect.after),
+    });
+  });
+  const executions = array(value.executions);
+  if (!executions.length)
+    throw new ActionHistoryError("History publication requires its root execution");
+  const set = parseRecoveryExecutionSet(
+    {
+      id: metadata.id,
+      invocation: root,
+      generated: value.generated,
+      executions,
+      effects: effects.map(({ ord, actionId, executionOrd }) => ({ ord, actionId, executionOrd })),
+    },
+    { id: metadata.id, rootId: root.id, executionCount: executions.length },
+    effects.length,
+  );
+  const baseline = array(value.baseline).map((input) => {
+    const row = fields(input, ["table", "row"]);
+    return Object.freeze({ table: id(row.table), row: parseTaggedRow(row.row) });
+  });
+  const target = createRowProjection(sharedRecoveryPlan.loadOrder, baseline).apply(effects);
+  return { metadata, set, effects, target };
+}
+async function clear(tx: Tx) {
+  const rows = await tx.values(
+    sql`SELECT count(*) FROM action_context WHERE singleton=1 AND root_id IS NULL AND action_id IS NULL AND effect_set_id IS NULL AND next_ord=0 AND next_execution_ord=0 AND mode='record'`,
+  );
+  if (Number(rows[0]?.[0]) !== 1)
+    throw new ActionHistoryError("History publication requires a clear context");
+}
+async function verifyRows(tx: Tx, target: ReturnType<typeof createRowProjection>) {
+  for (const table of sharedRecoveryPlan.loadOrder) {
+    const rows = await tx.values(
+      sql`SELECT ${sql.raw(captureRowSql(table.columns))} FROM ${sql.identifier(table.name)}`,
+    );
+    target.verifyInstalledRows(
+      table.name,
+      rows.map((row) => decodeCapturedRow(String(row[0]))),
+    );
+  }
+}
+
+async function retainedOrigin(tx: Tx, publication: ReturnType<typeof own>) {
+  const { metadata, set } = publication;
+  const roots = await tx.values(
+    sql`SELECT root_id,parent_id,kind,CAST(contract_ver AS TEXT),input,generated,hlc,device_id,epoch_id,CAST(schema_ver AS TEXT) FROM action WHERE id=${set.invocation.id}`,
+  );
+  const root = roots[0];
+  if (
+    roots.length !== 1 ||
+    root[0] !== set.invocation.id ||
+    root[1] !== null ||
+    root[2] !== set.invocation.kind ||
+    root[3] !== String(set.invocation.contractVersion) ||
+    root[6] !== metadata.hlc ||
+    root[7] !== metadata.deviceId ||
+    root[8] !== metadata.epochId ||
+    root[9] !== String(metadata.schemaVersion)
+  )
+    throw new ActionHistoryError("Later history differs from its original root metadata");
+  if (
+    JSON.stringify(json(JSON.parse(String(root[4])))) !== JSON.stringify(set.invocation.input) ||
+    JSON.stringify(bindings(JSON.parse(String(root[5])))) !== JSON.stringify(set.generated)
+  )
+    throw new ActionHistoryError("Later history changes its original root invocation or bindings");
+  for (const entry of set.executions) {
+    const originals = await tx.values(
+      sql`SELECT a.root_id,a.kind,CAST(a.contract_ver AS TEXT),a.device_id,a.epoch_id,CAST(a.schema_ver AS TEXT) FROM action a JOIN action_execution e ON e.action_id=a.id JOIN action_effect_set s ON s.id=e.effect_set_id AND s.root_id=a.root_id AND s.source='origin' AND s.complete=1 WHERE a.id=${entry.id}`,
+    );
+    const original = originals[0];
+    if (
+      originals.length !== 1 ||
+      original[0] !== set.invocation.id ||
+      original[1] !== entry.kind ||
+      original[2] !== String(entry.contractVersion) ||
+      original[3] !== metadata.deviceId ||
+      original[4] !== metadata.epochId ||
+      original[5] !== String(metadata.schemaVersion)
+    )
+      throw new ActionHistoryError("Later execution requires an action from its completed origin");
+  }
+}
+
+/** The caller owns rollback, must propagate rejection and must await the owning transaction's commit. */
+export async function publishOriginActionHistory(
+  tx: Tx,
+  input: OriginHistoryPublication,
+  publishLocal?: (tx: Tx) => Promise<void>,
+): Promise<void> {
+  return publishActionHistory(tx, input, true, publishLocal);
+}
+
+/** Publish actual later executions without changing originals or allocating first-record sequences. */
+export async function publishLaterActionHistory(
+  tx: Tx,
+  input: LaterHistoryPublication,
+  publishLocal?: (tx: Tx) => Promise<void>,
+): Promise<void> {
+  return publishActionHistory(tx, input, false, publishLocal);
+}
+
+async function publishActionHistory(
+  tx: Tx,
+  input: OriginHistoryPublication | LaterHistoryPublication,
+  origin: boolean,
+  publishLocal?: (tx: Tx) => Promise<void>,
+): Promise<void> {
+  if (isDatabaseHandle(tx))
+    throw new ActionHistoryError("History publication requires an owning transaction");
+  if (publishLocal !== undefined && typeof publishLocal !== "function")
+    throw new ActionHistoryError("Local history publication requires a callback");
+  // Own all data before SQL or a trusted publication callback can yield.
+  const publication = own(input, origin);
+  const { metadata, set, effects, target } = publication;
+  const connection = (query: string) => tx.values(sql.raw(query));
+  await verifyActionConnection(connection);
+  await requireRecoveryDestinationSchema(tx);
+  await clear(tx);
+  if (!origin) await retainedOrigin(tx, publication);
+  await verifyRows(tx, target);
+  const expected = await readActionHistoryReceipt(tx);
+  const sequenceBefore = await tx.values(
+    sql`SELECT CAST(seq AS TEXT),typeof(seq) FROM sqlite_sequence WHERE name='action'`,
+  );
+  if (
+    !origin &&
+    (sequenceBefore.length !== 1 ||
+      typeof sequenceBefore[0][0] !== "string" ||
+      sequenceBefore[0][1] !== "integer" ||
+      !/^[1-9][0-9]*$/.test(sequenceBefore[0][0]) ||
+      BigInt(sequenceBefore[0][0]) > 9223372036854775807n)
+  )
+    throw new ActionHistoryError("Later history requires an exact retained first-record sequence");
+  const append = (table: string, row: StoredRow) => expected[table].push(stored(row));
+  let lastSeq = origin ? "" : String(sequenceBefore[0]?.[0]);
+  for (const entry of set.executions) {
+    const generated = entry.parentId === null ? set.generated : entry.generated;
+    const inputJson = JSON.stringify(entry.input),
+      generatedJson = JSON.stringify(generated);
+    if (origin) {
+      await tx.run(
+        sql`INSERT INTO action(id,root_id,parent_id,kind,contract_ver,input,generated,hlc,device_id,epoch_id,schema_ver) VALUES(${entry.id},${set.invocation.id},${entry.parentId},${entry.kind},${entry.contractVersion},${inputJson},${generatedJson},${metadata.hlc},${metadata.deviceId},${metadata.epochId},${metadata.schemaVersion})`,
+      );
+      const sequence = (
+        await tx.values(sql`SELECT CAST(seq AS TEXT) FROM action WHERE id=${entry.id}`)
+      )[0]?.[0];
+      if (
+        typeof sequence !== "string" ||
+        !/^[1-9][0-9]*$/.test(sequence) ||
+        BigInt(sequence) > 9223372036854775807n ||
+        (lastSeq && BigInt(sequence) <= BigInt(lastSeq))
+      )
+        throw new ActionHistoryError(
+          "History publication did not retain its first-record sequence",
+        );
+      lastSeq = sequence;
+      append("action", {
+        seq: BigInt(sequence),
+        id: entry.id,
+        root_id: set.invocation.id,
+        parent_id: entry.parentId,
+        kind: entry.kind,
+        contract_ver: entry.contractVersion,
+        input: inputJson,
+        generated: generatedJson,
+        hlc: metadata.hlc,
+        device_id: metadata.deviceId,
+        epoch_id: metadata.epochId,
+        schema_ver: metadata.schemaVersion,
+      });
+    }
+    if (entry.parentId === null)
+      await tx.run(
+        sql`INSERT INTO action_effect_set(id,root_id,source) VALUES(${metadata.id},${entry.id},${metadata.source})`,
+      );
+    await tx.run(
+      sql`INSERT INTO action_execution(effect_set_id,action_id,parent_id,kind,contract_ver,execution_ord,input,generated) VALUES(${metadata.id},${entry.id},${entry.parentId},${entry.kind},${entry.contractVersion},${entry.executionOrd},${inputJson},${JSON.stringify(entry.generated)})`,
+    );
+    append("action_execution", {
+      effect_set_id: metadata.id,
+      action_id: entry.id,
+      parent_id: entry.parentId,
+      kind: entry.kind,
+      contract_ver: entry.contractVersion,
+      execution_ord: entry.executionOrd,
+      input: inputJson,
+      generated: JSON.stringify(entry.generated),
+    });
+    await tx.run(
+      sql`UPDATE action_context SET root_id=${set.invocation.id},action_id=${entry.id},effect_set_id=${metadata.id},next_execution_ord=${entry.executionOrd + 1}`,
+    );
+  }
+  for (const effect of effects) {
+    const key = JSON.stringify(effect.key),
+      before = effect.before === null ? null : JSON.stringify(effect.before),
+      after = effect.after === null ? null : JSON.stringify(effect.after);
+    await tx.run(
+      sql`UPDATE action_context SET action_id=${effect.actionId},next_ord=${effect.ord + 1}`,
+    );
+    await tx.run(
+      sql`INSERT INTO action_effect(effect_set_id,root_id,action_id,ord,tbl,op,row_key,before_image,after_image) VALUES(${metadata.id},${set.invocation.id},${effect.actionId},${effect.ord},${effect.table},${effect.op},${key},${before},${after})`,
+    );
+    append("action_effect", {
+      effect_set_id: metadata.id,
+      root_id: set.invocation.id,
+      action_id: effect.actionId,
+      ord: effect.ord,
+      tbl: effect.table,
+      op: effect.op,
+      row_key: key,
+      before_image: before,
+      after_image: after,
+    });
+  }
+  await tx.run(
+    sql`UPDATE action_context SET root_id=NULL,action_id=NULL,effect_set_id=NULL,next_ord=0,next_execution_ord=0`,
+  );
+  await tx.run(sql`UPDATE action_effect_set SET complete=1 WHERE id=${metadata.id}`);
+  append("action_effect_set", {
+    id: metadata.id,
+    root_id: set.invocation.id,
+    source: metadata.source,
+    complete: 1,
+  });
+  for (const rows of Object.values(expected)) rows.sort();
+  const verify = async () => {
+    await verifyActionConnection(connection);
+    await requireRecoveryDestinationSchema(tx);
+    await clear(tx);
+    await verifyRows(tx, target);
+    if (JSON.stringify(await readActionHistoryReceipt(tx)) !== JSON.stringify(expected))
+      throw new ActionHistoryError("History publication changed its receipt or retained history");
+    const sequence = await tx.values(
+      sql`SELECT CAST(seq AS TEXT),typeof(seq) FROM sqlite_sequence WHERE name='action'`,
+    );
+    if (sequence.length !== 1 || sequence[0][0] !== lastSeq || sequence[0][1] !== "integer")
+      throw new ActionHistoryError("History publication changed the first-record sequence");
+  };
+  await verify();
+  await publishLocal?.(tx);
+  await verify();
+}

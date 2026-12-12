@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { removeServerState, writeServerState } from "../lib/server/runtime-state.js";
 
@@ -97,6 +98,18 @@ describe("scoped card taskspace CLI flow", () => {
     const listed = cli(root, "card", "list", "--namespace", namespaceId);
     expect(listed).toContain("Piped first");
     expect(listed).toContain("パイプ二番目");
+    expect(
+      cli(
+        root,
+        "card",
+        "squash",
+        "Next batch.|Last batch.",
+        "--pattern",
+        "\\|",
+        "--namespace",
+        namespaceId,
+      ),
+    ).toContain('2 cards added to inventory "Squash 2".');
   }, 30_000);
 
   it("squashes English and Japanese sentences into individual cards", () => {
@@ -121,6 +134,28 @@ describe("scoped card taskspace CLI flow", () => {
     expect(listed).toContain("First thought");
     expect(listed).toContain("第二の考え");
     expect(listed).toContain("Third thought");
+
+    const database = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const rows = database
+        .prepare(
+          "SELECT id, content, inventory_slot, created_at, updated_at FROM card ORDER BY inventory_slot",
+        )
+        .all();
+      expect(rows.map(({ content }) => content)).toEqual([
+        "First thought",
+        "第二の考え",
+        "Third thought..",
+      ]);
+      expect(rows.map(({ inventory_slot }) => inventory_slot)).toEqual([0, 1, 2]);
+      expect(
+        new Set(rows.flatMap(({ created_at, updated_at }) => [created_at, updated_at])).size,
+      ).toBe(1);
+      for (const { id } of rows)
+        expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    } finally {
+      database.close();
+    }
 
     cli(root, "taskspace", "create", "squashed", "--scope", scopeId, "--namespace", namespaceId);
     const scoped = cli(join(root, "taskspaces", "Squash-namespace", "squashed"), "card", "list");

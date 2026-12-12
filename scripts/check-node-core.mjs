@@ -199,7 +199,205 @@ if (!process.execArgv.includes(flag)) {
     assert.equal(legacyServices[name], services[name]);
     const filename = name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
     const aliases = await legacy(`services/${filename}.js`);
-    for (const [key, value] of Object.entries(aliases)) assert.equal(value, services[name][key]);
+    for (const [key, value] of Object.entries(aliases)) {
+      if (
+        name === "cards" &&
+        ["create", "createInTx", "update", "updateInTx", "remove", "removeOne"].includes(key)
+      ) {
+        // Node card adapters own action boundaries and host-local completion.
+        assert.equal(typeof value, "function");
+        assert.notEqual(value, services[name][key]);
+      } else if (
+        (name === "cards" &&
+          ["updatePositions", "setLayer", "setPartition", "setStacking", "move", "squash"].includes(
+            key,
+          )) ||
+        (name === "taskspaces" && ["create", "rename", "remove"].includes(key)) ||
+        (name === "namespaces" && ["create", "rename", "remove", "setDefault"].includes(key)) ||
+        (name === "layers" && ["create", "rename", "remove", "reorder"].includes(key)) ||
+        (name === "partitions" && ["create", "rename", "remove"].includes(key)) ||
+        (name === "warps" && ["create", "update", "remove"].includes(key)) ||
+        (name === "inventories" && ["create", "update", "remove", "stow", "take"].includes(key)) ||
+        (name === "glues" && ["create", "remove"].includes(key)) ||
+        (name === "scopes" &&
+          [
+            "create",
+            "rename",
+            "remove",
+            "addMembers",
+            "removeMembers",
+            "createArea",
+            "updateArea",
+            "removeArea",
+          ].includes(key))
+      ) {
+        // HTTP resource adapters prepare roots through the public action registry.
+        assert.equal(typeof value, "function");
+        assert.notEqual(value, services[name][key]);
+      } else assert.equal(value, services[name][key]);
+    }
+  }
+  const nodeCards = await legacy("services/cards.js");
+  const cardProbeHandle = {
+    query: {},
+    ...Object.fromEntries(
+      ["select", "selectDistinct", "all", "get", "values", "insert", "update", "delete", "run"].map(
+        (name) => [
+          name,
+          () => {
+            throw new Error("Card validation must precede SQL");
+          },
+        ],
+      ),
+    ),
+  };
+  const cardProbeDb = database.createDatabaseAdapter(cardProbeHandle, {
+    read: async () => {
+      throw new Error("Unexpected card probe read boundary");
+    },
+    write: (operation) => operation(cardProbeHandle),
+  });
+  for (const method of ["create", "createInTx", "update", "updateInTx"]) {
+    const invalid = { partitionId: "partition", content: 7 };
+    if (["create", "update"].includes(method))
+      // Prepared card writes reject accessors before opening an action boundary.
+      Object.defineProperty(invalid, "content", {
+        enumerable: true,
+        get() {
+          throw Error("Card input getter must not execute");
+        },
+      });
+    const args = [
+      database.createServiceContext(),
+      "namespace",
+      ...(method.startsWith("update") ? ["card"] : []),
+      invalid,
+    ];
+    await assert.rejects(
+      () =>
+        method.endsWith("InTx")
+          ? database.withTx(cardProbeDb, (tx) => nodeCards[method](tx, ...args))
+          : nodeCards[method](cardProbeDb, ...args),
+      (error) => error instanceof core.ValidationError,
+      `Node card adapter must preserve public core validation identity: ${method}`,
+    );
+  }
+  for (const [family, methods] of [
+    ["Layer", ["create", "rename", "remove", "reorder"]],
+    ["Partition", ["create", "rename", "remove"]],
+    ["Warp", ["create", "update", "remove"]],
+    ["Inventory", ["create", "update", "remove", "stow", "take"]],
+    ["Glue", ["create", "remove"]],
+    ["Namespace", ["create", "rename", "remove", "setDefault"]],
+    ["Taskspace", ["create", "rename", "remove"]],
+    [
+      "Card",
+      [
+        "create",
+        "update",
+        "remove",
+        "removeOne",
+        "updatePositions",
+        "setLayer",
+        "setPartition",
+        "setStacking",
+        "move",
+        "squash",
+      ],
+    ],
+    [
+      "Scope",
+      [
+        "create",
+        "rename",
+        "remove",
+        "addMembers",
+        "removeMembers",
+        "createArea",
+        "updateArea",
+        "removeArea",
+      ],
+    ],
+  ]) {
+    const resource = family === "Inventory" ? "inventories" : `${family.toLowerCase()}s`;
+    const nodeServices = await legacy(`services/${resource}.js`);
+    for (const method of methods) {
+      let body = { name: "Draft" };
+      if (method === "reorder") body = { layerIds: ["layer"] };
+      else if (family === "Warp") body = { posX: 10, posY: 20 };
+      else if (family === "Glue") body = { cardIds: ["card", "other-card"] };
+      else if (family === "Inventory")
+        body =
+          method === "stow"
+            ? { cardIds: ["card"], slot: 3 }
+            : method === "take"
+              ? { cards: [{ cardId: "card" }] }
+              : { name: "Draft", posX: 10, posY: 20 };
+      if (family === "Card") {
+        body =
+          method === "create"
+            ? { partitionId: "partition", content: "Draft" }
+            : method === "remove"
+              ? { cardIds: ["card"] }
+              : method === "update"
+                ? { content: "Draft" }
+                : method === "squash"
+                  ? { cardId: "card" }
+                  : method === "move"
+                    ? { cardIds: ["card"], targetNamespaceId: "other-namespace" }
+                    : method === "updatePositions"
+                      ? { positions: [{ cardId: "card", posX: 10, posY: 20 }] }
+                      : method === "setLayer"
+                        ? { cardIds: ["card"], layerId: "layer" }
+                        : method === "setPartition"
+                          ? { cardIds: ["card"], partitionId: "partition" }
+                          : { cardIds: ["card"], direction: "front" };
+      }
+      if (family === "Taskspace" && method === "create") body = { name: "Draft", scopeId: "scope" };
+      if (family === "Scope") {
+        if (method.endsWith("Members")) body = { cardIds: ["card"] };
+        else if (method.endsWith("Area")) body = { posX: 10, posY: 20, width: 300, height: 400 };
+      }
+      const routeArgs =
+        family === "Namespace"
+          ? method === "create"
+            ? []
+            : ["namespace"]
+          : family === "Scope"
+            ? method === "create"
+              ? []
+              : [
+                  "namespace",
+                  "scope",
+                  ...(["updateArea", "removeArea"].includes(method) ? ["area"] : []),
+                ]
+            : [
+                "namespace",
+                ...(family !== "Glue" &&
+                ((method === "removeOne" && family === "Card") ||
+                  (["rename", "update", "remove", "stow"].includes(method) &&
+                    !(family === "Card" && method === "remove")))
+                  ? [family.toLowerCase()]
+                  : []),
+              ];
+      const args = [
+        cardProbeDb,
+        database.createServiceContext(),
+        ...routeArgs,
+        ...((method === "remove" && !["Glue", "Card"].includes(family)) ||
+        method === "removeOne" ||
+        method === "setDefault" ||
+        method === "removeArea"
+          ? []
+          : [body]),
+        { id: "probe-root", bindings: undefined, persistence: {} },
+      ];
+      await assert.rejects(
+        () => nodeServices[method](...args),
+        new RegExp(`${family} recording requires enter, leave and complete hooks`),
+        `Node ${family.toLowerCase()} adapter must require complete recording before SQL: ${method}`,
+      );
+    }
   }
   assert.equal(
     (await legacy("services/context.js")).createServiceContext,
@@ -246,7 +444,12 @@ if (!process.execArgv.includes(flag)) {
     assert.equal(tx.insert, undefined);
     assert.equal(tx.transaction, undefined);
   });
-  assert.equal(await legacyDb.withTx(db, async (tx) => tx), handle);
+  await legacyDb.withTx(db, async (tx) => {
+    assert.notEqual(tx, handle);
+    assert.equal(tx.query, handle.query);
+    for (const method of ["select", "selectDistinct", "all", "get", "values"])
+      assert.equal(tx[method](), handle, "Write methods retain their database receiver");
+  });
   assert.throws(() => legacyDb.createServiceContext({ contentMax: 0 }), core.ValidationError);
   console.log("Node package uses the expected public core runtime and client UI configuration.");
 }

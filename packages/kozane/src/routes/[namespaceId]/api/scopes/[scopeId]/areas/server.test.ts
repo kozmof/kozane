@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { createActionBindings } from "@kozane/core/actions";
+import * as scopeService from "../../../../../../services/scopes.js";
+import type { ScopeActionRecording } from "../../../../../../db/scope-actions.js";
+import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../../../core/src/database.js";
+import { installCapturePrototype } from "../../../../../../test-utils/action-capture.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { addScope } from "$db/api/scope.js";
 import { getScopeAreasInNamespace, addScopeArea } from "$db/api/scope-area.js";
 import { addNamespace } from "$db/api/namespace.js";
@@ -173,3 +178,76 @@ describe("DELETE /[namespaceId]/api/scopes/[scopeId]/areas/[areaId]", () => {
     );
   });
 });
+
+afterEach(() => vi.restoreAllMocks());
+
+async function capture(db: DB) {
+  const history = await installCapturePrototype(db as unknown as SourceDB),
+    hooks = history.hooks("http-scope");
+  const recording: ScopeActionRecording = {
+    id: "http-scope-root",
+    bindings: createActionBindings({
+      mode: "record",
+      allocateId: () => "http-created-entity",
+      now: () => {
+        throw Error("Unexpected scope clock");
+      },
+    }),
+    persistence: {
+      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
+      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
+      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
+    },
+  };
+  return { history, recording };
+}
+
+it.each(["createArea", "updateArea", "removeArea"] as const)(
+  "records the actual HTTP %s request",
+  async (method) => {
+    const { db, namespaceId, scopeId } = await setup();
+    const areaId =
+      method === "createArea"
+        ? "http-created-entity"
+        : (await addScopeArea({ db, namespaceId, scopeId, ...RECT })).id;
+    const { history, recording } = await capture(db);
+    if (method === "createArea") {
+      const original = scopeService.createArea;
+      vi.spyOn(scopeService, method).mockImplementation((db, context, namespaceId, scopeId, body) =>
+        original(db, context, namespaceId, scopeId, body, recording),
+      );
+    } else if (method === "updateArea") {
+      const original = scopeService.updateArea;
+      vi.spyOn(scopeService, method).mockImplementation(
+        (db, context, namespaceId, scopeId, areaId, body) =>
+          original(db, context, namespaceId, scopeId, areaId, body, recording),
+      );
+    } else {
+      const original = scopeService.removeArea;
+      vi.spyOn(scopeService, method).mockImplementation(
+        (db, context, namespaceId, scopeId, areaId) =>
+          original(db, context, namespaceId, scopeId, areaId, recording),
+      );
+    }
+    const body = { posX: 99999.6, posY: -20.6, width: 1.4, height: 480.6 };
+    const response = await (
+      method === "createArea" ? POST : method === "updateArea" ? PATCH : DELETE
+    )(event(db, namespaceId, scopeId, areaId, method === "removeArea" ? undefined : body));
+    const expected = {
+      id: areaId,
+      namespaceId,
+      scopeId,
+      posX: 5480,
+      posY: 0,
+      width: 120,
+      height: 481,
+    };
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(method === "removeArea" ? { ok: true } : expected);
+    expect(await getScopeAreasInNamespace({ db, namespaceId })).toEqual(
+      method === "removeArea" ? [] : [expected],
+    );
+    expect(await history.runs()).toHaveLength(1);
+    await history.verify();
+  },
+);

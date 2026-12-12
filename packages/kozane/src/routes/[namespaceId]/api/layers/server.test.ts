@@ -1,9 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createActionBindings } from "@kozane/core/actions";
+import * as layerService from "../../../../services/layers.js";
+import type { LayerActionRecording } from "../../../../db/layer-actions.js";
+import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../core/src/database.js";
+import { installCapturePrototype } from "../../../../test-utils/action-capture.js";
 import { addLayer, getAllLayers } from "$db/api/layer.js";
 import { addNamespace } from "$db/api/namespace.js";
 import type { DB } from "$db/tx.js";
 import { createTestDB } from "../../../../test-utils/db.js";
 import { PATCH, POST } from "./+server.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 function jsonRequest(body: unknown): Request {
   return new Request("http://localhost/namespace-1/api/layers", {
@@ -27,6 +34,69 @@ async function setup() {
   await addLayer({ db, namespaceId, name: "Base", isDefault: true });
   return { db, namespaceId };
 }
+
+it.each(["create", "reorder"] as const)(
+  "records the actual HTTP %s request through trusted service hooks",
+  async (operation) => {
+    const { db, namespaceId } = await setup();
+    const { id: draft } = await addLayer({ db, namespaceId, name: "Draft" });
+    const [base] = await getAllLayers({ db, namespaceId });
+    const history = await installCapturePrototype(db as unknown as SourceDB),
+      hooks = history.hooks("http-layer");
+    const recording: LayerActionRecording = {
+      id: "http-layer-root",
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => "http-created-layer",
+        now: () => {
+          throw Error("Unexpected clock");
+        },
+      }),
+      persistence: {
+        enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
+        leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
+        complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
+      },
+    };
+    if (operation === "create") {
+      const original = layerService.create;
+      vi.spyOn(layerService, "create").mockImplementation((db, context, namespaceId, body) =>
+        original(db, context, namespaceId, body, recording),
+      );
+    } else {
+      const original = layerService.reorder;
+      vi.spyOn(layerService, "reorder").mockImplementation((db, context, namespaceId, body) =>
+        original(db, context, namespaceId, body, recording),
+      );
+    }
+    const body = operation === "create" ? { name: "  Recorded  " } : { layerIds: [draft, base.id] };
+    const response = await (operation === "create" ? POST : PATCH)(
+      event(db, namespaceId, jsonRequest(body)),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject(
+      operation === "create"
+        ? { id: "http-created-layer", name: "Recorded", position: 2, isDefault: false }
+        : { ok: true },
+    );
+    expect(await history.runs()).toHaveLength(1);
+    await history.verify();
+  },
+);
+
+it("keeps request-supplied recording fields in the body without enabling capture", async () => {
+  const { db, namespaceId } = await setup();
+  const response = await POST(
+    event(
+      db,
+      namespaceId,
+      jsonRequest({ name: "Ordinary", recording: { id: "untrusted" }, contractVersion: 99 }),
+    ),
+  );
+  expect((await response.json()).id).toMatch(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
+});
 
 describe("POST /[namespaceId]/api/layers", () => {
   it("creates a layer on top of the existing ones", async () => {
