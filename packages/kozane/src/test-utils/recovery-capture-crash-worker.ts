@@ -1,6 +1,6 @@
 /** Pause real activated capture only after acknowledging the requested durable boundary. */
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
@@ -10,6 +10,7 @@ import {
   createActionBindings,
   createServiceActionRegistryV3,
   readActionHistoryRoot,
+  inspectActionHistoryOrigin,
 } from "@kozane/core/actions";
 import {
   createDatabaseAdapter,
@@ -44,10 +45,21 @@ const catalog = parseAssetManifest(request.catalog);
 const effect = { kind: "effect-set" as const, id: "recovery-crash-set" };
 const staging = { kind: "pending-work" as const, id: "recovery-crash-staging" };
 const rootId = "recovery-crash-root";
+const captureMetadata = {
+  id: effect.id,
+  source: "origin" as const,
+  deviceId: identity.deviceId,
+  epochId: identity.epochId,
+  hlc: "recovery-crash:0",
+  schemaVersion: migrations.at(-1)!.idx,
+};
+const originFile = join(root, "captured-origin-expectations.json");
 const client = createClient({ url: `file:${join(root, "destination.sqlite")}` });
 const db = brandDb(drizzle(client, { schema }));
+let reached = false;
 async function boundary(name: string) {
   if (name !== stop) return;
+  reached = true;
   // Keep the transaction reachable through IPC while the parent observes its lock.
   await new Promise<void>((resume) => {
     process.on("message", (message) => {
@@ -88,17 +100,7 @@ try {
     await runWithCapturedActionImages({
       root,
       effectSetId: effect.id,
-      capture: createActionHistoryImageCapture(
-        {
-          id: effect.id,
-          source: "origin",
-          deviceId: identity.deviceId,
-          epochId: identity.epochId,
-          hlc: "recovery-crash:0",
-          schemaVersion: migrations.at(-1)!.idx,
-        },
-        catalog,
-      ),
+      capture: createActionHistoryImageCapture(captureMetadata, catalog),
       commitImages: async (tx, publication) => {
         await reserveAssetManifestInTx(tx, effect, publication.manifest);
         const retained = await retainImageManifestInTx(tx, root, effect);
@@ -134,11 +136,70 @@ try {
           },
           ...persistence,
           complete: async (tx, group) => {
+            // Retain the trusted finalized request before history publication.
+            // This fixture never obtains retry expectations from stored history.
+            const bytes = JSON.stringify({
+              version: 1,
+              capture: captureMetadata,
+              invocation: group.invocation,
+              generated: group.generated,
+            });
+            try {
+              await writeFile(originFile, bytes, { flag: "wx" });
+            } catch (error) {
+              if (!(error instanceof Error && "code" in error && error.code === "EEXIST"))
+                throw error;
+              assert.equal(await readFile(originFile, "utf8"), bytes);
+            }
             await persistence.complete(tx, group);
             await boundary("capture-complete");
           },
         }),
     });
+  } else if (operation === "inspect-origin-absent" || operation === "inspect-origin-recorded") {
+    const packet = JSON.parse(await readFile(originFile, "utf8"));
+    assert.equal(packet.version, 1);
+    assert.deepEqual(Object.keys(packet).sort(), ["capture", "generated", "invocation", "version"]);
+    const expected = {
+      capture: packet.capture,
+      invocation: packet.invocation,
+      generated: packet.generated,
+    };
+    let reads = 0;
+    const readOnly = createDatabaseAdapter(new Proxy(db, {}), {
+      read: (work) => {
+        reads++;
+        return withReadTx(db, (tx) => work(tx as unknown as DatabaseHandle));
+      },
+      write: async () => {
+        throw Error("Origin inspection attempted a write");
+      },
+    });
+    const result = await inspectActionHistoryOrigin(readOnly, expected);
+    assert.equal(reads, 1);
+    assert.equal(result.status, operation === "inspect-origin-absent" ? "absent" : "recorded");
+    assert.equal(Object.isFrozen(result), true);
+    if (result.status === "recorded") {
+      assert.equal(result.origin.id, effect.id);
+      assert.equal(result.history.root.id, rootId);
+      assert.deepEqual(result.history.root.generated, expected.generated);
+      assert.equal(result.history.actions.length, catalog.entries.length + 2);
+      assert.equal(result.history.effectSets.length, 1);
+      assert.ok(BigInt(result.history.root.seq) > 9007199254740991n);
+      assert.ok(result.origin.effects.length > 0);
+      for (const conflict of [
+        { ...expected, capture: { ...expected.capture, id: "different-set" } },
+        { ...expected, capture: { ...expected.capture, hlc: "different" } },
+        { ...expected, generated: {} },
+        {
+          ...expected,
+          invocation: { ...expected.invocation, input: { args: {}, body: { children: [] } } },
+        },
+        { ...expected, invocation: { ...expected.invocation, id: "unused-root" } },
+      ])
+        await assert.rejects(inspectActionHistoryOrigin(readOnly, conflict));
+      assert.equal(reads, 6);
+    }
   } else if (operation === "verify") {
     const current = await readActiveRecoveryMaterialization(db, identity);
     const recorded = await readActionHistoryRoot(db, rootId);
@@ -174,7 +235,7 @@ try {
       }
     }
   } else throw Error(`Unknown recovery capture operation ${operation}`);
-  if (stop) throw Error(`Recovery capture never reached ${stop}`);
+  if (stop && !reached) throw Error(`Recovery capture never reached ${stop}`);
 } finally {
   client.close();
 }

@@ -323,6 +323,18 @@ original handler reply, verify image files, establish the current materializatio
 selection or provide a hub acceptance receipt. Default capture enrollment and
 automatic retry remain separate work.
 
+Native process checks retain a finalized request before history publication and
+inspect it from separate read-only processes while capture writers are paused.
+Inspection reports absence before commit and matching history after commit,
+including after process termination. Those checks reuse the retained request
+after restart without rewriting its bytes or file identity. Changed inputs,
+bindings, stamps and effect-set IDs are refused after committed capture.
+
+The checks also resume a writer after another process observes absence. The same
+attempt then commits, and fresh inspection reports its origin. This verifies why
+an absence observation cannot authorize automatic concurrent retry. Repeated
+inspection preserves exact SQL rows, sequences, image ownership and files.
+
 ## Capture a canonical recovery checkpoint
 
 Use `captureActionHistoryCheckpoint` from `@kozane/core/recovery` to combine

@@ -116,6 +116,13 @@ files needed by later captures through the owning host. See the
 [CLI reference](../spec/cli.md#kozane-db-recovery-origin-expectations-originexpectations)
 for fields and refusal behavior.
 
+Native process checks retain the finalized request before canonical publication.
+Fresh inspectors observe committed state while a writer is paused and after its
+termination. A committed capture whose caller loses its reply still matches the
+retained request. CLI checks reopen that committed destination, preserve current
+selection and exact sequence strings, and refuse a changed binding map without
+changing SQL or managed files.
+
 ## Resume activation from staged artifacts
 
 After [destination staging](action-history-recovery-staging.md), call

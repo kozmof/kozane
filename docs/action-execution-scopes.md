@@ -365,9 +365,9 @@ const group = await runCapturedInventoryRepair({
 });
 ```
 
-The trusted factory opens existing capture state and supplies `enter`, `leave`
-and `complete` hooks. Completion must await exactly one image publication for
-the declared effect set in its own transaction. The runner retains the complete
+The trusted factory supplies `enter`, `leave` and `complete` hooks. Completion
+must await exactly one image publication for the declared effect set in its own
+transaction. The runner retains the complete
 captured manifest and commits it with repair rows and history. It preserves
 existing local metadata, upload records, other owners and card timestamps.
 Repair requests no generated ID or clock bindings. A no-op still records one
@@ -393,7 +393,17 @@ commit retains one complete execution, repaired placements and its image owner.
 Both cases preserve signed 64-bit card timestamps, opaque local observations,
 queued deletion requests and unchanged image files. Competing cleanup is refused
 while the writer is paused. Reusing the completed capture identity refuses another
-execution. Durable outcome lookup remains pending.
+execution. Prototype outcome lookup remains pending.
+
+For canonical capture, match the original repair request through
+[`inspectActionHistoryOrigin`](action-history-storage.md#match-a-retained-origin-request).
+Retain its trusted capture stamp and invocation independently before attempting
+repair. The original version 3 `system.repair` input targets `inventories` and
+requires an empty generated binding map. In a verified recovery destination,
+[CLI origin matching](recovery-epoch-activation.md#match-an-original-request-from-the-cli)
+also reports the current selection without printing the request payload.
+These readers inspect canonical history and do not read prototype capture logs
+or recover handler replies. Keep automatic retry separate from inspection.
 
 Production capture, browser verification and live CLI routing remain pending.
 

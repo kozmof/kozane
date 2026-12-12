@@ -2669,6 +2669,83 @@ it.each([
     );
     const before = await recoveryState(f.destinationRoot);
     const committed = stop === "committed";
+    const originFile = join(f.destinationRoot, "captured-origin-expectations.json");
+    let originEvidence: { bytes: string; identity: bigint[] } | undefined;
+    const inspectOrigin = async (recorded: boolean) => {
+      const current = await recoveryState(f.destinationRoot);
+      const files = await recoveryFiles(f.destinationRoot);
+      const bytes = await fs.readFile(originFile, "utf8");
+      const stat = await fs.lstat(originFile, { bigint: true });
+      const evidence = {
+        bytes,
+        identity: [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs],
+      };
+      if (originEvidence) expect(evidence).toEqual(originEvidence);
+      else originEvidence = evidence;
+      const packet = JSON.parse(bytes);
+      expect(packet).toMatchObject({
+        version: 1,
+        capture: {
+          id: "recovery-crash-set",
+          source: "origin",
+          deviceId: f.options.destinationExpected.deviceId,
+          epochId: f.options.destinationExpected.epochId,
+          hlc: "recovery-crash:0",
+          schemaVersion: migrations.at(-1)!.idx,
+        },
+        invocation: {
+          id: "recovery-crash-root",
+          kind: "system.compose",
+          contractVersion: 3,
+          input: {
+            args: {},
+            body: {
+              children: [
+                ...catalog.entries.map((entry, index) => ({
+                  id: `recovery-crash-child-${index + 1}`,
+                  path: [String(index)],
+                  kind: "cards.update",
+                  input: {
+                    args: { namespaceId: "n", cardId: "retained" },
+                    body: { content: "kozane-image:/api/images/" + entry.name.split("/").pop() },
+                  },
+                })),
+                {
+                  id: "recovery-crash-child-3",
+                  path: ["remove"],
+                  kind: "cards.remove",
+                  input: { args: { namespaceId: "n" }, body: { cardIds: ["retained"] } },
+                },
+              ],
+            },
+          },
+        },
+      });
+      const bindings = Object.values(packet.generated) as {
+        type: string;
+        value: string | number;
+      }[];
+      expect(
+        bindings
+          .filter((binding) => binding.type === "child-id")
+          .map((binding) => binding.value)
+          .sort(),
+      ).toEqual(["recovery-crash-child-1", "recovery-crash-child-2", "recovery-crash-child-3"]);
+      const clocks = bindings.filter((binding) => binding.type === "clock");
+      expect(clocks.length).toBeGreaterThan(0);
+      expect(clocks.every((binding) => binding.value === 1700000000)).toBe(true);
+      await runRecoveryWorker(
+        f.destinationRoot,
+        recorded ? "inspect-origin-recorded" : "inspect-origin-absent",
+      );
+      expect(await recoveryState(f.destinationRoot)).toEqual(current);
+      expect(await recoveryFiles(f.destinationRoot)).toEqual(files);
+      expect(await fs.readFile(originFile, "utf8")).toBe(bytes);
+      const after = await fs.lstat(originFile, { bigint: true });
+      expect([after.dev, after.ino, after.size, after.mtimeNs, after.ctimeNs]).toEqual(
+        evidence.identity,
+      );
+    };
     let visible: Awaited<ReturnType<typeof recoveryState>> | undefined;
     await runRecoveryWorker(f.destinationRoot, "capture", stop, async () => {
       visible = await recoveryState(f.destinationRoot);
@@ -2676,15 +2753,26 @@ it.each([
         expect(visible).toEqual(before);
         await runRecoveryWorker(f.destinationRoot, "contending-cleanup");
       }
+      if (stop !== "handler-complete") await inspectOrigin(committed);
     });
     expect(await recoveryState(f.destinationRoot)).toEqual(visible);
+    if (stop !== "handler-complete") await inspectOrigin(committed);
     await runRecoveryWorker(f.destinationRoot, "verify");
     if (!committed) {
       await runRecoveryWorker(f.destinationRoot, "cleanup");
       expect(await recoveryState(f.destinationRoot)).toEqual(before);
-      await runRecoveryWorker(f.destinationRoot, "capture");
+      await runRecoveryWorker(
+        f.destinationRoot,
+        "capture",
+        "before-commit",
+        () => inspectOrigin(false),
+        undefined,
+        true,
+      );
     }
     await runRecoveryWorker(f.destinationRoot, "verify");
+    await inspectOrigin(true);
+    await inspectOrigin(true);
     const finished = await recoveryState(f.destinationRoot);
     if (committed) {
       await writeActivationRequest(f);
@@ -2696,6 +2784,56 @@ it.each([
         "recovery-activation-crash-worker.ts",
       );
       expect(await recoveryState(f.destinationRoot)).toEqual(finished);
+      const expectations = await prepareRecoveryCli(f);
+      const persistentFile = ".kozane/kozane.db";
+      expect(await recoveryState(f.destinationRoot, persistentFile)).toEqual(finished);
+      const savedFiles = await recoveryFiles(f.destinationRoot);
+      let summary: unknown;
+      for (let retry = 0; retry < 2; retry++) {
+        const result = runRecoveryCommand(
+          f.destinationRoot,
+          "origin",
+          expectations,
+          originFile,
+          "--json",
+        );
+        expect(result.status, result.stderr).toBe(0);
+        const observed = JSON.parse(result.stdout);
+        expect(observed).toMatchObject({
+          phase: "active",
+          status: "recorded",
+          effectSetCount: 2,
+          rootId: "recovery-crash-root",
+          originEffectSetId: "recovery-crash-set",
+          root: { actionCount: 4 },
+          selectedEffectSets: [{ id: "recovery-crash-set", ordinal: 1 }],
+        });
+        expect(result.stdout).not.toContain("kozane-image:");
+        if (retry) expect(observed).toEqual(summary);
+        summary = observed;
+      }
+      const conflict = join(f.destinationRoot, "conflicting-origin.json");
+      await fs.writeFile(
+        conflict,
+        JSON.stringify({ ...JSON.parse(originEvidence!.bytes), generated: {} }),
+      );
+      const refused = runRecoveryCommand(
+        f.destinationRoot,
+        "origin",
+        expectations,
+        conflict,
+        "--json",
+      );
+      expect(refused.status).toBe(1);
+      expect(refused.stdout).toBe("");
+      expect(await recoveryState(f.destinationRoot, persistentFile)).toEqual(finished);
+      expect(await recoveryState(f.destinationRoot)).toEqual(finished);
+      expect(await recoveryFiles(f.destinationRoot)).toEqual(savedFiles);
+      expect(await fs.readFile(originFile, "utf8")).toBe(originEvidence!.bytes);
+      const saved = await fs.lstat(originFile, { bigint: true });
+      expect([saved.dev, saved.ino, saved.size, saved.mtimeNs, saved.ctimeNs]).toEqual(
+        originEvidence!.identity,
+      );
     }
     expect(finished.definitions).toEqual(before.definitions);
     for (const [table, rows] of Object.entries(before.tables)) {
