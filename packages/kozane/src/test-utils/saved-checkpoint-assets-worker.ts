@@ -64,8 +64,11 @@ fs.promises.link = async (...args: Parameters<typeof link>) => {
   if (String(args[1]) === published) await boundary("manifest-linked");
 };
 syncBuiltinESMExports();
-const { describeRegisteredActionHistoryCheckpointAssets, saveActionHistoryCheckpointAssets } =
-  await import("../lib/server/action-history-checkpoint-assets.js");
+const {
+  describeRegisteredActionHistoryCheckpointAssets,
+  saveActionHistoryCheckpointAssets,
+  reserveActionHistoryCheckpointAssets,
+} = await import("../lib/server/action-history-checkpoint-assets.js");
 const clients: ReturnType<typeof createClient>[] = [];
 function open(url: string) {
   const client = createClient({ url });
@@ -106,17 +109,22 @@ try {
   const assets = await describeRegisteredActionHistoryCheckpointAssets(options, request.catalog);
   assert.deepEqual(assets.checkpoint, request.assetCheckpoint);
   if (request.save) {
-    const saved = await saveActionHistoryCheckpointAssets(
-      {
-        ...options,
-        localMaxBytes: request.limits.local,
-        sharedMaxBytes: request.limits.shared,
-        executionMaxBytes: request.limits.executions,
-        actionMaxBytes: request.limits.actions,
-        assetMaxBytes: request.assetCheckpoint.byteLength,
-      },
-      request.catalog,
-    );
+    const saveOptions = {
+      ...options,
+      localMaxBytes: request.limits.local,
+      sharedMaxBytes: request.limits.shared,
+      executionMaxBytes: request.limits.executions,
+      actionMaxBytes: request.limits.actions,
+      assetMaxBytes: request.assetCheckpoint.byteLength,
+    };
+    const completed = request.reserve
+      ? await reserveActionHistoryCheckpointAssets(saveOptions, request.catalog)
+      : await saveActionHistoryCheckpointAssets(saveOptions, request.catalog);
+    const saved = "saved" in completed ? completed.saved : completed;
+    if ("reservation" in completed) {
+      assert.equal(completed.reservation.state, "pending");
+      console.log("Reserved checkpoint images without captured arrays or image reads");
+    }
     assert.deepEqual(saved.checkpoint, request.assetCheckpoint);
     assert.equal(saved.registrationChanged, request.expectRegistrationChanged ?? true);
     assert.equal(saved.changed, request.expectFileChanged ?? true);

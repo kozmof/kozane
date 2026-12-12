@@ -33,6 +33,7 @@ import { saveRegisteredActionHistoryCheckpointPayloads } from "./action-history-
 import {
   describeRegisteredActionHistoryCheckpointAssets,
   saveActionHistoryCheckpointAssets,
+  reserveActionHistoryCheckpointAssets,
 } from "./action-history-checkpoint-assets.js";
 import { saveRegisteredRecoveryAssetPayload } from "./recovery-asset-payload.js";
 import {
@@ -313,6 +314,167 @@ it.each([
   },
   30000,
 );
+it("saves and reserves checkpoint images before transfer release and keeps missing bytes retryable", async () => {
+  const f = await fixture("rebase", false);
+  const before = await inspectAssetManifest(f.db, f.prior);
+  const missing = join(root, f.catalog.entries[2].name);
+  await fs.rm(missing);
+  const result = await reserveActionHistoryCheckpointAssets(f.options, f.catalog);
+  expect(result.saved.changed).toBe(true);
+  expect(result.reservation.state).toBe("pending");
+  expect(result.reservation.manifest).toEqual(f.assets.payload.manifest);
+  expect(await inspectAssetManifest(f.db, f.prior)).toEqual(before);
+  const retry = await reserveActionHistoryCheckpointAssets(f.options, f.catalog);
+  expect(retry.saved.changed).toBe(false);
+  expect(retry.saved.registrationChanged).toBe(false);
+  expect(retry.reservation.changed).toBe(false);
+  await releaseAssetManifest(f.db, f.prior, "Checkpoint reservation committed");
+  await collectUnusedImages(root, f.db, Date.now() + 100 * 86400000);
+  for (const index of [0, 1, 3, 5, 6, 7])
+    expect(await fs.readFile(join(root, f.catalog.entries[index].name))).toEqual(f.contents[index]);
+  await expect(retainRegisteredRecoveryCheckpointImages(f.options)).rejects.toThrow();
+  expect((await inspectAssetManifest(f.db, result.reservation.owner)).record.state).toBe("pending");
+  await fs.writeFile(missing, f.contents[2]);
+  expect((await retainRegisteredRecoveryCheckpointImages(f.options)).state).toBe("retained");
+});
+it("keeps saved manifest and prior protection when the reservation commit fails", async () => {
+  const f = await fixture("rebase", false);
+  const before = await inspectAssetManifest(f.db, f.prior);
+  let attempted = false;
+  const db = createDatabaseAdapter(new Proxy(f.db, {}), {
+    read: (work) => withReadTx(f.db, (tx) => work(tx as unknown as DatabaseHandle)),
+    write: (work) =>
+      withTx(f.db, async (tx) => {
+        const result = await work(tx);
+        if (result && typeof result === "object" && "state" in result && "owner" in result) {
+          attempted = true;
+          await tx.run(sql`CREATE TABLE reservation_parent(id TEXT PRIMARY KEY)`);
+          await tx.run(
+            sql`CREATE TABLE reservation_child(id TEXT REFERENCES reservation_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+          );
+          await tx.run(sql`INSERT INTO reservation_child VALUES('missing')`);
+        }
+        return result;
+      }),
+  });
+  await expect(
+    reserveActionHistoryCheckpointAssets({ ...f.options, db }, f.catalog),
+  ).rejects.toThrow();
+  expect(attempted).toBe(true);
+  expect(await inspectAssetManifest(f.db, f.prior)).toEqual(before);
+  expect(
+    (await f.db.values(sql`SELECT owner_id FROM local_asset_manifest`)).map((row) => row[0]),
+  ).toEqual([f.prior.id]);
+  const result = await reserveActionHistoryCheckpointAssets(f.options, f.catalog);
+  expect(result.saved.changed).toBe(false);
+  expect(result.saved.registrationChanged).toBe(false);
+  expect(result.reservation.state).toBe("pending");
+});
+it.each(["manifest", "catalog"] as const)(
+  "keeps pending protection if %s changes after reservation",
+  async (fault) => {
+    const f = await fixture("rebase", false);
+    const before = await inspectAssetManifest(f.db, f.prior);
+    let changed = false;
+    const manifest = join(
+      root,
+      ".kozane/recovery/asset-manifests",
+      `${f.assets.checkpoint.sha256}.json`,
+    );
+    const db = createDatabaseAdapter(new Proxy(f.db, {}), {
+      read: (work) => withReadTx(f.db, (tx) => work(tx as unknown as DatabaseHandle)),
+      write: (work) =>
+        withTx(f.db, async (tx) => {
+          const result = await work(tx);
+          if (
+            !changed &&
+            result &&
+            typeof result === "object" &&
+            "state" in result &&
+            "owner" in result
+          ) {
+            changed = true;
+            if (fault === "manifest") {
+              const bytes = await fs.readFile(manifest);
+              await fs.rename(manifest, `${manifest}.prior`);
+              await fs.writeFile(manifest, bytes);
+            } else
+              await tx.run(
+                sql`UPDATE local_recovery_assets SET descriptor=json_set(descriptor,'$.sha256',${"f".repeat(64)})`,
+              );
+          }
+          return result;
+        }),
+    });
+    await expect(
+      reserveActionHistoryCheckpointAssets({ ...f.options, db }, f.catalog),
+    ).rejects.toThrow(fault === "manifest" ? "source file changed" : "asset catalog changed");
+    expect(changed).toBe(true);
+    expect(await inspectAssetManifest(f.db, f.prior)).toEqual(before);
+    expect(
+      (
+        await f.db.values(sql`SELECT state FROM local_asset_manifest WHERE owner_kind='recovery'`)
+      ).map((row) => row[0]),
+    ).toEqual(["pending"]);
+    if (fault === "catalog")
+      await f.db.run(
+        sql`UPDATE local_recovery_assets SET descriptor=${JSON.stringify(f.assets.checkpoint)}`,
+      );
+    const retried = await reserveActionHistoryCheckpointAssets(f.options, f.catalog);
+    expect(retried.reservation.state).toBe("pending");
+    expect(retried.reservation.changed).toBe(false);
+  },
+);
+it("reserves saved checkpoint images with isolated WASM validation", async () => {
+  const f = await fixture("rebase", false);
+  const { createTestDB: createWasm } =
+    await import("../../../../../scripts/database-parity/node-db.js");
+  const result = await reserveActionHistoryCheckpointAssets(
+    {
+      ...f.options,
+      createValidationDatabase: async () => (await createWasm()) as unknown as typeof f.db,
+    },
+    f.catalog,
+  );
+  expect(result.reservation.state).toBe("pending");
+  expect(result.reservation.manifest).toEqual(f.assets.payload.manifest);
+});
+it("saves and reserves checkpoint images after restart with physical images offline", async () => {
+  const f = await fixture("rebase", false);
+  const before = await inspectAssetManifest(f.db, f.prior);
+  await fs.rename(join(root, ".kozane/assets/images"), join(root, ".kozane/assets/images.offline"));
+  const request = join(root, "asset-reservation-expectations.json");
+  await fs.writeFile(
+    request,
+    JSON.stringify({
+      url: `file:${join(root, "catalog.sqlite")}`,
+      root,
+      expected: f.checkpointOptions.expected,
+      limits: f.checkpointOptions.limits,
+      catalog: f.catalog,
+      assetCheckpoint: f.assets.checkpoint,
+      save: true,
+      reserve: true,
+    }),
+  );
+  const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
+  expect(
+    execFileSync(
+      process.execPath,
+      [
+        "--import",
+        loader,
+        resolve("packages/kozane/src/test-utils/saved-checkpoint-assets-worker.ts"),
+        request,
+      ],
+      { encoding: "utf8", timeout: 15000 },
+    ),
+  ).toContain("Reserved checkpoint images without captured arrays or image reads");
+  expect(await inspectAssetManifest(f.db, f.prior)).toEqual(before);
+  const reserved = await reserveRegisteredRecoveryCheckpointImages(f.options);
+  expect(reserved.state).toBe("pending");
+  expect(reserved.changed).toBe(false);
+});
 it("registers and saves derived assets with matching retries while preserving prior image protection", async () => {
   const f = await fixture("rebase", false);
   const before = await inspectAssetManifest(f.db, f.prior);

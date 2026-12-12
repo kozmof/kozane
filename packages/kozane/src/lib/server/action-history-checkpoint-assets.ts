@@ -7,6 +7,8 @@ import {
   describeActionHistoryCheckpointAssets,
   parseLocalRecoveryIdentity,
   rememberRecoveryAssetCheckpoint,
+  readRecoveryAssetCheckpoint,
+  type RecoveryAssetCheckpoint,
   readLocalRecoveryCheckpoint,
   readSharedRecoveryCheckpoint,
   readSharedRecoveryExecutionCheckpoint,
@@ -16,6 +18,7 @@ import {
 import { withReadTx } from "@kozane/core/database";
 import { loadRegisteredActionHistoryCheckpointPayloads } from "./action-history-checkpoint-payloads.js";
 import { saveRegisteredRecoveryAssetPayload } from "./recovery-asset-payload.js";
+import { reserveRegisteredRecoveryCheckpointImages } from "./recovery-checkpoint-images.js";
 
 /** Own the catalog before loading sources. Registration, image reads and retention remain separate. */
 export async function describeRegisteredActionHistoryCheckpointAssets(
@@ -42,8 +45,29 @@ type SaveOptions = Omit<Parameters<typeof saveRegisteredRecoveryAssetPayload>[0]
   readonly assetMaxBytes: number;
 };
 
+type SavedAssets = Awaited<ReturnType<typeof saveRegisteredRecoveryAssetPayload>> & {
+  readonly registrationChanged: boolean;
+};
+type ReservedAssets = Readonly<{
+  saved: SavedAssets;
+  reservation: Awaited<ReturnType<typeof reserveRegisteredRecoveryCheckpointImages>>;
+}>;
+
 /** Register and save the derived manifest. Prior image owners remain unchanged on failure and retry. */
-export async function saveActionHistoryCheckpointAssets(options: SaveOptions, catalog: unknown) {
+export function saveActionHistoryCheckpointAssets(options: SaveOptions, catalog: unknown) {
+  return saveAssets(options, catalog, false);
+}
+/** Save the manifest and commit image protection before the caller releases any earlier owner. */
+export function reserveActionHistoryCheckpointAssets(options: SaveOptions, catalog: unknown) {
+  return saveAssets(options, catalog, true);
+}
+function saveAssets(options: SaveOptions, catalog: unknown, reserve: false): Promise<SavedAssets>;
+function saveAssets(options: SaveOptions, catalog: unknown, reserve: true): Promise<ReservedAssets>;
+async function saveAssets(
+  options: SaveOptions,
+  catalog: unknown,
+  reserve: boolean,
+): Promise<SavedAssets | ReservedAssets> {
   const {
     root,
     db,
@@ -95,6 +119,7 @@ export async function saveActionHistoryCheckpointAssets(options: SaveOptions, ca
   const known = new Map<string, { dev: bigint; ino: bigint }>();
   const files = new Map<string, NonNullable<Awaited<ReturnType<typeof readEntry>>["identity"]>>();
   let sourceCheckpoints: ActionHistoryCheckpointDescriptors | undefined;
+  let assetCheckpoint: RecoveryAssetCheckpoint | undefined;
   const check = async () => {
     for (const path of directories) {
       let stat;
@@ -145,6 +170,12 @@ export async function saveActionHistoryCheckpointAssets(options: SaveOptions, ca
           )
             throw Error("Checkpoint asset source catalogs changed");
         }
+        if (
+          assetCheckpoint &&
+          JSON.stringify(await readRecoveryAssetCheckpoint(tx, key)) !==
+            JSON.stringify(assetCheckpoint)
+        )
+          throw Error("Checkpoint asset catalog changed");
       });
     }
   };
@@ -192,12 +223,25 @@ export async function saveActionHistoryCheckpointAssets(options: SaveOptions, ca
   if (assets.checkpoint.byteLength > assetMaxBytes)
     throw Error("Derived asset payload exceeds its limit");
   const registered = await rememberRecoveryAssetCheckpoint(owned.db, assets.checkpoint);
+  assetCheckpoint = assets.checkpoint;
   await check();
   const saved = await saveRegisteredRecoveryAssetPayload({
     ...owned,
     createValidationDatabase: factory,
     input: assets.payload,
   });
+  const manifest = await readEntry(saved.path, saved.checkpoint);
+  if (manifest.evidence !== "matching-content" || !manifest.identity)
+    throw Error("Checkpoint asset manifest changed");
+  files.set(saved.path, manifest.identity);
   await check();
-  return Object.freeze({ ...saved, registrationChanged: registered.changed });
+  const result = Object.freeze({ ...saved, registrationChanged: registered.changed });
+  if (!reserve) return result;
+  const reservation = await reserveRegisteredRecoveryCheckpointImages({
+    ...owned,
+    assetMaxBytes,
+    createValidationDatabase: factory,
+  });
+  await check();
+  return Object.freeze({ saved: result, reservation });
 }

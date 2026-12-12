@@ -55,8 +55,9 @@ checks validate the resulting manifests.
 
 ## Save, reserve and verify
 
-Call `saveActionHistoryCheckpointAssets` from the same Node module to derive,
-register and save the manifest from the four saved checkpoint files. Supply both
+Call `reserveActionHistoryCheckpointAssets` from the same Node module to derive,
+register and save the manifest, then commit its image reservation before returning.
+Supply both
 execution and original-action limits on every call so all four saved sources
 remain part of verification. All limits must be positive safe integers chosen
 by the host.
@@ -73,27 +74,40 @@ const imageOptions = {
   actionMaxBytes,
   assetMaxBytes,
 };
-const saved = await saveActionHistoryCheckpointAssets(imageOptions, imageCatalog);
-const reserved = await reserveRegisteredRecoveryCheckpointImages(imageOptions);
+const { saved, reservation } = await reserveActionHistoryCheckpointAssets(imageOptions, imageCatalog);
 
 // Release a prior transfer owner only after the reservation commits.
 await releaseAssetManifest(db, priorTransferOwner, "Recovery reservation committed");
 const retained = await retainRegisteredRecoveryCheckpointImages(imageOptions);
 ```
 
-The save helper owns options, identity, limits and catalog before asynchronous
-work. It validates the four source payloads and refuses an oversized derived
-manifest before registration. It retains workspace, directory and source-file
+Both helpers own options, identity, limits and catalog before asynchronous
+work. They validate the four source payloads and refuse an oversized derived
+manifest before registration. They retain workspace, directory and source-file
 identities and all four original catalog expectations across derivation,
 registration and file publication.
 
-The immutable result includes the saved `path` and `checkpoint`. Its `changed`
+`saveActionHistoryCheckpointAssets` returns an immutable saved-file result with
+`path` and `checkpoint`. Its `changed`
 flag reports new file publication, and `registrationChanged` reports new asset
 metadata. Matching retries revalidate the sources and reuse existing metadata
 and files. Registration commits before manifest-file publication. A later refusal
 can leave the matching metadata registered or retain interrupted file evidence.
 Prior image owners stay intact for explicit retry. No complete result is returned
 after a refused phase.
+
+The combined reservation workflow returns `{ saved, reservation }`. Its `saved`
+entry contains those file and registration results. The reservation is committed
+pending protection or an already matching retained owner. All four source
+expectations, the asset descriptor and saved file identities stay bound through
+reservation and the final check.
+
+The helper reads no image bytes and never releases prior owners. Release a prior
+transfer owner only after the combined call succeeds, according to its other
+obligations. Missing bytes remain retryable behind committed pending protection.
+If reservation cannot commit, saved metadata and files remain reusable while
+prior protection stays intact. A later refusal can leave a committed pending
+owner in place, so explicit retries preserve that protection.
 
 Native process-death tests stop on both sides of asset registration and manifest
 publication commits, and after temporary creation, write, sync, hard linking and
@@ -112,8 +126,9 @@ Run the image-manifest crash cases.
 pnpm exec vitest run --config vitest.source.config.ts packages/kozane/src/lib/server/action-history-checkpoint-images.test.ts -t 'preserves image manifest workflow evidence after process death' --maxWorkers=1
 ```
 
-Saving a manifest reads no image bytes and does not reserve or release owners.
-Continue with the explicit reservation and retention steps above. Hosts that
+Use `saveActionHistoryCheckpointAssets` when saving without reservation is needed.
+Call `retainRegisteredRecoveryCheckpointImages` separately to verify image bytes,
+including after matching retries. Hosts that
 already own a derived payload can still register it with
 `rememberRecoveryAssetCheckpoint` and save it with
 `saveRegisteredRecoveryAssetPayload` separately.
