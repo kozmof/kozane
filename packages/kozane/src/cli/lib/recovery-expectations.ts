@@ -78,7 +78,7 @@ export function parseRecoveryInspectionExpectations(
 }
 
 /** Read bounded UTF-8 JSON and retain its physical identity through the command. */
-export function readRecoveryInspectionExpectations(file: string) {
+function readExpectations<T>(file: string, parse: (input: unknown) => T) {
   const path = resolve(file);
   const before = lstatSync(path, { bigint: true });
   if (
@@ -111,14 +111,38 @@ export function readRecoveryInspectionExpectations(file: string) {
     if (BigInt(total) !== before.size || !sameFile(fstatSync(fd, { bigint: true }), before))
       throw Error("Recovery expectations file changed during reading");
     assertUnchanged();
-    const value = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buffer.subarray(0, total)),
-    );
+    let value: unknown;
+    try {
+      value = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+          buffer.subarray(0, total),
+        ),
+      );
+    } catch {
+      throw Error("Recovery expectations require valid UTF-8 JSON");
+    }
     return Object.freeze({
-      expectations: parseRecoveryInspectionExpectations(value),
+      expectations: parse(value),
       assertUnchanged,
     });
   } finally {
     closeSync(fd);
   }
+}
+
+export function readRecoveryInspectionExpectations(file: string) {
+  return readExpectations(file, parseRecoveryInspectionExpectations);
+}
+
+/** Core origin inspection validates and owns the request before querying SQL. */
+export function readRecoveryOriginExpectations(file: string) {
+  return readExpectations(file, (input) => {
+    const data = fields(input, ["version", "capture", "invocation", "generated"]);
+    if (data.version !== 1) throw Error("Unsupported recovery origin expectations version");
+    return Object.freeze({
+      capture: data.capture,
+      invocation: data.invocation,
+      generated: data.generated,
+    });
+  });
 }

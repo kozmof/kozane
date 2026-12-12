@@ -7,6 +7,7 @@ import {
   RECOVERY_EXPECTATIONS_MAX_BYTES,
   parseRecoveryInspectionExpectations,
   readRecoveryInspectionExpectations,
+  readRecoveryOriginExpectations,
 } from "./recovery-expectations.js";
 let root: string;
 beforeEach(async () => {
@@ -83,30 +84,56 @@ it("owns explicit recovery expectations and rejects malformed identities, fields
   expect(() => parseRecoveryInspectionExpectations(withGetter)).toThrow("plain data");
   expect(getter).not.toHaveBeenCalled();
 });
-it("bounds expectation files, refuses unsafe input and detects replacement after reading", async () => {
-  const input = await request();
-  const bytes = JSON.stringify(input);
-  const file = join(root, "expectations.json");
-  await fs.writeFile(file, bytes);
-  const loaded = readRecoveryInspectionExpectations(file);
-  expect(loaded.expectations).toEqual(parseRecoveryInspectionExpectations(input));
-  loaded.assertUnchanged();
-  await fs.rename(file, `${file}.prior`);
-  await fs.writeFile(file, bytes);
-  expect(() => loaded.assertUnchanged()).toThrow("identity changed");
-  expect(await fs.readFile(`${file}.prior`, "utf8")).toBe(bytes);
-  const alias = join(root, "alias.json");
-  await fs.symlink(file, alias);
-  expect(() => readRecoveryInspectionExpectations(alias)).toThrow("regular file");
-  expect(() => readRecoveryInspectionExpectations(root)).toThrow("regular file");
-  await fs.writeFile(file, Buffer.alloc(RECOVERY_EXPECTATIONS_MAX_BYTES + 1));
-  expect(() => readRecoveryInspectionExpectations(file)).toThrow("1048576");
-  await fs.writeFile(file, "");
-  expect(() => readRecoveryInspectionExpectations(file)).toThrow("regular file");
-  await fs.writeFile(file, Buffer.from([0xff, 0xfe]));
-  expect(() => readRecoveryInspectionExpectations(file)).toThrow();
-  await fs.writeFile(file, "{");
-  expect(() => readRecoveryInspectionExpectations(file)).toThrow();
-  await fs.writeFile(file, bytes);
-  readRecoveryInspectionExpectations(file).assertUnchanged();
+it.each(["recovery", "origin"] as const)(
+  "bounds %s expectation files, refuses unsafe input and detects replacement after reading",
+  async (kind) => {
+    const input =
+      kind === "recovery"
+        ? await request()
+        : { version: 1, capture: {}, invocation: {}, generated: {} };
+    const read =
+      kind === "recovery" ? readRecoveryInspectionExpectations : readRecoveryOriginExpectations;
+    const bytes = JSON.stringify(input);
+    const file = join(root, "expectations.json");
+    await fs.writeFile(file, bytes);
+    const loaded = read(file);
+    if (kind === "recovery")
+      expect(loaded.expectations).toEqual(parseRecoveryInspectionExpectations(input));
+    else expect(loaded.expectations).toEqual({ capture: {}, invocation: {}, generated: {} });
+    loaded.assertUnchanged();
+    await fs.rename(file, `${file}.prior`);
+    await fs.writeFile(file, bytes);
+    expect(() => loaded.assertUnchanged()).toThrow("identity changed");
+    expect(await fs.readFile(`${file}.prior`, "utf8")).toBe(bytes);
+    const alias = join(root, "alias.json");
+    await fs.symlink(file, alias);
+    expect(() => read(alias)).toThrow("regular file");
+    expect(() => read(root)).toThrow("regular file");
+    await fs.writeFile(file, Buffer.alloc(RECOVERY_EXPECTATIONS_MAX_BYTES + 1));
+    expect(() => read(file)).toThrow("1048576");
+    await fs.writeFile(file, "");
+    expect(() => read(file)).toThrow("regular file");
+    await fs.writeFile(file, Buffer.from([0xff, 0xfe]));
+    expect(() => read(file)).toThrow();
+    await fs.writeFile(file, "{");
+    expect(() => read(file)).toThrow();
+    await fs.writeFile(file, 'private-input {"secret":"payload"}');
+    expect(() => read(file)).toThrow("valid UTF-8 JSON");
+    await fs.writeFile(file, bytes);
+    read(file).assertUnchanged();
+  },
+);
+
+it("requires a closed versioned origin packet before delegating request validation to core", async () => {
+  const file = join(root, "origin.json");
+  for (const input of [
+    null,
+    [],
+    {},
+    { version: 2, capture: {}, invocation: {}, generated: {} },
+    { version: 1, capture: {}, invocation: {}, generated: {}, extra: true },
+  ]) {
+    await fs.writeFile(file, JSON.stringify(input));
+    expect(() => readRecoveryOriginExpectations(file)).toThrow();
+  }
 });

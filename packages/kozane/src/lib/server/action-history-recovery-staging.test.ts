@@ -201,7 +201,7 @@ function recoveryCliEntry() {
 }
 function runRecoveryCommand(
   destinationRoot: string,
-  operation: "inspect" | "activate" | "history",
+  operation: "inspect" | "activate" | "history" | "origin",
   expectations: string,
   ...flags: string[]
 ) {
@@ -241,13 +241,37 @@ async function prepareRecoveryCli(f: Awaited<ReturnType<typeof fixture>>) {
   await fs.mkdir(join(f.destinationRoot, "validation-scratch"));
   return expectations;
 }
+function recoveryOriginRequest(f: Awaited<ReturnType<typeof fixture>>) {
+  // Independently retained source metadata, never read from the destination being checked.
+  const original = f.source.contents.originalActions.actions.find(
+    (action) => action.id === "image-root",
+  )!;
+  return {
+    version: 1,
+    capture: {
+      id: "origin",
+      source: "origin",
+      deviceId: original.deviceId,
+      epochId: original.epochId,
+      hlc: original.hlc,
+      schemaVersion: migrations.at(-1)!.idx,
+    },
+    invocation: {
+      id: original.id,
+      kind: original.kind,
+      contractVersion: original.contractVersion,
+      input: original.input,
+    },
+    generated: original.generated,
+  };
+}
 async function interruptRecoveryCli(
   destinationRoot: string,
   expectations: string,
   resumeAfter?: () => Promise<void>,
-  historyRootId?: string,
+  inspection?: { operation: "history" | "origin"; argument: string; exitCode?: 0 | 1 },
 ) {
-  const boundary = historyRootId ? "history-snapshot" : "history-committed";
+  const boundary = inspection ? "history-snapshot" : "history-committed";
   return new Promise<string>((done, reject) => {
     const child = spawn(
       process.execPath,
@@ -257,9 +281,9 @@ async function interruptRecoveryCli(
         ...recoveryCliEntry(),
         "db",
         "recovery",
-        historyRootId ? "history" : "activate",
+        inspection?.operation ?? "activate",
         expectations,
-        ...(historyRootId ? [historyRootId] : ["--apply"]),
+        ...(inspection ? [inspection.argument] : ["--apply"]),
         "--json",
       ],
       {
@@ -304,7 +328,9 @@ async function interruptRecoveryCli(
       clearTimeout(timer);
       if (
         reached &&
-        (resumeAfter ? code === (historyRootId ? 0 : 1) && signal === null : signal === "SIGKILL")
+        (resumeAfter
+          ? code === (inspection?.exitCode ?? (inspection ? 0 : 1)) && signal === null
+          : signal === "SIGKILL")
       )
         done(output);
       else
@@ -940,65 +966,237 @@ it.each(["complete", "shared-only"] as const)(
   },
   120_000,
 );
-it("keeps CLI root lookup in its inspected snapshot while another connection activates", async () => {
+it.each(["complete", "shared-only"] as const)(
+  "matches trusted %s origin requests through the CLI without exposing payloads or changing state",
+  async (mode) => {
+    const f = await fixture(mode);
+    await stage(f.options);
+    await fs.rename(join(f.sourceRoot, ".kozane"), join(f.sourceRoot, "offline"));
+    const expectations = await prepareRecoveryCli(f);
+    const originFile = join(f.destinationRoot, "trusted-origin.json");
+    const request = recoveryOriginRequest(f);
+    await fs.writeFile(originFile, JSON.stringify(request));
+    const inspect = (...flags: string[]) =>
+      runRecoveryCommand(f.destinationRoot, "origin", expectations, originFile, ...flags);
+    const databaseFile = ".kozane/kozane.db";
+    const staged = await recoveryState(f.destinationRoot, databaseFile);
+    const stagedFiles = await recoveryFiles(f.destinationRoot);
+    const missing = inspect("--json");
+    expect(missing.status, missing.stderr).toBe(0);
+    expect(JSON.parse(missing.stdout)).toMatchObject({
+      phase: "staged",
+      rootId: "image-root",
+      originEffectSetId: "origin",
+      status: "absent",
+      root: null,
+      effectSets: [],
+      selectedEffectSets: [{ id: "later", ordinal: 0 }],
+    });
+    expect(await recoveryState(f.destinationRoot, databaseFile)).toEqual(staged);
+    expect(await recoveryFiles(f.destinationRoot)).toEqual(stagedFiles);
+    await activateStagedRecoveryDestination({
+      ...f.options,
+      root: f.destinationRoot,
+      db: f.destination,
+    });
+    await fs.copyFile(
+      join(f.destinationRoot, "destination.sqlite"),
+      join(f.destinationRoot, databaseFile),
+    );
+    const before = await recoveryState(f.destinationRoot, databaseFile);
+    const files = await recoveryFiles(f.destinationRoot);
+    const matched = inspect("--json");
+    expect(matched.status, matched.stderr).toBe(0);
+    expect(JSON.parse(matched.stdout)).toMatchObject({
+      phase: "active",
+      status: "recorded",
+      rootId: "image-root",
+      originEffectSetId: "origin",
+      root: { sequence: "9007199254740993", actionCount: 3 },
+      effectSets: [
+        { id: "later", source: "rebase" },
+        { id: "origin", source: "origin" },
+      ],
+      selectedEffectSets: [{ id: "later", ordinal: 0 }],
+    });
+    const text = inspect();
+    expect(text.status, text.stderr).toBe(0);
+    expect(text.stdout).toContain("History: recorded");
+    expect(text.stdout).toContain("Expected origin set: origin");
+    for (const output of [matched.stdout, text.stdout])
+      for (const hidden of [
+        "kozane-image:",
+        '"input"',
+        '"generated"',
+        '"before"',
+        '"after"',
+        '"projection"',
+      ])
+        expect(output).not.toContain(hidden);
+    for (const conflict of [
+      { ...request, capture: { ...request.capture, id: "later" } },
+      { ...request, capture: { ...request.capture, deviceId: "foreign" } },
+      { ...request, capture: { ...request.capture, source: "rebase" } },
+      { ...request, generated: {} },
+      { ...request, invocation: { ...request.invocation, input: { changed: "private-input" } } },
+      { ...request, invocation: { ...request.invocation, id: "missing-root" } },
+    ]) {
+      await fs.writeFile(originFile, JSON.stringify(conflict));
+      const refused = inspect("--json");
+      expect(refused.status).toBe(1);
+      expect(refused.stdout).toBe("");
+      expect(refused.stderr).not.toContain("private-input");
+    }
+    await fs.writeFile(
+      originFile,
+      JSON.stringify({
+        ...request,
+        capture: { ...request.capture, id: "unused-set" },
+        invocation: {
+          id: "unused-root",
+          kind: "system.repair",
+          contractVersion: 3,
+          input: { args: {}, body: { target: "inventories" } },
+        },
+        generated: {},
+      }),
+    );
+    const absent = inspect("--json");
+    expect(absent.status, absent.stderr).toBe(0);
+    expect(JSON.parse(absent.stdout)).toMatchObject({
+      status: "absent",
+      root: null,
+      effectSets: [],
+      selectedEffectSets: [],
+    });
+    expect(await recoveryState(f.destinationRoot, databaseFile)).toEqual(before);
+    expect(await recoveryFiles(f.destinationRoot)).toEqual(files);
+    expect(existsSync(join(f.destinationRoot, "ignored-override.sqlite"))).toBe(false);
+    expect(await fs.readdir(join(f.destinationRoot, "validation-scratch"))).toEqual([]);
+  },
+  120_000,
+);
+it.each(["history", "origin"] as const)(
+  "keeps CLI %s lookup in its inspected snapshot while another connection activates",
+  async (operation) => {
+    const f = await fixture("shared-only");
+    await stage(f.options);
+    await fs.rename(join(f.sourceRoot, ".kozane"), join(f.sourceRoot, "offline"));
+    const expectations = await prepareRecoveryCli(f);
+    const argument =
+      operation === "history" ? "image-root" : join(f.destinationRoot, "trusted-origin.json");
+    if (operation === "origin")
+      await fs.writeFile(argument, JSON.stringify(recoveryOriginRequest(f)));
+    const databaseFile = ".kozane/kozane.db";
+    const setup = createClient({ url: `file:${join(f.destinationRoot, databaseFile)}` });
+    try {
+      await setup.execute("PRAGMA journal_mode=WAL");
+    } finally {
+      setup.close();
+    }
+    const files = await recoveryFiles(f.destinationRoot);
+    let committed: Awaited<ReturnType<typeof recoveryState>> | undefined;
+    const output = await interruptRecoveryCli(
+      f.destinationRoot,
+      expectations,
+      async () => {
+        const client = createClient({ url: `file:${join(f.destinationRoot, databaseFile)}` });
+        try {
+          await activateStagedRecoveryDestination({
+            ...f.options,
+            root: f.destinationRoot,
+            db: brandDb(drizzle(client, { schema })),
+          });
+        } finally {
+          client.close();
+        }
+        committed = await recoveryState(f.destinationRoot, databaseFile);
+        expect(committed.tables.action).toHaveLength(4);
+        expect(committed.tables.recovery_epoch_activation).toHaveLength(1);
+      },
+      { operation, argument },
+    );
+    expect(JSON.parse(output)).toMatchObject({
+      phase: "staged",
+      status: "absent",
+      root: null,
+      effectSets: [],
+      selectedEffectSets: [{ id: "later", ordinal: 0 }],
+    });
+    const current = runRecoveryCommand(
+      f.destinationRoot,
+      operation,
+      expectations,
+      argument,
+      "--json",
+    );
+    expect(current.status, current.stderr).toBe(0);
+    expect(JSON.parse(current.stdout)).toMatchObject({
+      phase: "active",
+      status: operation === "history" ? "retained" : "recorded",
+    });
+    expect(await recoveryState(f.destinationRoot, databaseFile)).toEqual(committed);
+    const afterFiles = await recoveryFiles(f.destinationRoot);
+    // The concurrent writer owns SQLite's database and WAL sidecars. All managed
+    // recovery artifacts and image identities must remain unchanged.
+    for (const name of [databaseFile, `${databaseFile}-wal`, `${databaseFile}-shm`]) {
+      delete files[name];
+      delete afterFiles[name];
+    }
+    expect(afterFiles).toEqual(files);
+  },
+  120_000,
+);
+it("refuses replaced origin expectations after an actual CLI image read without changing state", async () => {
   const f = await fixture("shared-only");
   await stage(f.options);
   await fs.rename(join(f.sourceRoot, ".kozane"), join(f.sourceRoot, "offline"));
   const expectations = await prepareRecoveryCli(f);
-  const databaseFile = ".kozane/kozane.db";
-  const setup = createClient({ url: `file:${join(f.destinationRoot, databaseFile)}` });
-  try {
-    await setup.execute("PRAGMA journal_mode=WAL");
-  } finally {
-    setup.close();
-  }
+  const originFile = join(f.destinationRoot, "trusted-origin.json");
+  const bytes = JSON.stringify({
+    version: 1,
+    capture: {
+      id: "unused-set",
+      source: "origin",
+      deviceId: f.options.destinationExpected.deviceId,
+      epochId: f.options.destinationExpected.epochId,
+      hlc: "1:0",
+      schemaVersion: migrations.at(-1)!.idx,
+    },
+    invocation: {
+      id: "unused-root",
+      kind: "system.repair",
+      contractVersion: 3,
+      input: { args: {}, body: { target: "inventories" } },
+    },
+    generated: {},
+  });
+  await fs.writeFile(originFile, bytes);
+  const before = await recoveryState(f.destinationRoot, ".kozane/kozane.db");
   const files = await recoveryFiles(f.destinationRoot);
-  let committed: Awaited<ReturnType<typeof recoveryState>> | undefined;
   const output = await interruptRecoveryCli(
     f.destinationRoot,
     expectations,
     async () => {
-      const client = createClient({ url: `file:${join(f.destinationRoot, databaseFile)}` });
-      try {
-        await activateStagedRecoveryDestination({
-          ...f.options,
-          root: f.destinationRoot,
-          db: brandDb(drizzle(client, { schema })),
-        });
-      } finally {
-        client.close();
-      }
-      committed = await recoveryState(f.destinationRoot, databaseFile);
-      expect(committed.tables.action).toHaveLength(4);
-      expect(committed.tables.recovery_epoch_activation).toHaveLength(1);
+      await fs.rename(originFile, `${originFile}.prior`);
+      await fs.writeFile(originFile, bytes);
     },
-    "image-root",
+    { operation: "origin", argument: originFile, exitCode: 1 },
   );
-  expect(JSON.parse(output)).toMatchObject({
-    phase: "staged",
-    status: "absent",
-    root: null,
-    effectSets: [],
-    selectedEffectSets: [{ id: "later", ordinal: 0 }],
-  });
-  const current = runRecoveryCommand(
+  expect(output).toContain("expectations file identity changed");
+  expect(output).not.toContain('"status"');
+  expect(await fs.readFile(`${originFile}.prior`, "utf8")).toBe(bytes);
+  const reviewed = runRecoveryCommand(
     f.destinationRoot,
-    "history",
+    "origin",
     expectations,
-    "image-root",
+    originFile,
     "--json",
   );
-  expect(current.status, current.stderr).toBe(0);
-  expect(JSON.parse(current.stdout)).toMatchObject({ phase: "active", status: "retained" });
-  expect(await recoveryState(f.destinationRoot, databaseFile)).toEqual(committed);
-  const afterFiles = await recoveryFiles(f.destinationRoot);
-  // The concurrent writer owns SQLite's database and WAL sidecars. All managed
-  // recovery artifacts and image identities must remain unchanged.
-  for (const name of [databaseFile, `${databaseFile}-wal`, `${databaseFile}-shm`]) {
-    delete files[name];
-    delete afterFiles[name];
-  }
-  expect(afterFiles).toEqual(files);
+  expect(reviewed.status, reviewed.stderr).toBe(0);
+  expect(JSON.parse(reviewed.stdout)).toMatchObject({ phase: "staged", status: "absent" });
+  expect(await recoveryState(f.destinationRoot, ".kozane/kozane.db")).toEqual(before);
+  expect(await recoveryFiles(f.destinationRoot)).toEqual(files);
 }, 120_000);
 it("resumes CLI activation after process death preserves committed history", async () => {
   const f = await fixture("shared-only");
@@ -1156,6 +1354,8 @@ it("refuses recovery CLI failures without creating, migrating or repairing the d
   const request = await writeActivationRequest(f);
   const expectations = join(f.destinationRoot, "trusted-expectations.json");
   await fs.writeFile(expectations, JSON.stringify({ version: 1, ...request }));
+  const originFile = join(f.destinationRoot, "trusted-origin.json");
+  await fs.writeFile(originFile, JSON.stringify(recoveryOriginRequest(f)));
   const databasePath = join(f.destinationRoot, ".kozane/kozane.db");
   let result = runRecoveryCli(f.destinationRoot, expectations);
   expect(result.status).toBe(1);
@@ -1175,6 +1375,15 @@ it("refuses recovery CLI failures without creating, migrating or repairing the d
     );
     expect(history.status).toBe(1);
     expect(history.stdout).toBe("");
+    const origin = runRecoveryCommand(
+      f.destinationRoot,
+      "origin",
+      expectations,
+      originFile,
+      "--json",
+    );
+    expect(origin.status).toBe(1);
+    expect(origin.stdout).toBe("");
     return failed;
   };
   await fs.writeFile(expectations, JSON.stringify({ version: 2, ...request }));

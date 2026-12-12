@@ -83,10 +83,37 @@ omitted. The source can stay offline.
 Retained history may be archived or superseded. Before activation, selection
 comes from the verified bundle even when history is not installed. After
 activation, selection follows the current applied list. Absence describes only
-the inspected snapshot and does not authorize automatic retry. Compare retained
-payloads through [the canonical reader](action-history-storage.md#read-retained-roots)
-before deciding whether a proposed retry matches.
+the inspected snapshot and does not authorize automatic retry. Use origin
+matching below to compare an independently retained complete request. For full
+payload inspection, use [the canonical reader](action-history-storage.md#read-retained-roots).
 See the [CLI reference](../spec/cli.md#kozane-db-recovery-history-expectations-rootid)
+for fields and refusal behavior.
+
+## Match an original request from the CLI
+
+Supply separately retained origin expectations to match the original request,
+complete generated bindings and capture stamp without printing the payload.
+
+```sh
+kozane db recovery origin ./trusted-recovery-expectations.json ./trusted-origin.json --json
+```
+
+The version 1 origin file contains `capture`, `invocation` and `generated` beside
+its `version` field. Use the fields from
+[portable origin inspection](action-history-storage.md#match-a-retained-origin-request).
+The complete packet is bounded to 1 MiB. For restored roots, the capture stamp
+uses the original device, which may differ from the receiving device.
+
+The command verifies progress and matches history in one SQL snapshot. A matching
+origin reports `recorded`, including after later runs. Both unused IDs report
+`absent`. Mismatches, child IDs, reused effect-set IDs, malformed records and
+observed expectations file replacement refuse inspection without writes.
+
+JSON output adds `originEffectSetId` to the history summary and preserves exact
+sequence strings. Absence does not authorize automatic retry, and the result
+provides no handler reply or hub acceptance receipt. Verify any additional image
+files needed by later captures through the owning host. See the
+[CLI reference](../spec/cli.md#kozane-db-recovery-origin-expectations-originexpectations)
 for fields and refusal behavior.
 
 ## Resume activation from staged artifacts

@@ -979,6 +979,52 @@ sets whose history has not yet been installed. After activation, it comes from
 the current durable applied list, including later captures. Action inputs,
 generated bindings, effects, row contents and projections are omitted.
 
+### `kozane db recovery origin <expectations> <originExpectations>`
+
+Match an original canonical request using the same version 1
+[recovery expectations](#kozane-db-recovery-inspect-expectations) and a separate
+origin expectations file. Retain the original request independently when arranging
+the capture attempt. Use its complete bindings, including unused allocations.
+
+```sh
+kozane db recovery origin ./trusted-recovery-expectations.json ./trusted-origin.json
+kozane db recovery origin ./trusted-recovery-expectations.json ./trusted-origin.json --json
+```
+
+The origin file must be a regular non-symlink UTF-8 JSON file of 1 to 1048576 bytes
+with exactly `version`, `capture`, `invocation` and `generated`. Set `version` to 1.
+`capture` has exactly `id`, `source`, `deviceId`, `epochId`, `hlc` and
+`schemaVersion`. Its `id` is the original effect-set ID, `source` is `origin` and
+`schemaVersion` is the current bundled numeric schema index. Use the original
+capturing device even when shared-only recovery uses another receiving device.
+
+`invocation` has exactly `id`, `kind`, `contractVersion` and `input`. Supply the
+original root ID, registered kind, numeric contract version and full original
+input. `generated` is the complete original root binding map. It is empty for a
+standalone inventory repair. See
+[origin request inspection](../docs/action-history-storage.md#match-a-retained-origin-request)
+for an example and matching rules. Extra fields and malformed requests are refused.
+
+Verify recovery progress and match retained origin history in one SQL snapshot
+against the persistent `.kozane/kozane.db`. Both expectations files and the
+workspace and database identities remain bound through the command. Replacing
+either expectations file, even with matching bytes, causes refusal if observed.
+The source can be offline. The command
+performs no writes, migrations or validation database allocation.
+
+Exit 0 for a matching recorded origin or unused root and effect-set IDs. Exit 1
+for request or binding mismatches, reused effect-set IDs, child IDs, malformed
+history or failed recovery verification. Successful absence describes only this
+snapshot and does not authorize automatic retry.
+
+Print the same compact metadata as
+[history inspection](#kozane-db-recovery-history-expectations-rootid).
+`--json` uses `status: "recorded"` or `status: "absent"` and adds
+`originEffectSetId`. Retained later runs and the current selection remain separate
+from the matched origin. Inputs, generated bindings and row contents are omitted.
+No handler reply or hub acceptance receipt is recovered. Additional images needed
+by later captures still require host verification.
+
 ### `kozane db recovery activate <expectations>`
 
 Activate canonical capture in an independently trusted staged destination. Use

@@ -4,14 +4,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
-import { readActionHistoryRoot } from "@kozane/core/actions";
-import { createDatabaseAdapter, withReadTx, type DatabaseHandle } from "@kozane/core/database";
+import {
+  readActionHistoryRoot,
+  inspectActionHistoryOrigin,
+  type ActionHistoryRoot,
+  type ActionHistoryOriginExpectation,
+} from "@kozane/core/actions";
+import {
+  createDatabaseAdapter,
+  withReadTx,
+  type DatabaseHandle,
+  type ReadTx,
+} from "@kozane/core/database";
 import { applyMigrations } from "@kozane/core/migrations";
 import type { RecoveryActivationProgress } from "@kozane/core/recovery";
 import { brandDb } from "../../db/tx.js";
 import * as schema from "../../db/schema.js";
 import { fileDbUrl } from "../../lib/db-url.js";
 import { withRecoveryDestination } from "../lib/recovery-destination.js";
+import { readRecoveryOriginExpectations } from "../lib/recovery-expectations.js";
 
 function summary(progress: RecoveryActivationProgress) {
   return {
@@ -45,13 +56,11 @@ export async function dbRecoveryInspect(file: string, options: { json?: boolean 
   else printProgress(summary(progress));
 }
 
-export async function dbRecoveryHistory(
+function withInspectedRecoverySnapshot<T>(
   file: string,
-  rootId: string,
-  options: { json?: boolean } = {},
+  inspect: (tx: ReadTx, progress: RecoveryActivationProgress) => Promise<T>,
 ) {
-  const json = options.json === true;
-  const result = await withRecoveryDestination(file, "inspect", async (destination) =>
+  return withRecoveryDestination(file, "inspect", async (destination) =>
     withReadTx(destination.db, async (tx) => {
       // Reuse this snapshot for artifact inspection and history lookup. A later
       // capture must not change the selection between the two observations.
@@ -64,52 +73,104 @@ export async function dbRecoveryHistory(
       const { inspectStagedRecoveryActivationProgress } =
         await import("../../lib/server/staged-recovery-bundle.js");
       const progress = await inspectStagedRecoveryActivationProgress({ ...destination, db });
-      const history = await readActionHistoryRoot(tx, rootId);
-      return {
-        ...summary(progress),
-        rootId,
-        status: history ? "retained" : "absent",
-        root: history
-          ? {
-              kind: history.root.kind,
-              contractVersion: history.root.contractVersion,
-              deviceId: history.root.deviceId,
-              epochId: history.root.epochId,
-              hlc: history.root.hlc,
-              sequence: history.root.seq,
-              actionCount: history.actions.length,
-            }
-          : null,
-        effectSets:
-          history?.effectSets.map((set) => ({
-            id: set.id,
-            source: set.source,
-            executionCount: set.execution.executions.length,
-            effectCount: set.effects.length,
-          })) ?? [],
-        selectedEffectSets: progress.selection.effectSets
-          .map((set, ordinal) => ({ ...set, ordinal }))
-          .filter((set) => set.rootId === rootId)
-          .map(({ id, ordinal }) => ({ id, ordinal })),
-      };
+      return inspect(tx, progress);
     }),
   );
+}
+
+function historySummary(
+  progress: RecoveryActivationProgress,
+  history: ActionHistoryRoot | null,
+  rootId: string,
+  status: "retained" | "recorded" | "absent",
+) {
+  return {
+    ...summary(progress),
+    rootId,
+    status,
+    root: history
+      ? {
+          kind: history.root.kind,
+          contractVersion: history.root.contractVersion,
+          deviceId: history.root.deviceId,
+          epochId: history.root.epochId,
+          hlc: history.root.hlc,
+          sequence: history.root.seq,
+          actionCount: history.actions.length,
+        }
+      : null,
+    effectSets:
+      history?.effectSets.map((set) => ({
+        id: set.id,
+        source: set.source,
+        executionCount: set.execution.executions.length,
+        effectCount: set.effects.length,
+      })) ?? [],
+    selectedEffectSets: progress.selection.effectSets
+      .map((set, ordinal) => ({ id: set.id, rootId: set.rootId, ordinal }))
+      .filter((set) => set.rootId === rootId)
+      .map(({ id, ordinal }) => ({ id, ordinal })),
+  };
+}
+
+function printHistory(result: ReturnType<typeof historySummary>) {
+  printProgress(result);
+  console.log(`Root: ${result.rootId}`);
+  console.log(`History: ${result.status}`);
+  if (result.root) {
+    console.log(`Kind: ${result.root.kind} (version ${result.root.contractVersion})`);
+    console.log(`Original sequence: ${result.root.sequence}`);
+    console.log(`Recorded actions: ${result.root.actionCount}`);
+    for (const set of result.effectSets)
+      console.log(
+        `Retained set: ${set.id} (${set.source}, ${set.executionCount} executions, ${set.effectCount} effects)`,
+      );
+  }
+  for (const set of result.selectedEffectSets)
+    console.log(`Selected set: ${set.id} (ordinal ${set.ordinal})`);
+}
+
+export async function dbRecoveryHistory(
+  file: string,
+  rootId: string,
+  options: { json?: boolean } = {},
+) {
+  const json = options.json === true;
+  const result = await withInspectedRecoverySnapshot(file, async (tx, progress) => {
+    const history = await readActionHistoryRoot(tx, rootId);
+    return historySummary(progress, history, rootId, history ? "retained" : "absent");
+  });
+  if (json) console.log(JSON.stringify(result, null, 2));
+  else printHistory(result);
+}
+
+export async function dbRecoveryOrigin(
+  file: string,
+  originFile: string,
+  options: { json?: boolean } = {},
+) {
+  const json = options.json === true;
+  const trusted = readRecoveryOriginExpectations(originFile);
+  const expected = trusted.expectations as ActionHistoryOriginExpectation;
+  const result = await withInspectedRecoverySnapshot(file, async (tx, progress) => {
+    trusted.assertUnchanged();
+    const inspection = await inspectActionHistoryOrigin(tx, expected);
+    trusted.assertUnchanged();
+    return {
+      ...historySummary(
+        progress,
+        inspection.status === "recorded" ? inspection.history : null,
+        expected.invocation.id,
+        inspection.status,
+      ),
+      originEffectSetId: expected.capture.id,
+    };
+  });
+  trusted.assertUnchanged();
   if (json) console.log(JSON.stringify(result, null, 2));
   else {
-    printProgress(result);
-    console.log(`Root: ${result.rootId}`);
-    console.log(`History: ${result.status}`);
-    if (result.root) {
-      console.log(`Kind: ${result.root.kind} (version ${result.root.contractVersion})`);
-      console.log(`Original sequence: ${result.root.sequence}`);
-      console.log(`Recorded actions: ${result.root.actionCount}`);
-      for (const set of result.effectSets)
-        console.log(
-          `Retained set: ${set.id} (${set.source}, ${set.executionCount} executions, ${set.effectCount} effects)`,
-        );
-    }
-    for (const set of result.selectedEffectSets)
-      console.log(`Selected set: ${set.id} (ordinal ${set.ordinal})`);
+    printHistory(result);
+    console.log(`Expected origin set: ${result.originEffectSetId}`);
   }
 }
 
