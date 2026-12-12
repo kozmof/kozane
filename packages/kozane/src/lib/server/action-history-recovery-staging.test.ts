@@ -13,6 +13,7 @@ import {
   withReadTx,
   withTx,
   type DatabaseHandle,
+  createServiceContext,
 } from "@kozane/core/database";
 import {
   rememberActionHistoryCheckpoint,
@@ -21,7 +22,19 @@ import {
   rememberRecoveryAssetCheckpoint,
   rememberRunArchiveAssetCheckpoint,
   inspectRecoveryStagingDestination,
+  captureActiveRecoveryCheckpoint,
 } from "@kozane/core/recovery";
+import {
+  composeActionsV3,
+  createServiceActionRegistryV3,
+  createActionBindings,
+  createActionHistoryCaptureHooks,
+} from "@kozane/core/actions";
+import { migrations } from "@kozane/core/migrations";
+import {
+  saveRegisteredActionHistoryCheckpointPayloads,
+  loadRegisteredActionHistoryCheckpointPayloads,
+} from "./action-history-checkpoint-payloads.js";
 import { createTestDB } from "../../test-utils/db.js";
 import { actionHistoryBundleFixture } from "../../test-utils/action-history-bundle.js";
 import { archiveImageNames } from "../../test-utils/action-history-archive-images.js";
@@ -479,6 +492,172 @@ it("refuses temporary destination artifacts before installing rows or image pins
   expect(await count(f.destination, "local_asset_manifest")).toBe(0);
   expect(await fs.readFile(pending, "utf8")).toBe("Interrupted evidence");
 });
+it.each(["complete", "shared-only"] as const)(
+  "retains successive activated checkpoints through failed file saves in %s mode",
+  async (mode) => {
+    const f = await fixture(mode);
+    await stage(f.options);
+    const activationOptions = { ...f.options, db: f.destination, root: f.destinationRoot };
+    await installStagedRecoveryActionHistory(activationOptions);
+    await installStagedRecoveryMaterialization(activationOptions);
+    await blockStagedRecoveryWrites(activationOptions);
+    await activateStagedRecoveryEpoch(activationOptions);
+    await fs.rename(join(f.sourceRoot, ".kozane"), join(f.sourceRoot, "offline"));
+    const recover = async () => {
+      throw Error("Unexpected filesystem action");
+    };
+    const registry = createServiceActionRegistryV3({
+      "taskspaces.createFile": { recover },
+      "taskspaces.saveFile": { recover },
+      "taskspaces.createDirectory": { recover },
+      "taskspaces.renameEntry": { recover },
+      "taskspaces.removeEntry": { recover },
+    });
+    const record = (id: string, name: string) => {
+      let allocation = 0;
+      return composeActionsV3({
+        db: f.destination,
+        id,
+        registry,
+        schemaVersion: migrations.at(-1)!.idx,
+        value: createServiceContext(),
+        readers: {},
+        bindings: createActionBindings({
+          mode: "record",
+          allocateId: () => `${id}-child-${++allocation}`,
+          now: () => {
+            throw Error("Unexpected clock");
+          },
+        }),
+        operation: async (actions) => {
+          await actions.dispatch(["rename"], "namespaces.rename", {
+            args: { namespaceId: "n" },
+            body: { name },
+          });
+        },
+        ...createActionHistoryCaptureHooks({
+          id: `${id}-set`,
+          source: "origin",
+          deviceId: f.options.destinationExpected.deviceId,
+          epochId: f.options.destinationExpected.epochId,
+          schemaVersion: migrations.at(-1)!.idx,
+          hlc: id,
+        }),
+      });
+    };
+    const capture = (id: string) =>
+      captureActiveRecoveryCheckpoint(f.destination, f.options.destinationExpected, id);
+    const descriptors = (captured: Awaited<ReturnType<typeof capture>>) => ({
+      local: captured.local.checkpoint,
+      shared: captured.shared.checkpoint,
+      executions: captured.executions.checkpoint,
+      actions: captured.actions.checkpoint,
+    });
+    const payloads = (captured: Awaited<ReturnType<typeof capture>>) => ({
+      local: captured.local.snapshot,
+      shared: captured.shared.payload,
+      executions: captured.executions.payload,
+      actions: captured.actions.payload,
+    });
+    await record("first-next-root", "First checkpoint");
+    const first = await capture("first-next-checkpoint");
+    const firstDescriptors = descriptors(first);
+    expect((await rememberActionHistoryCheckpoint(f.destination, firstDescriptors)).changed).toBe(
+      true,
+    );
+    const createValidationDatabase = vi.fn(async () => {
+      if (mode === "complete") return createTestDB();
+      const { createTestDB: createWasm } =
+        await import("../../../../../scripts/database-parity/node-db.js");
+      return (await createWasm()) as unknown as typeof f.destination;
+    });
+    const options = {
+      db: f.destination,
+      root: f.destinationRoot,
+      expected: first.local.snapshot.identity,
+      limits: Object.fromEntries(
+        Object.entries(firstDescriptors).map(([role, descriptor]) => [role, descriptor.byteLength]),
+      ) as Record<"local" | "shared" | "executions" | "actions", number>,
+      createValidationDatabase,
+    };
+    await record("second-next-root", "Later live edit");
+    const live = await recoveryState(f.destinationRoot);
+    const save = () =>
+      saveRegisteredActionHistoryCheckpointPayloads({ ...options, input: payloads(first) });
+    createValidationDatabase.mockRejectedValueOnce(Error("Interrupted next-checkpoint validation"));
+    await expect(save()).rejects.toThrow("Interrupted next-checkpoint validation");
+    expect(await recoveryState(f.destinationRoot)).toEqual(live);
+    const saved = await save();
+    expect(saved.changed).toBe(true);
+    const identities = await Promise.all(
+      Object.values(saved.files).map((file) => fs.stat(file.path, { bigint: true })),
+    );
+    expect((await save()).changed).toBe(false);
+    expect(
+      await Promise.all(
+        Object.values(saved.files).map((file) => fs.stat(file.path, { bigint: true })),
+      ),
+    ).toEqual(identities);
+    const reopened = await loadRegisteredActionHistoryCheckpointPayloads(options);
+    expect(reopened.payloads).toEqual(payloads(first));
+    expect(reopened.payloads.shared.selection.effectSets.map((set) => set.id)).toEqual([
+      "later",
+      "first-next-root-set",
+    ]);
+    const recaptured = await capture("first-next-checkpoint");
+    expect(recaptured.local.checkpoint.sha256).not.toBe(first.local.checkpoint.sha256);
+    await expect(
+      rememberActionHistoryCheckpoint(f.destination, descriptors(recaptured)),
+    ).rejects.toThrow();
+    expect(await recoveryState(f.destinationRoot)).toEqual(live);
+    const second = await capture("second-next-checkpoint");
+    const secondDescriptors = descriptors(second);
+    expect(second.shared.payload.selection.effectSets.map((set) => set.id)).toEqual([
+      "later",
+      "first-next-root-set",
+      "second-next-root-set",
+    ]);
+    const localCatalog = (captured: typeof first) =>
+      captured.local.snapshot.tables.find((table) => table.name === "local_recovery_checkpoint")!
+        .rows;
+    expect(localCatalog(second)).toHaveLength(localCatalog(first).length + 1);
+    await rememberActionHistoryCheckpoint(f.destination, secondDescriptors);
+    const secondOptions = {
+      ...options,
+      expected: second.local.snapshot.identity,
+      limits: Object.fromEntries(
+        Object.entries(secondDescriptors).map(([role, descriptor]) => [
+          role,
+          descriptor.byteLength,
+        ]),
+      ) as typeof options.limits,
+    };
+    await saveRegisteredActionHistoryCheckpointPayloads({
+      ...secondOptions,
+      input: payloads(second),
+    });
+    expect((await loadRegisteredActionHistoryCheckpointPayloads(secondOptions)).payloads).toEqual(
+      payloads(second),
+    );
+    expect((await loadRegisteredActionHistoryCheckpointPayloads(options)).payloads).toEqual(
+      payloads(first),
+    );
+    expect((await activateStagedRecoveryEpoch(activationOptions)).changed).toBe(false);
+    const finished = await recoveryState(f.destinationRoot);
+    for (const [table, rows] of Object.entries(live.tables))
+      if (
+        ![
+          "local_recovery_checkpoint",
+          "local_recovery_shared_history",
+          "local_recovery_executions",
+          "local_recovery_actions",
+        ].includes(table)
+      )
+        expect(finished.tables[table]).toEqual(rows);
+    expect(finished.definitions).toEqual(live.definitions);
+  },
+  120_000,
+);
 it.each([
   "localMaxBytes",
   "sharedMaxBytes",

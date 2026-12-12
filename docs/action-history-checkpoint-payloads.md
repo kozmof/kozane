@@ -11,6 +11,17 @@ Use `saveRegisteredActionHistoryCheckpointPayloads` and
 and [register its four descriptors](recovery-checkpoint-capture.md#register-a-complete-checkpoint).
 Await the owning registration commit before starting file work.
 
+For an activated recovery destination, use
+[`captureActiveRecoveryCheckpoint`](current-recovery-materialization.md#capture-the-next-checkpoint)
+with the trusted activation identity and a new checkpoint ID. Register its four
+descriptors, then save its original four payloads through this workflow.
+
+Keep the captured result for file-save retries. Registration changes the local
+catalogs included in subsequent snapshots. Later captured actions can also change
+the selected history. Recapturing under the same checkpoint ID can therefore
+produce different content, which matching registration refuses. Retry a failed
+save with the original payloads. Choose a new ID for a new snapshot.
+
 ## Supply the original payloads
 
 Pass the captured local snapshot, shared row history, executions and originals.

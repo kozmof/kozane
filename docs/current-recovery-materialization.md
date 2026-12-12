@@ -29,6 +29,8 @@ selection and reads local rows, effects, executions and originals in one snapsho
 Hashing starts after that snapshot completes. Capture writes no rows or files.
 Register and save the result through the existing
 [checkpoint payload workflow](action-history-checkpoint-payloads.md).
+Retain the captured result across registration and file-save retries. Registration
+itself changes local snapshot contents. A later capture needs a new checkpoint ID.
 
 For selection inspection, use `readActiveRecoveryMaterialization` with the same
 independently trusted activation identity. The reader accepts a database,
