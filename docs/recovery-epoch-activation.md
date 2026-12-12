@@ -34,6 +34,13 @@ SQL state under its writer lock. Phases commit separately. A later failure keeps
 earlier committed progress for explicit retry and returns no complete result.
 Failed activation leaves its earlier write block intact.
 
+After process termination, reopen the destination and call the workflow with the
+same trusted options. It discovers committed progress from destination records.
+Uncommitted work rolls back while earlier phase commits remain intact. Restart
+reuses each committed phase without changing its observations or sequence values.
+Image protection and staged files stay unchanged. The source workspace is not
+needed.
+
 The immutable result contains `activation`, `historyChanged`,
 `materializationChanged`, `writeBlockChanged`, `activationChanged` and overall
 `changed`. Matching retries reuse committed phases without rewriting their

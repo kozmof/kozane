@@ -172,6 +172,7 @@ async function runRecoveryWorker(
   operation: string,
   stop = "",
   atBoundary?: () => Promise<void>,
+  worker = "recovery-capture-crash-worker.ts",
 ) {
   const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
   await new Promise<void>((done, reject) => {
@@ -181,7 +182,7 @@ async function runRecoveryWorker(
         "--expose-gc",
         "--import",
         loader,
-        resolve("packages/kozane/src/test-utils/recovery-capture-crash-worker.ts"),
+        resolve("packages/kozane/src/test-utils", worker),
         destinationRoot,
         operation,
         stop,
@@ -715,6 +716,143 @@ it.each(["history", "materialization", "block", "activation"] as const)(
     expect((await activateStagedRecoveryDestination(options)).changed).toBe(false);
     expect(await recoveryState(f.destinationRoot)).toEqual(finished);
     expect(finished.definitions).toEqual(before.definitions);
+  },
+  120_000,
+);
+it.each(
+  (["history", "materialization", "block", "activation"] as const).flatMap((phase, index) =>
+    (["before-commit", "committed"] as const).map((edge) => ({
+      phase,
+      index,
+      edge,
+      mode: edge === "before-commit" ? ("shared-only" as const) : ("complete" as const),
+    })),
+  ),
+)(
+  "resumes staged $mode activation after process death at $phase-$edge",
+  async ({ phase, index, edge, mode }) => {
+    const f = await fixture(mode);
+    const staged = await stage(f.options);
+    await fs.rename(join(f.sourceRoot, ".kozane"), join(f.sourceRoot, "offline"));
+    await f.destination.run(
+      sql`INSERT INTO taskspace_local VALUES('activation-observation','local/later','workspace_relative',9007199254740995)`,
+    );
+    const request = {
+      checkpoint: f.options.checkpoint,
+      expected: f.options.expected,
+      destinationExpected: f.options.destinationExpected,
+      mode,
+      localMaxBytes: f.options.localMaxBytes,
+      sharedMaxBytes: f.options.sharedMaxBytes,
+      executionMaxBytes: f.options.executionMaxBytes,
+      actionMaxBytes: f.options.actionMaxBytes,
+      actionArchiveMaxBytes: f.options.actionArchiveMaxBytes,
+      runArchiveMaxBytes: f.options.runArchiveMaxBytes,
+      assetMaxBytes: f.options.assetMaxBytes,
+      runAssetMaxBytes: f.options.runAssetMaxBytes,
+      maxBytes: f.options.maxBytes,
+    };
+    await fs.writeFile(join(f.destinationRoot, "activation-request.json"), JSON.stringify(request));
+    await fs.writeFile(
+      join(f.destinationRoot, "capture-request.json"),
+      JSON.stringify({ identity: f.options.destinationExpected, catalog: f.catalog }),
+    );
+    const deletionRoot = join(f.destinationRoot, ".kozane/assets/images/.pending-delete");
+    await fs.mkdir(deletionRoot, { recursive: true });
+    for (const entry of staged.bundle.index.manifest.entries)
+      await fs.writeFile(join(deletionRoot, entry.name.split("/").pop()!), "");
+    const fileEvidence = async () => {
+      const result: Record<string, unknown> = {};
+      const visit = async (directory: string) => {
+        for (const entry of await fs.readdir(join(f.destinationRoot, directory), {
+          withFileTypes: true,
+        })) {
+          const relative = join(directory, entry.name);
+          if (entry.isDirectory()) await visit(relative);
+          else {
+            const path = join(f.destinationRoot, relative);
+            const stat = await fs.lstat(path, { bigint: true });
+            result[relative] = {
+              identity: [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs],
+              bytes: (await fs.readFile(path)).toString("hex"),
+            };
+          }
+        }
+      };
+      await visit(".kozane");
+      return result;
+    };
+    const files = await fileEvidence();
+    const before = await recoveryState(f.destinationRoot);
+    const progress = index + (edge === "committed" ? 1 : 0);
+    const historyTables = ["action", "action_effect_set", "action_execution", "action_effect"];
+    const phaseTables = [
+      [...historyTables, "sqlite_sequence"],
+      ["recovery_materialization_installation"],
+      ["recovery_write_block"],
+      ["recovery_epoch_activation", "recovery_materialization"],
+    ];
+    let visible: Awaited<ReturnType<typeof recoveryState>> | undefined;
+    await runRecoveryWorker(
+      f.destinationRoot,
+      "activate",
+      `${phase}-${edge}`,
+      async () => {
+        visible = await recoveryState(f.destinationRoot);
+        expect(visible.definitions).toEqual(before.definitions);
+        const committedTables = phaseTables.slice(0, progress).flat();
+        for (const [table, rows] of Object.entries(before.tables))
+          if (!committedTables.includes(table)) expect(visible.tables[table]).toEqual(rows);
+        expect(visible.tables.action).toHaveLength(progress > 0 ? 4 : 0);
+        expect(visible.tables.recovery_materialization_installation).toHaveLength(
+          progress > 1 ? 1 : 0,
+        );
+        expect(visible.tables.recovery_write_block).toHaveLength(progress > 2 ? 1 : 0);
+        expect(visible.tables.recovery_epoch_activation).toHaveLength(progress > 3 ? 1 : 0);
+        expect(visible.tables.recovery_materialization).toHaveLength(progress > 3 ? 1 : 0);
+        if (edge === "before-commit")
+          await runRecoveryWorker(f.destinationRoot, "contending-cleanup");
+        expect(await fileEvidence()).toEqual(files);
+      },
+      "recovery-activation-crash-worker.ts",
+    );
+    expect(await recoveryState(f.destinationRoot)).toEqual(visible);
+    expect(await fileEvidence()).toEqual(files);
+    await runRecoveryWorker(
+      f.destinationRoot,
+      "activate",
+      "",
+      undefined,
+      "recovery-activation-crash-worker.ts",
+    );
+    const finished = await recoveryState(f.destinationRoot);
+    expect(finished.definitions).toEqual(before.definitions);
+    const changedTables = phaseTables.flat();
+    for (const [table, rows] of Object.entries(before.tables))
+      if (!changedTables.includes(table)) expect(finished.tables[table]).toEqual(rows);
+    for (const table of phaseTables.slice(0, progress).flat())
+      expect(finished.tables[table]).toEqual(visible!.tables[table]);
+    expect(finished.tables.action).toHaveLength(4);
+    expect(finished.tables.action_execution).toHaveLength(6);
+    expect(finished.tables.action_effect_set).toHaveLength(3);
+    expect(finished.tables.sqlite_sequence).toEqual([
+      ...before.tables.sqlite_sequence.filter((row) => row.name !== "action"),
+      { name: "action", seq: 9007199254740996n },
+    ]);
+    expect(finished.tables.recovery_materialization).toEqual([
+      { position: 0n, root_id: "image-root", effect_set_id: "later" },
+    ]);
+    expect(finished.tables.action_capture_scope).toEqual([]);
+    await runRecoveryWorker(
+      f.destinationRoot,
+      "activate",
+      "",
+      undefined,
+      "recovery-activation-crash-worker.ts",
+    );
+    await runRecoveryWorker(f.destinationRoot, "cleanup");
+    expect(await recoveryState(f.destinationRoot)).toEqual(finished);
+    expect(await fileEvidence()).toEqual(files);
   },
   120_000,
 );
