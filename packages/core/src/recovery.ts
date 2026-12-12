@@ -324,6 +324,8 @@ export {
 export {
   installRecoveryActionHistory,
   inspectRecoveryMaterialization,
+  inspectRecoveryActivationProgress,
+  type RecoveryActivationProgress,
   installRecoveryMaterialization,
   verifyRecoveryActivation,
   blockRecoveryWrites,

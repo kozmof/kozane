@@ -53,6 +53,46 @@ phase. Default application enrollment and transitions to another epoch remain
 separate work. The individual boundaries below remain available for hosts that
 coordinate phases themselves.
 
+## Inspect committed progress without writes
+
+Call `inspectRecoveryActivationProgress` from `@kozane/core/recovery` with the
+independently trusted bundle expectations and complete bundle contents.
+
+```ts
+const progress = await inspectRecoveryActivationProgress(destination, {
+  index: staged.bundle.index,
+  checkpoint,
+  expected: originatingIdentity,
+  destinationExpected,
+  mode: "shared-only",
+  contents: staged.bundle.contents,
+});
+```
+
+The immutable result reports the verified phase and selection from one read
+snapshot. It allocates no validation databases, accepts no writer callback and
+changes no rows, files or connection settings.
+
+| Phase | Verified durable progress |
+| --- | --- |
+| `staged` | Staged rows and retained image ownership, with no restored history |
+| `history` | Exact canonical history and sequence head |
+| `materialization` | Matching initial bookkeeping after history restoration |
+| `blocked` | Matching durable write block after bookkeeping |
+| `active` | Matching activation and verified current materialization |
+
+An empty required ledger is already satisfied and reports at least `history`.
+Before activation, shared rows must match the bundle and applied materialization
+must be empty. Active inspection returns the current selection, including later
+captured runs, while preserving the initial descriptor. Conflicting records,
+missing predecessor phases, partial history, invalid sequence counters, released
+image ownership and unlogged shared changes cause refusal without writes.
+
+This portable inspection verifies SQL state and authenticated bundle contents.
+Physical artifact and image checks still belong to the Node activation workflow.
+Progress describes the read snapshot and grants no new write authority. Recheck
+through the activation workflow before resuming commits.
+
 ## Activate the blocked destination
 
 Complete [staging](action-history-recovery-staging.md),

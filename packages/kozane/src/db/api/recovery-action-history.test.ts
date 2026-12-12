@@ -14,6 +14,7 @@ import {
 import {
   installRecoveryActionHistory,
   inspectRecoveryMaterialization,
+  inspectRecoveryActivationProgress,
   installRecoveryMaterialization,
   verifyRecoveryActivation,
   blockRecoveryWrites,
@@ -180,6 +181,197 @@ async function activatedCapture(
     ),
   });
 }
+it.each(["complete", "shared-only"] as const)(
+  "inspects every %s activation progress phase in one read without writes",
+  async (mode) => {
+    const f = await fixture(mode);
+    let reads = 0;
+    const db = createDatabaseAdapter(new Proxy(f.destination, {}), {
+      read: (work) => {
+        reads++;
+        return withReadTx(f.destination, (tx) => work(tx as unknown as DatabaseHandle));
+      },
+      write: async () => {
+        throw Error("Progress inspection attempted a write");
+      },
+    });
+    const check = async (phase: string, sets = ["later"]) => {
+      const before = await snapshot(f.destination);
+      const previousReads = reads;
+      const allocations = f.factory.mock.calls.length;
+      const result = await inspectRecoveryActivationProgress(db, f.request);
+      expect(result.phase).toBe(phase);
+      expect(result.destinationIdentity).toEqual(f.request.destinationExpected);
+      expect(result.selection.effectSets.map((set) => set.id)).toEqual(sets);
+      expect(Object.isFrozen(result)).toBe(true);
+      expect(Object.isFrozen(result.selection.effectSets)).toBe(true);
+      expect(Object.isFrozen(result.selection.baseline.projection.tables)).toBe(true);
+      expect(reads).toBe(previousReads + 1);
+      expect(f.factory).toHaveBeenCalledTimes(allocations);
+      expect(await snapshot(f.destination)).toEqual(before);
+    };
+    await check("staged");
+    await installRecoveryActionHistory(f.destination, f.factory, f.request);
+    await check("history");
+    await installRecoveryMaterialization(f.destination, f.request);
+    await check("materialization");
+    await blockRecoveryWrites(f.destination, f.request);
+    await check("blocked");
+    await activateRecoveryEpoch(f.destination, f.request);
+    await check("active");
+    await activatedCapture(f);
+    await check("active", ["later", "activated-origin"]);
+  },
+  120_000,
+);
+it("owns activation progress inputs before yielding and rejects writer callbacks before SQL", async () => {
+  const f = await fixture("shared-only");
+  let reads = 0;
+  const db = createDatabaseAdapter(new Proxy(f.destination, {}), {
+    read: (work) => {
+      reads++;
+      return withReadTx(f.destination, (tx) => work(tx as unknown as DatabaseHandle));
+    },
+    write: async () => {
+      throw Error("Progress inspection attempted a write");
+    },
+  });
+  const before = await snapshot(f.destination);
+  const input = JSON.parse(JSON.stringify(f.request));
+  const pending = inspectRecoveryActivationProgress(db, input);
+  input.mode = "complete";
+  input.expected.deviceId = "changed";
+  input.destinationExpected.workspaceId = "changed";
+  input.checkpoint.sha256 = "f".repeat(64);
+  input.contents = {};
+  expect((await pending).phase).toBe("staged");
+  expect(reads).toBe(1);
+  const verify = vi.fn(async () => {});
+  await expect(
+    inspectRecoveryActivationProgress(db, { ...f.request, verify } as any),
+  ).rejects.toThrow("writer callbacks");
+  await expect(
+    inspectRecoveryActivationProgress(db, {
+      ...f.request,
+      expected: { ...f.request.expected, deviceId: "foreign" },
+    }),
+  ).rejects.toThrow();
+  expect(reads).toBe(1);
+  expect(verify).not.toHaveBeenCalled();
+  expect(f.factory).not.toHaveBeenCalled();
+  expect(await snapshot(f.destination)).toEqual(before);
+});
+it.each(["materialization", "block", "activation"] as const)(
+  "refuses activation progress with %s but no committed predecessor",
+  async (phase) => {
+    const f = await fixture("shared-only");
+    if (phase !== "materialization")
+      await installRecoveryActionHistory(f.destination, f.factory, f.request);
+    if (phase === "activation") await installRecoveryMaterialization(f.destination, f.request);
+    const record = {
+      version: 1,
+      checkpoint: f.request.checkpoint,
+      destinationIdentity: f.request.destinationExpected,
+      mode: f.request.mode,
+      selection: {
+        baseline: f.source.contents.sharedHistory.history.baseline,
+        effectSets: f.source.contents.executions.selection.effectSets.map((set, index) => ({
+          ...set,
+          effectCount: f.source.contents.sharedHistory.selection.effectSets[index].effectCount,
+        })),
+      },
+    };
+    if (phase === "activation") {
+      await blockRecoveryWrites(f.destination, f.request);
+      await activateRecoveryEpoch(f.destination, f.request);
+      await withTx(f.destination, async (tx) => {
+        const trigger = (
+          await tx.values(
+            sql`SELECT sql FROM sqlite_schema WHERE name='recovery_write_block_no_delete'`,
+          )
+        )[0][0];
+        await tx.run(sql`DROP TRIGGER recovery_write_block_no_delete`);
+        await tx.run(sql`DELETE FROM recovery_write_block`);
+        await tx.run(sql.raw(String(trigger)));
+      });
+    } else {
+      const table =
+        phase === "materialization"
+          ? "recovery_materialization_installation"
+          : "recovery_write_block";
+      await f.destination.run(
+        sql`INSERT INTO ${sql.identifier(table)} VALUES(1,${JSON.stringify(record)},9223372036854775807)`,
+      );
+    }
+    const before = await snapshot(f.destination);
+    await expect(inspectRecoveryActivationProgress(f.destination, f.request)).rejects.toThrow(
+      "incomplete committed prefix",
+    );
+    expect(await snapshot(f.destination)).toEqual(before);
+  },
+);
+it.each(["authority", "protection", "scope", "sequence", "rows", "partial-history"] as const)(
+  "refuses changed %s during activation progress inspection without writes",
+  async (change) => {
+    const f = await fixture("shared-only");
+    if (change !== "partial-history")
+      await installRecoveryActionHistory(f.destination, f.factory, f.request);
+    if (change === "authority") {
+      const inspected = await inspectRecoveryMaterialization(f.destination, f.request);
+      const record = {
+        ...inspected,
+        version: 1,
+        selection: {
+          ...inspected.selection,
+          baseline: { ...inspected.selection.baseline, id: "foreign" },
+        },
+      };
+      await f.destination.run(
+        sql`INSERT INTO recovery_materialization_installation VALUES(1,${JSON.stringify(record)},9223372036854775807)`,
+      );
+    } else if (change === "protection")
+      await f.destination.run(
+        sql`UPDATE local_asset_manifest SET state='released',released_at=123,release_reason='Reviewed release' WHERE owner_id=${f.owner}`,
+      );
+    else if (change === "scope")
+      await f.destination.run(
+        sql`INSERT INTO action_capture_scope VALUES(1,'foreign',NULL,'foreign-set','device','epoch',43,'between')`,
+      );
+    else if (change === "sequence")
+      await f.destination.run(
+        sql`UPDATE sqlite_sequence SET seq=9007199254740997 WHERE name='action'`,
+      );
+    else if (change === "rows")
+      await f.destination.run(sql`UPDATE card SET content='Unlogged edit' WHERE id='retained'`);
+    else
+      await f.destination.run(
+        sql`INSERT INTO action(seq,id,root_id,parent_id,kind,contract_ver,input,generated,hlc,device_id,epoch_id,schema_ver) VALUES(1,'foreign','foreign',NULL,'noop',1,'{}','{}','clock','device','epoch',${migrations.at(-1)!.idx})`,
+      );
+    const before = await snapshot(f.destination);
+    await expect(inspectRecoveryActivationProgress(f.destination, f.request)).rejects.toThrow();
+    expect(await snapshot(f.destination)).toEqual(before);
+  },
+);
+it("refuses unlogged active rows during activation progress inspection", async () => {
+  const f = await fixture("shared-only");
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  await blockRecoveryWrites(f.destination, f.request);
+  await activateRecoveryEpoch(f.destination, f.request);
+  await withTx(f.destination, async (tx) => {
+    const trigger = (
+      await tx.values(
+        sql`SELECT sql FROM sqlite_schema WHERE name='recovery_write_block_card_update'`,
+      )
+    )[0][0];
+    await tx.run(sql`DROP TRIGGER recovery_write_block_card_update`);
+    await tx.run(sql`UPDATE card SET content='Unlogged' WHERE id='retained'`);
+    await tx.run(sql.raw(String(trigger)));
+  });
+  const before = await snapshot(f.destination);
+  await expect(inspectRecoveryActivationProgress(f.destination, f.request)).rejects.toThrow();
+  expect(await snapshot(f.destination)).toEqual(before);
+});
 it.each(["complete", "shared-only"] as const)(
   "activates %s recovery only for captured writes and preserves later capture on retry",
   async (mode) => {

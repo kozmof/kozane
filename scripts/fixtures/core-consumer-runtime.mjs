@@ -786,6 +786,7 @@ await assert.rejects(
 assert.equal(typeof recovery.parseRecoveryBundleSources, "function");
 assert.equal(typeof recovery.installRecoveryActionHistory, "function");
 assert.equal(typeof recovery.inspectRecoveryMaterialization, "function");
+assert.equal(typeof recovery.inspectRecoveryActivationProgress, "function");
 assert.equal(typeof recovery.installRecoveryMaterialization, "function");
 assert.equal(typeof recovery.verifyRecoveryActivation, "function");
 assert.equal(typeof recovery.blockRecoveryWrites, "function");

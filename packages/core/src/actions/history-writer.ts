@@ -1,6 +1,6 @@
 /** Internal publication of trusted capture receipts. This does not enroll or activate a workspace. */
 import { sql } from "drizzle-orm";
-import type { Tx } from "../database.js";
+import type { Tx, ReadTx } from "../database.js";
 import { isDatabaseHandle } from "../database-handles.js";
 import { migrations } from "../generated/migrations.js";
 import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
@@ -59,7 +59,7 @@ function stored(row: StoredRow): string {
     ),
   );
 }
-export async function readActionHistoryReceipt(tx: Tx): Promise<Receipt> {
+export async function readActionHistoryReceipt(tx: Tx | ReadTx): Promise<Receipt> {
   const result: Receipt = {};
   for (const table of tables) {
     const rows = await tx.values(

@@ -273,6 +273,79 @@ function materializationRecord(request: Request): RecoveryMaterializationRecord 
   });
 }
 
+export interface RecoveryActivationProgress extends RecoveryStagingDestination {
+  readonly phase: "staged" | "history" | "materialization" | "blocked" | "active";
+  /** The verified current selection, including later captured work when active. */
+  readonly selection: ActionHistoryCheckpointSelection;
+}
+/** Verify durable activation progress in one read snapshot without callbacks or writes. */
+export async function inspectRecoveryActivationProgress(
+  destination: DB,
+  input: RecoveryMaterializationOptions,
+): Promise<RecoveryActivationProgress> {
+  if (Object.hasOwn(input, "verify"))
+    throw new RecoveryActionHistoryError("Activation inspection does not accept writer callbacks");
+  const request = own(input);
+  await requireRecoveryBundleCheckpoint(
+    request.index,
+    request.checkpoint,
+    request.expected,
+    request.contents,
+  );
+  const wanted = plan(request),
+    owner = await imageOwner(request),
+    record = materializationRecord(request);
+  return withReadTx(destination, async (tx) => {
+    const staging = await staged(tx, request, owner),
+      history = await state(tx, wanted),
+      materialization = await readRecoveryMaterializationInstallation(tx),
+      block = await readRecoveryWriteBlock(tx),
+      active = await readRecoveryEpochActivation(tx);
+    for (const observed of [materialization, block, active])
+      if (observed && !same(observed, record))
+        throw new RecoveryActionHistoryError("Activation progress has conflicting authority");
+    if ((materialization && !history) || (block && !materialization) || (active && !block))
+      throw new RecoveryActionHistoryError(
+        "Activation progress has an incomplete committed prefix",
+      );
+    let selection = record.selection;
+    if (active) {
+      for (const rootId of request.contents.actionArchive.selection.rootIds)
+        await readActionHistoryRoot(tx, rootId);
+      selection = await verifiedRecoveryMaterialization(tx, request.destinationExpected);
+    } else {
+      if ((await recoveryMaterializationReceipt(tx)).length)
+        throw new RecoveryActionHistoryError(
+          "Inactive recovery already has applied materialization",
+        );
+      if (history) await verifyRows(tx, wanted);
+      const head = (await sequences(tx)).find((row) => row[0] === "action");
+      if (wanted.maxSequence === null && head && (head[1] !== "integer" || head[2] !== "0"))
+        throw new RecoveryActionHistoryError(
+          "Empty recovery history has a sequence high-water mark",
+        );
+      const shared = request.contents.sharedHistory;
+      await verifySharedRecoveryProjection(
+        tx,
+        reconstructSharedRecoveryProjection(shared.history, shared.selection),
+      );
+    }
+    return Object.freeze({
+      ...staging,
+      phase: active
+        ? "active"
+        : block
+          ? "blocked"
+          : materialization
+            ? "materialization"
+            : history
+              ? "history"
+              : "staged",
+      selection,
+    });
+  });
+}
+
 /** Verify current activation prerequisites under a writer lock. This grants no write or epoch authority. */
 export async function verifyRecoveryActivation(
   destination: DB,
@@ -633,7 +706,7 @@ async function staged(tx: Tx | ReadTx, request: Request, owner: string) {
   return staging;
 }
 async function state(tx: Tx | ReadTx, wanted: Plan) {
-  const actual = await readActionHistoryReceipt(tx as Tx),
+  const actual = await readActionHistoryReceipt(tx),
     matched = Object.entries(wanted.receipt).every(([table, rows]) => {
       const present = new Set(actual[table]);
       return rows.every((row) => present.has(row));
@@ -659,7 +732,7 @@ async function state(tx: Tx | ReadTx, wanted: Plan) {
     );
   return false;
 }
-async function verifyRows(tx: Tx, wanted: Plan) {
+async function verifyRows(tx: Tx | ReadTx, wanted: Plan) {
   if (!same(await readActionHistoryReceipt(tx), wanted.receipt))
     throw new RecoveryActionHistoryError("Restored history differs from its exact SQL receipt");
   const head = (await sequences(tx)).find((row) => row[0] === "action");

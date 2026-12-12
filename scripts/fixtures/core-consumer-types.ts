@@ -266,6 +266,8 @@ import {
   parseRecoveryBundleSources,
   installRecoveryActionHistory,
   inspectRecoveryMaterialization,
+  inspectRecoveryActivationProgress,
+  type RecoveryActivationProgress,
   installRecoveryMaterialization,
   verifyRecoveryActivation,
   blockRecoveryWrites,
@@ -1487,6 +1489,21 @@ void captureActionHistoryArchives(
           mode: request.mode,
           contents,
         };
+        void inspectRecoveryActivationProgress(db, inspection).then(
+          (progress: RecoveryActivationProgress) => {
+            const phase: "staged" | "history" | "materialization" | "blocked" | "active" =
+              progress.phase;
+            const selection: ActionHistoryCheckpointSelection = progress.selection;
+            void phase;
+            void selection;
+            // @ts-expect-error Activation progress snapshots remain immutable.
+            progress.phase = "staged";
+            // @ts-expect-error Current selection snapshots remain immutable.
+            progress.selection.effectSets.push({});
+          },
+        );
+        // @ts-expect-error Progress inspection accepts no writer callback.
+        void inspectRecoveryActivationProgress(db, { ...inspection, verify: async () => {} });
         void installRecoveryMaterialization(db, request).then(
           (installed: RecoveryMaterializationInstallation) => {
             const changed: boolean = installed.changed;

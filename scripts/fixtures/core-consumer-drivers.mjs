@@ -21,6 +21,7 @@ import {
   installSharedOnlyRecoverySnapshot,
   installRecoveryActionHistory,
   inspectRecoveryMaterialization,
+  inspectRecoveryActivationProgress,
   installRecoveryMaterialization,
   verifyRecoveryActivation,
   blockRecoveryWrites,
@@ -1017,24 +1018,30 @@ for (const driver of ["libsql", "wasm"]) {
       sql`INSERT INTO local_asset_manifest(owner_kind,owner_id,manifest,state,created_at,verified_at) VALUES('recovery',${owner},${JSON.stringify(bundle.index.manifest)},'retained',1,1)`,
     );
     const request = {
-        index: bundle.index,
-        checkpoint: cp,
-        expected,
-        destinationExpected,
-        mode,
-        contents: bundleContents,
-      },
-      installed = await installRecoveryActionHistory(
-        destination,
-        createValidationDatabase,
-        request,
-      );
+      index: bundle.index,
+      checkpoint: cp,
+      expected,
+      destinationExpected,
+      mode,
+      contents: bundleContents,
+    };
+    assert.equal((await inspectRecoveryActivationProgress(destination, request)).phase, "staged");
+    const installed = await installRecoveryActionHistory(
+      destination,
+      createValidationDatabase,
+      request,
+    );
     assert.equal(installed.changed, true);
     assert.equal(installed.actionCount, 2);
     assert.equal(installed.executionCount, 4);
+    assert.equal((await inspectRecoveryActivationProgress(destination, request)).phase, "history");
     const inspected = await inspectRecoveryMaterialization(destination, request);
     const materialization = await installRecoveryMaterialization(destination, request);
     assert.equal(materialization.changed, true);
+    assert.equal(
+      (await inspectRecoveryActivationProgress(destination, request)).phase,
+      "materialization",
+    );
     assert.deepEqual(
       (await verifyRecoveryActivation(destination, request)).selection,
       inspected.selection,
@@ -1078,10 +1085,12 @@ for (const driver of ["libsql", "wasm"]) {
       canonicalCheckpoint.shared.payload,
     );
     assert.equal((await blockRecoveryWrites(destination, request)).changed, true);
+    assert.equal((await inspectRecoveryActivationProgress(destination, request)).phase, "blocked");
     assert.deepEqual((await readRecoveryWriteBlock(destination)).selection, inspected.selection);
     await assert.rejects(destination.run(sql`UPDATE namespace SET name='Blocked'`));
     assert.equal((await blockRecoveryWrites(destination, request)).changed, false);
     assert.equal((await activateRecoveryEpoch(destination, request)).changed, true);
+    assert.equal((await inspectRecoveryActivationProgress(destination, request)).phase, "active");
     assert.equal(
       (await readRecoveryEpochActivation(destination)).destinationIdentity.deviceId,
       destinationExpected.deviceId,
@@ -1115,6 +1124,9 @@ for (const driver of ["libsql", "wasm"]) {
     });
     assert.equal((await activateRecoveryEpoch(destination, request)).changed, false);
     const current = await readActiveRecoveryMaterialization(destination, destinationExpected);
+    const progress = await inspectRecoveryActivationProgress(destination, request);
+    assert.equal(progress.phase, "active");
+    assert.deepEqual(progress.selection, current);
     assert.deepEqual(
       current.effectSets.map((set) => set.id),
       [publication.id, `packed-active-set-${driver}`],
