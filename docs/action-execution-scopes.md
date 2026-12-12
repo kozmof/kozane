@@ -1,15 +1,16 @@
 # Action execution scopes
 
-The internal execution scope provides one rollback boundary for a root and its
-children. It is opt-in and does not activate stamping on application databases.
-Production log tables, application routing and guard activation remain pending.
+Action execution scopes keep a root and its children inside one rollback
+boundary. Trusted hosts opt into capture and recovery activation. Default
+application enrollment and routing remain pending.
 
 ## Use the public opt-in boundary
 
 `@kozane/core/actions` exposes version 3 service execution through the package
 export map. It provides `createServiceActionRegistryV3`, `createActionBindings`,
-`runActionGroup`, `composeActionsV3` and `withActionReplayTransaction`, with their
-public context, result, binding and error types. `CompositionOptionsV3` and
+`runActionGroup`, `composeActionsV3`, `withActionRecordingTransaction` and
+`withActionReplayTransaction`, with their public context, result, binding and error
+types. `CompositionOptionsV3` and
 `CompositionAccessV3` pin typed composition dispatch to version 3 inputs and
 syncable kinds.
 
@@ -372,6 +373,23 @@ captured manifest and commits it with repair rows and history. It preserves
 existing local metadata, upload records, other owners and card timestamps.
 Repair requests no generated ID or clock bindings. A no-op still records one
 execution and publishes an empty image manifest.
+
+To join host preflight and repair in one outer transaction, use
+`runCapturedInventoryRepairInSession`. Prepare the same repair options without
+`db`, then supply the live recording session.
+
+```ts
+const group = await withActionRecordingTransaction(db, (session) =>
+  runCapturedInventoryRepairInSession({ ...repairOptions, session }),
+);
+```
+
+The session runner records through the caller's root savepoint and retains images
+in that same transaction. Preflight reads can use `session.db` before recording.
+A root result remains provisional until the outer recording transaction resolves.
+An outer callback or commit failure rolls back repair, canonical history and image
+ownership together. See [recording sessions](#record-roots-inside-one-transaction)
+for sequential calls, savepoint failure handling and session lifetime.
 
 For existing local image files without a supplied catalog, pass
 `createDiscoveredActionHistoryImageCapture(trustedCaptureMetadata, root)` as
@@ -790,9 +808,48 @@ production capture routing still need integration.
 Migration 0019's fallback needs replacement before activation. These helpers do
 not enable mandatory SQL guards or route production writes.
 
+## Record roots inside one transaction
+
+Use `withActionRecordingTransaction` from `@kozane/core/actions` to record roots
+and trusted host bookkeeping under one outer commit. The callback receives
+`session.db` and `session.record`. Supply a fresh recording binding provider and
+the registry, invocation, context factory and persistence hooks for each root.
+
+```ts
+const result = await withActionRecordingTransaction(db, async (session) => {
+  await preflight(session.db);
+  const first = await session.record(firstRootOptions);
+  await session.record(secondRootOptions);
+  return first.invocation.id;
+});
+```
+
+Each awaited call uses an independent savepoint and fresh execution scope.
+Replay providers are refused before handler entry. A failed root rolls its SQL
+and publication records back before rejecting. A caller can handle that failure
+and explicitly record a later root with fresh bindings. Caught child failures
+still abort their whole root. No callback or root is retried automatically.
+
+Successful roots and host bookkeeping commit when the outer callback finishes.
+An uncaught callback failure or failed outer commit rolls them all back. Savepoint
+creation, release or cleanup failures latch an outer failure even when caught.
+`ActionRecordingCleanupError` preserves the root cause and cleanup failure with
+code `action-recording-cleanup`.
+
+Await roots sequentially and keep orchestration SQL outside active root calls.
+Reentrant or overlapping admission fails the outer transaction. An outstanding
+root is drained before rollback, and retained recording functions refuse calls
+after the callback ends. Connection flags are verified before outer commit.
+
+The transaction handle is trusted orchestration access for preflight and host-local
+bookkeeping. Captured roots still need their canonical hooks and owning image
+publication boundary. A recorded origin seen inside the callback remains subject
+to the outer commit. Default capture, enrollment, durable reply storage and sync
+policy remain separate work.
+
 ## Replay roots inside one transaction
 
-`actions/replay.ts` provides the internal `withActionReplayTransaction` boundary.
+`@kozane/core/actions` provides the opt-in `withActionReplayTransaction` boundary.
 Its callback receives a trusted transaction handle and a `replay` function. Pass
 the selected registry, root invocation, recorded binding provider, context factory
 and persistence hooks to `replay`. Each call uses a root savepoint and a fresh

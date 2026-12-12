@@ -15,6 +15,7 @@ export const captureSuites = Object.freeze([
   "packages/kozane/src/db/api/action-history-checkpoint-store.test.ts",
   "packages/kozane/src/db/api/action-history-checkpoint.test.ts",
   "packages/kozane/src/db/api/action-history-reader.test.ts",
+  "packages/kozane/src/db/api/action-recording.test.ts",
   "packages/kozane/src/lib/server/action-history-image-capture.portable.test.ts",
   "packages/kozane/src/db/api/action-history-capture.test.ts",
   "packages/kozane/src/db/api/action-history-later.test.ts",

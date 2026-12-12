@@ -5,9 +5,11 @@ import {
   runActionGroup,
   type ActionBindings,
   type ActionGroupResult,
+  type ActionFrameAccess,
+  type ActionRecordingSession,
   type LocalRecoveryHandlersV3,
 } from "@kozane/core/actions";
-import { createServiceContext, type DB, type ServiceContext } from "../../db/database.js";
+import { createServiceContext, type DB, type Tx, type ServiceContext } from "../../db/database.js";
 import { reserveAssetManifestInTx } from "../../db/api/asset-manifest.js";
 import { retainImageManifestInTx } from "../../lib/server/image-manifest-retention.js";
 import {
@@ -15,8 +17,7 @@ import {
   type ActionCaptureFactory,
 } from "../../lib/server/captured-action-images.js";
 
-export async function runCapturedInventoryRepair(options: {
-  readonly db: DB;
+type CapturedInventoryRepairOptions = {
   readonly root: string;
   readonly id: string;
   readonly schemaVersion: number;
@@ -25,9 +26,41 @@ export async function runCapturedInventoryRepair(options: {
   readonly recoveryHandlers: LocalRecoveryHandlersV3;
   readonly context?: ServiceContext;
   readonly capture: ActionCaptureFactory;
-}): Promise<ActionGroupResult> {
-  const { db, root, id, schemaVersion, effectSetId, bindings, recoveryHandlers, context, capture } =
-    options;
+};
+
+export function runCapturedInventoryRepair(
+  options: CapturedInventoryRepairOptions & { readonly db: DB },
+): Promise<ActionGroupResult> {
+  return runRepair(options);
+}
+
+/** The caller awaits the recording session's outer commit before reporting success. */
+export function runCapturedInventoryRepairInSession(
+  options: CapturedInventoryRepairOptions & { readonly session: ActionRecordingSession },
+): Promise<ActionGroupResult> {
+  return runRepair(options);
+}
+
+async function runRepair(
+  options: CapturedInventoryRepairOptions &
+    (
+      | { readonly db: DB; readonly session?: never }
+      | { readonly session: ActionRecordingSession; readonly db?: never }
+    ),
+): Promise<ActionGroupResult> {
+  const {
+    db,
+    session,
+    root,
+    id,
+    schemaVersion,
+    effectSetId,
+    bindings,
+    recoveryHandlers,
+    context,
+    capture,
+  } = options;
+  const record = session?.record.bind(session);
   if (typeof root !== "string" || !root || root.includes("\0"))
     throw Error("Repair requires a workspace root");
   const base = resolve(root);
@@ -53,20 +86,21 @@ export async function runCapturedInventoryRepair(options: {
       const retained = await retainImageManifestInTx(tx, base, owner);
       return [retained.record];
     },
-    execute: (persistence) =>
-      runActionGroup({
-        db,
+    execute: (persistence) => {
+      const group = {
         registry,
         schemaVersion,
         bindings,
         invocation: {
           id,
-          kind: "system.repair",
+          kind: "system.repair" as const,
           contractVersion: 3,
           input: { args: {}, body: { target: "inventories" } },
         },
-        createContext: (actions, db) => ({ actions, db, value }),
+        createContext: (actions: ActionFrameAccess, db: Tx) => ({ actions, db, value }),
         ...persistence,
-      }),
+      };
+      return record ? record(group) : runActionGroup({ ...group, db: db! });
+    },
   });
 }

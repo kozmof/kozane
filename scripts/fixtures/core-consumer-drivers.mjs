@@ -55,6 +55,7 @@ import {
   composeActionsV6,
   runActionGroup,
   withActionReplayTransaction,
+  withActionRecordingTransaction,
 } from "@kozane/core/actions";
 import {
   createDatabaseAdapter,
@@ -349,6 +350,55 @@ for (const driver of ["libsql", "wasm"]) {
     invalid.body.tables.card[0].partition_id = "missing-partition";
     invalid.body.tables.card[0].created_at = 12345;
     invalid.body.tables.card[0].updated_at = 12345;
+    const beforeRecording = await db.select().from(schema.cardTable);
+    let recordingSession;
+    const recordingResult = await withActionRecordingTransaction(db, async (session) => {
+      recordingSession = session;
+      const repairOptions = (id) => ({
+        schemaVersion,
+        registry,
+        bindings: bindings(),
+        createContext,
+        invocation: {
+          id,
+          kind: "system.repair",
+          contractVersion: 3,
+          input: { args: {}, body: { target: "inventories" } },
+        },
+      });
+      const first = await session.record(repairOptions(`packed-record-first-${driver}`));
+      await assert.rejects(
+        session.record({
+          ...repairOptions(`packed-record-failed-${driver}`),
+          invocation: {
+            id: `packed-record-failed-${driver}`,
+            kind: "system.import",
+            contractVersion: 3,
+            input: invalid,
+          },
+        }),
+      );
+      assert.deepEqual(await session.db.select().from(schema.cardTable), beforeRecording);
+      await session.record(repairOptions(`packed-record-last-${driver}`));
+      return first.invocation.id;
+    });
+    assert.equal(recordingResult, `packed-record-first-${driver}`);
+    assert.deepEqual(await db.select().from(schema.cardTable), beforeRecording);
+    await assert.rejects(
+      recordingSession.record({
+        schemaVersion,
+        registry,
+        bindings: bindings(),
+        createContext,
+        invocation: {
+          id: "closed-recording",
+          kind: "system.repair",
+          contractVersion: 3,
+          input: { args: {}, body: { target: "inventories" } },
+        },
+      }),
+      /closed/,
+    );
     await withActionReplayTransaction(db, async (session) => {
       await assert.rejects(
         session.replay({

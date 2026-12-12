@@ -140,8 +140,11 @@ export type CompositionOptionsV3<C, R extends CompositionReaders> = CompositionO
 >;
 export {
   withActionReplayTransaction,
+  withActionRecordingTransaction,
   ActionReplayCleanupError,
+  ActionRecordingCleanupError,
   type ActionReplaySession,
+  type ActionRecordingSession,
 } from "./actions/replay.js";
 
 export {

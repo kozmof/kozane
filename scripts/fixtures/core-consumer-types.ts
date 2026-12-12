@@ -66,6 +66,9 @@ import {
   composeActionsV5,
   composeActionsV6,
   withActionReplayTransaction,
+  withActionRecordingTransaction,
+  type ActionRecordingSession,
+  ActionRecordingCleanupError,
   type ActionInputsV3,
   type CompositionAccessV3,
   type CompositionOptionsV3,
@@ -1290,6 +1293,21 @@ const actionComposition: CompositionOptionsV3<typeof context, {}> = {
 };
 void composeActionsV3(actionComposition);
 void withActionReplayTransaction(db, (session) => session.replay(actionOptions));
+const recordingResult: Promise<string> = withActionRecordingTransaction(
+  db,
+  async (session: ActionRecordingSession) => {
+    void session.db.values;
+    // @ts-expect-error Recording sessions do not expose replay dispatch.
+    void session.replay;
+    // @ts-expect-error The owning transaction handle cannot be substituted.
+    session.db = db;
+    return (await session.record(actionOptions)).invocation.id;
+  },
+);
+void recordingResult;
+const recordingCleanup = new ActionRecordingCleanupError(new Error("root"), new Error("cleanup"));
+const recordingCleanupCode: "action-recording-cleanup" = recordingCleanup.code;
+void recordingCleanupCode;
 
 declare const batchRecovery: LocalRecoveryHandlersV4;
 declare const batchBody: CardBatchCreateInput;

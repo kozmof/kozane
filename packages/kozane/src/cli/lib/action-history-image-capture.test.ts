@@ -15,6 +15,10 @@ import {
   createServiceActionRegistryV3,
   runActionGroup,
   type ActionHistoryCaptureOptions,
+  withActionRecordingTransaction,
+  inspectActionHistoryOrigin,
+  readActionHistoryRoot,
+  type ActionRecordingSession,
 } from "@kozane/core/actions";
 import { migrations } from "@kozane/core/migrations";
 import {
@@ -25,7 +29,10 @@ import {
   type DatabaseHandle,
 } from "@kozane/core/database";
 import { createTestDB } from "../../test-utils/db.js";
-import { runCapturedInventoryRepair } from "./action-repair.js";
+import {
+  runCapturedInventoryRepair,
+  runCapturedInventoryRepairInSession,
+} from "./action-repair.js";
 import {
   inspectAssetManifest,
   reserveAssetManifest,
@@ -123,21 +130,129 @@ describe.each(["supplied", "discovered"] as const)("%s image catalog", (mode) =>
       "taskspaces.renameEntry": { recover },
       "taskspaces.removeEntry": { recover },
     };
+    const options = () => ({
+      root,
+      id: "repair-root",
+      schemaVersion: metadata.schemaVersion,
+      effectSetId: "repair-set",
+      bindings: createActionBindings({ mode: "record", now, allocateId: allocate }),
+      recoveryHandlers,
+      capture: capture({ ...metadata, id: "repair-set" }),
+    });
     const repair = (overrides: Partial<Parameters<typeof runCapturedInventoryRepair>[0]> = {}) =>
-      runCapturedInventoryRepair({
-        db,
-        root,
-        id: "repair-root",
-        schemaVersion: metadata.schemaVersion,
-        effectSetId: "repair-set",
-        bindings: createActionBindings({ mode: "record", now, allocateId: allocate }),
-        recoveryHandlers,
-        capture: capture({ ...metadata, id: "repair-set" }),
-        ...overrides,
-      });
-    return { now, allocate, recover, recoveryHandlers, repair };
+      runCapturedInventoryRepair({ db, ...options(), ...overrides });
+    const repairInSession = (
+      session: ActionRecordingSession,
+      overrides: Partial<Parameters<typeof runCapturedInventoryRepairInSession>[0]> = {},
+    ) => runCapturedInventoryRepairInSession({ session, ...options(), ...overrides });
+    return { now, allocate, recover, recoveryHandlers, repair, repairInSession };
   }
   const snapshot = () => state(db as unknown as SourceDB);
+
+  it("shares origin preflight, canonical repair and image ownership in one recording transaction", async () => {
+    const f = setup();
+    let writers = 0;
+    const owning = createDatabaseAdapter(new Proxy(db, {}), {
+      write: (work) => {
+        writers++;
+        return withTx(db, work);
+      },
+      read: (work) => withReadTx(db, (tx) => work(tx as unknown as DatabaseHandle)),
+    });
+    const expected = {
+      capture: { ...metadata, id: "repair-set" },
+      invocation: {
+        id: "repair-root",
+        kind: "system.repair",
+        contractVersion: 3,
+        input: { args: {}, body: { target: "inventories" } },
+      },
+      generated: {},
+    };
+    await withActionRecordingTransaction(owning, async (session) => {
+      expect((await inspectActionHistoryOrigin(session.db, expected)).status).toBe("absent");
+      await f.repairInSession(session);
+      expect((await inspectActionHistoryOrigin(session.db, expected)).status).toBe("recorded");
+      const fail = Error("Refuse completed repair publication");
+      const factory = capture({ ...metadata, id: "failed-set" });
+      await expect(
+        f.repairInSession(session, {
+          id: "failed-root",
+          effectSetId: "failed-set",
+          capture: async (publish) => {
+            const hooks = await factory(publish);
+            return {
+              ...hooks,
+              complete: async (tx, group) => {
+                await hooks.complete(tx, group);
+                throw fail;
+              },
+            };
+          },
+        }),
+      ).rejects.toBe(fail);
+      expect(await readActionHistoryRoot(session.db, "failed-root")).toBeNull();
+      expect(
+        (
+          await session.db.values(
+            sql`SELECT 1 FROM local_asset_manifest WHERE owner_id='failed-set'`,
+          )
+        ).length,
+      ).toBe(0);
+      await f.repairInSession(session, {
+        id: "last-root",
+        effectSetId: "last-set",
+        capture: capture({ ...metadata, id: "last-set" }),
+      });
+      await session.db.run(
+        sql`INSERT INTO taskspace_local VALUES('session-local','Retained','workspace_relative',9007199254740993)`,
+      );
+    });
+    expect(writers).toBe(1);
+    expect(
+      (await db.values(sql`SELECT root_id FROM action_effect_set ORDER BY root_id`)).map(
+        (row) => row[0],
+      ),
+    ).toEqual(["last-root", "repair-root"]);
+    expect(
+      (await inspectAssetManifest(db, { kind: "effect-set", id: "repair-set" })).manifest.entries,
+    ).toEqual([catalog.entries[1]]);
+    expect(
+      (await inspectAssetManifest(db, { kind: "effect-set", id: "last-set" })).manifest.entries,
+    ).toEqual([]);
+    expect((await db.values(sql`SELECT count(*) FROM action_capture_scope`))[0][0]).toBe(0);
+    expect((await db.values(sql`SELECT count(*) FROM sqlite_temp_schema`))[0][0]).toBe(0);
+    expect(f.now).not.toHaveBeenCalled();
+    expect(f.allocate).not.toHaveBeenCalled();
+  });
+
+  it.each(["callback", "commit"])(
+    "rolls session repair, history and image ownership back after outer %s failure",
+    async (phase) => {
+      const f = setup();
+      const before = await snapshot();
+      await expect(
+        withActionRecordingTransaction(db, async (session) => {
+          await f.repairInSession(session);
+          if (phase === "callback") throw Error("Outer orchestration refused");
+          await session.db.run(sql`CREATE TABLE session_parent(id TEXT PRIMARY KEY)`);
+          await session.db.run(
+            sql`CREATE TABLE session_deferred(id TEXT REFERENCES session_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+          );
+          await session.db.run(sql`INSERT INTO session_deferred VALUES('missing')`);
+        }),
+      ).rejects.toThrow();
+      expect(await snapshot()).toEqual(before);
+      expect(
+        (await db.values(sql`SELECT 1 FROM sqlite_schema WHERE name='session_deferred'`)).length,
+      ).toBe(0);
+      expect(await fs.readFile(join(root, catalog.entries[1].name), "utf8")).toBe(contents[1]);
+      await withActionRecordingTransaction(db, (session) => f.repairInSession(session));
+      expect(
+        (await inspectAssetManifest(db, { kind: "effect-set", id: "repair-set" })).record.state,
+      ).toBe("retained");
+    },
+  );
 
   it("retains required image bytes with a real canonical captured repair and no prototype tables", async () => {
     const f = setup(),

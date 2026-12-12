@@ -46,7 +46,7 @@ Import from these seven entry points. Private module paths are unsupported and m
 | `@kozane/core/database`   | Adapter registration, transactions, service context, and low-level records |
 | `@kozane/core/schema`     | Drizzle tables and relations                                               |
 | `@kozane/core/services`   | Resource operations and domain input validation                            |
-| `@kozane/core/actions` | Opt-in version 3–7 service groups, bindings, composition and replay savepoints |
+| `@kozane/core/actions` | Opt-in version 3–7 service groups, bindings, composition and recording/replay savepoints |
 | `@kozane/core/migrations` | Migration application, history checks, and schema comparison               |
 | `@kozane/core/recovery` | Shared reconstruction, content binding and projection validation, local snapshot capture, descriptor storage and asset requirements |
 
@@ -78,6 +78,12 @@ in one snapshot. It preserves exact sequence strings and full tagged effects
 and refuses pending or malformed history. Replay uses the original root
 invocation and its complete binding map. Hosts still select the baseline and
 materialization order and validate the complete projection.
+`withActionRecordingTransaction` groups sequential recording roots and trusted
+host preflight under one outer commit. Each root has its own savepoint. Escaping
+failures and failed commits roll back all roots, while failed savepoint cleanup
+prevents commit even when caught. See
+[recording sessions](../../docs/action-execution-scopes.md#record-roots-inside-one-transaction)
+for binding, ordering and lifetime rules.
 `inspectActionHistoryOrigin` matches an independently retained original invocation,
 complete bindings and capture metadata in one read snapshot. It reports matching
 recorded history or unused root and effect-set IDs and refuses conflicting
