@@ -2,7 +2,9 @@ import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { sql } from "drizzle-orm";
 import {
@@ -12,7 +14,6 @@ import {
   type DatabaseHandle,
 } from "@kozane/core/database";
 import {
-  describeActionHistoryCheckpointAssets,
   rememberActionHistoryCheckpoint,
   rememberRecoveryAssetCheckpoint,
 } from "@kozane/core/recovery";
@@ -26,10 +27,8 @@ import {
   reserveAssetManifest,
   releaseAssetManifest,
 } from "../../db/api/asset-manifest.js";
-import {
-  saveRegisteredActionHistoryCheckpointPayloads,
-  loadRegisteredActionHistoryCheckpointPayloads,
-} from "./action-history-checkpoint-payloads.js";
+import { saveRegisteredActionHistoryCheckpointPayloads } from "./action-history-checkpoint-payloads.js";
+import { describeRegisteredActionHistoryCheckpointAssets } from "./action-history-checkpoint-assets.js";
 import { saveRegisteredRecoveryAssetPayload } from "./recovery-asset-payload.js";
 import {
   reserveRegisteredRecoveryCheckpointImages,
@@ -87,15 +86,8 @@ async function fixture(later?: "rebase") {
       actions: source.sources.actions,
     },
   });
-  const loaded = await loadRegisteredActionHistoryCheckpointPayloads({ ...common, limits });
-  const assets = await describeActionHistoryCheckpointAssets(
-    {
-      localSnapshot: loaded.payloads.local,
-      sharedHistory: loaded.payloads.shared,
-      executions: loaded.payloads.executions,
-      actions: loaded.payloads.actions,
-      checkpoints: loaded.checkpoints,
-    },
+  const assets = await describeRegisteredActionHistoryCheckpointAssets(
+    { ...common, limits },
     catalog,
   );
   await rememberRecoveryAssetCheckpoint(db, assets.checkpoint);
@@ -108,8 +100,120 @@ async function fixture(later?: "rebase") {
     assetMaxBytes: assets.checkpoint.byteLength,
   };
   await saveRegisteredRecoveryAssetPayload({ ...options, input: assets.payload });
-  return { db, prior, catalog, contents, assets, options, checkpoints: loaded.checkpoints };
+  return {
+    db,
+    prior,
+    catalog,
+    contents,
+    assets,
+    options,
+    checkpoints: source.checkpoints,
+    checkpointOptions: { ...common, limits },
+  };
 }
+it("derives saved-checkpoint assets with isolated WASM validation", async () => {
+  const f = await fixture("rebase");
+  const { createTestDB: createWasm } =
+    await import("../../../../../scripts/database-parity/node-db.js");
+  expect(
+    await describeRegisteredActionHistoryCheckpointAssets(
+      {
+        ...f.checkpointOptions,
+        createValidationDatabase: async () => (await createWasm()) as unknown as typeof f.db,
+      },
+      f.catalog,
+    ),
+  ).toEqual(f.assets);
+});
+it("derives saved-checkpoint assets after restart without captured arrays or image reads", async () => {
+  const f = await fixture("rebase");
+  await fs.rename(join(root, ".kozane/assets/images"), join(root, ".kozane/assets/images.offline"));
+  const request = join(root, "asset-expectations.json");
+  await fs.writeFile(
+    request,
+    JSON.stringify({
+      url: `file:${join(root, "catalog.sqlite")}`,
+      root,
+      expected: f.checkpointOptions.expected,
+      limits: f.checkpointOptions.limits,
+      catalog: f.catalog,
+      assetCheckpoint: f.assets.checkpoint,
+    }),
+  );
+  const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
+  const output = execFileSync(
+    process.execPath,
+    [
+      "--import",
+      loader,
+      resolve("packages/kozane/src/test-utils/saved-checkpoint-assets-worker.ts"),
+      request,
+    ],
+    { encoding: "utf8", timeout: 15000 },
+  );
+  expect(output).toContain("without captured arrays or image reads");
+});
+it("owns saved-checkpoint asset inputs before loading and derives without reading image bytes", async () => {
+  const f = await fixture("rebase");
+  const owners = async () =>
+    (
+      await f.db.values(
+        sql`SELECT owner_kind,owner_id,manifest,state,CAST(created_at AS TEXT),CAST(verified_at AS TEXT),CAST(released_at AS TEXT) FROM local_asset_manifest ORDER BY owner_kind,owner_id`,
+      )
+    ).map((row) => [row[0], row[1], row[2], row[3], row[4], row[5], row[6]]);
+  const before = await owners();
+  await fs.rename(join(root, ".kozane/assets/images"), join(root, ".kozane/assets/images.offline"));
+  const catalog = structuredClone(f.catalog);
+  const options = { ...f.checkpointOptions, limits: { ...f.checkpointOptions.limits } };
+  const pending = describeRegisteredActionHistoryCheckpointAssets(options, catalog);
+  catalog.entries.length = 0;
+  options.root = join(root, "redirected");
+  options.limits.local = 1;
+  options.expected = { ...options.expected, deviceId: "changed" };
+  options.createValidationDatabase = async () => {
+    throw Error("Changed factory");
+  };
+  const derived = await pending;
+  expect(derived).toEqual(f.assets);
+  expect(await owners()).toEqual(before);
+  expect(derived.payload.manifest.entries.map((entry) => entry.name)).toContain(
+    f.catalog.entries[2].name,
+  );
+});
+it.each(["local", "shared", "executions", "actions"] as const)(
+  "refuses asset derivation from a missing saved %s source before SQL validation",
+  async (role) => {
+    const f = await fixture();
+    const areas = {
+      local: "checkpoints",
+      shared: "shared-history",
+      executions: "executions",
+      actions: "actions",
+    };
+    await fs.rm(join(root, ".kozane/recovery", areas[role], `${f.checkpoints[role].sha256}.json`));
+    const factory = vi.fn(() => createTestDB());
+    const owner = await inspectAssetManifest(f.db, f.prior);
+    await expect(
+      describeRegisteredActionHistoryCheckpointAssets(
+        { ...f.checkpointOptions, createValidationDatabase: factory },
+        f.catalog,
+      ),
+    ).rejects.toThrow("needs review");
+    expect(factory).not.toHaveBeenCalled();
+    expect(await inspectAssetManifest(f.db, f.prior)).toEqual(owner);
+  },
+);
+it("refuses a missing skipped-original image descriptor without changing prior protection", async () => {
+  const f = await fixture("rebase");
+  const prior = await inspectAssetManifest(f.db, f.prior);
+  await expect(
+    describeRegisteredActionHistoryCheckpointAssets(f.checkpointOptions, {
+      version: 1,
+      entries: f.catalog.entries.filter((_, index) => index !== 2),
+    }),
+  ).rejects.toThrow();
+  expect(await inspectAssetManifest(f.db, f.prior)).toEqual(prior);
+});
 it("protects saved canonical baseline, transient, input-only and local images after transfer release and cleanup", async () => {
   const f = await fixture(),
     reserved = await reserveRegisteredRecoveryCheckpointImages(f.options);

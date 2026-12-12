@@ -12,29 +12,29 @@ existing upload or transfer protection while preparing the asset payload.
 
 ## Derive the asset payload
 
-Pass the four source contents and their independently trusted descriptors.
-For saved checkpoints, use the complete loader's verified result. Supply a
-catalog of immutable image names, byte lengths and SHA-256 hashes.
+For saved checkpoints, call `describeRegisteredActionHistoryCheckpointAssets`
+from `lib/server/action-history-checkpoint-assets.ts`. Supply the independently
+trusted expected identity, four source read limits, validation database factory
+and a catalog of immutable image names, byte lengths and SHA-256 hashes.
 
 ```ts
-import {
-  describeActionHistoryCheckpointAssets,
-  rememberRecoveryAssetCheckpoint,
-} from "@kozane/core/recovery";
+import { rememberRecoveryAssetCheckpoint } from "@kozane/core/recovery";
 
-const loaded = await loadRegisteredActionHistoryCheckpointPayloads(options);
-const assets = await describeActionHistoryCheckpointAssets(
-  {
-    localSnapshot: loaded.payloads.local,
-    sharedHistory: loaded.payloads.shared,
-    executions: loaded.payloads.executions,
-    actions: loaded.payloads.actions,
-    checkpoints: loaded.checkpoints,
-  },
-  imageCatalog,
-);
+const assets = await describeRegisteredActionHistoryCheckpointAssets(options, imageCatalog);
 await rememberRecoveryAssetCheckpoint(db, assets.checkpoint);
 ```
+
+The host helper owns the catalog before loading any source. It reopens all four
+registered files through the complete checkpoint loader, including content hashes,
+isolated SQL validation and final file and catalog checks. It then derives the
+asset payload from those owned contents. Missing files and incomplete source
+chains refuse the result. Original captured arrays are not required after restart.
+Native and WASM validation databases are supported. The host owns their disposal.
+
+Derivation reads no image bytes, writes no catalog records and creates or releases
+no image owners. Keep registration and byte retention explicit, as shown below.
+The portable `describeActionHistoryCheckpointAssets` helper remains available for
+hosts that already own the four source contents and their trusted descriptors.
 
 The producer copies and parses every source, descriptor and catalog entry before
 hashing yields. It verifies all four content hashes and nested source bindings.
