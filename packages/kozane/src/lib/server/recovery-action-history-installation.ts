@@ -7,6 +7,7 @@ import {
   verifyRecoveryActivation,
   blockRecoveryWrites,
   activateRecoveryEpoch,
+  readRecoveryEpochActivation,
   parseLocalRecoveryIdentity,
   type RecoveryActionHistoryOptions,
 } from "@kozane/core/recovery";
@@ -41,6 +42,34 @@ export function blockStagedRecoveryWrites(options: StagedRecoveryBundleOptions) 
 /** Activate verified staged recovery only for canonical captured writes. */
 export function activateStagedRecoveryEpoch(options: StagedRecoveryBundleOptions) {
   return install(options, (db, _factory, request) => activateRecoveryEpoch(db, request));
+}
+/** Resume the separately committed history, bookkeeping, block and activation phases from destination artifacts. */
+export function activateStagedRecoveryDestination(options: StagedRecoveryBundleOptions) {
+  return install(options, async (db, factory, request) => {
+    if (await readRecoveryEpochActivation(db)) {
+      const activation = await activateRecoveryEpoch(db, request);
+      return Object.freeze({
+        activation,
+        historyChanged: false,
+        materializationChanged: false,
+        writeBlockChanged: false,
+        activationChanged: activation.changed,
+        changed: activation.changed,
+      });
+    }
+    const history = await installRecoveryActionHistory(db, factory, request);
+    const materialization = await installRecoveryMaterialization(db, request);
+    const block = await blockRecoveryWrites(db, request);
+    const activation = await activateRecoveryEpoch(db, request);
+    return Object.freeze({
+      activation,
+      historyChanged: history.changed,
+      materializationChanged: materialization.changed,
+      writeBlockChanged: block.changed,
+      activationChanged: activation.changed,
+      changed: history.changed || materialization.changed || block.changed || activation.changed,
+    });
+  });
 }
 async function install<T>(
   options: StagedRecoveryBundleOptions,

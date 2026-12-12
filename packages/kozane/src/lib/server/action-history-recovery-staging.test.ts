@@ -51,6 +51,7 @@ import {
   verifyStagedRecoveryActivation,
   blockStagedRecoveryWrites,
   activateStagedRecoveryEpoch,
+  activateStagedRecoveryDestination,
 } from "./recovery-action-history-installation.js";
 
 vi.mock("./recovery-bundle-installation.js", async (original) => ({
@@ -492,6 +493,231 @@ it("refuses temporary destination artifacts before installing rows or image pins
   expect(await count(f.destination, "local_asset_manifest")).toBe(0);
   expect(await fs.readFile(pending, "utf8")).toBe("Interrupted evidence");
 });
+it.each(["complete", "shared-only"] as const)(
+  "activates a staged %s destination through the combined workflow and preserves later capture",
+  async (mode) => {
+    const f = await fixture(mode);
+    await stage(f.options);
+    await fs.rename(join(f.sourceRoot, ".kozane"), join(f.sourceRoot, "offline"));
+    const options = { ...f.options, db: f.destination, root: f.destinationRoot };
+    const input = {
+      ...options,
+      expected: { ...options.expected },
+      destinationExpected: { ...options.destinationExpected },
+    };
+    f.validate.mockImplementationOnce(async () => {
+      input.root = join(root, "redirected");
+      input.mode = mode === "complete" ? "shared-only" : "complete";
+      input.expected.deviceId = "changed";
+      input.destinationExpected.deviceId = "changed";
+      input.checkpoint = { ...input.checkpoint, sha256: "f".repeat(64) };
+      return createTestDB();
+    });
+    const result = await activateStagedRecoveryDestination(input);
+    expect(result).toMatchObject({
+      historyChanged: true,
+      materializationChanged: true,
+      writeBlockChanged: true,
+      activationChanged: true,
+      changed: true,
+    });
+    expect(result.activation.destinationIdentity).toEqual(options.destinationExpected);
+    const recover = async () => {
+      throw Error("Unexpected filesystem action");
+    };
+    const registry = createServiceActionRegistryV3({
+      "taskspaces.createFile": { recover },
+      "taskspaces.saveFile": { recover },
+      "taskspaces.createDirectory": { recover },
+      "taskspaces.renameEntry": { recover },
+      "taskspaces.removeEntry": { recover },
+    });
+    await composeActionsV3({
+      db: f.destination,
+      id: "combined-active-root",
+      schemaVersion: migrations.at(-1)!.idx,
+      registry,
+      value: createServiceContext(),
+      readers: {},
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => "combined-active-child",
+        now: () => {
+          throw Error("Unexpected clock");
+        },
+      }),
+      operation: async (actions) => {
+        await actions.dispatch(["rename"], "namespaces.rename", {
+          args: { namespaceId: "n" },
+          body: { name: "After combined activation" },
+        });
+      },
+      ...createActionHistoryCaptureHooks({
+        id: "combined-active-set",
+        source: "origin",
+        deviceId: options.destinationExpected.deviceId,
+        epochId: options.destinationExpected.epochId,
+        schemaVersion: migrations.at(-1)!.idx,
+        hlc: "combined-active",
+      }),
+    });
+    const before = await recoveryState(f.destinationRoot);
+    expect(await activateStagedRecoveryDestination(options)).toMatchObject({
+      historyChanged: false,
+      materializationChanged: false,
+      writeBlockChanged: false,
+      activationChanged: false,
+      changed: false,
+    });
+    expect(await recoveryState(f.destinationRoot)).toEqual(before);
+    const checkpoint = await captureActiveRecoveryCheckpoint(
+      f.destination,
+      options.destinationExpected,
+      "after-combined",
+    );
+    expect(checkpoint.shared.payload.selection.effectSets.map((set) => set.id)).toEqual([
+      "later",
+      "combined-active-set",
+    ]);
+  },
+  120_000,
+);
+it("activates a staged WASM destination through the combined workflow", async () => {
+  const f = await fixture("shared-only");
+  const { createTestDB: createWasm } =
+    await import("../../../../../scripts/database-parity/node-db.js");
+  const destination = (await createWasm()) as unknown as typeof f.destination;
+  const createValidationDatabase = async () =>
+    (await createWasm()) as unknown as typeof f.destination;
+  await stage({ ...f.options, destination, createValidationDatabase });
+  await fs.rename(join(f.sourceRoot, ".kozane"), join(f.sourceRoot, "offline"));
+  const options = {
+    ...f.options,
+    root: f.destinationRoot,
+    db: destination,
+    createValidationDatabase,
+  };
+  expect(await activateStagedRecoveryDestination(options)).toMatchObject({
+    historyChanged: true,
+    materializationChanged: true,
+    writeBlockChanged: true,
+    activationChanged: true,
+    changed: true,
+  });
+  expect(await count(destination, "recovery_epoch_activation")).toBe(1);
+  expect(await count(destination, "action_capture_scope")).toBe(0);
+  expect((await activateStagedRecoveryDestination(options)).changed).toBe(false);
+  await expect(
+    destination.run(sql`INSERT INTO scope VALUES('uncaptured','Refused')`),
+  ).rejects.toThrow();
+}, 120_000);
+it("refuses artifact replacement between combined activation phases and retains committed history", async () => {
+  const f = await fixture("shared-only");
+  await stage(f.options);
+  const path = f.destinationIndex;
+  let replaced = false;
+  const db = createDatabaseAdapter(new Proxy(f.destination, {}), {
+    read: (work) => withReadTx(f.destination, (tx) => work(tx as unknown as DatabaseHandle)),
+    write: (work) =>
+      withTx(f.destination, async (tx) => {
+        const result = await work(tx);
+        if (
+          !replaced &&
+          (await tx.values(sql`SELECT 1 FROM action LIMIT 1`)).length &&
+          !(await tx.values(sql`SELECT 1 FROM recovery_materialization_installation`)).length
+        ) {
+          replaced = true;
+          const bytes = await fs.readFile(path);
+          await fs.rename(path, `${path}.prior`);
+          await fs.writeFile(path, bytes);
+        }
+        return result;
+      }),
+  });
+  const options = { ...f.options, db: f.destination, root: f.destinationRoot };
+  await expect(activateStagedRecoveryDestination({ ...options, db })).rejects.toThrow(
+    "identity changed",
+  );
+  expect(replaced).toBe(true);
+  expect(await count(f.destination, "action")).toBeGreaterThan(0);
+  expect(await count(f.destination, "recovery_materialization_installation")).toBe(0);
+  expect(await count(f.destination, "recovery_write_block")).toBe(0);
+  expect(await count(f.destination, "recovery_epoch_activation")).toBe(0);
+  const history = await recoveryState(f.destinationRoot);
+  expect(await activateStagedRecoveryDestination(options)).toMatchObject({
+    historyChanged: false,
+    materializationChanged: true,
+    writeBlockChanged: true,
+    activationChanged: true,
+    changed: true,
+  });
+  const after = await recoveryState(f.destinationRoot);
+  for (const table of [
+    "action",
+    "action_effect_set",
+    "action_execution",
+    "action_effect",
+    "sqlite_sequence",
+  ])
+    expect(after.tables[table]).toEqual(history.tables[table]);
+  expect(existsSync(`${path}.prior`)).toBe(true);
+}, 120_000);
+it.each(["history", "materialization", "block", "activation"] as const)(
+  "resumes combined activation after the %s commit fails",
+  async (phase) => {
+    const f = await fixture("shared-only");
+    await stage(f.options);
+    await fs.rename(join(f.sourceRoot, ".kozane"), join(f.sourceRoot, "offline"));
+    const before = await recoveryState(f.destinationRoot);
+    let attempted = false;
+    const table = {
+      history: "action",
+      materialization: "recovery_materialization_installation",
+      block: "recovery_write_block",
+      activation: "recovery_epoch_activation",
+    }[phase];
+    const db = createDatabaseAdapter(new Proxy(f.destination, {}), {
+      read: (work) => withReadTx(f.destination, (tx) => work(tx as unknown as DatabaseHandle)),
+      write: (work) =>
+        withTx(f.destination, async (tx) => {
+          const value = await work(tx);
+          if ((await tx.values(sql`SELECT 1 FROM ${sql.identifier(table)} LIMIT 1`)).length) {
+            attempted = true;
+            await tx.run(sql`CREATE TABLE staged_commit_parent(id TEXT PRIMARY KEY)`);
+            await tx.run(
+              sql`CREATE TABLE staged_commit_child(id TEXT REFERENCES staged_commit_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+            );
+            await tx.run(sql`INSERT INTO staged_commit_child VALUES('missing')`);
+          }
+          return value;
+        }),
+    });
+    const options = { ...f.options, root: f.destinationRoot, db: f.destination };
+    await expect(activateStagedRecoveryDestination({ ...options, db })).rejects.toThrow();
+    expect(attempted).toBe(true);
+    expect(await count(f.destination, "recovery_epoch_activation")).toBe(0);
+    expect(await count(f.destination, "recovery_materialization")).toBe(0);
+    expect(Number(await count(f.destination, "action")) > 0).toBe(phase !== "history");
+    expect(await count(f.destination, "recovery_materialization_installation")).toBe(
+      ["block", "activation"].includes(phase) ? 1 : 0,
+    );
+    expect(await count(f.destination, "recovery_write_block")).toBe(phase === "activation" ? 1 : 0);
+    if (phase === "history") expect(await recoveryState(f.destinationRoot)).toEqual(before);
+    const retried = await activateStagedRecoveryDestination(options);
+    expect(retried).toMatchObject({
+      historyChanged: phase === "history",
+      materializationChanged: ["history", "materialization"].includes(phase),
+      writeBlockChanged: phase !== "activation",
+      activationChanged: true,
+      changed: true,
+    });
+    const finished = await recoveryState(f.destinationRoot);
+    expect((await activateStagedRecoveryDestination(options)).changed).toBe(false);
+    expect(await recoveryState(f.destinationRoot)).toEqual(finished);
+    expect(finished.definitions).toEqual(before.definitions);
+  },
+  120_000,
+);
 it.each(["complete", "shared-only"] as const)(
   "retains successive activated checkpoints through failed file saves in %s mode",
   async (mode) => {

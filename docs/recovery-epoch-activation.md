@@ -4,6 +4,48 @@ Activate a verified recovery destination for canonical capture. Shared rows stay
 protected from direct writes. Captured handlers can change shared rows, and their
 publication phase can append history in the same transaction.
 
+## Resume activation from staged artifacts
+
+After [destination staging](action-history-recovery-staging.md), call
+`activateStagedRecoveryDestination` from
+`lib/server/recovery-action-history-installation.ts` to coordinate history
+restoration, initial bookkeeping, write blocking and captured-write activation.
+Supply the same independently trusted bundle and receiving identities, explicit
+mode, nine read limits and validation database factory used by the individual
+steps below. The source workspace can be offline.
+Native and WASM destinations and isolated validation databases are supported.
+
+```ts
+const result = await activateStagedRecoveryDestination({
+  db: destination,
+  root: destinationRoot,
+  checkpoint,
+  expected: originatingIdentity,
+  destinationExpected,
+  mode: "shared-only",
+  createValidationDatabase,
+  ...readLimits,
+});
+```
+
+The workflow owns inputs before asynchronous work and retains directory and all
+nine artifact identities across phases. Each phase verifies protected images and
+SQL state under its writer lock. Phases commit separately. A later failure keeps
+earlier committed progress for explicit retry and returns no complete result.
+Failed activation leaves its earlier write block intact.
+
+The immutable result contains `activation`, `historyChanged`,
+`materializationChanged`, `writeBlockChanged`, `activationChanged` and overall
+`changed`. Matching retries reuse committed phases without rewriting their
+observations or sequence counters. An already active destination is acknowledged
+through activation verification directly, preserving later captured history and
+current materialization. Every retry rechecks destination artifacts and images.
+
+The workflow grants only canonical capture admission at the final activation
+phase. Default application enrollment and transitions to another epoch remain
+separate work. The individual boundaries below remain available for hosts that
+coordinate phases themselves.
+
 ## Activate the blocked destination
 
 Complete [staging](action-history-recovery-staging.md),
