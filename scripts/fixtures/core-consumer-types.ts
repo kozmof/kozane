@@ -50,6 +50,9 @@ import {
   createActionBindings,
   createActionHistoryCaptureHooks,
   readActionHistoryRoot,
+  inspectActionHistoryOrigin,
+  type ActionHistoryOriginExpectation,
+  type ActionHistoryOriginInspection,
   effectAssetNames,
   selectAssetManifest,
   type ActionHistoryCaptureReceipt,
@@ -1407,6 +1410,43 @@ void readActionHistoryRoot(db, "root").then((history) => {
   // @ts-expect-error Returned set inventories are immutable.
   history.effectSets.push({});
 });
+
+const originExpectation: ActionHistoryOriginExpectation = {
+  capture: {
+    id: "origin-set",
+    source: "origin",
+    deviceId: "device",
+    epochId: "epoch",
+    hlc: "1:0",
+    schemaVersion: 45,
+  },
+  invocation: {
+    id: "root",
+    kind: "system.repair",
+    contractVersion: 3,
+    input: { args: {}, body: { target: "inventories" } },
+  },
+  generated: {},
+};
+void inspectActionHistoryOrigin(db, originExpectation).then(
+  (result: ActionHistoryOriginInspection) => {
+    if (result.status === "recorded") {
+      const sequence: string = result.history.root.seq;
+      void sequence;
+      void result.origin.execution;
+      // @ts-expect-error Recorded snapshots are immutable.
+      result.origin.id = "changed";
+    } else {
+      // @ts-expect-error Absence carries no retained history.
+      void result.history;
+    }
+  },
+);
+void withReadTx(db, (tx) => inspectActionHistoryOrigin(tx, originExpectation));
+void withTx(db, (tx) => inspectActionHistoryOrigin(tx, originExpectation));
+// @ts-expect-error Origin expectations cannot describe later replay sources.
+const laterOriginSource: ActionHistoryOriginExpectation["capture"]["source"] = "rebase";
+void laterOriginSource;
 
 const canonicalHistorySelection: ActionHistoryCheckpointSelection = {
   baseline: { id: "baseline", projection: sharedProjection },

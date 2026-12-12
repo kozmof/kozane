@@ -78,6 +78,11 @@ in one snapshot. It preserves exact sequence strings and full tagged effects
 and refuses pending or malformed history. Replay uses the original root
 invocation and its complete binding map. Hosts still select the baseline and
 materialization order and validate the complete projection.
+`inspectActionHistoryOrigin` matches an independently retained original invocation,
+complete bindings and capture metadata in one read snapshot. It reports matching
+recorded history or unused root and effect-set IDs and refuses conflicting
+requests. See [origin inspection](../../docs/action-history-storage.md#match-a-retained-origin-request)
+for retry and snapshot limits.
 `captureActionHistoryCheckpoint` in the recovery entry captures matching local
 rows, selected canonical effects, actual executions and original actions in one
 read snapshot. Supply a trusted baseline and ordered expected counts. The helper

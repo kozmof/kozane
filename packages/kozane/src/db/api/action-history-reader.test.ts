@@ -11,7 +11,13 @@ import { createActionHistoryCaptureHooks } from "../../../../core/src/actions/hi
 import { defineActionRegistry } from "../../../../core/src/actions/registry.js";
 import { createActionBindings } from "../../../../core/src/actions/bindings.js";
 import { runActionGroup } from "../../../../core/src/actions/execution.js";
-import { readActionHistoryRoot } from "../../../../core/src/actions/history-reader.js";
+import {
+  readActionHistoryRoot,
+  inspectActionHistoryOrigin,
+  type ActionHistoryOriginExpectation,
+} from "../../../../core/src/actions/history-reader.js";
+import type { ActionGroupResult } from "../../../../core/src/actions/execution.js";
+import { migrations } from "../../../../core/src/generated/migrations.js";
 import { createRowProjection } from "../../../../core/src/actions/projection.js";
 import { sharedRecoveryPlan } from "../../../../core/src/actions/shared-recovery.js";
 import {
@@ -19,6 +25,199 @@ import {
   captureHistoryWriterState as state,
   captureHistorySharedRows,
 } from "../../test-utils/action-history-writer.js";
+
+function originExpectation(
+  group: Pick<ActionGroupResult, "invocation" | "generated">,
+): ActionHistoryOriginExpectation {
+  return {
+    capture: {
+      id: `${group.invocation.id}-set`,
+      source: "origin",
+      deviceId: "device",
+      epochId: "epoch",
+      hlc: "1:0",
+      schemaVersion: migrations.at(-1)!.idx,
+    },
+    invocation: group.invocation,
+    generated: group.generated,
+  };
+}
+
+it("matches original requests after later runs without changing exact history or SQL state", async () => {
+  const f = await fixture();
+  await f.db.run(sql`INSERT INTO sqlite_sequence(name,seq) VALUES('action',9007199254740992)`);
+  const original = await f.run({ capture: true });
+  await f.run({ later: { source: "rebase", original }, skipNoop: true, childName: "Later" });
+  const before = await state(f.db);
+  const expected = originExpectation(original);
+  const result = await inspectActionHistoryOrigin(f.db, {
+    ...expected,
+    generated: Object.fromEntries(Object.entries(expected.generated).reverse()),
+  });
+  expect(result.status).toBe("recorded");
+  if (result.status !== "recorded") throw Error("Missing recorded origin");
+  expect(result.history.root.seq).toBe("9007199254740993");
+  expect(result.origin.id).toBe(expected.capture.id);
+  expect(result.origin.source).toBe("origin");
+  expect(result.history.effectSets).toHaveLength(2);
+  expect(result.origin.execution.executions).toHaveLength(3);
+  expect(Object.isFrozen(result)).toBe(true);
+  expect(Object.isFrozen(result.origin.effects)).toBe(true);
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("reports absence only when both root and requested effect-set identities are unused", async () => {
+  const f = await fixture();
+  const original = await f.run({ empty: true });
+  const expected = originExpectation(original);
+  const missing = {
+    ...expected,
+    capture: { ...expected.capture, id: "missing-set" },
+    invocation: { ...expected.invocation, id: "missing-root" },
+  };
+  const before = await state(f.db);
+  expect(await inspectActionHistoryOrigin(f.db, missing)).toEqual({ status: "absent" });
+  await expect(
+    inspectActionHistoryOrigin(f.db, { ...missing, capture: expected.capture }),
+  ).rejects.toThrow("already in use");
+  await expect(
+    inspectActionHistoryOrigin(f.db, {
+      ...expected,
+      invocation: { ...expected.invocation, id: original.executions[1].id },
+    }),
+  ).rejects.toThrow("root ID");
+  const result = await inspectActionHistoryOrigin(f.db, expected);
+  expect(result.status === "recorded" && result.origin.effects).toEqual([]);
+  expect(await state(f.db)).toEqual(before);
+});
+
+it.each(["publication", "commit"])(
+  "reports an unused request after failed %s rolls history back",
+  async (failure) => {
+    const f = await fixture();
+    const before = await state(f.db);
+    let expected: ActionHistoryOriginExpectation | undefined;
+    await expect(
+      f.run({
+        mutate: (publication) => {
+          expected = originExpectation(publication);
+        },
+        publish:
+          failure === "publication"
+            ? async () => {
+                throw Error("Publication refused");
+              }
+            : undefined,
+        commitFailure: failure === "commit",
+      }),
+    ).rejects.toThrow();
+    expect(expected).toBeDefined();
+    expect(await inspectActionHistoryOrigin(f.db, expected!)).toEqual({ status: "absent" });
+    expect(await state(f.db)).toEqual(before);
+  },
+);
+
+it("refuses mismatched request contents, complete bindings and capture identities", async () => {
+  const f = await fixture();
+  const original = await f.run({ capture: true });
+  const expected = originExpectation(original);
+  const firstBinding = Object.keys(expected.generated)[0];
+  const before = await state(f.db);
+  const conflicts: ActionHistoryOriginExpectation[] = [
+    ...["id", "deviceId", "epochId", "hlc"].map((field) => ({
+      ...expected,
+      capture: { ...expected.capture, [field]: "different" },
+    })),
+    { ...expected, invocation: { ...expected.invocation, kind: "different" } },
+    { ...expected, invocation: { ...expected.invocation, contractVersion: 2 } },
+    { ...expected, invocation: { ...expected.invocation, input: { changed: true } } },
+    { ...expected, generated: {} },
+    {
+      ...expected,
+      generated: {
+        ...expected.generated,
+        [firstBinding]: { type: "child-id", value: "different" },
+      },
+    },
+    {
+      ...expected,
+      generated: { ...expected.generated, extra: { type: "clock", value: 1 } },
+    },
+  ];
+  for (const conflict of conflicts)
+    await expect(inspectActionHistoryOrigin(f.db, conflict)).rejects.toThrow("trusted request");
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("owns trusted expectations before waiting for one read and reuses supplied transactions", async () => {
+  const f = await fixture();
+  const original = await f.run();
+  const trusted = originExpectation(original);
+  const expected = {
+    capture: { ...trusted.capture },
+    invocation: { ...trusted.invocation },
+    generated: { ...trusted.generated },
+  };
+  const read = vi.fn();
+  const write = vi.fn(async () => {
+    throw Error("Unexpected writer");
+  });
+  const db = createDatabaseAdapter(new Proxy(f.db, {}), {
+    read: (work) => {
+      read();
+      expected.capture.id = "changed";
+      expected.invocation.input = { changed: true };
+      expected.generated[Object.keys(expected.generated)[0]] = { type: "clock", value: 99 };
+      return withReadTx(f.db, (tx) => work(tx as unknown as DatabaseHandle));
+    },
+    write,
+  });
+  expect((await inspectActionHistoryOrigin(db, expected)).status).toBe("recorded");
+  expect(read).toHaveBeenCalledOnce();
+  expect(write).not.toHaveBeenCalled();
+  await withReadTx(f.db, async (tx) => {
+    expect((await inspectActionHistoryOrigin(tx, originExpectation(original))).status).toBe(
+      "recorded",
+    );
+  });
+  const before = await state(f.db);
+  const stopped = Error("Outer rollback");
+  await expect(
+    withTx(f.db, async (tx) => {
+      expect((await inspectActionHistoryOrigin(tx, originExpectation(original))).status).toBe(
+        "recorded",
+      );
+      throw stopped;
+    }),
+  ).rejects.toThrow("Outer rollback");
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("rejects malformed trusted expectations before opening SQL or invoking accessors", async () => {
+  const f = await fixture();
+  const original = await f.run();
+  const expected = originExpectation(original);
+  const read = vi.fn(),
+    write = vi.fn(),
+    getter = vi.fn();
+  const db = createDatabaseAdapter(new Proxy(f.db, {}), { read, write });
+  const malformed = [
+    { ...expected, extra: true },
+    { ...expected, capture: { ...expected.capture, source: "rebase" } },
+    { ...expected, capture: { ...expected.capture, schemaVersion: 39 } },
+    { ...expected, capture: { ...expected.capture, deviceId: "bad\0id" } },
+    { ...expected, generated: { invalid: { type: "clock", value: 1.5 } } },
+    { ...expected, invocation: { ...expected.invocation, input: { invalid: NaN } } },
+    Object.defineProperty({ ...expected }, "capture", { enumerable: true, get: getter }),
+  ];
+  for (const input of malformed)
+    await expect(
+      inspectActionHistoryOrigin(db, input as ActionHistoryOriginExpectation),
+    ).rejects.toThrow();
+  expect(read).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  expect(getter).not.toHaveBeenCalled();
+});
 
 it("reads canonical originals, executions and full effects without changing database state", async () => {
   const f = await fixture(),
@@ -173,6 +372,9 @@ it("refuses a pending execution set instead of returning partial history", async
   await expect(readActionHistoryRoot(f.db, original.invocation.id)).rejects.toThrow(
     "completed execution sets",
   );
+  await expect(inspectActionHistoryOrigin(f.db, originExpectation(original))).rejects.toThrow(
+    "completed execution sets",
+  );
   expect(await state(f.db)).toEqual(before);
 });
 
@@ -230,6 +432,7 @@ it.each([
   await withTx(f.db, (tx) => corrupt(tx, table, change));
   const before = await state(f.db);
   await expect(readActionHistoryRoot(f.db, original.invocation.id)).rejects.toThrow();
+  await expect(inspectActionHistoryOrigin(f.db, originExpectation(original))).rejects.toThrow();
   expect(await state(f.db)).toEqual(before);
 });
 

@@ -269,6 +269,60 @@ verify a complete shared state. Recovery still needs a trusted baseline,
 independently chosen sets and full projection reconstruction and validation.
 The reader supplies no workspace, epoch, image-file or replay authority.
 
+## Match a retained origin request
+
+Use `inspectActionHistoryOrigin` from `@kozane/core/actions` to check an
+independently retained request after an interrupted caller. Supply its original
+invocation, complete generated binding map and capture metadata. The capture
+source must be `origin` and its schema version must match the bundled schema.
+Retain these expectations independently rather than deriving them from the
+records being checked.
+
+An inventory repair needs no generated bindings.
+
+```ts
+const inspection = await inspectActionHistoryOrigin(db, {
+  capture: {
+    id: trustedEffectSetId,
+    source: "origin",
+    deviceId: trustedDeviceId,
+    epochId: trustedEpochId,
+    hlc: trustedHlc,
+    schemaVersion: trustedSchemaVersion,
+  },
+  invocation: {
+    id: trustedRootId,
+    kind: "system.repair",
+    contractVersion: 3,
+    input: { args: {}, body: { target: "inventories" } },
+  },
+  generated: {},
+});
+```
+
+A matching origin returns immutable `status: "recorded"`, `history` and `origin`.
+The full retained history includes later runs. Matching always compares the
+original root input and complete bindings, including allocations unused by later
+runs. It also compares the root kind, contract, originating device, epoch, HLC and
+origin effect-set ID. JSON object key order does not affect matching. Exact
+first-record sequences and tagged row images remain available in `history`.
+
+`status: "absent"` is returned only when both the root and requested effect-set
+IDs are unused in the inspected snapshot. A child ID, identity collision,
+mismatched request, partial history or malformed record refuses inspection.
+Malformed expectations are rejected before SQL access without invoking getters.
+
+A database opens one read snapshot. Existing read or owning transactions reuse
+their snapshot. Inspection performs no writes or callbacks. A recorded result
+inside an owning transaction does not establish that its commit will succeed.
+Absence can become stale after the snapshot ends. Retry coordination must still
+serialize execution and handle identity collisions.
+
+This inspection verifies retained canonical SQL history. It does not recover the
+original handler reply, verify image files, establish the current materialization
+selection or provide a hub acceptance receipt. Default capture enrollment and
+automatic retry remain separate work.
+
 ## Capture a canonical recovery checkpoint
 
 Use `captureActionHistoryCheckpoint` from `@kozane/core/recovery` to combine

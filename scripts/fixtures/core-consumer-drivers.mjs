@@ -40,6 +40,7 @@ import {
   createActionBindings,
   createActionHistoryCaptureHooks,
   readActionHistoryRoot,
+  inspectActionHistoryOrigin,
   effectAssetNames,
   selectAssetManifest,
   createServiceActionRegistryV3,
@@ -766,6 +767,43 @@ for (const driver of ["libsql", "wasm"]) {
     assert.equal(retained.effectSets[0].source, "origin");
     assert.ok(retained.effectSets[0].effects.length > 0);
     assert.equal(await readActionHistoryRoot(db, "absent-history-root"), null);
+    const originExpected = {
+      capture: {
+        id: `packed-capture-${driver}`,
+        source: "origin",
+        deviceId: "packed-device",
+        epochId: "packed-epoch",
+        hlc: "1:0",
+        schemaVersion,
+      },
+      invocation: captured.invocation,
+      generated: captured.generated,
+    };
+    const originInspection = await inspectActionHistoryOrigin(db, originExpected);
+    assert.equal(originInspection.status, "recorded");
+    assert.equal(originInspection.origin.id, originExpected.capture.id);
+    assert.deepEqual(originInspection.history, retained);
+    assert.ok(Object.isFrozen(originInspection));
+    await assert.rejects(
+      inspectActionHistoryOrigin(db, {
+        ...originExpected,
+        capture: { ...originExpected.capture, hlc: "different" },
+      }),
+    );
+    await assert.rejects(
+      inspectActionHistoryOrigin(db, {
+        ...originExpected,
+        invocation: { ...originExpected.invocation, id: "absent-history-root" },
+      }),
+    );
+    assert.deepEqual(
+      await inspectActionHistoryOrigin(db, {
+        ...originExpected,
+        capture: { ...originExpected.capture, id: "absent-history-set" },
+        invocation: { ...originExpected.invocation, id: "absent-history-root" },
+      }),
+      { status: "absent" },
+    );
     await withActionReplayTransaction(db, (session) =>
       session.replay({
         registry,
@@ -789,6 +827,10 @@ for (const driver of ["libsql", "wasm"]) {
       }),
     );
     assert.equal((await readActionHistoryRoot(db, retained.root.id)).effectSets.length, 2);
+    const laterInspection = await inspectActionHistoryOrigin(db, originExpected);
+    assert.equal(laterInspection.status, "recorded");
+    assert.equal(laterInspection.history.effectSets.length, 2);
+    assert.deepEqual(laterInspection.origin, originInspection.origin);
     const canonicalCheckpoint = await captureActionHistoryCheckpoint(
       db,
       {

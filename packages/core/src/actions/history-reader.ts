@@ -4,7 +4,10 @@ import { withReadTx, type DB, type Tx, type ReadTx } from "../database.js";
 import { isDatabaseHandle } from "../database-handles.js";
 import { migrations } from "../generated/migrations.js";
 import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
-import { id, integer, json } from "./recovery-action-data.js";
+import { bindings, fields, id, integer, invocation, json } from "./recovery-action-data.js";
+import type { ActionBindingMap } from "./bindings.js";
+import type { ActionInvocation } from "./execution.js";
+import type { ActionHistoryCaptureOptions } from "./history-capture.js";
 import { requireRecoveryDestinationSchema } from "./recovery-destination.js";
 import { captureRowSql, decodeCapturedRow } from "./sql-codec.js";
 import { parseTaggedRow, taggedRowKey, type TaggedRow } from "./row-codec.js";
@@ -33,6 +36,19 @@ export interface ActionHistoryRoot {
   /** Sorted by ID for stable inspection. This is not materialization or execution order. */
   readonly effectSets: readonly ActionHistoryEffectSet[];
 }
+export interface ActionHistoryOriginExpectation {
+  readonly capture: Omit<ActionHistoryCaptureOptions, "source"> & { readonly source: "origin" };
+  readonly invocation: ActionInvocation;
+  /** The complete original root binding map, including allocations unused by later runs. */
+  readonly generated: ActionBindingMap;
+}
+export type ActionHistoryOriginInspection =
+  | { readonly status: "absent" }
+  | {
+      readonly status: "recorded";
+      readonly history: ActionHistoryRoot;
+      readonly origin: ActionHistoryEffectSet;
+    };
 export class ActionHistoryReadError extends Error {
   override readonly name = "ActionHistoryReadError";
 }
@@ -80,6 +96,66 @@ export async function readActionHistoryRoot(
   return isDatabaseHandle(db as DB | Tx)
     ? withReadTx(db as DB, (tx) => readRoot(tx, wanted))
     : readRoot(db as Tx | ReadTx, wanted);
+}
+
+/** Match an independently retained origin request. Conflicts and partial history refuse inspection. */
+export async function inspectActionHistoryOrigin(
+  db: DB | Tx | ReadTx,
+  expected: ActionHistoryOriginExpectation,
+): Promise<ActionHistoryOriginInspection> {
+  const input = fields(expected, ["capture", "invocation", "generated"]);
+  const capture = fields(input.capture, [
+    "id",
+    "source",
+    "deviceId",
+    "epochId",
+    "hlc",
+    "schemaVersion",
+  ]);
+  const wanted = Object.freeze({
+    capture: Object.freeze({
+      id: id(capture.id),
+      deviceId: id(capture.deviceId),
+      epochId: id(capture.epochId),
+      hlc: id(capture.hlc),
+      schemaVersion: integer(capture.schemaVersion, 0),
+    }),
+    invocation: invocation(input.invocation),
+    generated: bindings(input.generated),
+  });
+  if (capture.source !== "origin" || wanted.capture.schemaVersion !== migrations.at(-1)!.idx)
+    throw new ActionHistoryReadError(
+      "Origin inspection requires the current schema and origin source",
+    );
+
+  const inspect = async (tx: Tx | ReadTx): Promise<ActionHistoryOriginInspection> => {
+    const history = await readRoot(tx, wanted.invocation.id);
+    if (!history) {
+      const collision = await tx.values(
+        sql`SELECT 1 FROM main.action_effect_set WHERE id=${wanted.capture.id} LIMIT 1`,
+      );
+      if (collision.length)
+        throw new ActionHistoryReadError("Expected origin effect-set identity is already in use");
+      return Object.freeze({ status: "absent" });
+    }
+    const { root } = history;
+    const origin = history.effectSets.find((set) => set.source === "origin")!;
+    if (
+      origin.id !== wanted.capture.id ||
+      root.deviceId !== wanted.capture.deviceId ||
+      root.epochId !== wanted.capture.epochId ||
+      root.hlc !== wanted.capture.hlc ||
+      root.kind !== wanted.invocation.kind ||
+      root.contractVersion !== wanted.invocation.contractVersion ||
+      JSON.stringify(root.input) !== JSON.stringify(wanted.invocation.input) ||
+      JSON.stringify(root.generated) !== JSON.stringify(wanted.generated)
+    )
+      throw new ActionHistoryReadError("Recorded origin differs from the trusted request");
+    return Object.freeze({ status: "recorded", history, origin });
+  };
+  return isDatabaseHandle(db as DB | Tx)
+    ? withReadTx(db as DB, inspect)
+    : inspect(db as Tx | ReadTx);
 }
 /** Internal admission shared by canonical root and checkpoint readers. */
 export async function requireActionHistoryReadState(tx: Tx | ReadTx): Promise<void> {

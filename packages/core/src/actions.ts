@@ -170,7 +170,10 @@ export type CompositionOptionsV7<C, R extends CompositionReaders> = CompositionO
 
 export {
   readActionHistoryRoot,
+  inspectActionHistoryOrigin,
   ActionHistoryReadError,
   type ActionHistoryRoot,
   type ActionHistoryEffectSet,
+  type ActionHistoryOriginExpectation,
+  type ActionHistoryOriginInspection,
 } from "./actions/history-reader.js";
