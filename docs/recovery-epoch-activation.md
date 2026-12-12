@@ -65,6 +65,30 @@ without capture remain blocked. See the
 [CLI reference](../spec/cli.md#kozane-db-recovery-activate-expectations) for output
 and retry behavior.
 
+## Inspect a retained action from the CLI
+
+Use an original root ID to inspect its retained runs and current selection after
+an interrupted caller or later captured work.
+
+```sh
+kozane db recovery history ./trusted-recovery-expectations.json repair-root --json
+```
+
+The command verifies recovery progress and reads canonical history in the same
+SQL snapshot. It reports retained or absent history, original metadata, completed
+run counts and selected set IDs with their position in the full selection.
+Sequences remain exact decimal strings. Action inputs and row contents are
+omitted. The source can stay offline.
+
+Retained history may be archived or superseded. Before activation, selection
+comes from the verified bundle even when history is not installed. After
+activation, selection follows the current applied list. Absence describes only
+the inspected snapshot and does not authorize automatic retry. Compare retained
+payloads through [the canonical reader](action-history-storage.md#read-retained-roots)
+before deciding whether a proposed retry matches.
+See the [CLI reference](../spec/cli.md#kozane-db-recovery-history-expectations-rootid)
+for fields and refusal behavior.
+
 ## Resume activation from staged artifacts
 
 After [destination staging](action-history-recovery-staging.md), call

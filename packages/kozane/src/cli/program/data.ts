@@ -7,7 +7,7 @@ import { taskspaceAbandon } from "../commands/taskspace-abandon.js";
 import { taskspaceAttach } from "../commands/taskspace-attach.js";
 import { dbExport, dbImport, dbMigrate, dbRestore, dbStatus } from "../commands/db.js";
 import { imageUploads, imageRecover, imageAbandon } from "../commands/image-upload.js";
-import { dbRecoveryInspect, dbRecoveryActivate } from "../commands/recovery.js";
+import { dbRecoveryInspect, dbRecoveryActivate, dbRecoveryHistory } from "../commands/recovery.js";
 
 export function registerDataCommands(program: Command): void {
   const image = program.command("image").description("Image upload recovery");
@@ -61,6 +61,11 @@ export function registerDataCommands(program: Command): void {
     .description("Verify staged recovery progress using independently trusted expectations")
     .option("--json", "Print a compact progress summary as JSON")
     .action((file, opts) => dbRecoveryInspect(file, opts));
+  recovery
+    .command("history <expectations> <rootId>")
+    .description("Inspect retained root history and its selected effect sets")
+    .option("--json", "Print root metadata and effect-set summaries as JSON")
+    .action((file, rootId, opts) => dbRecoveryHistory(file, rootId, opts));
   recovery
     .command("activate <expectations>")
     .description("Activate canonical capture from independently trusted staged recovery")

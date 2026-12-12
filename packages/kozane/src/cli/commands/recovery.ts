@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { createDatabaseAdapter, withReadTx, type DatabaseHandle } from "@kozane/core/database";
 import { applyMigrations } from "@kozane/core/migrations";
 import type { RecoveryActivationProgress } from "@kozane/core/recovery";
 import { brandDb } from "../../db/tx.js";
@@ -41,6 +43,74 @@ export async function dbRecoveryInspect(file: string, options: { json?: boolean 
   });
   if (json) console.log(JSON.stringify(summary(progress), null, 2));
   else printProgress(summary(progress));
+}
+
+export async function dbRecoveryHistory(
+  file: string,
+  rootId: string,
+  options: { json?: boolean } = {},
+) {
+  const json = options.json === true;
+  const result = await withRecoveryDestination(file, "inspect", async (destination) =>
+    withReadTx(destination.db, async (tx) => {
+      // Reuse this snapshot for artifact inspection and history lookup. A later
+      // capture must not change the selection between the two observations.
+      const db = createDatabaseAdapter(new Proxy(destination.db, {}), {
+        read: (read) => read(tx as unknown as DatabaseHandle),
+        write: async () => {
+          throw Error("Recovery history inspection attempted a write");
+        },
+      });
+      const { inspectStagedRecoveryActivationProgress } =
+        await import("../../lib/server/staged-recovery-bundle.js");
+      const progress = await inspectStagedRecoveryActivationProgress({ ...destination, db });
+      const history = await readActionHistoryRoot(tx, rootId);
+      return {
+        ...summary(progress),
+        rootId,
+        status: history ? "retained" : "absent",
+        root: history
+          ? {
+              kind: history.root.kind,
+              contractVersion: history.root.contractVersion,
+              deviceId: history.root.deviceId,
+              epochId: history.root.epochId,
+              hlc: history.root.hlc,
+              sequence: history.root.seq,
+              actionCount: history.actions.length,
+            }
+          : null,
+        effectSets:
+          history?.effectSets.map((set) => ({
+            id: set.id,
+            source: set.source,
+            executionCount: set.execution.executions.length,
+            effectCount: set.effects.length,
+          })) ?? [],
+        selectedEffectSets: progress.selection.effectSets
+          .map((set, ordinal) => ({ ...set, ordinal }))
+          .filter((set) => set.rootId === rootId)
+          .map(({ id, ordinal }) => ({ id, ordinal })),
+      };
+    }),
+  );
+  if (json) console.log(JSON.stringify(result, null, 2));
+  else {
+    printProgress(result);
+    console.log(`Root: ${result.rootId}`);
+    console.log(`History: ${result.status}`);
+    if (result.root) {
+      console.log(`Kind: ${result.root.kind} (version ${result.root.contractVersion})`);
+      console.log(`Original sequence: ${result.root.sequence}`);
+      console.log(`Recorded actions: ${result.root.actionCount}`);
+      for (const set of result.effectSets)
+        console.log(
+          `Retained set: ${set.id} (${set.source}, ${set.executionCount} executions, ${set.effectCount} effects)`,
+        );
+    }
+    for (const set of result.selectedEffectSets)
+      console.log(`Selected set: ${set.id} (ordinal ${set.ordinal})`);
+  }
 }
 
 export async function dbRecoveryActivate(

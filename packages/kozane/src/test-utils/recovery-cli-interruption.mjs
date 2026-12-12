@@ -1,4 +1,4 @@
-/** Pause the real CLI after history commits, during the next protected image read. */
+/** Pause the real CLI during a protected image read at an acknowledged SQL phase. */
 import fs from "node:fs";
 import { join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -6,6 +6,9 @@ import { syncBuiltinESMExports } from "node:module";
 import { createClient } from "@libsql/client";
 const root = process.env.KOZANE_RECOVERY_CLI_TEST_ROOT;
 if (!root) throw Error("Missing recovery CLI test root");
+const boundary = process.env.KOZANE_RECOVERY_CLI_TEST_BOUNDARY ?? "history-committed";
+if (!["history-committed", "history-snapshot"].includes(boundary))
+  throw Error("Invalid recovery CLI test boundary");
 const openFile = fs.promises.open;
 let paused = false;
 fs.promises.open = async (...args) => {
@@ -25,14 +28,14 @@ fs.promises.open = async (...args) => {
         } finally {
           client.close();
         }
-        if (history && !bookkeeping) {
+        if (boundary === "history-snapshot" || (history && !bookkeeping)) {
           paused = true;
           await new Promise((resume) => {
-            process.on("message", (message) => {
+            process.once("message", (message) => {
               if (message === "resume") resume(undefined);
             });
             if (!process.send) throw Error("Recovery CLI interruption requires IPC");
-            process.send({ boundary: "history-committed" });
+            process.send({ boundary });
           });
         }
       }

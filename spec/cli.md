@@ -939,6 +939,46 @@ An active destination reports its current selection count after later capture.
 See [recovery activation](../docs/recovery-epoch-activation.md) for the host activation
 workflow and the meaning of each phase.
 
+### `kozane db recovery history <expectations> <rootId>`
+
+Inspect a canonical root's retained history and current selection using the same
+version 1 [expectations file](#kozane-db-recovery-inspect-expectations) as recovery
+inspection. Use the exact original root ID. Child IDs are refused.
+
+```sh
+kozane db recovery history ./trusted-recovery-expectations.json repair-root
+kozane db recovery history ./trusted-recovery-expectations.json repair-root --json
+```
+
+Verify staged recovery progress and read canonical history in one SQL snapshot
+against the persistent `.kozane/kozane.db`. The source can be offline. The command
+performs no migrations, validation database allocation or writes. Artifact and
+image verification and destination identity checks match recovery inspection.
+
+Exit 0 for verified retained or absent history. Exit 1 for invalid root IDs,
+child IDs, malformed history or failed recovery verification. Absence is an
+observation of this snapshot and does not authorize automatic retry. Retained
+history can include archived roots or superseded runs that are not selected.
+Neither result is a hub acceptance receipt or a comparison with a proposed retry
+payload.
+
+Print compact progress and root metadata with retained set summaries and selected
+set IDs. `--json` includes the recovery inspection fields and the following fields.
+
+- `rootId` and `status`, which is `retained` or `absent`.
+- `root`, which is null when absent. Otherwise it contains `kind`,
+  `contractVersion`, `deviceId`, `epochId`, `hlc`, the exact decimal string
+  `sequence` and `actionCount`, including the root.
+- `effectSets`, sorted by ID. Each entry has `id`, `source`, `executionCount` and
+  `effectCount` for a completed retained run.
+- `selectedEffectSets`, in materialization order. Each entry has `id` and its
+  zero-based `ordinal` in the destination's full selection.
+
+Before activation, selection comes from the verified staged bundle and may name
+sets whose history has not yet been installed. After activation, it comes from
+the current durable applied list, including later captures. Action inputs,
+generated bindings, effects, row contents and projections are omitted.
+
 ### `kozane db recovery activate <expectations>`
 
 Activate canonical capture in an independently trusted staged destination. Use
