@@ -72,6 +72,18 @@ registrations are refused and remain intact. Failed commits or changed files
 roll back the new catalog writes and preserve prepared files for explicit retry.
 Registration grants no installation, activation or image-retention authority.
 
+Native registration crash tests terminate the process after all four descriptor
+writes, on both sides of the final commit. Uncommitted records roll back together.
+Committed records survive and matching retries return `changed: false` after
+revalidation. Fresh-process retries need only the retained descriptors and limits.
+They preserve prepared file identities, bytes and exact catalog observations.
+
+Run the registration crash cases.
+
+```sh
+pnpm exec vitest run --config vitest.source.config.ts packages/kozane/src/lib/server/action-history-checkpoint-payloads.test.ts -t 'resumes prepared checkpoint registration after process death' --maxWorkers=1
+```
+
 For metadata-only workflows, the existing
 [four-descriptor registration API](recovery-checkpoint-capture.md#register-a-complete-checkpoint)
 remains available separately from file verification.

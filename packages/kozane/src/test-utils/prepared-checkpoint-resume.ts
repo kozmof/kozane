@@ -28,7 +28,7 @@ try {
     limits: request.limits,
     createValidationDatabase: async () => {
       const validation = open(
-        `file:${join(request.root, `resume-validation-${clients.length}.sqlite`)}`,
+        `file:${join(request.root, `resume-validation-${process.pid}-${clients.length}.sqlite`)}`,
       );
       await applyMigrations(validation);
       return validation;
@@ -38,7 +38,7 @@ try {
     ...options,
     checkpoints: request.checkpoints,
   });
-  assert.equal(prepared.changed, true);
+  assert.equal(prepared.changed, request.expectChanged ?? true);
   const result = await loadRegisteredActionHistoryCheckpointPayloads(options);
   assert.deepEqual(result.payloads, prepared.payloads);
   assert.deepEqual(result.checkpoints, request.checkpoints);

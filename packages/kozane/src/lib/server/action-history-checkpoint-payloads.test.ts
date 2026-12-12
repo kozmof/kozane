@@ -233,6 +233,73 @@ it.each([
   },
   30000,
 );
+it.each(["registration-before-commit", "registration-committed"])(
+  "resumes prepared checkpoint registration after process death at %s",
+  async (stop) => {
+    const f = await unregistered();
+    await prepare({ ...f.options, input: f.input, checkpoints: f.checkpoints });
+    const committed = stop === "registration-committed";
+    const request = join(root, "registration-request.json");
+    const trusted = {
+      url: `file:${join(root, "catalog.sqlite")}`,
+      root,
+      expected: f.options.expected,
+      limits: f.options.limits,
+      checkpoints: f.checkpoints,
+      operation: "register",
+      expectChanged: !committed,
+    };
+    await fs.writeFile(request, JSON.stringify(trusted));
+    const identities = await Promise.all(
+      roles.map(async (kind) => evidenceIdentity(await fs.stat(f.file(kind), { bigint: true }))),
+    );
+    const before = await checkpointSqlState();
+    let visible: Awaited<ReturnType<typeof checkpointSqlState>> | undefined;
+    await killPreparation(request, stop, async () => {
+      visible = await checkpointSqlState();
+      if (!committed) expect(visible).toEqual(before);
+    });
+    const durable = await checkpointSqlState();
+    expect(durable).toEqual(visible);
+    expect(durable.definitions).toEqual(before.definitions);
+    const catalogs = [
+      "local_recovery_checkpoint",
+      "local_recovery_shared_history",
+      "local_recovery_executions",
+      "local_recovery_actions",
+    ];
+    for (const [table, rows] of Object.entries(before.tables)) {
+      if (catalogs.includes(table)) expect(durable.tables[table]).toHaveLength(committed ? 1 : 0);
+      else expect(durable.tables[table]).toEqual(rows);
+    }
+    const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
+    const resume = () =>
+      execFileSync(
+        process.execPath,
+        [
+          "--import",
+          loader,
+          resolve("packages/kozane/src/test-utils/prepared-checkpoint-resume.ts"),
+          request,
+        ],
+        { encoding: "utf8", timeout: 15000 },
+      );
+    expect(resume()).toContain("resumed without captured arrays");
+    const finished = await checkpointSqlState();
+    await fs.writeFile(request, JSON.stringify({ ...trusted, expectChanged: false }));
+    expect(resume()).toContain("resumed without captured arrays");
+    expect(await checkpointSqlState()).toEqual(finished);
+    expect((await load(f.options)).payloads).toEqual(f.input);
+    for (const [index, kind] of roles.entries()) {
+      expect(evidenceIdentity(await fs.stat(f.file(kind), { bigint: true }))).toEqual(
+        identities[index],
+      );
+      expect(await fs.readFile(f.file(kind), "utf8")).toBe(JSON.stringify(f.input[kind]));
+      expect(existsSync(f.file(kind, true))).toBe(false);
+    }
+  },
+  30000,
+);
 it("registers and reopens prepared files in a fresh process without captured arrays", async () => {
   const f = await unregistered();
   const before = await f.catalog();

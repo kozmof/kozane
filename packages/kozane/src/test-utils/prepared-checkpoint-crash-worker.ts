@@ -1,9 +1,10 @@
-/** Acknowledge real file publication boundaries before the parent terminates preparation. */
+/** Acknowledge preparation and registration boundaries before the parent terminates the process. */
 import fs from "node:fs";
 import { join } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
+import { sql } from "drizzle-orm";
 import { applyMigrations } from "@kozane/core/migrations";
 import {
   createDatabaseAdapter,
@@ -63,8 +64,10 @@ fs.promises.link = async (...args: Parameters<typeof link>) => {
   if (String(args[1]) === published) await boundary("linked");
 };
 syncBuiltinESMExports();
-const { saveUnregisteredActionHistoryCheckpointPayloads } =
-  await import("../lib/server/action-history-checkpoint-payloads.js");
+const {
+  saveUnregisteredActionHistoryCheckpointPayloads,
+  registerPreparedActionHistoryCheckpointPayloads,
+} = await import("../lib/server/action-history-checkpoint-payloads.js");
 const clients: ReturnType<typeof createClient>[] = [];
 function open(url: string) {
   const client = createClient({ url });
@@ -73,25 +76,31 @@ function open(url: string) {
 }
 try {
   const source = open(request.url);
+  const registering = request.operation === "register";
   const db = createDatabaseAdapter(new Proxy(source, {}), {
     read: (work) => withReadTx(source, (tx) => work(tx as unknown as DatabaseHandle)),
     write: async (work) => {
+      let registeringCommit = false;
       const result = await withTx(source, async (tx) => {
         const value = await work(tx);
-        await boundary("before-commit");
+        if (registering) {
+          registeringCommit =
+            (await tx.values(sql`SELECT 1 FROM local_recovery_actions`)).length > 0;
+          if (registeringCommit) await boundary("registration-before-commit");
+        } else await boundary("before-commit");
         return value;
       });
-      await boundary("committed");
+      if (registeringCommit) await boundary("registration-committed");
+      else if (!registering) await boundary("committed");
       return result;
     },
   });
-  await saveUnregisteredActionHistoryCheckpointPayloads({
+  const options = {
     db,
     root: request.root,
     expected: request.expected,
     limits: request.limits,
     checkpoints: request.checkpoints,
-    input: request.input,
     createValidationDatabase: async () => {
       const validation = open(
         `file:${join(request.root, `crash-validation-${clients.length}.sqlite`)}`,
@@ -99,8 +108,10 @@ try {
       await applyMigrations(validation);
       return validation;
     },
-  });
-  throw Error(`Preparation never reached ${stop}`);
+  };
+  if (registering) await registerPreparedActionHistoryCheckpointPayloads(options);
+  else await saveUnregisteredActionHistoryCheckpointPayloads({ ...options, input: request.input });
+  throw Error(`Checkpoint work never reached ${stop}`);
 } finally {
   for (const client of clients) client.close();
 }
