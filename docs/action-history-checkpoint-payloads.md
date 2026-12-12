@@ -48,7 +48,11 @@ const prepared = await saveUnregisteredActionHistoryCheckpointPayloads({
   },
 });
 
-await rememberActionHistoryCheckpoint(db, prepared.checkpoints);
+const verified = await loadUnregisteredActionHistoryCheckpointPayloads({
+  ...options,
+  checkpoints: prepared.checkpoints,
+});
+await rememberActionHistoryCheckpoint(db, verified.checkpoints);
 const reopened = await loadRegisteredActionHistoryCheckpointPayloads(options);
 ```
 
@@ -60,8 +64,21 @@ Follow the existing [four-descriptor registration workflow](recovery-checkpoint-
 and await its commit before loading the prepared files.
 
 Retain the trusted descriptors independently across restart. Once all four files
-are prepared, a new process can register those descriptors and reopen the saved
-payloads without the original arrays. Preparation does not authenticate descriptor
+are prepared, a new process can verify them with
+`loadUnregisteredActionHistoryCheckpointPayloads` before registering descriptors.
+Pass the independently retained descriptors, expected identity, limits and
+validation factory. The loader requires all four catalog entries to be absent,
+checks every file and hash, validates isolated SQL states and rechecks file and
+directory identities and catalog absence before returning immutable payloads.
+It does not write catalog rows or install application data.
+
+Missing or changed files, temporary evidence and registration during validation
+refuse the complete result. Incomplete prefixes remain intact for review or
+retry with the original payloads. The loader never promotes temporary data or
+registers a partial checkpoint. After verification, await registration and use
+the registered loader on later reads.
+
+Reopening needs no original captured arrays. Preparation does not authenticate descriptor
 trust from files, reserve images or publish a complete recovery bundle.
 
 An interrupted preparation can leave completed files and temporary evidence.

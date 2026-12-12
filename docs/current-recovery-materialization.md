@@ -31,6 +31,8 @@ Register and save the result through the existing
 [checkpoint payload workflow](action-history-checkpoint-payloads.md).
 Prepare its four files before registration when the workflow must resume without
 the captured arrays. Retain the independently trusted descriptors across restart.
+Verify the complete prepared files with the unregistered loader before committing
+their catalog registration.
 Retain the captured result across registration and file-save retries. Registration
 itself changes local snapshot contents. A later capture needs a new checkpoint ID.
 

@@ -20,6 +20,7 @@ import {
   saveRegisteredActionHistoryCheckpointPayloads as save,
   loadRegisteredActionHistoryCheckpointPayloads as load,
   saveUnregisteredActionHistoryCheckpointPayloads as prepare,
+  loadUnregisteredActionHistoryCheckpointPayloads as loadPrepared,
 } from "./action-history-checkpoint-payloads.js";
 
 vi.mock("node:fs/promises", async (original) => ({
@@ -152,6 +153,75 @@ const areas = {
   executions: "executions",
   actions: "actions",
 };
+it.each(roles)(
+  "refuses an incomplete prepared prefix missing %s without registration",
+  async (kind) => {
+    const f = await unregistered();
+    await prepare({ ...f.options, input: f.input, checkpoints: f.checkpoints });
+    await fs.rm(f.file(kind));
+    f.factory.mockClear();
+    const before = await f.catalog();
+    await expect(loadPrepared({ ...f.options, checkpoints: f.checkpoints })).rejects.toThrow(
+      "needs review",
+    );
+    expect(f.factory).not.toHaveBeenCalled();
+    expect(await f.catalog()).toEqual(before);
+    expect(existsSync(f.file(kind))).toBe(false);
+  },
+);
+it.each(roles)("keeps temporary prepared %s evidence for review", async (kind) => {
+  const f = await unregistered();
+  await prepare({ ...f.options, input: f.input, checkpoints: f.checkpoints });
+  const bytes = JSON.stringify(f.input[kind]);
+  await fs.writeFile(f.file(kind, true), bytes);
+  f.factory.mockClear();
+  await expect(loadPrepared({ ...f.options, checkpoints: f.checkpoints })).rejects.toThrow(
+    "needs review",
+  );
+  expect(f.factory).not.toHaveBeenCalled();
+  expect(await fs.readFile(f.file(kind, true), "utf8")).toBe(bytes);
+  expect((await f.catalog()).every((rows) => (rows as unknown[]).length === 0)).toBe(true);
+});
+it("owns prepared descriptors and returns immutable payloads without catalog changes", async () => {
+  const f = await unregistered();
+  await prepare({ ...f.options, input: f.input, checkpoints: f.checkpoints });
+  const before = await f.catalog();
+  const options = { ...f.options, checkpoints: f.checkpoints };
+  const pending = loadPrepared(options);
+  options.checkpoints = {
+    ...f.checkpoints,
+    shared: { ...f.checkpoints.shared, sha256: "f".repeat(64) },
+  };
+  const loaded = await pending;
+  expect(loaded.payloads).toEqual(f.input);
+  expect(loaded.checkpoints).toEqual(f.checkpoints);
+  expect(Object.isFrozen(loaded.payloads.actions.actions)).toBe(true);
+  expect(await f.catalog()).toEqual(before);
+  await rememberActionHistoryCheckpoint(f.db, loaded.checkpoints);
+  await expect(loadPrepared({ ...f.options, checkpoints: f.checkpoints })).rejects.toThrow(
+    "unregistered",
+  );
+});
+it("refuses prepared loading if registration commits during SQL validation", async () => {
+  const f = await unregistered();
+  await prepare({ ...f.options, input: f.input, checkpoints: f.checkpoints });
+  let registered = false;
+  await expect(
+    loadPrepared({
+      ...f.options,
+      checkpoints: f.checkpoints,
+      createValidationDatabase: async () => {
+        if (!registered) {
+          registered = true;
+          await rememberActionHistoryCheckpoint(f.db, f.checkpoints);
+        }
+        return createTestDB();
+      },
+    }),
+  ).rejects.toThrow("unregistered");
+  expect((await rememberActionHistoryCheckpoint(f.db, f.checkpoints)).changed).toBe(false);
+  expect((await load(f.options)).payloads).toEqual(f.input);
+});
 async function fixture() {
   const f = await actionHistoryCheckpointFixture(),
     db = await createTestDB(join(root, "catalog.sqlite"));
@@ -534,6 +604,9 @@ it("saves and loads with isolated WASM validation databases", async () => {
     createValidationDatabase: async () => (await createWasm()) as unknown as typeof f.db,
   };
   await prepare({ ...options, input: f.input, checkpoints: f.checkpoints });
+  expect((await loadPrepared({ ...options, checkpoints: f.checkpoints })).payloads).toEqual(
+    f.input,
+  );
   await rememberActionHistoryCheckpoint(f.db, f.checkpoints);
   const loaded = await load(options);
   expect(loaded.payloads).toEqual(f.input);

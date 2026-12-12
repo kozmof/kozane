@@ -259,15 +259,9 @@ export async function saveRegisteredActionHistoryCheckpointPayloads(
   });
 }
 
-/** Persist original payloads before registration changes the local snapshot. The host retains trusted descriptors. */
-export async function saveUnregisteredActionHistoryCheckpointPayloads(
-  options: Options & {
-    readonly input: unknown;
-    readonly checkpoints: ActionHistoryCheckpointDescriptors;
-  },
-) {
+type PreparedOptions = Options & { readonly checkpoints: ActionHistoryCheckpointDescriptors };
+function preparation(options: PreparedOptions) {
   const ctx = context(options),
-    input = payloads(options.input),
     descriptors = fields(options.checkpoints),
     checkpoints = Object.freeze({
       local: parseLocalRecoveryCheckpoint(descriptors.local),
@@ -292,10 +286,25 @@ export async function saveUnregisteredActionHistoryCheckpointPayloads(
           "Preparation requires an unregistered checkpoint identity",
         );
   };
+  return { ctx, checkpoints, assertWorkspace, unregistered };
+}
+/** Persist original payloads before registration changes the local snapshot. The host retains trusted descriptors. */
+export async function saveUnregisteredActionHistoryCheckpointPayloads(
+  options: PreparedOptions & { readonly input: unknown },
+) {
+  const { ctx, checkpoints, assertWorkspace, unregistered } = preparation(options);
+  const input = payloads(options.input);
   await assertWorkspace();
   await withReadTx(ctx.db, unregistered);
   await validate(ctx, input, checkpoints, assertWorkspace);
   return publish(ctx, input, checkpoints, assertWorkspace, unregistered);
+}
+/** Verify complete prepared files before registering independently retained descriptors. */
+export async function loadUnregisteredActionHistoryCheckpointPayloads(options: PreparedOptions) {
+  const { ctx, checkpoints, assertWorkspace, unregistered } = preparation(options);
+  await assertWorkspace();
+  await withReadTx(ctx.db, unregistered);
+  return loadPayloads(ctx, checkpoints, assertWorkspace, unregistered);
 }
 
 async function publish(
@@ -354,13 +363,23 @@ export async function loadRegisteredActionHistoryCheckpointPayloads(options: Opt
   await assertWorkspace();
   const checkpoints = await withReadTx(ctx.db, (tx) => bindings(tx, ctx.expected));
   checkLimits(ctx, checkpoints);
+  return loadPayloads(ctx, checkpoints, assertWorkspace, async (tx, phase) => {
+    if (!same(await bindings(tx, ctx.expected), checkpoints))
+      throw new ActionHistoryCheckpointPayloadError(
+        "Registered checkpoint bindings changed " + phase,
+      );
+  });
+}
+async function loadPayloads(
+  ctx: Context,
+  checkpoints: ActionHistoryCheckpointDescriptors,
+  assertWorkspace: () => Promise<void>,
+  requireAuthority: (tx: Tx, phase: string) => Promise<void>,
+) {
   const loaded = await withTx(ctx.db, async (tx) => {
     await tx.run(sql`UPDATE local_recovery_checkpoint SET descriptor=descriptor WHERE 0`);
     await assertWorkspace();
-    if (!same(await bindings(tx, ctx.expected), checkpoints))
-      throw new ActionHistoryCheckpointPayloadError(
-        "Registered checkpoint bindings changed before reading",
-      );
+    await requireAuthority(tx, "before reading");
     await ready(ctx, checkpoints, true);
     const inputs: Record<string, unknown> = {},
       receipts = [];
@@ -376,20 +395,14 @@ export async function loadRegisteredActionHistoryCheckpointPayloads(options: Opt
     }
     await ready(ctx, checkpoints, true);
     await assertWorkspace();
-    if (!same(await bindings(tx, ctx.expected), checkpoints))
-      throw new ActionHistoryCheckpointPayloadError(
-        "Registered checkpoint bindings changed while reading",
-      );
+    await requireAuthority(tx, "while reading");
     return { input: payloads(inputs), receipts };
   });
   await validate(ctx, loaded.input, checkpoints, assertWorkspace);
   await withTx(ctx.db, async (tx) => {
     await tx.run(sql`UPDATE local_recovery_checkpoint SET descriptor=descriptor WHERE 0`);
     await assertWorkspace();
-    if (!same(await bindings(tx, ctx.expected), checkpoints))
-      throw new ActionHistoryCheckpointPayloadError(
-        "Registered checkpoint bindings changed during validation",
-      );
+    await requireAuthority(tx, "during validation");
     await ready(ctx, checkpoints, true);
     for (const receipt of loaded.receipts) {
       const current = await fs.lstat(receipt.file, { bigint: true });
@@ -399,10 +412,7 @@ export async function loadRegisteredActionHistoryCheckpointPayloads(options: Opt
         );
     }
     await assertWorkspace();
-    if (!same(await bindings(tx, ctx.expected), checkpoints))
-      throw new ActionHistoryCheckpointPayloadError(
-        "Registered checkpoint bindings changed after verification",
-      );
+    await requireAuthority(tx, "after verification");
   });
   return Object.freeze({ payloads: loaded.input, checkpoints });
 }

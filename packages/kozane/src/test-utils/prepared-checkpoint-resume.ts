@@ -8,7 +8,10 @@ import { applyMigrations } from "@kozane/core/migrations";
 import { rememberActionHistoryCheckpoint } from "@kozane/core/recovery";
 import { brandDb } from "../db/tx.js";
 import * as schema from "../db/schema.js";
-import { loadRegisteredActionHistoryCheckpointPayloads } from "../lib/server/action-history-checkpoint-payloads.js";
+import {
+  loadRegisteredActionHistoryCheckpointPayloads,
+  loadUnregisteredActionHistoryCheckpointPayloads,
+} from "../lib/server/action-history-checkpoint-payloads.js";
 
 const request = JSON.parse(await readFile(process.argv[2], "utf8"));
 const clients: ReturnType<typeof createClient>[] = [];
@@ -19,8 +22,7 @@ function open(url: string) {
 }
 try {
   const db = open(request.url);
-  assert.equal((await rememberActionHistoryCheckpoint(db, request.checkpoints)).changed, true);
-  const result = await loadRegisteredActionHistoryCheckpointPayloads({
+  const options = {
     db,
     root: request.root,
     expected: request.expected,
@@ -32,7 +34,14 @@ try {
       await applyMigrations(validation);
       return validation;
     },
+  };
+  const prepared = await loadUnregisteredActionHistoryCheckpointPayloads({
+    ...options,
+    checkpoints: request.checkpoints,
   });
+  assert.equal((await rememberActionHistoryCheckpoint(db, prepared.checkpoints)).changed, true);
+  const result = await loadRegisteredActionHistoryCheckpointPayloads(options);
+  assert.deepEqual(result.payloads, prepared.payloads);
   assert.deepEqual(result.checkpoints, request.checkpoints);
   console.log("Prepared checkpoint resumed without captured arrays");
 } finally {
