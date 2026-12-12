@@ -30,10 +30,12 @@ all five phases before enabling mandatory guards and preparing the PR.
 
 ### 1. Inventory writes and define action contracts
 
-- [ ] P1-01 Complete the [write inventory](action-stamping-write-inventory.md)
+- [x] P1-01 Complete the [write inventory](action-stamping-write-inventory.md)
   against every service, record, CLI, HTTP and system writer. For every registered
   kind, specify the complete envelope, routing and target IDs, `syncable` or
   `local-only` eligibility, and replay or filesystem recovery handler.
+  Evidence is in the [contract inventory](action-contract-inventory.md) and its
+  linked coverage test. Production routing and local journals remain in phases 3–5.
 - [ ] P1-02 Finish stable bindings for entity IDs, child action IDs and clocks.
   Preserve bindings when query ordering or replay branches change. Audit remaining
   callers against the [execution scope contract](action-execution-scopes.md).

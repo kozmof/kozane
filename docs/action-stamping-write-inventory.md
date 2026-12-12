@@ -1,7 +1,7 @@
 # Action stamping write inventory
 
-Stamping is not active. This inventory records write paths and contract gaps
-for action stamping and restoration. Keep capture guards disabled until the
+Production stamping remains disabled by default. This inventory records write
+paths and contract gaps for action stamping and restoration. Keep capture guards disabled until the
 adapter prototype and restoration checks pass. Track progress in the
 [task list](action-stamping-tasks.md).
 
@@ -11,6 +11,12 @@ projections and JSON row replacement. Publication and immutability are enforced
 in SQL. Ordinary action groups still produce no persistent history.
 
 ## Contract declarations
+
+The [contract inventory](action-contract-inventory.md) lists every kind through
+version 7, its complete envelope, eligibility and replay or recovery handler.
+It also defines local config recovery intent and the taskspace observation
+boundary. Its coverage test checks every version against the real service
+registries. Production integration remains tracked in phases 2–5.
 
 `packages/core/src/actions/contracts.ts` declares version 1 invocation types for
 all client writes and the existing namespace and scope administration operations.
@@ -58,7 +64,7 @@ envelopes. Replay interprets the frozen list without rerunning the callback.
 `actions/service-registry.ts` now installs every declared syncable database kind
 through its real `InTx` service, together with `system.compose`. The factory
 requires complete host recovery registrations for local-only kinds and refuses
-attempts to replace database handlers. Version 1 currently supports schemas 19–39.
+attempts to replace database handlers. Version 1 currently supports schemas 19–45.
 Tests record and replay each database kind, check namespace ownership and apply
 the executing host's limits. See the
 [service registry](action-execution-scopes.md#dispatch-real-service-actions).
@@ -91,14 +97,16 @@ effect images from an owned catalog and retains them with canonical history.
 See [canonical image capture](action-history-storage.md#retain-images-with-canonical-capture) and
 [captured standalone repair](action-execution-scopes.md#run-standalone-inventory-repair-through-capture).
 
-Production capture routing, config and taskspace
-observation envelopes remain pending. Canonical capture persists contract
-versions for opted-in groups. Default group publication remains pending. Do not
-submit work based only on a declaration's sync classification.
+Production capture routing and local config journal integration remain pending.
+Config intent and taskspace observation boundaries are defined in the
+[contract inventory](action-contract-inventory.md#host-boundaries-outside-shared-replay).
+Canonical capture persists contract versions for opted-in groups. Default group
+publication remains pending. Do not submit work based only on a declaration's
+sync classification.
 
-The public `@kozane/core/actions` entry now exposes opt-in version 3 and 4 service
-execution, bindings, composition and replay sessions. Host integration can use
-the package export map while persistent capture remains a trusted host concern.
+The public `@kozane/core/actions` entry exposes opt-in versioned service execution
+through version 7, bindings, composition, recording and replay sessions. Host
+integration can use the package export map while persistent capture remains a trusted host concern.
 Portable capture tests and packed consumer checks exercise imports, explicit
 repair, version 4 batch creation, replay and publication rollback through this
 entry. Production routing and activation remain pending.
@@ -109,7 +117,7 @@ envelopes, preserves local metadata and keeps repair explicit. Capture tests cov
 recording, reordered replay, batching and rollback on native and Node WASM.
 The opt-in version 3 service registry now installs `system.import` with
 `{args: {}, body: {tables}}` and supports it as a composition child on schemas
-20–39. Versions 1 and 2 keep their earlier declarations. Live CLI import now uses
+20–45. Versions 1 and 2 keep their earlier declarations. Live CLI import now uses
 the [host replacement boundary](action-composition.md#cli-json-import). See
 [shared imports](action-execution-scopes.md#import-shared-rows-inside-an-action).
 
@@ -168,7 +176,7 @@ Local-only handlers must then be prevented from changing shared rows.
 
 Those declarations remain unchanged in contract version 1. The opt-in version 2
 registry now routes taskspace lifecycle intents through shared database services
-on schemas 20–39. Creation and label changes reject local path and observation fields.
+on schemas 20–45. Creation and label changes reject local path and observation fields.
 The five file methods still require explicit host recovery registrations. Node
 application lifecycle callers retain their existing filesystem workflows until
 their routing is migrated. See the

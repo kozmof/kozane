@@ -154,7 +154,11 @@ it("pins changed taskspace lifecycle semantics to version 2 and schema 20", asyn
   expect(catalog.select(2, 35)).toBe(f.registry);
   expect(catalog.select(1, 39)).toBe(f.v1);
   expect(catalog.select(2, 39)).toBe(f.registry);
-  expect(() => catalog.select(2, 40)).toThrow();
+  for (let schemaVersion = 40; schemaVersion <= 45; schemaVersion++) {
+    expect(catalog.select(1, schemaVersion)).toBe(f.v1);
+    expect(catalog.select(2, schemaVersion)).toBe(f.registry);
+  }
+  expect(() => catalog.select(2, 46)).toThrow();
   expect(() => catalog.select(2, 19)).toThrow();
   for (const kind of ["taskspaces.create", "taskspaces.rename", "taskspaces.remove"] as const) {
     expect(actionContractsV1[kind]).toBe("local-only");

@@ -531,10 +531,12 @@ it("limits compatibility to the audited schema and rejects complete routing erro
   expect(f.registry.supportsSchema(36)).toBe(true);
   expect(f.registry.supportsSchema(39)).toBe(true);
   expect(f.registry.supportsSchema(40)).toBe(true);
-  expect(f.registry.supportsSchema(41)).toBe(false);
+  for (let schemaVersion = 41; schemaVersion <= 45; schemaVersion++)
+    expect(f.registry.supportsSchema(schemaVersion)).toBe(true);
+  expect(f.registry.supportsSchema(46)).toBe(false);
   const before = await snapshot(f.db);
   await expect(
-    f.run("cards.create", requests["cards.create"], undefined, value, 40),
+    f.run("cards.create", requests["cards.create"], undefined, value, 46),
   ).rejects.toMatchObject({ code: "action-contract-required" });
   await expect(
     f.run("cards.update", { args: namespace, body: { content: "Changed" } }),
