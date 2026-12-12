@@ -895,6 +895,50 @@ attempt to back up the current database, skipping that backup if corruption prev
 kozane db restore [file]
 ```
 
+### `kozane db recovery inspect <expectations>`
+
+Verify a staged recovery destination from independently retained expectations.
+Read the persistent `.kozane/kozane.db`, including while a memory server runs.
+Verify staged artifacts, retained image bytes and committed SQL progress without
+running migrations or changing records and files. The source workspace can be offline.
+
+```sh
+kozane db recovery inspect ./trusted-recovery-expectations.json
+kozane db recovery inspect ./trusted-recovery-expectations.json --json
+```
+
+Retain the expectations file independently of the staged artifacts. Supply a
+regular UTF-8 JSON file of at most 1,048,576 bytes with exactly these fields.
+
+| Field | Value |
+| --- | --- |
+| `version` | `1` |
+| `checkpoint` | Independently trusted complete recovery bundle descriptor |
+| `expected` | Originating local recovery identity |
+| `destinationExpected` | Independently chosen receiving identity |
+| `mode` | `complete` or `shared-only` |
+| `localMaxBytes`, `sharedMaxBytes` | Positive safe integer limits for local and shared payloads |
+| `executionMaxBytes`, `actionMaxBytes` | Positive safe integer limits for executions and originals |
+| `actionArchiveMaxBytes`, `runArchiveMaxBytes` | Positive safe integer limits for retained history |
+| `assetMaxBytes`, `runAssetMaxBytes`, `maxBytes` | Positive safe integer limits for both manifests and the index |
+
+Identities use `workspaceId`, `deviceId`, `epochId`, `checkpointId` and `schemaId`.
+Complete mode requires identical originating and receiving identities. Shared-only
+mode permits a different receiving device while retaining the other fields.
+The bundle's originating identity must match `expected`.
+
+Exit 0 for any verified phase, including an incomplete activation workflow. Print
+the phase, mode, receiving identity, baseline ID and applied effect-set count.
+`--json` returns those fields as `phase`, `mode`, `destinationIdentity`,
+`baselineId` and `effectSetCount`. It omits application rows and payload contents.
+Exit 1 on invalid expectations, missing or unsafe paths, unsupported migration
+state, conflicting SQL records, temporary payload evidence or failed byte checks.
+
+The phase is `staged`, `history`, `materialization`, `blocked` or `active`.
+An active destination reports its current selection count after later capture.
+See [recovery activation](../docs/recovery-epoch-activation.md) for the host activation
+workflow and the meaning of each phase.
+
 ### `kozane taskspace list`
 
 List database records as short ID, name, namespace, scope, and path. Does not inspect disk.

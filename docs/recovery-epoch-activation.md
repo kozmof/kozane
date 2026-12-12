@@ -4,6 +4,41 @@ Activate a verified recovery destination for canonical capture. Shared rows stay
 protected from direct writes. Captured handlers can change shared rows, and their
 publication phase can append history in the same transaction.
 
+## Inspect from the CLI
+
+Run inspection from the staged destination's workspace with independently
+retained expectations.
+
+```sh
+kozane db recovery inspect ./trusted-recovery-expectations.json
+kozane db recovery inspect ./trusted-recovery-expectations.json --json
+```
+
+The command uses the persistent `.kozane/kozane.db` and reports the verified phase,
+receiving identity, baseline ID and applied set count. Any verified phase exits
+successfully. It reads destination artifacts and images without migrations,
+validation database allocation or activation writes. The source can be offline.
+
+Prepare the expectations file from independently trusted metadata when arranging
+recovery. Retain it separately from the staged artifacts.
+
+```ts
+import * as fs from "node:fs/promises";
+
+await fs.writeFile(expectationsPath, JSON.stringify({
+  version: 1,
+  checkpoint,
+  expected: originatingIdentity,
+  destinationExpected,
+  mode: "shared-only",
+  ...readLimits,
+}));
+```
+
+The version 1 file is bounded to 1 MiB. See the
+[CLI reference](../spec/cli.md#kozane-db-recovery-inspect-expectations) for required
+fields, read limits, output and refusal conditions.
+
 ## Resume activation from staged artifacts
 
 After [destination staging](action-history-recovery-staging.md), call
