@@ -25,6 +25,13 @@ atomically, with bound IDs and one creation timestamp across insert chunks.
 See [CLI batch creation](action-composition.md#cli-batch-card-creation) for the
 adapter boundary and replay rules.
 
+Contract version 8 keeps version 7's envelopes and binds namespace-move identities
+to the destination namespace and exact source name. Use
+`createServiceActionRegistryV8` and `composeActionsV8` with `ActionInputsV8`,
+`CompositionOptionsV8`, `CompositionAccessV8` and `LocalRecoveryHandlersV8`.
+It supports schemas 39–45. New CLI and HTTP namespace moves select version 8.
+Earlier contracts retain their original allocation paths for historical replay.
+
 Contract version 5 adds `taskspaces.prune` on schema 39. Use
 `createServiceActionRegistryV5` and `composeActionsV5` with `ActionInputsV5`,
 `CompositionOptionsV5`, `CompositionAccessV5` and `LocalRecoveryHandlersV5`.
@@ -753,6 +760,22 @@ invocation hierarchy.
 | A squash's shared creation time | `["clock", "card", "squash", sourceCardId]` |
 | One taskspace's shared creation time | `["clock", "taskspace", "create"]` |
 | A taskspace label request | `["clock", "taskspace", "update", taskspaceId]` |
+| Taskspace reattachment with an explicit ID | `["clock", "taskspace", "reattach", taskspaceId]` |
+| An imported card with a missing or zero creation time | `["system.import", "card", cardId, "created_at"]` |
+| A missing destination partition or layer in contract 8 | `["entity", table, "move", targetNamespaceId, JSON.stringify(name)]` |
+
+Namespace-move keys in version 8 stay the same when replay finds some destination
+names already present. Reuse those rows and retain the original bindings for the
+remaining names. Names include historical whitespace and empty strings, encoded
+as JSON. Creation order follows card IDs rather than database read order.
+Unrecorded names or destinations refuse allocation and roll back the full move.
+No move allocates a clock.
+
+Contracts 1–7 retain `["entity", table]` for a single missing name and
+`["entity", table, "move", JSON.stringify(name)]` for multiple missing names.
+Their replay can refuse when a changed set of matching names requires a different
+path. Select the recorded contract for old history instead of interpreting it
+with version 8.
 
 Keys are encoded as JSON tuples. Batch indexes identify the original supplied
 input before chunking and database reads. Use stable child action paths for
@@ -764,6 +787,16 @@ old timestamp for unchanged text. Geometry-only updates allocate no clock.
 Squash segment indexes identify the text's segment roles for the selected source
 card. Replay may skip existing segment bindings but cannot add a segment or
 substitute a different source without a matching recorded binding.
+
+The binding audit covers every generated shared ID and clock in the
+[write inventory](action-stamping-write-inventory.md#allocations-clocks-and-conflict-modes).
+Namespace defaults use separate table roles. Batch and squash indexes identify
+original input or source segment roles. Taskspace reattachment retains its
+caller-supplied identity. Composition children use explicit paths and retain
+their generated IDs when query results reorder or replay skips a branch.
+Local file-operation IDs, image names and recovery receipt clocks belong to host
+bookkeeping rather than shared intent replay. Production scope enforcement and
+the remaining migration timestamp fallback stay in phases 3 and P1-03.
 
 Bound card times must be nonzero and fit a JavaScript Date. Zero would invoke
 migration 0019's wall-clock fallback. Invalid times and unbound allocations latch

@@ -7,6 +7,7 @@ import { actionContractsV3 } from "../../core/src/actions/contracts-v3.js";
 import { actionContractsV4 } from "../../core/src/actions/contracts-v4.js";
 import { actionContractsV5 } from "../../core/src/actions/contracts-v5.js";
 import { actionContractsV6 } from "../../core/src/actions/contracts-v6.js";
+import { actionContractsV8 } from "../../core/src/actions/contracts-v8.js";
 import {
   actionContractsV7,
   type ActionInputsV7,
@@ -21,6 +22,7 @@ import {
   createServiceActionRegistryV5,
   createServiceActionRegistryV6,
   createServiceActionRegistryV7,
+  createServiceActionRegistryV8,
 } from "../../core/src/actions/service-registry.js";
 
 const namespace = { namespaceId: "namespace" };
@@ -154,8 +156,9 @@ const versions = [
   { contracts: actionContractsV5, registry: createServiceActionRegistryV5(fileRecovery) },
   { contracts: actionContractsV6, registry: createServiceActionRegistryV6(fileRecovery) },
   { contracts: actionContractsV7, registry: createServiceActionRegistryV7(fileRecovery) },
+  { contracts: actionContractsV8, registry: createServiceActionRegistryV8(fileRecovery) },
 ];
-const firstSchemas = [19, 20, 20, 39, 39, 39, 39];
+const firstSchemas = [19, 20, 20, 39, 39, 39, 39, 39];
 const rows = readFileSync(resolve("docs/action-contract-inventory.md"), "utf8")
   .split("\n")
   .filter((line) => /^\| `[a-z]+\./.test(line))
@@ -175,7 +178,7 @@ const rows = readFileSync(resolve("docs/action-contract-inventory.md"), "utf8")
   });
 
 it("documents each registered kind once with its first version, envelope and handler", () => {
-  const kinds = Object.keys(actionContractsV7).sort();
+  const kinds = Object.keys(actionContractsV8).sort();
   expect(rows.map((row) => row.kind).sort()).toEqual(kinds);
   expect(Object.keys(samples).sort()).toEqual(kinds);
   for (const row of rows) {
@@ -186,7 +189,7 @@ it("documents each registered kind once with its first version, envelope and han
     );
     expect(row.routing.slice().sort(), kind).toEqual(Object.keys(sample.args).sort());
     expect(row.body, kind).toBe(Object.hasOwn(sample, "body"));
-    expect(row.eligibility, kind).toBe(actionContractsV7[kind]);
+    expect(row.eligibility, kind).toBe(actionContractsV8[kind]);
     expect(row.handler, kind).not.toBe("");
   }
 });

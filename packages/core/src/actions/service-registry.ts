@@ -4,6 +4,8 @@ import {
   type ActionKindV7,
   type SyncableActionKindV7,
 } from "./contracts-v7.js";
+import { actionContractsV8, type ActionInputsV8, type ActionKindV8 } from "./contracts-v8.js";
+import { createCompositionRegistryV8 } from "./composition-v8.js";
 import type { ActionHandlersV7 } from "./registry-v7.js";
 import { createCompositionRegistryV7 } from "./composition-v7.js";
 import * as taskspaces from "../services/taskspaces.js";
@@ -80,7 +82,9 @@ type ServiceHandlers<C extends ServiceContext> = Pick<
   Exclude<SyncableActionKindV1, "system.compose">
 >;
 
-function databaseHandlers<C extends ServiceContext>(): ServiceHandlers<C> {
+function databaseHandlers<C extends ServiceContext>(
+  namespaceMoveBindings?: "by-name",
+): ServiceHandlers<C> {
   return {
     "system.repair": {
       replay: ({ body }, { context }) => runRequestedRepairInTx(context.db, context.value, body),
@@ -107,7 +111,7 @@ function databaseHandlers<C extends ServiceContext>(): ServiceHandlers<C> {
     },
     "cards.move": {
       replay: ({ args, body }, { context }) =>
-        cards.moveInTx(context.db, context.value, args.namespaceId, body),
+        cards.moveInTx(context.db, context.value, args.namespaceId, body, namespaceMoveBindings),
     },
     "cards.setLayer": {
       replay: ({ args, body }, { context }) =>
@@ -505,7 +509,39 @@ export function createServiceActionRegistryV7<C extends ServiceContext = Service
       throw new TypeError("Unexpected local recovery handler: " + kind);
   const registry = createCompositionRegistryV7<C>({
     ...recoveryHandlers,
-    ...databaseHandlers<C>(),
+    ...databaseHandlersV7<C>(),
+  });
+  return scopedServiceRegistry<C, ActionInputsV7>(registry);
+}
+
+export type LocalRecoveryHandlersV8<C extends ServiceContext = ServiceContext> =
+  LocalRecoveryHandlersV7<C>;
+
+/** Version 8 keeps namespace-move bindings stable when replay skips matching names. */
+export function createServiceActionRegistryV8<C extends ServiceContext = ServiceContext>(
+  recoveryHandlers: LocalRecoveryHandlersV8<C>,
+) {
+  for (const kind of Object.keys(recoveryHandlers))
+    if (
+      !Object.hasOwn(actionContractsV8, kind) ||
+      actionContractsV8[kind as ActionKindV8] !== "local-only"
+    )
+      throw new TypeError("Unexpected local recovery handler: " + kind);
+  const registry = createCompositionRegistryV8<C>({
+    ...recoveryHandlers,
+    ...databaseHandlersV7<C>("by-name"),
+  });
+  return scopedServiceRegistry<C, ActionInputsV8>(registry);
+}
+
+function databaseHandlersV7<C extends ServiceContext>(
+  namespaceMoveBindings?: "by-name",
+): Pick<
+  ActionHandlersV7<ServiceActionContext<C>>,
+  Exclude<SyncableActionKindV7, "system.compose">
+> {
+  return {
+    ...databaseHandlers<C>(namespaceMoveBindings),
     ...sharedTaskspaceHandlers<C>(),
     "system.import": {
       replay: ({ body }, { context, bindings }) =>
@@ -527,6 +563,5 @@ export function createServiceActionRegistryV7<C extends ServiceContext = Service
       replay: ({ args, body }, { context }) =>
         taskspaces.createExactInTx(context.db, context.value, args.namespaceId, body),
     },
-  });
-  return scopedServiceRegistry<C, ActionInputsV7>(registry);
+  };
 }

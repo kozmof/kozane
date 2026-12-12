@@ -3,6 +3,7 @@ import { v7 as uuidv7 } from "uuid";
 import {
   createActionBindings,
   createServiceActionRegistryV3,
+  createServiceActionRegistryV8,
   runActionGroup,
   type ActionBindings,
   type ActionGroupResult,
@@ -204,7 +205,9 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
   const recover = async () => {
     throw Error("Shared service actions do not perform filesystem recovery");
   };
-  const serviceRegistry = createServiceActionRegistryV3({
+  const serviceRegistry: ReturnType<typeof createServiceActionRegistryV3> = (
+    kind === "cards.move" ? createServiceActionRegistryV8 : createServiceActionRegistryV3
+  )({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -253,7 +256,7 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
       registry,
       bindings,
       schemaVersion,
-      invocation: { id, kind, contractVersion: 3, input: request },
+      invocation: { id, kind, contractVersion: serviceRegistry.contractVersion, input: request },
       createContext: (actions, db) => ({ actions, db, value }),
       ...persistence,
     }).catch((cause: unknown) => {

@@ -436,18 +436,19 @@ in-memory groups. Production capture and durable history remain pending.
 ## HTTP card namespace moves
 
 The card namespace move endpoint uses `services/cards.ts` and
-`db/card-placement-actions.ts` to prepare one version 3 `cards.move` root.
+`db/card-placement-actions.ts` to prepare one version 8 `cards.move` root.
 It retains the full source namespace ID, destination ID and original card array.
 The shared service boundary owns routing, input, context, bindings and capture
 hooks before execution. The existing `{ok: true}` result remains the HTTP reply.
 
 The move matches destination partitions and layers by their exact source names.
 Missing names create bound identities, including blank and padded historical
-names. Multiple missing names receive distinct stable bindings and deterministic
-creation order. Each table decides its allocation paths independently. A single
-missing name retains the legacy path. Replay uses those recorded identities and
-the destination's current stack bounds. A changed set of matching names that
-requires an unrecorded allocation path refuses replay and rolls back.
+names. Bindings include the destination namespace and exact name for both single
+and multiple missing names. Creation follows card-ID order. Replay can reuse
+newly matching names and keep the remaining recorded identities. It recomputes
+the destination's current stack bounds. An unrecorded name or destination refuses
+allocation and rolls back the full move. Earlier contracts keep their original
+[binding paths](action-execution-scopes.md#invocations-and-allocations).
 
 Cards leave their inventories at their retained canvas positions. Selected cards
 leave glue groups, groups with at least two surviving members retain their
@@ -1482,19 +1483,17 @@ local upload bookkeeping unchanged.
 
 `kozane card namespace` uses `cli/lib/card-namespace-action.ts`. Its registered
 reader resolves workspace-wide card references, the source namespace and the
-destination namespace. One `cards.move` child at `["move"]` records their full
+destination namespace. One version 8 `cards.move` child at `["move"]` records their full
 IDs. Replay bypasses CLI reference lookup, so changed defaults or ambiguous
 printed prefixes cannot redirect the selected cards or destination.
 
 The service still matches partitions and layers by their current exact names.
 Missing destinations retain historical names verbatim, including whitespace or
-empty names. For each table, creating one missing name retains the existing
-unkeyed entity binding. Creating several missing names uses separate paths
-containing `"move"` and the JSON-encoded name. These paths preserve distinct IDs
-regardless of read order. Multiple-name creation follows card-ID order so new
-layer positions also replay consistently. Successful single-name recordings
-from contracts 1, 2 and 3 retain their existing paths. Replay refuses and rolls
-back if a changed destination requires an allocation path absent from the recording.
+empty names. Version 8 keys every new partition and layer by the destination
+namespace and JSON-encoded source name. These paths preserve distinct IDs when
+query order changes or replay skips names that now exist. Creation follows card-ID
+order. Contracts 1–7 retain their existing paths for historical replay. Unrecorded
+names or destinations refuse allocation and roll back the full move.
 
 Moves retain the existing destination stacking rules, release inventory storage
 and remove selected cards from glue groups. Links to taskspaces placed outside

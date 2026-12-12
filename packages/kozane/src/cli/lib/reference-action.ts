@@ -6,12 +6,14 @@ import {
   createServiceActionRegistryV4,
   createServiceActionRegistryV5,
   createServiceActionRegistryV6,
+  createServiceActionRegistryV8,
   type ActionBindings,
   type CompositionPersistence,
   type CompositionOptionsV3,
   type CompositionOptionsV4,
   type CompositionOptionsV5,
   type CompositionOptionsV6,
+  type CompositionOptionsV8,
   type CompositionReaders,
   type ActionGroupResult,
 } from "@kozane/core/actions";
@@ -81,6 +83,15 @@ export function prepareCliReferenceActionV6(
 ): Pick<CompositionOptionsV6<ServiceContext, CompositionReaders>, keyof CliReferenceAction> {
   return prepareCliAction(context, recording, completeLocal, () =>
     createServiceActionRegistryV6(localRecoveryHandlers()),
+  );
+}
+
+export function prepareCliReferenceActionV8(
+  context: ServiceContext,
+  recording?: CliActionRecording,
+): Pick<CompositionOptionsV8<ServiceContext, CompositionReaders>, keyof CliReferenceAction> {
+  return prepareCliAction(context, recording, undefined, () =>
+    createServiceActionRegistryV8(localRecoveryHandlers()),
   );
 }
 

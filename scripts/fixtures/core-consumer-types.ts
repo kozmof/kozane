@@ -1,4 +1,10 @@
 import {
+  createServiceActionRegistryV8,
+  composeActionsV8,
+  type ActionInputsV8,
+  type CompositionOptionsV8,
+  type CompositionAccessV8,
+  type LocalRecoveryHandlersV8,
   createServiceActionRegistryV7,
   composeActionsV7,
   type ActionInputsV7,
@@ -1405,6 +1411,21 @@ const exactComposition: CompositionOptionsV7<typeof context, {}> = {
   },
 };
 void composeActionsV7(exactComposition);
+declare const namedMoveRecovery: LocalRecoveryHandlersV8;
+const namedMoveInput: ActionInputsV8["cards.move"] = {
+  args: { namespaceId: "source" },
+  body: { cardIds: ["card"], targetNamespaceId: "destination" },
+};
+const namedMoveComposition: CompositionOptionsV8<typeof context, {}> = {
+  ...exactComposition,
+  registry: createServiceActionRegistryV8(namedMoveRecovery),
+  operation: async (access: CompositionAccessV8<{}>) => {
+    await access.dispatch(["move"], "cards.move", namedMoveInput);
+    // @ts-expect-error Filesystem recovery is not a syncable composition child.
+    await access.dispatch(["local"], "taskspaces.saveFile", {});
+  },
+};
+void composeActionsV8(namedMoveComposition);
 void withTx(db, (tx) =>
   taskspaces.createExactInTx(tx, context, "n", { name: " Exact ", scopeId: null }),
 );

@@ -179,7 +179,7 @@ it.each([false, true])(
     expect(JSON.parse(runs[0].invocation!)).toEqual({
       id: "http-card-move-root",
       kind: "cards.move",
-      contractVersion: 3,
+      contractVersion: 8,
       input: { args: { namespaceId: srcId }, body },
     });
     expect(Object.values(JSON.parse(runs[0].generated!))).toEqual(

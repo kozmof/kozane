@@ -21,7 +21,7 @@ contract version's syncable kinds and complete envelopes.
 
 ## Registered kinds
 
-The table describes version 7. The first-version column records when each kind
+The table describes version 8. The first-version column records when each kind
 was introduced. Syncable handlers use the owning action transaction. Local-only
 handlers enter explicit host journal recovery. Service handler names refer to
 `packages/core/src/services`. Import and composition
@@ -91,6 +91,12 @@ use the host's `recoverLocalClaim` for creation and `recoverDirectoryOperation`
 for managed rename or removal. Version 2 changes those three kinds to shared
 database replay without changing version 1. Later versions add kinds without reinterpreting older
 contracts. `system.compose` always uses its own version's eligibility map.
+
+Version 8 keeps version 7's envelopes and eligibility. It changes `cards.move`
+allocation paths to include the destination namespace and exact source name.
+Use version 8 for new namespace moves. Earlier versions retain their original
+paths when replaying retained history. See the
+[binding keys](action-execution-scopes.md#invocations-and-allocations).
 
 `scopes.create` retains the namespace argument for the client contract even though
 creation is workspace-wide. CLI creation records a `scopes.create` composition
@@ -181,7 +187,7 @@ or become shared action kinds. P3-04 and P5-01 cover enforcement and host covera
 ## Coverage evidence
 
 [`action-contract-inventory.test.ts`](../packages/kozane/src/action-contract-inventory.test.ts)
-checks this table against all seven contract versions and the real service
+checks this table against all eight contract versions and the real service
 registries. It verifies complete routing and body presence, rejects malformed
 envelopes and prevents older versions from admitting later kinds. Service,
 capture and host workflow tests remain responsible for execution and recovery.

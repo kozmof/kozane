@@ -23,6 +23,8 @@ type MoveCardsToNamespace = {
   sourceNamespaceId: string;
   targetNamespaceId: string;
   cardIds: string[];
+  /** Contract 8 keys new identities by destination and name, even for one missing name. */
+  allocationPolicy?: "by-name";
 };
 
 type RemapCardsByName = {
@@ -32,6 +34,7 @@ type RemapCardsByName = {
   targets: { id: string; name: string }[];
   create: (name: string, allocationPath: readonly string[]) => Promise<string>;
   assign: (targetId: string, cardIds: string[]) => Promise<void>;
+  allocationNamespace?: string;
 };
 
 /**
@@ -43,6 +46,7 @@ async function remapCardsByName({
   targets,
   create,
   assign,
+  allocationNamespace,
 }: RemapCardsByName): Promise<void> {
   // Group cards by the resolved target ID in one pass to avoid a second lookup.
   // Index targets once so each card needs one map lookup.
@@ -50,10 +54,10 @@ async function remapCardsByName({
   const missingNames = new Set(
     current.map(({ name }) => name).filter((name) => !targetIdByName.has(name)),
   );
-  // New layers append in creation order. Stabilize that order as well as their IDs
-  // for the multiple-name case, which previously collided under action bindings.
+  // New layers append in creation order. Named bindings stabilize that order by
+  // card ID. Legacy single-name moves retain their earlier iteration order.
   const ordered =
-    missingNames.size > 1
+    allocationNamespace !== undefined || missingNames.size > 1
       ? current.toSorted((left, right) =>
           left.cardId < right.cardId ? -1 : left.cardId > right.cardId ? 1 : 0,
         )
@@ -62,9 +66,15 @@ async function remapCardsByName({
   for (const { cardId, name } of ordered) {
     let targetId = targetIdByName.get(name);
     if (targetId === undefined) {
-      // Single-name moves retain their historical binding path. Multiple names need
-      // distinct keys independent of row order. JSON also supports empty historical names.
-      targetId = await create(name, missingNames.size > 1 ? ["move", JSON.stringify(name)] : []);
+      // Contract 8 includes the destination even when only one name is missing.
+      // Earlier contracts retain their single-name and multiple-name paths.
+      const allocationPath =
+        allocationNamespace !== undefined
+          ? ["move", allocationNamespace, JSON.stringify(name)]
+          : missingNames.size > 1
+            ? ["move", JSON.stringify(name)]
+            : [];
+      targetId = await create(name, allocationPath);
       targetIdByName.set(name, targetId);
     }
     const group = groups.get(targetId) ?? [];
@@ -95,7 +105,10 @@ export async function moveCardsToNamespaceInTx({
   sourceNamespaceId,
   targetNamespaceId,
   cardIds: requestedIds,
+  allocationPolicy,
 }: Omit<MoveCardsToNamespace, "db"> & { db: Tx }): Promise<MoveCardsResult> {
+  if (allocationPolicy !== undefined && allocationPolicy !== "by-name")
+    throw new Error("Unsupported namespace move allocation policy");
   if (sourceNamespaceId === targetNamespaceId)
     throw new Error("Target namespace must differ from source");
   if (requestedIds.length === 0) return { ok: true };
@@ -115,6 +128,7 @@ export async function moveCardsToNamespaceInTx({
 
     const cardPartitions = await getCardPartitionNames({ db: tx, cardIds });
     await remapCardsByName({
+      allocationNamespace: allocationPolicy === "by-name" ? targetNamespaceId : undefined,
       current: cardPartitions.map(({ cardId, partitionName }) => ({ cardId, name: partitionName })),
       targets: await getAllPartitions({ db: tx, namespaceId: targetNamespaceId }),
       create: (name, allocationPath) =>
@@ -127,6 +141,7 @@ export async function moveCardsToNamespaceInTx({
 
     const cardLayers = await getCardLayerNames({ db: tx, cardIds });
     await remapCardsByName({
+      allocationNamespace: allocationPolicy === "by-name" ? targetNamespaceId : undefined,
       current: cardLayers.map(({ cardId, layerName }) => ({ cardId, name: layerName })),
       targets: await getAllLayers({ db: tx, namespaceId: targetNamespaceId }),
       create: async (name, allocationPath) =>

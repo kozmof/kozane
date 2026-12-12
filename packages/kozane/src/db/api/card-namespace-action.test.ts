@@ -4,7 +4,7 @@ import { BATCH_MAX, ValidationError } from "@kozane/core";
 import {
   actionBindingPath,
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistryV8,
   withActionReplayTransaction,
   type CompositionPersistence,
 } from "@kozane/core/actions";
@@ -44,7 +44,7 @@ function registry() {
   const recover = async () => {
     throw Error("Unexpected file recovery");
   };
-  return createServiceActionRegistryV3({
+  return createServiceActionRegistryV8({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -178,7 +178,7 @@ it.each([undefined, "partition", "layer", "both"] as const)(
     expect(group.invocation).toEqual({
       id: "move-root",
       kind: "cards.move",
-      contractVersion: 3,
+      contractVersion: 8,
       input,
     });
     expect(group.executions).toHaveLength(1);
@@ -256,10 +256,8 @@ it.each([undefined, "partition", "layer", "both"] as const)(
           .map((path) => JSON.stringify(path))
           .sort(),
       ).toEqual(
-        (exists
-          ? [["entity", table]]
-          : names.map((name) => ["entity", table, "move", JSON.stringify(name)])
-        )
+        (exists ? names.slice(0, 1) : names)
+          .map((name) => ["entity", table, "move", targetId, JSON.stringify(name)])
           .map((path) => JSON.stringify(path))
           .sort(),
       );
@@ -292,15 +290,15 @@ it.each([undefined, "partition", "layer", "both"] as const)(
     await target.history!.verify();
   },
 );
-it("retains the legacy single-name allocation paths", async () => {
+it("records destination and name bindings even when only one name is missing", async () => {
   const f = await fixture(),
     { group } = await f.run({
       args: { namespaceId: sourceId },
       body: { cardIds: [cards[0]], targetNamespaceId: targetId },
     });
   expect(Object.keys(group.generated).map((path) => JSON.parse(path).at(-1))).toEqual([
-    actionBindingPath("entity", "partition"),
-    actionBindingPath("entity", "layer"),
+    actionBindingPath("entity", "partition", "move", targetId, JSON.stringify("  Ideas  ")),
+    actionBindingPath("entity", "layer", "move", targetId, JSON.stringify("  Sketch  ")),
   ]);
   expect(f.allocate).toHaveBeenCalledTimes(2);
   await f.history!.verify();
@@ -322,10 +320,12 @@ it("reuses matching default names without allocating entities", async () => {
   ).toEqual([["tp", "tl", 8, "destination"]]);
   await f.history!.verify();
 });
-it("refuses replay when destination names require an unrecorded allocation path", async () => {
+it("refuses replay when a changed source name requires an unrecorded allocation path", async () => {
   const origin = await fixture(),
     { group } = await origin.run(),
-    target = await fixture(true, "both"),
+    target = await fixture(true, "both", (db) =>
+      db.run(sql`UPDATE layer SET name='Unrecorded' WHERE id='l1'`).then(() => {}),
+    ),
     before = await target.state();
   await expect(
     withActionReplayTransaction(target.db, (session) =>
@@ -422,7 +422,7 @@ it("owns database routing, original arrays, context, bindings and hooks before e
   expect((await execute()).group.invocation).toEqual({
     id: "move-root",
     kind: "cards.move",
-    contractVersion: 3,
+    contractVersion: 8,
     input,
   });
   expect(await other.state()).toEqual(otherBefore);

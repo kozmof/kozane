@@ -36,9 +36,11 @@ all five phases before enabling mandatory guards and preparing the PR.
   `local-only` eligibility, and replay or filesystem recovery handler.
   Evidence is in the [contract inventory](action-contract-inventory.md) and its
   linked coverage test. Production routing and local journals remain in phases 3–5.
-- [ ] P1-02 Finish stable bindings for entity IDs, child action IDs and clocks.
+- [x] P1-02 Finish stable bindings for entity IDs, child action IDs and clocks.
   Preserve bindings when query ordering or replay branches change. Audit remaining
   callers against the [execution scope contract](action-execution-scopes.md).
+  Evidence is in the [binding audit](action-execution-scopes.md#invocations-and-allocations),
+  allocation and replay suites, and contract 8 namespace-move coverage.
 - [ ] P1-03 Replace migration 0019's timestamp fallback with explicit bindings
   and record-mode validation. Normalize imported timestamps when recording and
   preserve historical timestamps during exact restoration.

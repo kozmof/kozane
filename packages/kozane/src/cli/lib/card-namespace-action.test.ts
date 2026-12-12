@@ -4,10 +4,13 @@ import { BATCH_MAX, ValidationError } from "@kozane/core";
 import {
   actionBindingPath,
   createActionBindings,
+  composeActionsV8,
+  createServiceActionRegistryV8 as createPublicServiceActionRegistryV8,
   runActionGroup,
   withActionReplayTransaction,
   type ActionBindingMap,
   type CompositionPersistence,
+  type CompositionAccessV8,
 } from "@kozane/core/actions";
 import { createServiceContext } from "@kozane/core/database";
 import { migrations } from "@kozane/core/migrations";
@@ -26,9 +29,14 @@ import {
   createServiceActionRegistryV1,
   createServiceActionRegistryV2,
   createServiceActionRegistryV3,
+  createServiceActionRegistryV4,
+  createServiceActionRegistryV5,
+  createServiceActionRegistryV6,
+  createServiceActionRegistryV7,
+  createServiceActionRegistryV8,
 } from "../../../../core/src/actions/service-registry.js";
 import { moveCardsWithActions } from "./card-namespace-action.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import { prepareCliReferenceActionV8, type CliActionRecording } from "./reference-action.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -64,12 +72,23 @@ function registry(version: number) {
       })
     : version === 2
       ? createServiceActionRegistryV2(localRecovery)
-      : createServiceActionRegistryV3(localRecovery);
+      : version === 3
+        ? createServiceActionRegistryV3(localRecovery)
+        : version === 4
+          ? createServiceActionRegistryV4(localRecovery)
+          : version === 5
+            ? createServiceActionRegistryV5(localRecovery)
+            : version === 6
+              ? createServiceActionRegistryV6(localRecovery)
+              : version === 7
+                ? createServiceActionRegistryV7(localRecovery)
+                : createServiceActionRegistryV8(localRecovery);
 }
 async function fixture(
   captured = true,
   collisions = false,
   matching?: "partition" | "layer" | "both",
+  beforeCapture?: (db: SourceDB) => Promise<unknown>,
 ) {
   const db = await createTestDB(),
     source = db as unknown as SourceDB;
@@ -130,6 +149,7 @@ async function fixture(
     await db.run(
       sql`INSERT INTO layer(id,namespace_id,name,position) VALUES('existing-l',${targetId},'',2)`,
     );
+  await beforeCapture?.(source);
   const history = captured ? await installCapturePrototype(source) : undefined;
   let next = 0;
   const allocate = vi.fn(() => `namespace-id-${++next}`),
@@ -188,7 +208,12 @@ async function fixture(
         sql`SELECT c.id,p.namespace_id,p.name,l.name,c.z_index,c.inventory_id,c.inventory_slot,c.taskspace_id,c.pos_x,c.pos_y,CAST(c.created_at AS TEXT),CAST(c.updated_at AS TEXT),p.id,l.id FROM card c JOIN partition p ON c.partition_id=p.id JOIN layer l ON c.layer_id=l.id ORDER BY c.id`,
       )
     ).map((row) => Array.from({ length: 14 }, (_, index) => row[index]));
-  const invoke = (version: number, selection: string[], bindings?: ActionBindingMap) =>
+  const invoke = (
+    version: number,
+    selection: string[],
+    bindings?: ActionBindingMap,
+    target = targetId,
+  ) =>
     runActionGroup({
       db,
       registry: registry(version),
@@ -199,7 +224,7 @@ async function fixture(
         contractVersion: version,
         input: {
           args: { namespaceId: sourceId },
-          body: { cardIds: selection, targetNamespaceId: targetId },
+          body: { cardIds: selection, targetNamespaceId: target },
         },
       },
       bindings: bindings
@@ -234,7 +259,7 @@ it("records a namespace move with full IDs and exact historical names", async ()
   expect(result.targetNamespaceId).toBe(targetId);
   expect(result.group.invocation).toMatchObject({
     kind: "system.compose",
-    contractVersion: 3,
+    contractVersion: 8,
     input: {
       body: {
         children: [
@@ -273,7 +298,7 @@ it("records a namespace move with full IDs and exact historical names", async ()
   await f.history!.verify();
 });
 
-for (const version of [1, 2, 3]) {
+for (const version of [1, 2, 3, 4, 5, 6, 7]) {
   it(`retains literal legacy single-name binding paths in contract ${version}`, async () => {
     const f = await fixture();
     const oldBindings: ActionBindingMap = Object.fromEntries(
@@ -323,6 +348,158 @@ for (const version of [1, 2, 3]) {
   });
 }
 
+it.each(["partition", "layer", "both"] as const)(
+  "keeps contract 8 IDs when replay finds matching %s names and reverses query order",
+  async (matching) => {
+    const f = await fixture(),
+      original = await f.invoke(8, cards.slice(0, 3)),
+      destination = await fixture(true, false, matching);
+    const before = await destination.state();
+    await destination.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
+    const replay = await destination.invoke(
+      8,
+      [...cards.slice(0, 3)].reverse(),
+      original.generated,
+    );
+    expect(replay.generated).toEqual(original.generated);
+    const expected = (await f.stored()).find((row) => row[0] === cards[0])!;
+    const actual = (await destination.stored()).find((row) => row[0] === cards[0])!;
+    expect(actual.slice(12)).toEqual(expected.slice(12));
+    const other = (await destination.stored()).find((row) => row[0] === cards[1])!;
+    if (matching === "partition" || matching === "both") expect(other[12]).toBe("existing-p");
+    if (matching === "layer" || matching === "both") expect(other[13]).toBe("existing-l");
+    expect(Object.keys(replay.executions[0].generated)).toHaveLength(matching === "both" ? 2 : 3);
+    expect((await destination.state()).local).toEqual(before.local);
+    expect(destination.allocate).not.toHaveBeenCalled();
+    expect(destination.now).not.toHaveBeenCalled();
+    await destination.history!.verify();
+  },
+);
+
+it("keys contract 8 single-name allocations by exact name and destination", async () => {
+  const f = await fixture(),
+    original = await f.invoke(8, [cards[0]]);
+  expect(
+    Object.keys(original.generated)
+      .map((path) => JSON.parse(JSON.parse(path).at(-1)))
+      .sort(),
+  ).toEqual([
+    ["entity", "layer", "move", targetId, JSON.stringify("  Sketch  ")],
+    ["entity", "partition", "move", targetId, JSON.stringify("  Ideas  ")],
+  ]);
+  const destination = await fixture();
+  await destination.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
+  await destination.invoke(8, [cards[0]], original.generated);
+  expect((await destination.stored()).find((row) => row[0] === cards[0])).toEqual(
+    (await f.stored()).find((row) => row[0] === cards[0]),
+  );
+  expect(destination.allocate).not.toHaveBeenCalled();
+  await destination.history!.verify();
+});
+
+it("retains all original bindings when contract 8 replay skips every allocation", async () => {
+  const f = await fixture(),
+    original = await f.invoke(8, cards.slice(0, 3)),
+    destination = await fixture(true, false, "both", async (db) => {
+      await db.run(
+        sql`INSERT INTO partition(id,namespace_id,name) VALUES('matching-ideas',${targetId},'  Ideas  ')`,
+      );
+      await db.run(
+        sql`INSERT INTO layer(id,namespace_id,name,position) VALUES('matching-sketch',${targetId},'  Sketch  ',3)`,
+      );
+    });
+  const before = await destination.state();
+  await destination.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
+  const replay = await destination.invoke(8, cards.slice(0, 3), original.generated);
+  expect(replay.generated).toEqual(original.generated);
+  expect(replay.executions[0].generated).toEqual({});
+  expect(destination.allocate).not.toHaveBeenCalled();
+  expect(destination.now).not.toHaveBeenCalled();
+  expect((await destination.state()).local).toEqual(before.local);
+  expect((await destination.stored()).find((row) => row[0] === cards[0])!.slice(12)).toEqual([
+    "matching-ideas",
+    "matching-sketch",
+  ]);
+  await destination.history!.verify();
+});
+
+it.each(["new-name", "new-destination", "additional-missing-name"] as const)(
+  "refuses unbound contract 8 %s allocations and rolls back the full move",
+  async (change) => {
+    const f = await fixture(true, false, change === "additional-missing-name" ? "both" : undefined),
+      original = await f.invoke(
+        8,
+        change === "additional-missing-name" ? cards.slice(0, 3) : [cards[0]],
+      ),
+      destination = await fixture(true, false, undefined, async (db) => {
+        if (change === "new-name")
+          await db.run(sql`UPDATE layer SET name='Unrecorded' WHERE id='l1'`);
+        if (change === "new-destination")
+          await db.run(sql`INSERT INTO namespace(id,name) VALUES('other-destination','Other')`);
+      });
+    const before = await destination.state(),
+      saved = JSON.stringify(original.generated);
+    await expect(
+      destination.invoke(
+        8,
+        change === "additional-missing-name" ? cards.slice(0, 3) : [cards[0]],
+        original.generated,
+        change === "new-destination" ? "other-destination" : targetId,
+      ),
+    ).rejects.toThrow("Unbound replay allocation");
+    expect(await destination.state()).toEqual(before);
+    expect(JSON.stringify(original.generated)).toBe(saved);
+    expect(destination.allocate).not.toHaveBeenCalled();
+    expect(destination.now).not.toHaveBeenCalled();
+    await destination.history!.verify();
+  },
+);
+
+it("replays a serialized contract 8 composition when matching names skip earlier allocations", async () => {
+  const f = await fixture(),
+    callback = vi.fn(async (actions: CompositionAccessV8<{}>) => {
+      await actions.dispatch(["move"], "cards.move", {
+        args: { namespaceId: sourceId },
+        body: { cardIds: cards.slice(0, 3), targetNamespaceId: targetId },
+      });
+    });
+  const original = await composeActionsV8({
+    db: f.db,
+    ...f.recording(),
+    ...f.persistence(),
+    registry: createPublicServiceActionRegistryV8(localRecovery),
+    schemaVersion: migrations.at(-1)!.idx,
+    value,
+    readers: {},
+    operation: callback,
+  });
+  const destination = await fixture(true, false, "both"),
+    before = await destination.state();
+  await destination.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
+  await withActionReplayTransaction(destination.db, async (session) => {
+    const replay = await session.replay({
+      registry: createPublicServiceActionRegistryV8(localRecovery),
+      schemaVersion: migrations.at(-1)!.idx,
+      invocation: JSON.parse(JSON.stringify(original.invocation)),
+      bindings: createActionBindings({
+        mode: "replay",
+        bindings: JSON.parse(JSON.stringify(original.generated)),
+      }),
+      createContext: (actions, db) => ({ actions, db, value }),
+      ...destination.persistence("replay"),
+    });
+    expect(replay.generated).toEqual(original.generated);
+    expect(replay.executions.map((entry) => [entry.kind, entry.id])).toEqual(
+      original.executions.map((entry) => [entry.kind, entry.id]),
+    );
+  });
+  expect(callback).toHaveBeenCalledOnce();
+  expect(destination.allocate).not.toHaveBeenCalled();
+  expect(destination.now).not.toHaveBeenCalled();
+  expect((await destination.state()).local).toEqual(before.local);
+  await destination.history!.verify();
+});
+
 it.each(["partition", "layer"] as const)(
   "chooses allocation paths independently when only %s has one missing name",
   async (matching) => {
@@ -331,7 +508,15 @@ it.each(["partition", "layer"] as const)(
     const paths = Object.entries(result.group.generated)
       .filter(([, binding]) => binding.type === "entity-id")
       .map(([path]) => JSON.parse(JSON.parse(path).at(-1)) as string[]);
-    expect(paths.filter((path) => path[1] === matching)).toEqual([["entity", matching]]);
+    expect(paths.filter((path) => path[1] === matching)).toEqual([
+      [
+        "entity",
+        matching,
+        "move",
+        targetId,
+        JSON.stringify(matching === "partition" ? "  Ideas  " : "  Sketch  "),
+      ],
+    ]);
     const other = matching === "partition" ? "layer" : "partition";
     expect(paths.filter((path) => path[1] === other)).toHaveLength(2);
     expect(paths.filter((path) => path[1] === other).every((path) => path[2] === "move")).toBe(
@@ -366,7 +551,7 @@ it("replays recorded full IDs after defaults and printed prefixes become ambiguo
   await expect(destination.run({ cards: [cards[0]] })).rejects.toThrow("Ambiguous namespace ID");
   expect(await destination.state()).toEqual(before);
   expect(destination.allocate).not.toHaveBeenCalled();
-  const selected = prepareCliReferenceAction(value, destination.recording()).registry;
+  const selected = prepareCliReferenceActionV8(value, destination.recording()).registry;
   await withActionReplayTransaction(destination.db, async (session) => {
     await session.replay({
       registry: selected,
@@ -387,17 +572,17 @@ it("replays recorded full IDs after defaults and printed prefixes become ambiguo
 
 it("rolls back rather than substitute legacy IDs when replay needs a different allocation layout", async () => {
   const f = await fixture(),
-    original = await f.run(),
+    original = await f.invoke(3, cards.slice(0, 3)),
     destination = await fixture(true, false, "both");
   const before = await destination.state();
   await expect(
     runActionGroup({
       db: destination.db,
-      registry: prepareCliReferenceAction(value, destination.recording()).registry,
+      registry: registry(3),
       schemaVersion: migrations.at(-1)!.idx,
-      invocation: original.group.invocation,
-      bindings: createActionBindings({ mode: "replay", bindings: original.group.generated }),
-      createContext: (actions, db) => ({ actions, db, value }),
+      invocation: original.invocation,
+      bindings: createActionBindings({ mode: "replay", bindings: original.generated }),
+      createContext: (actions, db) => ({ actions, db: db as unknown as SourceTx, value }),
       ...destination.persistence("replay"),
     }),
   ).rejects.toThrow("Unbound replay allocation");

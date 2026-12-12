@@ -38,6 +38,9 @@ import {
 } from "@kozane/core/recovery";
 import {
   createActionBindings,
+  actionBindingPath,
+  createServiceActionRegistryV8,
+  composeActionsV8,
   createActionHistoryCaptureHooks,
   readActionHistoryRoot,
   inspectActionHistoryOrigin,
@@ -694,6 +697,58 @@ for (const driver of ["libsql", "wasm"]) {
       restored,
     );
     assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), retainedLocal);
+
+    const moveSource = await namespaces.create(db, context, { name: "Move source" });
+    const moveTarget = await namespaces.create(db, context, { name: "Move target" });
+    const sourceRows = await snapshot.get(db, context, moveSource.id);
+    const sourcePartition = sourceRows.snapshot.partitions[0].id;
+    await db.run(sql`UPDATE partition SET name=' Move partition ' WHERE id=${sourcePartition}`);
+    await db.run(sql`UPDATE layer SET name=' Move layer ' WHERE namespace_id=${moveSource.id}`);
+    const movingCard = await cards.create(db, context, moveSource.id, {
+      partitionId: sourcePartition,
+      content: "Bound namespace move",
+    });
+    const moveRegistry = createServiceActionRegistryV8({
+      "taskspaces.createFile": { recover },
+      "taskspaces.saveFile": { recover },
+      "taskspaces.createDirectory": { recover },
+      "taskspaces.renameEntry": { recover },
+      "taskspaces.removeEntry": { recover },
+    });
+    const moveGroup = await composeActionsV8({
+      db,
+      id: "public-name-bound-move",
+      schemaVersion,
+      registry: moveRegistry,
+      bindings: bindings(),
+      value: context,
+      readers: {},
+      operation: (access) =>
+        access.dispatch(["move"], "cards.move", {
+          args: { namespaceId: moveSource.id },
+          body: { cardIds: [movingCard.id], targetNamespaceId: moveTarget.id },
+        }),
+    });
+    assert.equal(moveGroup.invocation.contractVersion, 8);
+    const movePaths = Object.keys(moveGroup.generated).map((key) => JSON.parse(key).at(-1));
+    for (const [table, name] of [
+      ["partition", " Move partition "],
+      ["layer", " Move layer "],
+    ])
+      assert.ok(
+        movePaths.includes(
+          actionBindingPath("entity", table, "move", moveTarget.id, JSON.stringify(name)),
+        ),
+      );
+    assert.ok(
+      (await snapshot.get(db, context, moveTarget.id)).snapshot.cards.some(
+        (row) => row.id === movingCard.id,
+      ),
+    );
+    assert.equal((await snapshot.get(db, context, moveSource.id)).snapshot.cards.length, 0);
+    assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), retainedLocal);
+    await namespaces.remove(db, context, moveTarget.id);
+    await namespaces.remove(db, context, moveSource.id);
 
     const exactRegistry = createServiceActionRegistryV7({
       "taskspaces.createFile": { recover },

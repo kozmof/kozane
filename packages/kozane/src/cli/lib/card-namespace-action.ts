@@ -1,7 +1,7 @@
 /** Resolve workspace references before recording a card namespace move. */
 import { BATCH_MAX, ValidationError } from "@kozane/core";
 import {
-  composeActionsV3,
+  composeActionsV8,
   defineCompositionReader,
   type ActionGroupResult,
 } from "@kozane/core/actions";
@@ -10,7 +10,7 @@ import { namespaceTable } from "../../db/schema.js";
 import { resolveCardGroup } from "./card-refs.js";
 import { ownCardReferences } from "./card-reference-input.js";
 import { resolveShortId } from "./short-id.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import { prepareCliReferenceActionV8, type CliActionRecording } from "./reference-action.js";
 
 type Request = { cards: string[]; target: string };
 type Resolution = {
@@ -49,10 +49,10 @@ export async function moveCardsWithActions(options: {
 }): Promise<Resolution & { readonly group: ActionGroupResult }> {
   const { db, context, recording } = options;
   const request = ownRequest(options),
-    runtime = prepareCliReferenceAction(context, recording);
+    runtime = prepareCliReferenceActionV8(context, recording);
   let resolved: Resolution | undefined;
   let dispatchedError: ValidationError | undefined;
-  const group = await composeActionsV3({
+  const group = await composeActionsV8({
     db,
     ...runtime,
     readers,
