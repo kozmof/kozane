@@ -171,12 +171,31 @@ async function fixture(mode: "complete" | "shared-only" = "complete", publish = 
 async function count(db: Awaited<ReturnType<typeof createTestDB>>, table: string) {
   return (await db.values(sql`SELECT count(*) FROM ${sql.identifier(table)}`))[0][0];
 }
+async function writeActivationRequest(f: Awaited<ReturnType<typeof fixture>>) {
+  const request = {
+    checkpoint: f.options.checkpoint,
+    expected: f.options.expected,
+    destinationExpected: f.options.destinationExpected,
+    mode: f.options.mode,
+    localMaxBytes: f.options.localMaxBytes,
+    sharedMaxBytes: f.options.sharedMaxBytes,
+    executionMaxBytes: f.options.executionMaxBytes,
+    actionMaxBytes: f.options.actionMaxBytes,
+    actionArchiveMaxBytes: f.options.actionArchiveMaxBytes,
+    runArchiveMaxBytes: f.options.runArchiveMaxBytes,
+    assetMaxBytes: f.options.assetMaxBytes,
+    runAssetMaxBytes: f.options.runAssetMaxBytes,
+    maxBytes: f.options.maxBytes,
+  };
+  await fs.writeFile(join(f.destinationRoot, "activation-request.json"), JSON.stringify(request));
+}
 async function runRecoveryWorker(
   destinationRoot: string,
   operation: string,
   stop = "",
   atBoundary?: () => Promise<void>,
   worker = "recovery-capture-crash-worker.ts",
+  resumeAtBoundary = false,
 ) {
   const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
   await new Promise<void>((done, reject) => {
@@ -200,10 +219,13 @@ async function runRecoveryWorker(
       reached = false,
       complete = false,
       boundaryFailure: unknown;
-    const timer = setTimeout(() => {
-      boundaryFailure = Error(`Timed out during recovery ${operation} at ${stop}\n${output}`);
-      child.kill("SIGKILL");
-    }, 20000);
+    const timer = setTimeout(
+      () => {
+        boundaryFailure = Error(`Timed out during recovery ${operation} at ${stop}\n${output}`);
+        child.kill("SIGKILL");
+      },
+      resumeAtBoundary ? 40000 : 20000,
+    );
     child.stdout!.on("data", (chunk) => {
       output += chunk;
     });
@@ -215,10 +237,14 @@ async function runRecoveryWorker(
         reached = true;
         Promise.resolve()
           .then(atBoundary)
+          .then(() => {
+            if (resumeAtBoundary) child.send("resume");
+            else child.kill("SIGKILL");
+          })
           .catch((error) => {
             boundaryFailure = error;
-          })
-          .finally(() => child.kill("SIGKILL"));
+            child.kill("SIGKILL");
+          });
       }
       if (message.complete) complete = true;
     });
@@ -229,7 +255,12 @@ async function runRecoveryWorker(
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       if (boundaryFailure) reject(boundaryFailure);
-      else if (stop ? reached && signal === "SIGKILL" : complete && code === 0) done();
+      else if (
+        stop && !resumeAtBoundary
+          ? reached && signal === "SIGKILL"
+          : complete && code === 0 && (!stop || reached)
+      )
+        done();
       else
         reject(
           Error(`Unexpected recovery ${operation} exit ${code}/${signal} at ${stop}\n${output}`),
@@ -1083,22 +1114,7 @@ it.each(
     await f.destination.run(
       sql`INSERT INTO taskspace_local VALUES('activation-observation','local/later','workspace_relative',9007199254740995)`,
     );
-    const request = {
-      checkpoint: f.options.checkpoint,
-      expected: f.options.expected,
-      destinationExpected: f.options.destinationExpected,
-      mode,
-      localMaxBytes: f.options.localMaxBytes,
-      sharedMaxBytes: f.options.sharedMaxBytes,
-      executionMaxBytes: f.options.executionMaxBytes,
-      actionMaxBytes: f.options.actionMaxBytes,
-      actionArchiveMaxBytes: f.options.actionArchiveMaxBytes,
-      runArchiveMaxBytes: f.options.runArchiveMaxBytes,
-      assetMaxBytes: f.options.assetMaxBytes,
-      runAssetMaxBytes: f.options.runAssetMaxBytes,
-      maxBytes: f.options.maxBytes,
-    };
-    await fs.writeFile(join(f.destinationRoot, "activation-request.json"), JSON.stringify(request));
+    await writeActivationRequest(f);
     await fs.writeFile(
       join(f.destinationRoot, "capture-request.json"),
       JSON.stringify({ identity: f.options.destinationExpected, catalog: f.catalog }),
@@ -1131,6 +1147,15 @@ it.each(
     const files = await fileEvidence();
     const before = await recoveryState(f.destinationRoot);
     const progress = index + (edge === "committed" ? 1 : 0);
+    const inspect = (phase: string) =>
+      runRecoveryWorker(
+        f.destinationRoot,
+        `inspect-${phase}`,
+        "",
+        undefined,
+        "recovery-activation-crash-worker.ts",
+      );
+    const observedPhase = ["staged", "history", "materialization", "blocked", "active"][progress];
     const historyTables = ["action", "action_effect_set", "action_execution", "action_effect"];
     const phaseTables = [
       [...historyTables, "sqlite_sequence"],
@@ -1156,6 +1181,8 @@ it.each(
         expect(visible.tables.recovery_write_block).toHaveLength(progress > 2 ? 1 : 0);
         expect(visible.tables.recovery_epoch_activation).toHaveLength(progress > 3 ? 1 : 0);
         expect(visible.tables.recovery_materialization).toHaveLength(progress > 3 ? 1 : 0);
+        await inspect(observedPhase);
+        expect(await recoveryState(f.destinationRoot)).toEqual(visible);
         if (edge === "before-commit")
           await runRecoveryWorker(f.destinationRoot, "contending-cleanup");
         expect(await fileEvidence()).toEqual(files);
@@ -1164,6 +1191,8 @@ it.each(
     );
     expect(await recoveryState(f.destinationRoot)).toEqual(visible);
     expect(await fileEvidence()).toEqual(files);
+    await inspect(observedPhase);
+    expect(await recoveryState(f.destinationRoot)).toEqual(visible);
     await runRecoveryWorker(
       f.destinationRoot,
       "activate",
@@ -1189,6 +1218,7 @@ it.each(
       { position: 0n, root_id: "image-root", effect_set_id: "later" },
     ]);
     expect(finished.tables.action_capture_scope).toEqual([]);
+    await inspect("active");
     await runRecoveryWorker(
       f.destinationRoot,
       "activate",
@@ -1199,6 +1229,69 @@ it.each(
     await runRecoveryWorker(f.destinationRoot, "cleanup");
     expect(await recoveryState(f.destinationRoot)).toEqual(finished);
     expect(await fileEvidence()).toEqual(files);
+  },
+  120_000,
+);
+it.each(["complete", "shared-only"] as const)(
+  "keeps staged %s progress in one snapshot while another process activates",
+  async (mode) => {
+    const f = await fixture(mode);
+    await stage(f.options);
+    await fs.rename(join(f.sourceRoot, ".kozane"), join(f.sourceRoot, "offline"));
+    await f.destination.run(sql`PRAGMA journal_mode=WAL`);
+    await writeActivationRequest(f);
+    const files = await recoveryFiles(f.destinationRoot);
+    const before = await recoveryState(f.destinationRoot);
+    let activated: Awaited<ReturnType<typeof recoveryState>> | undefined;
+    await runRecoveryWorker(
+      f.destinationRoot,
+      "inspect-staged",
+      "inspection-image-read",
+      async () => {
+        expect(await recoveryState(f.destinationRoot)).toEqual(before);
+        await runRecoveryWorker(
+          f.destinationRoot,
+          "activate",
+          "",
+          undefined,
+          "recovery-activation-crash-worker.ts",
+        );
+        activated = await recoveryState(f.destinationRoot);
+        expect(activated.tables.recovery_epoch_activation).toHaveLength(1);
+        expect(activated.tables.recovery_materialization).toEqual([
+          { position: 0n, root_id: "image-root", effect_set_id: "later" },
+        ]);
+        expect(await recoveryFiles(f.destinationRoot)).toEqual(files);
+      },
+      "recovery-activation-crash-worker.ts",
+      true,
+    );
+    expect(await recoveryState(f.destinationRoot)).toEqual(activated);
+    expect(activated!.definitions).toEqual(before.definitions);
+    for (const [table, rows] of Object.entries(before.tables))
+      if (
+        ![
+          "action",
+          "action_execution",
+          "action_effect",
+          "action_effect_set",
+          "sqlite_sequence",
+          "recovery_materialization_installation",
+          "recovery_write_block",
+          "recovery_epoch_activation",
+          "recovery_materialization",
+        ].includes(table)
+      )
+        expect(activated!.tables[table]).toEqual(rows);
+    await runRecoveryWorker(
+      f.destinationRoot,
+      "inspect-active",
+      "",
+      undefined,
+      "recovery-activation-crash-worker.ts",
+    );
+    expect(await recoveryState(f.destinationRoot)).toEqual(activated);
+    expect(await recoveryFiles(f.destinationRoot)).toEqual(files);
   },
   120_000,
 );
@@ -1697,6 +1790,17 @@ it.each([
     }
     await runRecoveryWorker(f.destinationRoot, "verify");
     const finished = await recoveryState(f.destinationRoot);
+    if (committed) {
+      await writeActivationRequest(f);
+      await runRecoveryWorker(
+        f.destinationRoot,
+        "inspect-active-captured",
+        "",
+        undefined,
+        "recovery-activation-crash-worker.ts",
+      );
+      expect(await recoveryState(f.destinationRoot)).toEqual(finished);
+    }
     expect(finished.definitions).toEqual(before.definitions);
     for (const [table, rows] of Object.entries(before.tables)) {
       if (

@@ -229,3 +229,24 @@ for filesystem verification.
 Activation enables explicit canonical capture only. Default application capture
 routing, migration to another epoch, reconciliation and sync queues remain
 separate work. There is no general unblock API for raw writes.
+
+## Check restart and concurrent inspection
+
+Run the native process-boundary checks.
+
+```sh
+pnpm exec vitest run --config vitest.source.config.ts packages/kozane/src/lib/server/action-history-recovery-staging.test.ts -t 'resumes staged|one snapshot while another process activates|recovers activated canonical capture.*at committed' --maxWorkers=1
+```
+
+Fresh inspection workers read the committed phase while activation is paused
+before or after each commit, then repeat inspection after process termination.
+They use one read snapshot, reject writer calls and open no validation databases.
+The source workspace stays offline. Exact SQL observations, image protection,
+staged files and deletion requests survive inspection and restart.
+
+Concurrent activation checks pause an inspector during an actual image read.
+Another process completes activation while the earlier WAL read snapshot stays
+open. The inspector reports its original phase, and a fresh inspection reports
+`active`. Both complete and shared-only destinations retain their exact committed
+rows and physical artifacts. A fresh active inspection also verifies the current
+selection after a captured action survives process death.
