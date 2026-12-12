@@ -23,6 +23,7 @@ import {
   requireSharedRecoveryActionCheckpoint,
   validateLocalRecoveryCheckpoint,
   validateSharedRecoveryCheckpoint,
+  rememberActionHistoryCheckpointInTx,
   type LocalRecoveryIdentity,
   type LocalRecoverySnapshot,
   type SharedRecoveryHistoryPayload,
@@ -307,6 +308,38 @@ export async function loadUnregisteredActionHistoryCheckpointPayloads(options: P
   return loadPayloads(ctx, checkpoints, assertWorkspace, unregistered);
 }
 
+/** Validate prepared files, then register and recheck them in the final writer transaction. */
+export async function registerPreparedActionHistoryCheckpointPayloads(options: PreparedOptions) {
+  const { ctx, checkpoints, assertWorkspace } = preparation(options);
+  const compatible = async (tx: Tx | ReadTx) => {
+    const { schemaId: _, ...key } = ctx.expected;
+    const local = await readLocalRecoveryCheckpoint(tx, key);
+    if (local && !same(local, checkpoints.local))
+      throw new ActionHistoryCheckpointPayloadError("Prepared checkpoint registration conflicts");
+    for (const [read, wanted] of [
+      [readSharedRecoveryCheckpoint, checkpoints.shared],
+      [readSharedRecoveryExecutionCheckpoint, checkpoints.executions],
+      [readSharedRecoveryActionCheckpoint, checkpoints.actions],
+    ] as const) {
+      const existing = await read(tx, key);
+      if (
+        existing &&
+        (!same(existing.localCheckpoint, checkpoints.local) || !same(existing.checkpoint, wanted))
+      )
+        throw new ActionHistoryCheckpointPayloadError("Prepared checkpoint registration conflicts");
+    }
+  };
+  await assertWorkspace();
+  await withReadTx(ctx.db, compatible);
+  let changed = false;
+  const loaded = await loadPayloads(ctx, checkpoints, assertWorkspace, compatible, async (tx) => {
+    changed = (await rememberActionHistoryCheckpointInTx(tx, checkpoints)).changed;
+    if (!same(await bindings(tx, ctx.expected), checkpoints))
+      throw new ActionHistoryCheckpointPayloadError("Prepared checkpoint registration changed");
+  });
+  return Object.freeze({ ...loaded, changed });
+}
+
 async function publish(
   ctx: Context,
   input: ActionHistoryCheckpointPayloads,
@@ -375,6 +408,7 @@ async function loadPayloads(
   checkpoints: ActionHistoryCheckpointDescriptors,
   assertWorkspace: () => Promise<void>,
   requireAuthority: (tx: Tx, phase: string) => Promise<void>,
+  finalize?: (tx: Tx) => Promise<void>,
 ) {
   const loaded = await withTx(ctx.db, async (tx) => {
     await tx.run(sql`UPDATE local_recovery_checkpoint SET descriptor=descriptor WHERE 0`);
@@ -413,6 +447,19 @@ async function loadPayloads(
     }
     await assertWorkspace();
     await requireAuthority(tx, "after verification");
+    if (finalize) {
+      await finalize(tx);
+      await ready(ctx, checkpoints, true);
+      for (const receipt of loaded.receipts) {
+        const current = await fs.lstat(receipt.file, { bigint: true });
+        if (!current.isFile() || !sameFile(current, receipt.identity))
+          throw new ActionHistoryCheckpointPayloadError(
+            "Checkpoint payload changed during registration",
+          );
+      }
+      await assertWorkspace();
+      await requireAuthority(tx, "after registration");
+    }
   });
   return Object.freeze({ payloads: loaded.input, checkpoints });
 }

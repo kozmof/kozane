@@ -22,6 +22,7 @@ import {
   loadRegisteredActionHistoryCheckpointPayloads as load,
   saveUnregisteredActionHistoryCheckpointPayloads as prepare,
   loadUnregisteredActionHistoryCheckpointPayloads as loadPrepared,
+  registerPreparedActionHistoryCheckpointPayloads as registerPrepared,
 } from "./action-history-checkpoint-payloads.js";
 
 vi.mock("node:fs/promises", async (original) => ({
@@ -335,6 +336,160 @@ const areas = {
   executions: "executions",
   actions: "actions",
 };
+it("registers verified prepared files atomically and revalidates matching retries", async () => {
+  const f = await unregistered();
+  await prepare({ ...f.options, input: f.input, checkpoints: f.checkpoints });
+  const options = { ...f.options, checkpoints: f.checkpoints };
+  const result = await registerPrepared(options);
+  expect(result.changed).toBe(true);
+  expect(result.payloads).toEqual(f.input);
+  const before = await f.catalog();
+  expect((await registerPrepared(options)).changed).toBe(false);
+  expect(await f.catalog()).toEqual(before);
+  await fs.rm(f.file("actions"));
+  await expect(registerPrepared(options)).rejects.toThrow("needs review");
+  expect(await f.catalog()).toEqual(before);
+});
+it.each(roles)("does not register a prepared checkpoint missing %s", async (kind) => {
+  const f = await unregistered();
+  await prepare({ ...f.options, input: f.input, checkpoints: f.checkpoints });
+  await fs.rm(f.file(kind));
+  f.factory.mockClear();
+  const before = await checkpointSqlState();
+  await expect(registerPrepared({ ...f.options, checkpoints: f.checkpoints })).rejects.toThrow(
+    "needs review",
+  );
+  expect(f.factory).not.toHaveBeenCalled();
+  expect(await checkpointSqlState()).toEqual(before);
+});
+it("acknowledges matching registration committed during prepared validation", async () => {
+  const f = await unregistered();
+  await prepare({ ...f.options, input: f.input, checkpoints: f.checkpoints });
+  let once = true;
+  const result = await registerPrepared({
+    ...f.options,
+    checkpoints: f.checkpoints,
+    createValidationDatabase: async () => {
+      if (once) {
+        once = false;
+        await rememberActionHistoryCheckpoint(f.db, f.checkpoints);
+      }
+      return createTestDB();
+    },
+  });
+  expect(result.changed).toBe(false);
+  expect(result.payloads).toEqual(f.input);
+});
+it("completes matching partial registration while preserving exact earlier observations", async () => {
+  const f = await unregistered();
+  await prepare({ ...f.options, input: f.input, checkpoints: f.checkpoints });
+  await rememberActionHistoryCheckpoint(f.db, f.checkpoints);
+  for (const table of [
+    "local_recovery_actions",
+    "local_recovery_executions",
+    "local_recovery_shared_history",
+  ])
+    await f.db.run(sql`DELETE FROM ${sql.identifier(table)}`);
+  await f.db.run(sql`UPDATE local_recovery_checkpoint SET created_at=9223372036854775807`);
+  const before = await f.catalog();
+  const options = { ...f.options, checkpoints: f.checkpoints };
+  expect((await registerPrepared(options)).changed).toBe(true);
+  expect((await f.catalog())[0]).toEqual(before[0]);
+  expect((await registerPrepared(options)).changed).toBe(false);
+});
+it("preserves conflicting registration committed during prepared validation", async () => {
+  const f = await unregistered();
+  await prepare({ ...f.options, input: f.input, checkpoints: f.checkpoints });
+  let once = true,
+    concurrent: unknown;
+  await expect(
+    registerPrepared({
+      ...f.options,
+      checkpoints: f.checkpoints,
+      createValidationDatabase: async () => {
+        if (once) {
+          once = false;
+          await rememberActionHistoryCheckpoint(f.db, f.checkpoints);
+          await f.db.run(
+            sql`UPDATE local_recovery_checkpoint SET descriptor=json_set(descriptor,'$.sha256',${"f".repeat(64)})`,
+          );
+          concurrent = await f.catalog();
+        }
+        return createTestDB();
+      },
+    }),
+  ).rejects.toThrow("conflicts");
+  expect(await f.catalog()).toEqual(concurrent);
+});
+it("rolls prepared registration back on failed commit and keeps complete files retryable", async () => {
+  const f = await unregistered();
+  await prepare({ ...f.options, input: f.input, checkpoints: f.checkpoints });
+  const before = await checkpointSqlState();
+  const db = createDatabaseAdapter(new Proxy(f.db, {}), {
+    read: (work) => withReadTx(f.db, (tx) => work(tx as unknown as DatabaseHandle)),
+    write: (work) =>
+      withTx(f.db, async (tx) => {
+        const result = await work(tx);
+        if ((await tx.values(sql`SELECT 1 FROM local_recovery_checkpoint`)).length) {
+          await tx.run(sql`CREATE TABLE prepared_commit_parent(id TEXT PRIMARY KEY)`);
+          await tx.run(
+            sql`CREATE TABLE prepared_commit_child(id TEXT REFERENCES prepared_commit_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+          );
+          await tx.run(sql`INSERT INTO prepared_commit_child VALUES('missing')`);
+        }
+        return result;
+      }),
+  });
+  await expect(
+    registerPrepared({ ...f.options, db, checkpoints: f.checkpoints }),
+  ).rejects.toThrow();
+  expect(await checkpointSqlState()).toEqual(before);
+  for (const kind of roles)
+    expect(await fs.readFile(f.file(kind), "utf8")).toBe(JSON.stringify(f.input[kind]));
+  expect((await registerPrepared({ ...f.options, checkpoints: f.checkpoints })).changed).toBe(true);
+});
+it("rolls registration back when a matching-byte file is replaced after catalog insertion", async () => {
+  const f = await unregistered();
+  await prepare({ ...f.options, input: f.input, checkpoints: f.checkpoints });
+  const before = await f.catalog();
+  let owner: DatabaseHandle | undefined,
+    replaced = false;
+  const db = createDatabaseAdapter(new Proxy(f.db, {}), {
+    read: (work) => withReadTx(f.db, (tx) => work(tx as unknown as DatabaseHandle)),
+    write: (work) =>
+      withTx(f.db, async (tx) => {
+        owner = tx;
+        try {
+          return await work(tx);
+        } finally {
+          owner = undefined;
+        }
+      }),
+  });
+  const lstat = fs.lstat;
+  vi.spyOn(fs, "lstat").mockImplementation(async (...args) => {
+    if (
+      String(args[0]) === f.file("actions") &&
+      owner &&
+      !replaced &&
+      (await owner.values(sql`SELECT 1 FROM local_recovery_actions`)).length
+    ) {
+      replaced = true;
+      const bytes = await fs.readFile(f.file("actions"));
+      await fs.rename(f.file("actions"), `${f.file("actions")}.prior`);
+      await fs.writeFile(f.file("actions"), bytes);
+    }
+    return lstat(...args);
+  });
+  await expect(registerPrepared({ ...f.options, db, checkpoints: f.checkpoints })).rejects.toThrow(
+    "changed during registration",
+  );
+  expect(replaced).toBe(true);
+  expect(await f.catalog()).toEqual(before);
+  expect(existsSync(`${f.file("actions")}.prior`)).toBe(true);
+  vi.mocked(fs.lstat).mockRestore();
+  expect((await registerPrepared({ ...f.options, checkpoints: f.checkpoints })).changed).toBe(true);
+});
 it.each(roles)(
   "refuses an incomplete prepared prefix missing %s without registration",
   async (kind) => {
@@ -789,7 +944,7 @@ it("saves and loads with isolated WASM validation databases", async () => {
   expect((await loadPrepared({ ...options, checkpoints: f.checkpoints })).payloads).toEqual(
     f.input,
   );
-  await rememberActionHistoryCheckpoint(f.db, f.checkpoints);
+  expect((await registerPrepared({ ...options, checkpoints: f.checkpoints })).changed).toBe(true);
   const loaded = await load(options);
   expect(loaded.payloads).toEqual(f.input);
   expect(loaded.payloads.actions.actions[0].seq).toBe("9007199254740993");

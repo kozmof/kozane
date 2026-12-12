@@ -48,23 +48,38 @@ const prepared = await saveUnregisteredActionHistoryCheckpointPayloads({
   },
 });
 
-const verified = await loadUnregisteredActionHistoryCheckpointPayloads({
+const reopened = await registerPreparedActionHistoryCheckpointPayloads({
   ...options,
   checkpoints: prepared.checkpoints,
 });
-await rememberActionHistoryCheckpoint(db, verified.checkpoints);
-const reopened = await loadRegisteredActionHistoryCheckpointPayloads(options);
 ```
 
 Preparation requires all four catalog entries for this identity to be absent.
 It checks that condition before validation and under the writer lock throughout
 publication. Concurrent registration refuses preparation without replacing its
 catalog evidence. After registration, use the registered loader or saver.
-Follow the existing [four-descriptor registration workflow](recovery-checkpoint-capture.md#register-a-complete-checkpoint)
-and await its commit before loading the prepared files.
+
+`registerPreparedActionHistoryCheckpointPayloads` verifies the complete prepared
+files against independently retained descriptors, identity and limits. After SQL
+validation, it rechecks files and catalog expectations under the writer lock,
+registers all four descriptors atomically and rechecks file identities before
+commit. The immutable result contains `payloads`, `checkpoints` and `changed`.
+
+Matching retries validate the files again and return `changed: false`. Matching
+partial registrations can be completed without replacing earlier observations.
+An identical registration committed during validation is acknowledged. Conflicting
+registrations are refused and remain intact. Failed commits or changed files
+roll back the new catalog writes and preserve prepared files for explicit retry.
+Registration grants no installation, activation or image-retention authority.
+
+For metadata-only workflows, the existing
+[four-descriptor registration API](recovery-checkpoint-capture.md#register-a-complete-checkpoint)
+remains available separately from file verification.
 
 Retain the trusted descriptors independently across restart. Once all four files
-are prepared, a new process can verify them with
+are prepared, a new process can verify and register them with
+`registerPreparedActionHistoryCheckpointPayloads` without the captured arrays.
+For read-only inspection before registration, use
 `loadUnregisteredActionHistoryCheckpointPayloads` before registering descriptors.
 Pass the independently retained descriptors, expected identity, limits and
 validation factory. The loader requires all four catalog entries to be absent,

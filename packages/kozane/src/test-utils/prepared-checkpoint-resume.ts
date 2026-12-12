@@ -5,12 +5,11 @@ import { join } from "node:path";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { applyMigrations } from "@kozane/core/migrations";
-import { rememberActionHistoryCheckpoint } from "@kozane/core/recovery";
 import { brandDb } from "../db/tx.js";
 import * as schema from "../db/schema.js";
 import {
   loadRegisteredActionHistoryCheckpointPayloads,
-  loadUnregisteredActionHistoryCheckpointPayloads,
+  registerPreparedActionHistoryCheckpointPayloads,
 } from "../lib/server/action-history-checkpoint-payloads.js";
 
 const request = JSON.parse(await readFile(process.argv[2], "utf8"));
@@ -35,11 +34,11 @@ try {
       return validation;
     },
   };
-  const prepared = await loadUnregisteredActionHistoryCheckpointPayloads({
+  const prepared = await registerPreparedActionHistoryCheckpointPayloads({
     ...options,
     checkpoints: request.checkpoints,
   });
-  assert.equal((await rememberActionHistoryCheckpoint(db, prepared.checkpoints)).changed, true);
+  assert.equal(prepared.changed, true);
   const result = await loadRegisteredActionHistoryCheckpointPayloads(options);
   assert.deepEqual(result.payloads, prepared.payloads);
   assert.deepEqual(result.checkpoints, request.checkpoints);
