@@ -18,7 +18,10 @@ import {
 import { withReadTx } from "@kozane/core/database";
 import { loadRegisteredActionHistoryCheckpointPayloads } from "./action-history-checkpoint-payloads.js";
 import { saveRegisteredRecoveryAssetPayload } from "./recovery-asset-payload.js";
-import { reserveRegisteredRecoveryCheckpointImages } from "./recovery-checkpoint-images.js";
+import {
+  reserveRegisteredRecoveryCheckpointImages,
+  retainRegisteredRecoveryCheckpointImages,
+} from "./recovery-checkpoint-images.js";
 
 /** Own the catalog before loading sources. Registration, image reads and retention remain separate. */
 export async function describeRegisteredActionHistoryCheckpointAssets(
@@ -52,22 +55,39 @@ type ReservedAssets = Readonly<{
   saved: SavedAssets;
   reservation: Awaited<ReturnType<typeof reserveRegisteredRecoveryCheckpointImages>>;
 }>;
+type RetainedAssets = ReservedAssets &
+  Readonly<{
+    retention: Awaited<ReturnType<typeof retainRegisteredRecoveryCheckpointImages>>;
+  }>;
 
 /** Register and save the derived manifest. Prior image owners remain unchanged on failure and retry. */
 export function saveActionHistoryCheckpointAssets(options: SaveOptions, catalog: unknown) {
-  return saveAssets(options, catalog, false);
+  return saveAssets(options, catalog, "save");
 }
 /** Save the manifest and commit image protection before the caller releases any earlier owner. */
 export function reserveActionHistoryCheckpointAssets(options: SaveOptions, catalog: unknown) {
-  return saveAssets(options, catalog, true);
+  return saveAssets(options, catalog, "reserve");
 }
-function saveAssets(options: SaveOptions, catalog: unknown, reserve: false): Promise<SavedAssets>;
-function saveAssets(options: SaveOptions, catalog: unknown, reserve: true): Promise<ReservedAssets>;
+/** Save, commit pending protection and verify physical image bytes before completing retention. */
+export function retainActionHistoryCheckpointAssets(options: SaveOptions, catalog: unknown) {
+  return saveAssets(options, catalog, "retain");
+}
+function saveAssets(options: SaveOptions, catalog: unknown, mode: "save"): Promise<SavedAssets>;
+function saveAssets(
+  options: SaveOptions,
+  catalog: unknown,
+  mode: "reserve",
+): Promise<ReservedAssets>;
+function saveAssets(
+  options: SaveOptions,
+  catalog: unknown,
+  mode: "retain",
+): Promise<RetainedAssets>;
 async function saveAssets(
   options: SaveOptions,
   catalog: unknown,
-  reserve: boolean,
-): Promise<SavedAssets | ReservedAssets> {
+  mode: "save" | "reserve" | "retain",
+): Promise<SavedAssets | ReservedAssets | RetainedAssets> {
   const {
     root,
     db,
@@ -236,12 +256,18 @@ async function saveAssets(
   files.set(saved.path, manifest.identity);
   await check();
   const result = Object.freeze({ ...saved, registrationChanged: registered.changed });
-  if (!reserve) return result;
-  const reservation = await reserveRegisteredRecoveryCheckpointImages({
+  if (mode === "save") return result;
+  const protectionOptions = {
     ...owned,
     assetMaxBytes,
     createValidationDatabase: factory,
-  });
+  };
+  const reservation = await reserveRegisteredRecoveryCheckpointImages(protectionOptions);
   await check();
+  if (mode === "retain") {
+    const retention = await retainRegisteredRecoveryCheckpointImages(protectionOptions);
+    await check();
+    return Object.freeze({ saved: result, reservation, retention });
+  }
   return Object.freeze({ saved: result, reservation });
 }

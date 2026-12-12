@@ -55,10 +55,10 @@ checks validate the resulting manifests.
 
 ## Save, reserve and verify
 
-Call `reserveActionHistoryCheckpointAssets` from the same Node module to derive,
-register and save the manifest, then commit its image reservation before returning.
-Supply both
-execution and original-action limits on every call so all four saved sources
+Call `retainActionHistoryCheckpointAssets` from the same Node module to save the
+manifest, commit pending protection and verify physical image bytes. Use
+`reserveActionHistoryCheckpointAssets` when byte verification must happen later.
+Supply execution and original-action limits on every call so all four saved sources
 remain part of verification. All limits must be positive safe integers chosen
 by the host.
 
@@ -74,14 +74,13 @@ const imageOptions = {
   actionMaxBytes,
   assetMaxBytes,
 };
-const { saved, reservation } = await reserveActionHistoryCheckpointAssets(imageOptions, imageCatalog);
+const { saved, reservation, retention } = await retainActionHistoryCheckpointAssets(imageOptions, imageCatalog);
 
-// Release a prior transfer owner only after the reservation commits.
-await releaseAssetManifest(db, priorTransferOwner, "Recovery reservation committed");
-const retained = await retainRegisteredRecoveryCheckpointImages(imageOptions);
+// Choose whether this owner has other obligations before releasing it.
+await releaseAssetManifest(db, priorTransferOwner, "Checkpoint images retained");
 ```
 
-Both helpers own options, identity, limits and catalog before asynchronous
+The helpers own options, identity, limits and catalog before asynchronous
 work. They validate the four source payloads and refuse an oversized derived
 manifest before registration. They retain workspace, directory and source-file
 identities and all four original catalog expectations across derivation,
@@ -109,6 +108,19 @@ If reservation cannot commit, saved metadata and files remain reusable while
 prior protection stays intact. A later refusal can leave a committed pending
 owner in place, so explicit retries preserve that protection.
 
+The retention workflow returns `{ saved, reservation, retention }`. The first two
+entries describe the completed save and reservation phases. A successful
+`retention` entry reports `state: "retained"` after physical byte verification.
+The final source and manifest checks run before returning the complete result.
+
+Missing or changed bytes and failed retention commits preserve the earlier
+reservation and every prior owner. Restore the required bytes and retry with the
+same trusted expectations. Matching retries verify bytes again even when the
+owner was already retained, and preserve existing observations when nothing
+changes. A final source refusal can leave committed retained protection in place
+without reporting workflow completion. Earlier owners are never released
+automatically.
+
 Native process-death tests stop on both sides of asset registration and manifest
 publication commits, and after temporary creation, write, sync, hard linking and
 publication. Uncommitted registration rolls back. A committed asset descriptor
@@ -127,8 +139,8 @@ pnpm exec vitest run --config vitest.source.config.ts packages/kozane/src/lib/se
 ```
 
 Use `saveActionHistoryCheckpointAssets` when saving without reservation is needed.
-Call `retainRegisteredRecoveryCheckpointImages` separately to verify image bytes,
-including after matching retries. Hosts that
+For a reservation-only workflow, call `retainRegisteredRecoveryCheckpointImages`
+separately or complete `retainActionHistoryCheckpointAssets` later. Hosts that
 already own a derived payload can still register it with
 `rememberRecoveryAssetCheckpoint` and save it with
 `saveRegisteredRecoveryAssetPayload` separately.

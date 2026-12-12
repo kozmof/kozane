@@ -68,6 +68,7 @@ const {
   describeRegisteredActionHistoryCheckpointAssets,
   saveActionHistoryCheckpointAssets,
   reserveActionHistoryCheckpointAssets,
+  retainActionHistoryCheckpointAssets,
 } = await import("../lib/server/action-history-checkpoint-assets.js");
 const clients: ReturnType<typeof createClient>[] = [];
 function open(url: string) {
@@ -117,20 +118,28 @@ try {
       actionMaxBytes: request.limits.actions,
       assetMaxBytes: request.assetCheckpoint.byteLength,
     };
-    const completed = request.reserve
-      ? await reserveActionHistoryCheckpointAssets(saveOptions, request.catalog)
-      : await saveActionHistoryCheckpointAssets(saveOptions, request.catalog);
-    const saved = "saved" in completed ? completed.saved : completed;
-    if ("reservation" in completed) {
+    let saved: Awaited<ReturnType<typeof saveActionHistoryCheckpointAssets>>;
+    if (request.retain) {
+      const completed = await retainActionHistoryCheckpointAssets(saveOptions, request.catalog);
+      saved = completed.saved;
+      assert.equal(completed.reservation.state, "pending");
+      assert.equal(completed.retention.state, "retained");
+      assert.deepEqual(completed.retention.manifest, assets.payload.manifest);
+      console.log("Retained checkpoint images from saved sources without captured arrays");
+    } else if (request.reserve) {
+      const completed = await reserveActionHistoryCheckpointAssets(saveOptions, request.catalog);
+      saved = completed.saved;
       assert.equal(completed.reservation.state, "pending");
       console.log("Reserved checkpoint images without captured arrays or image reads");
-    }
+    } else saved = await saveActionHistoryCheckpointAssets(saveOptions, request.catalog);
     assert.deepEqual(saved.checkpoint, request.assetCheckpoint);
     assert.equal(saved.registrationChanged, request.expectRegistrationChanged ?? true);
     assert.equal(saved.changed, request.expectFileChanged ?? true);
-    console.log("Saved checkpoint assets without captured arrays or image reads");
+    if (!request.retain)
+      console.log("Saved checkpoint assets without captured arrays or image reads");
   }
-  console.log("Derived assets from saved checkpoint without captured arrays or image reads");
+  if (!request.retain)
+    console.log("Derived assets from saved checkpoint without captured arrays or image reads");
   if (stop) throw Error(`Asset workflow never reached ${stop}`);
 } finally {
   for (const client of clients) client.close();
