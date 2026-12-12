@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { sql } from "drizzle-orm";
 import {
@@ -17,6 +19,7 @@ import { actionHistoryCheckpointFixture } from "../../test-utils/action-history-
 import {
   saveRegisteredActionHistoryCheckpointPayloads as save,
   loadRegisteredActionHistoryCheckpointPayloads as load,
+  saveUnregisteredActionHistoryCheckpointPayloads as prepare,
 } from "./action-history-checkpoint-payloads.js";
 
 vi.mock("node:fs/promises", async (original) => ({
@@ -35,6 +38,114 @@ afterEach(async () => {
   for (const path of moved.splice(0)) await fs.rm(path, { recursive: true, force: true });
 });
 const roles = ["local", "shared", "executions", "actions"] as const;
+async function unregistered() {
+  const f = await fixture();
+  for (const table of [
+    "local_recovery_actions",
+    "local_recovery_executions",
+    "local_recovery_shared_history",
+    "local_recovery_checkpoint",
+  ])
+    await f.db.run(sql`DELETE FROM ${sql.identifier(table)}`);
+  return f;
+}
+it("registers and reopens prepared files in a fresh process without captured arrays", async () => {
+  const f = await unregistered();
+  const before = await f.catalog();
+  const interrupted = createDatabaseAdapter(new Proxy(f.db, {}), {
+    read: (work) => withReadTx(f.db, (tx) => work(tx as unknown as DatabaseHandle)),
+    write: (work) =>
+      withTx(f.db, async (tx) => {
+        await work(tx);
+        throw Error("Interrupted preparation before commit");
+      }),
+  });
+  await expect(
+    prepare({ ...f.options, db: interrupted, input: f.input, checkpoints: f.checkpoints }),
+  ).rejects.toThrow("Interrupted preparation before commit");
+  expect(await f.catalog()).toEqual(before);
+  for (const kind of roles) expect(existsSync(f.file(kind))).toBe(true);
+  const saved = await prepare({ ...f.options, input: f.input, checkpoints: f.checkpoints });
+  expect(saved.changed).toBe(false);
+  const request = join(root, "trusted-checkpoints.json");
+  await fs.writeFile(
+    request,
+    JSON.stringify({
+      url: `file:${join(root, "catalog.sqlite")}`,
+      root,
+      expected: f.options.expected,
+      limits: f.options.limits,
+      checkpoints: saved.checkpoints,
+    }),
+  );
+  const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
+  const output = execFileSync(
+    process.execPath,
+    [
+      "--import",
+      loader,
+      resolve("packages/kozane/src/test-utils/prepared-checkpoint-resume.ts"),
+      request,
+    ],
+    { encoding: "utf8", timeout: 15000 },
+  );
+  expect(output).toContain("resumed without captured arrays");
+  expect((await load(f.options)).payloads).toEqual(f.input);
+});
+it("prepares original payloads without catalog writes and resumes registration on a fresh connection", async () => {
+  const f = await unregistered(),
+    before = await f.catalog();
+  const options = { ...f.options, input: f.input, checkpoints: f.checkpoints };
+  const saved = await prepare(options);
+  expect(saved.changed).toBe(true);
+  expect(await f.catalog()).toEqual(before);
+  expect((await prepare(options)).changed).toBe(false);
+  // A separate Node connection registers only the independently retained descriptors.
+  const { openDb } = await import("../../db/client.js");
+  const handle = await openDb(`file:${join(root, "catalog.sqlite")}`);
+  try {
+    await rememberActionHistoryCheckpoint(handle.db, saved.checkpoints);
+    const reopened = await load({ ...f.options, db: handle.db });
+    expect(reopened.payloads).toEqual(f.input);
+    expect((await save({ ...f.options, db: handle.db, input: reopened.payloads })).changed).toBe(
+      false,
+    );
+  } finally {
+    handle.close();
+  }
+  await expect(prepare(options)).rejects.toThrow("unregistered");
+});
+it("refuses preparation when validation concurrently registers the identity", async () => {
+  const f = await unregistered();
+  let once = true;
+  await expect(
+    prepare({
+      ...f.options,
+      input: f.input,
+      checkpoints: f.checkpoints,
+      createValidationDatabase: async () => {
+        if (once) {
+          once = false;
+          await rememberActionHistoryCheckpoint(f.db, f.checkpoints);
+        }
+        return createTestDB();
+      },
+    }),
+  ).rejects.toThrow("unregistered");
+  expect(existsSync(f.file("local"))).toBe(false);
+  expect((await rememberActionHistoryCheckpoint(f.db, f.checkpoints)).changed).toBe(false);
+});
+it.each(roles)("refuses invalid prepared %s payloads before file work", async (kind) => {
+  const f = await unregistered(),
+    input = structuredClone(f.input) as any;
+  if (kind === "local") input.local.identity.checkpointId = "changed";
+  if (kind === "shared") input.shared.history.baseline.id = "changed";
+  if (kind === "executions") input.executions.effectSets[0].executions[0].kind = "changed";
+  if (kind === "actions") input.actions.actions[0].kind = "changed";
+  await expect(prepare({ ...f.options, input, checkpoints: f.checkpoints })).rejects.toThrow();
+  expect(f.factory).not.toHaveBeenCalled();
+  expect(existsSync(f.file("local"))).toBe(false);
+});
 const areas = {
   local: "checkpoints",
   shared: "shared-history",
@@ -415,14 +526,15 @@ it("refuses new temporary evidence during load validation without consuming it",
 });
 
 it("saves and loads with isolated WASM validation databases", async () => {
-  const f = await fixture();
+  const f = await unregistered();
   const { createTestDB: createWasm } =
     await import("../../../../../scripts/database-parity/node-db.js");
   const options = {
     ...f.options,
     createValidationDatabase: async () => (await createWasm()) as unknown as typeof f.db,
   };
-  await save({ ...options, input: f.input });
+  await prepare({ ...options, input: f.input, checkpoints: f.checkpoints });
+  await rememberActionHistoryCheckpoint(f.db, f.checkpoints);
   const loaded = await load(options);
   expect(loaded.payloads).toEqual(f.input);
   expect(loaded.payloads.actions.actions[0].seq).toBe("9007199254740993");

@@ -9,6 +9,10 @@ import {
   parseSharedRecoveryHistoryPayload,
   parseSharedRecoveryExecutionHistory,
   parseSharedRecoveryActionHistory,
+  parseLocalRecoveryCheckpoint,
+  parseSharedRecoveryCheckpoint,
+  parseSharedRecoveryExecutionCheckpoint,
+  parseSharedRecoveryActionCheckpoint,
   readLocalRecoveryCheckpoint,
   readSharedRecoveryCheckpoint,
   readSharedRecoveryExecutionCheckpoint,
@@ -247,14 +251,65 @@ export async function saveRegisteredActionHistoryCheckpointPayloads(
   const checkpoints = await withReadTx(ctx.db, (tx) => bindings(tx, ctx.expected));
   checkLimits(ctx, checkpoints);
   await validate(ctx, input, checkpoints, assertWorkspace);
+  return publish(ctx, input, checkpoints, assertWorkspace, async (tx) => {
+    if (!same(await bindings(tx, ctx.expected), checkpoints))
+      throw new ActionHistoryCheckpointPayloadError(
+        "Registered checkpoint bindings changed during file work",
+      );
+  });
+}
+
+/** Persist original payloads before registration changes the local snapshot. The host retains trusted descriptors. */
+export async function saveUnregisteredActionHistoryCheckpointPayloads(
+  options: Options & {
+    readonly input: unknown;
+    readonly checkpoints: ActionHistoryCheckpointDescriptors;
+  },
+) {
+  const ctx = context(options),
+    input = payloads(options.input),
+    descriptors = fields(options.checkpoints),
+    checkpoints = Object.freeze({
+      local: parseLocalRecoveryCheckpoint(descriptors.local),
+      shared: parseSharedRecoveryCheckpoint(descriptors.shared),
+      executions: parseSharedRecoveryExecutionCheckpoint(descriptors.executions),
+      actions: parseSharedRecoveryActionCheckpoint(descriptors.actions),
+    }),
+    assertWorkspace = workspace(ctx);
+  if (!same(checkpoints.local.identity, ctx.expected))
+    throw new ActionHistoryCheckpointPayloadError("Prepared checkpoint identity mismatch");
+  checkLimits(ctx, checkpoints);
+  const unregistered = async (tx: Tx | ReadTx) => {
+    const { schemaId: _, ...key } = ctx.expected;
+    for (const read of [
+      readLocalRecoveryCheckpoint,
+      readSharedRecoveryCheckpoint,
+      readSharedRecoveryExecutionCheckpoint,
+      readSharedRecoveryActionCheckpoint,
+    ])
+      if (await read(tx, key))
+        throw new ActionHistoryCheckpointPayloadError(
+          "Preparation requires an unregistered checkpoint identity",
+        );
+  };
+  await assertWorkspace();
+  await withReadTx(ctx.db, unregistered);
+  await validate(ctx, input, checkpoints, assertWorkspace);
+  return publish(ctx, input, checkpoints, assertWorkspace, unregistered);
+}
+
+async function publish(
+  ctx: Context,
+  input: ActionHistoryCheckpointPayloads,
+  checkpoints: ActionHistoryCheckpointDescriptors,
+  assertWorkspace: () => Promise<void>,
+  requireAuthority: (tx: Tx) => Promise<void>,
+) {
   return withTx(ctx.db, async (tx) => {
     await tx.run(sql`UPDATE local_recovery_checkpoint SET descriptor=descriptor WHERE 0`);
     const requireBinding = async () => {
       await assertWorkspace();
-      if (!same(await bindings(tx, ctx.expected), checkpoints))
-        throw new ActionHistoryCheckpointPayloadError(
-          "Registered checkpoint bindings changed during file work",
-        );
+      await requireAuthority(tx);
     };
     await requireBinding();
     await ready(ctx, checkpoints, false);

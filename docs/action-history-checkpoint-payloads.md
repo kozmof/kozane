@@ -8,19 +8,67 @@ Use `saveRegisteredActionHistoryCheckpointPayloads` and
 `loadRegisteredActionHistoryCheckpointPayloads` in
 `lib/server/action-history-checkpoint-payloads.ts`. First
 [capture the checkpoint](recovery-checkpoint-capture.md#capture-from-canonical-action-history)
-and [register its four descriptors](recovery-checkpoint-capture.md#register-a-complete-checkpoint).
-Await the owning registration commit before starting file work.
+and keep its descriptors under host control. Prepare files before registration
+to support reopening without the original arrays. Existing registered captures
+can use the save workflow below directly.
 
 For an activated recovery destination, use
 [`captureActiveRecoveryCheckpoint`](current-recovery-materialization.md#capture-the-next-checkpoint)
-with the trusted activation identity and a new checkpoint ID. Register its four
-descriptors, then save its original four payloads through this workflow.
+with the trusted activation identity and a new checkpoint ID.
 
 Keep the captured result for file-save retries. Registration changes the local
 catalogs included in subsequent snapshots. Later captured actions can also change
 the selected history. Recapturing under the same checkpoint ID can therefore
 produce different content, which matching registration refuses. Retry a failed
 save with the original payloads. Choose a new ID for a new snapshot.
+
+## Prepare files before registration
+
+Use `saveUnregisteredActionHistoryCheckpointPayloads` with the original payloads,
+independently retained descriptors, expected identity and four file limits.
+It validates hashes and isolated SQL states before publishing the same four
+immutable files used by registered loaders. It writes no catalog rows.
+
+```ts
+const checkpoints = {
+  local: captured.local.checkpoint,
+  shared: captured.shared.checkpoint,
+  executions: captured.executions.checkpoint,
+  actions: captured.actions.checkpoint,
+};
+
+const prepared = await saveUnregisteredActionHistoryCheckpointPayloads({
+  ...options,
+  checkpoints,
+  input: {
+    local: captured.local.snapshot,
+    shared: captured.shared.payload,
+    executions: captured.executions.payload,
+    actions: captured.actions.payload,
+  },
+});
+
+await rememberActionHistoryCheckpoint(db, prepared.checkpoints);
+const reopened = await loadRegisteredActionHistoryCheckpointPayloads(options);
+```
+
+Preparation requires all four catalog entries for this identity to be absent.
+It checks that condition before validation and under the writer lock throughout
+publication. Concurrent registration refuses preparation without replacing its
+catalog evidence. After registration, use the registered loader or saver.
+Follow the existing [four-descriptor registration workflow](recovery-checkpoint-capture.md#register-a-complete-checkpoint)
+and await its commit before loading the prepared files.
+
+Retain the trusted descriptors independently across restart. Once all four files
+are prepared, a new process can register those descriptors and reopen the saved
+payloads without the original arrays. Preparation does not authenticate descriptor
+trust from files, reserve images or publish a complete recovery bundle.
+
+An interrupted preparation can leave completed files and temporary evidence.
+Keep the original payloads until preparation succeeds. Matching retries reuse
+completed files, while temporary evidence still requires explicit review. A
+failed database transaction can leave all four files prepared without catalog
+registration. Recheck them before registering the retained descriptors.
 
 ## Supply the original payloads
 
