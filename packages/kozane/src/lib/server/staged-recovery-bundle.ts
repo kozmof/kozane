@@ -1,10 +1,11 @@
 /** Retain and reopen complete staged recovery artifacts independently of the source workspace. */
 import * as fs from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { sql } from "drizzle-orm";
 import {
   inspectRecoveryStagingDestination,
+  inspectRecoveryActivationProgress,
   readRecoveryStagingDestination,
   parseLocalRecoveryIdentity,
   parseRecoveryBundleCheckpoint,
@@ -29,13 +30,18 @@ import {
 } from "@kozane/core/recovery";
 import {
   withTx,
+  withReadTx,
   configureActionConnection,
   verifyActionConnection,
   type DB,
   type Tx,
 } from "../../db/database.js";
 import { lockImageAssetWork } from "../../db/api/image-upload.js";
-import { readAssetManifest, type AssetManifestOwner } from "../../db/api/asset-manifest.js";
+import {
+  assertImageAssetIdentityInTx,
+  readAssetManifest,
+  type AssetManifestOwner,
+} from "../../db/api/asset-manifest.js";
 import { verifyRetainedImageManifestInTx } from "./image-manifest-retention.js";
 import { loadRegisteredRecoveryBundle } from "./recovery-bundle.js";
 import {
@@ -82,6 +88,10 @@ export type StagedRecoveryBundleOptions = Limits & {
   mode: RecoveryStagingDestination["mode"];
   createValidationDatabase: () => Promise<DB>;
 };
+export type StagedRecoveryBundleReadOptions = Omit<
+  StagedRecoveryBundleOptions,
+  "createValidationDatabase"
+>;
 export interface StagedRecoveryBundle extends RecoveryStagingDestination {
   readonly index: RecoveryBundleIndex;
   readonly contents: RecoveryBundleSources;
@@ -90,8 +100,10 @@ export interface StagedRecoveryBundle extends RecoveryStagingDestination {
 export class StagedRecoveryBundleError extends Error {
   override readonly name = "StagedRecoveryBundleError";
 }
-function own(options: StagedRecoveryBundleOptions) {
-  const { db, root, mode, createValidationDatabase } = options;
+function own(options: StagedRecoveryBundleReadOptions) {
+  const { db, root, mode } = options;
+  if (mode !== "complete" && mode !== "shared-only")
+    throw new StagedRecoveryBundleError("Staged bundle requires an explicit staging mode");
   if (typeof root !== "string" || !root || root.includes("\0"))
     throw new StagedRecoveryBundleError("Staged bundle requires an explicit workspace root");
   const limits = Object.fromEntries(limitNames.map((name) => [name, options[name]])) as Limits;
@@ -122,7 +134,6 @@ function own(options: StagedRecoveryBundleOptions) {
     db,
     root: resolve(root),
     mode,
-    createValidationDatabase,
     checkpoint,
     expected,
     destinationExpected,
@@ -185,14 +196,14 @@ function bytes(input: unknown, descriptor: { byteLength: number; sha256: string 
     );
   return result;
 }
-async function noTemporary(path: string) {
+async function noTemporary(path: string, message = "Temporary staged bundle payload needs review") {
   try {
     await fs.lstat(path);
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
     throw error;
   }
-  throw new StagedRecoveryBundleError("Temporary staged bundle payload needs review");
+  throw new StagedRecoveryBundleError(message);
 }
 async function readFiles(ctx: Context, collect: boolean) {
   const dir = await directory(ctx.root, false, area);
@@ -318,7 +329,7 @@ export async function retainRegisteredRecoveryBundleInDestination(
 export async function loadStagedRecoveryBundle(
   options: StagedRecoveryBundleOptions,
 ): Promise<StagedRecoveryBundle> {
-  const ctx = own(options),
+  const ctx = { ...own(options), createValidationDatabase: options.createValidationDatabase },
     metadata = await staging(ctx),
     owner = registeredRecoveryDestinationImageOwner(metadata);
   const loaded = await withTx(ctx.db, async (tx) => {
@@ -380,4 +391,104 @@ export async function loadStagedRecoveryBundle(
     await ready(tx, ctx, owner, index);
   });
   return Object.freeze({ ...metadata, index, contents: data, owner });
+}
+
+/** Inspect destination artifacts and image bytes in one SQL read snapshot without writer locks or validation databases. */
+export async function inspectStagedRecoveryActivationProgress(
+  options: StagedRecoveryBundleReadOptions,
+) {
+  const ctx = own(options);
+  const directories = new Map<string, { dev: bigint; ino: bigint } | null>();
+  const parents = [
+    ctx.root,
+    join(ctx.root, ".kozane"),
+    join(ctx.root, ".kozane", "recovery"),
+    join(ctx.root, ".kozane", "recovery", area),
+    join(ctx.root, ".kozane", "assets"),
+    join(ctx.root, ".kozane", "assets", "images"),
+    join(ctx.root, ".kozane", "assets", "images", ".retained"),
+  ];
+  const assertDirectories = async () => {
+    for (const [index, path] of parents.entries()) {
+      let current = null;
+      try {
+        current = await fs.lstat(path, { bigint: true });
+        if (!current.isDirectory() || current.isSymbolicLink())
+          throw new StagedRecoveryBundleError("Staged inspection directory is unsafe");
+      } catch (error) {
+        if (!(index >= 4 && error instanceof Error && "code" in error && error.code === "ENOENT"))
+          throw error;
+      }
+      const before = directories.get(path);
+      if (
+        directories.has(path) &&
+        (current
+          ? !before || current.dev !== before.dev || current.ino !== before.ino
+          : before !== null)
+      )
+        throw new StagedRecoveryBundleError("Staged inspection directory identity changed");
+      directories.set(path, current ? { dev: current.dev, ino: current.ino } : null);
+    }
+  };
+  await assertDirectories();
+  const loaded = await readFiles(ctx, true);
+  await assertDirectories();
+  const input = Object.fromEntries(
+      names.map((name, i) => [name, decode(loaded[i].content!)]),
+    ) as unknown as RecoveryBundleSources,
+    data = contents(input),
+    index = parseRecoveryBundleIndex(decode(loaded[8].content!));
+  [...names.map((name) => data[name]), index].forEach((payload, i) =>
+    bytes(payload, ctx.descriptors[i]),
+  );
+  await requireRecoveryBundleCheckpoint(index, ctx.checkpoint, ctx.expected, data);
+  return withReadTx(ctx.db, async (tx) => {
+    const progress = await inspectRecoveryActivationProgress(tx, {
+      index,
+      checkpoint: ctx.checkpoint,
+      expected: ctx.expected,
+      destinationExpected: ctx.destinationExpected,
+      mode: ctx.mode,
+      contents: data,
+    });
+    await assertImageAssetIdentityInTx(tx, index.manifest);
+    const images = new Map<
+      string,
+      NonNullable<Awaited<ReturnType<typeof readEntry>>["identity"]>
+    >();
+    const absent = new Set<string>();
+    for (const entry of index.manifest.entries) {
+      const live = join(ctx.root, entry.name);
+      let path = live;
+      let file = await readEntry(path, entry);
+      if (file.evidence === "absent") {
+        absent.add(live);
+        path = join(
+          ctx.root,
+          ".kozane",
+          "assets",
+          "images",
+          ".retained",
+          entry.name.split("/").pop()!,
+        );
+        file = await readEntry(path, entry);
+      }
+      if (file.evidence !== "matching-content" || !file.identity)
+        throw new StagedRecoveryBundleError(`Required staged image is ${file.evidence}`);
+      images.set(path, file.identity);
+      await assertDirectories();
+    }
+    const after = await readFiles(ctx, false);
+    if (after.some((file, i) => !sameFile(file.identity!, loaded[i].identity!)))
+      throw new StagedRecoveryBundleError("Staged inspection artifact identity changed");
+    for (const [path, before] of images) {
+      const current = await fs.lstat(path, { bigint: true });
+      if (!current.isFile() || current.isSymbolicLink() || !sameFile(current, before))
+        throw new StagedRecoveryBundleError("Staged inspection image identity changed");
+    }
+    for (const path of absent)
+      await noTemporary(path, "Live staged image appeared during archive inspection");
+    await assertDirectories();
+    return progress;
+  });
 }

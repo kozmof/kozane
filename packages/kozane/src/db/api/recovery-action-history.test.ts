@@ -224,6 +224,32 @@ it.each(["complete", "shared-only"] as const)(
   },
   120_000,
 );
+it("reuses supplied transactions for activation progress inspection", async () => {
+  const f = await fixture("shared-only");
+  let reads = 0,
+    writes = 0;
+  const db = createDatabaseAdapter(new Proxy(f.destination, {}), {
+    read: (work) => {
+      reads++;
+      return withReadTx(f.destination, (tx) => work(tx as unknown as DatabaseHandle));
+    },
+    write: (work) => {
+      writes++;
+      return withTx(f.destination, work);
+    },
+  });
+  const before = await snapshot(f.destination);
+  await withReadTx(db, async (tx) => {
+    expect((await inspectRecoveryActivationProgress(tx, f.request)).phase).toBe("staged");
+  });
+  await withTx(db, async (tx) => {
+    expect((await inspectRecoveryActivationProgress(tx, f.request)).phase).toBe("staged");
+  });
+  expect(reads).toBe(1);
+  expect(writes).toBe(1);
+  expect(f.factory).not.toHaveBeenCalled();
+  expect(await snapshot(f.destination)).toEqual(before);
+});
 it("owns activation progress inputs before yielding and rejects writer callbacks before SQL", async () => {
   const f = await fixture("shared-only");
   let reads = 0;

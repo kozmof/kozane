@@ -6,6 +6,7 @@ import {
   verifiedRecoveryMaterialization,
 } from "./recovery-materialization.js";
 import { withReadTx, withTx, type DB, type Tx, type ReadTx } from "../database.js";
+import { isDatabaseHandle } from "../database-handles.js";
 import { migrations } from "../generated/migrations.js";
 import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
 import { fields } from "./recovery-action-data.js";
@@ -280,7 +281,7 @@ export interface RecoveryActivationProgress extends RecoveryStagingDestination {
 }
 /** Verify durable activation progress in one read snapshot without callbacks or writes. */
 export async function inspectRecoveryActivationProgress(
-  destination: DB,
+  destination: DB | Tx | ReadTx,
   input: RecoveryMaterializationOptions,
 ): Promise<RecoveryActivationProgress> {
   if (Object.hasOwn(input, "verify"))
@@ -295,7 +296,7 @@ export async function inspectRecoveryActivationProgress(
   const wanted = plan(request),
     owner = await imageOwner(request),
     record = materializationRecord(request);
-  return withReadTx(destination, async (tx) => {
+  const read = async (tx: Tx | ReadTx): Promise<RecoveryActivationProgress> => {
     const staging = await staged(tx, request, owner),
       history = await state(tx, wanted),
       materialization = await readRecoveryMaterializationInstallation(tx),
@@ -343,7 +344,10 @@ export async function inspectRecoveryActivationProgress(
               : "staged",
       selection,
     });
-  });
+  };
+  return isDatabaseHandle(destination as DB)
+    ? withReadTx(destination as DB, read)
+    : read(destination as Tx | ReadTx);
 }
 
 /** Verify current activation prerequisites under a writer lock. This grants no write or epoch authority. */

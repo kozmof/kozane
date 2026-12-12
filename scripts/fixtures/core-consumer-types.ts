@@ -1504,6 +1504,8 @@ void captureActionHistoryArchives(
         );
         // @ts-expect-error Progress inspection accepts no writer callback.
         void inspectRecoveryActivationProgress(db, { ...inspection, verify: async () => {} });
+        void withReadTx(db, (tx) => inspectRecoveryActivationProgress(tx, inspection));
+        void withTx(db, (tx) => inspectRecoveryActivationProgress(tx, inspection));
         void installRecoveryMaterialization(db, request).then(
           (installed: RecoveryMaterializationInstallation) => {
             const changed: boolean = installed.changed;

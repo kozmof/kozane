@@ -55,8 +55,37 @@ coordinate phases themselves.
 
 ## Inspect committed progress without writes
 
-Call `inspectRecoveryActivationProgress` from `@kozane/core/recovery` with the
-independently trusted bundle expectations and complete bundle contents.
+For a staged destination, call `inspectStagedRecoveryActivationProgress` from
+`lib/server/staged-recovery-bundle.ts` with the trusted checkpoint, both identities,
+explicit mode and all nine read limits. No source workspace, captured arrays or
+validation database factory is needed.
+
+```ts
+const progress = await inspectStagedRecoveryActivationProgress({
+  db: destination,
+  root: destinationRoot,
+  checkpoint,
+  expected: originatingIdentity,
+  destinationExpected,
+  mode: "shared-only",
+  ...readLimits,
+});
+```
+
+The Node inspector authenticates all nine saved artifacts within their limits.
+It verifies SQL progress, immutable image identities and retained bundle image
+bytes in one read snapshot without taking the image writer lock. File and managed
+directory identities stay bound across the observation. Missing or corrupt
+payloads, temporary payload evidence, unsafe paths and observed replacements
+cause refusal without changing files or SQL records.
+
+Verified archived images are accepted while their live paths remain absent.
+Corrupt live bytes are refused. An image replaced after its read or a live entry
+appearing during archive inspection also causes refusal. Native and WASM
+destinations are supported.
+
+When the trusted bundle contents are already available, call the portable
+`inspectRecoveryActivationProgress` from `@kozane/core/recovery`.
 
 ```ts
 const progress = await inspectRecoveryActivationProgress(destination, {
@@ -72,6 +101,8 @@ const progress = await inspectRecoveryActivationProgress(destination, {
 The immutable result reports the verified phase and selection from one read
 snapshot. It allocates no validation databases, accepts no writer callback and
 changes no rows, files or connection settings.
+The portable inspector accepts a database, write transaction or read transaction.
+A database opens one read snapshot. A supplied transaction is reused.
 
 | Phase | Verified durable progress |
 | --- | --- |
@@ -89,9 +120,10 @@ missing predecessor phases, partial history, invalid sequence counters, released
 image ownership and unlogged shared changes cause refusal without writes.
 
 This portable inspection verifies SQL state and authenticated bundle contents.
-Physical artifact and image checks still belong to the Node activation workflow.
-Progress describes the read snapshot and grants no new write authority. Recheck
-through the activation workflow before resuming commits.
+Use the Node inspector for physical artifact and image observations. Progress
+describes the read snapshot and grants no new write authority. The activation
+workflow rechecks SQL records and physical evidence under its writer locks before
+resuming commits.
 
 ## Activate the blocked destination
 

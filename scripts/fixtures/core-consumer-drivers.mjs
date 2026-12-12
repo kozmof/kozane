@@ -1034,7 +1034,10 @@ for (const driver of ["libsql", "wasm"]) {
     assert.equal(installed.changed, true);
     assert.equal(installed.actionCount, 2);
     assert.equal(installed.executionCount, 4);
-    assert.equal((await inspectRecoveryActivationProgress(destination, request)).phase, "history");
+    assert.equal(
+      (await withReadTx(destination, (tx) => inspectRecoveryActivationProgress(tx, request))).phase,
+      "history",
+    );
     const inspected = await inspectRecoveryMaterialization(destination, request);
     const materialization = await installRecoveryMaterialization(destination, request);
     assert.equal(materialization.changed, true);

@@ -42,8 +42,11 @@ export async function readAssetManifest(db: DB | Tx | ReadTx, input: AssetManife
   return { record: row, manifest: parseAssetManifest(JSON.parse(row.manifest)) };
 }
 
-/** Hold the asset writer lock before checking and publishing a new identity. */
-export async function assertImageAssetIdentityInTx(tx: Tx, input: unknown): Promise<AssetManifest> {
+/** Check immutable names in one snapshot. Publication callers hold the asset writer lock. */
+export async function assertImageAssetIdentityInTx(
+  tx: Tx | ReadTx,
+  input: unknown,
+): Promise<AssetManifest> {
   const manifest = parseAssetManifest(input);
   const uploads = await tx
     .select({
