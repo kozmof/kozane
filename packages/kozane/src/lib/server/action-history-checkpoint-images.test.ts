@@ -16,6 +16,7 @@ import {
 import {
   rememberActionHistoryCheckpoint,
   rememberRecoveryAssetCheckpoint,
+  readRecoveryAssetCheckpoint,
 } from "@kozane/core/recovery";
 import { createTestDB } from "../../test-utils/db.js";
 import {
@@ -28,7 +29,10 @@ import {
   releaseAssetManifest,
 } from "../../db/api/asset-manifest.js";
 import { saveRegisteredActionHistoryCheckpointPayloads } from "./action-history-checkpoint-payloads.js";
-import { describeRegisteredActionHistoryCheckpointAssets } from "./action-history-checkpoint-assets.js";
+import {
+  describeRegisteredActionHistoryCheckpointAssets,
+  saveActionHistoryCheckpointAssets,
+} from "./action-history-checkpoint-assets.js";
 import { saveRegisteredRecoveryAssetPayload } from "./recovery-asset-payload.js";
 import {
   reserveRegisteredRecoveryCheckpointImages,
@@ -46,7 +50,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   await fs.rm(root, { recursive: true, force: true });
 });
-async function fixture(later?: "rebase") {
+async function fixture(later?: "rebase", saveAssets = true) {
   const contents = checkpointImageNames.map((_, n) => Buffer.from(`<svg>${n + 1}</svg>`));
   const catalog = {
     version: 1 as const,
@@ -90,7 +94,7 @@ async function fixture(later?: "rebase") {
     { ...common, limits },
     catalog,
   );
-  await rememberRecoveryAssetCheckpoint(db, assets.checkpoint);
+  if (saveAssets) await rememberRecoveryAssetCheckpoint(db, assets.checkpoint);
   const options = {
     ...common,
     localMaxBytes: limits.local,
@@ -99,7 +103,7 @@ async function fixture(later?: "rebase") {
     actionMaxBytes: limits.actions,
     assetMaxBytes: assets.checkpoint.byteLength,
   };
-  await saveRegisteredRecoveryAssetPayload({ ...options, input: assets.payload });
+  if (saveAssets) await saveRegisteredRecoveryAssetPayload({ ...options, input: assets.payload });
   return {
     db,
     prior,
@@ -111,6 +115,193 @@ async function fixture(later?: "rebase") {
     checkpointOptions: { ...common, limits },
   };
 }
+it("registers and saves derived assets with matching retries while preserving prior image protection", async () => {
+  const f = await fixture("rebase", false);
+  const before = await inspectAssetManifest(f.db, f.prior);
+  const saved = await saveActionHistoryCheckpointAssets(f.options, f.catalog);
+  expect(saved.registrationChanged).toBe(true);
+  expect(saved.changed).toBe(true);
+  expect(saved.checkpoint).toEqual(f.assets.checkpoint);
+  expect(await fs.readFile(saved.path, "utf8")).toBe(JSON.stringify(f.assets.payload));
+  const first = await fs.stat(saved.path, { bigint: true });
+  const retry = await saveActionHistoryCheckpointAssets(f.options, f.catalog);
+  expect(retry.registrationChanged).toBe(false);
+  expect(retry.changed).toBe(false);
+  const after = await fs.stat(saved.path, { bigint: true });
+  expect([after.dev, after.ino, after.mtimeNs, after.ctimeNs]).toEqual([
+    first.dev,
+    first.ino,
+    first.mtimeNs,
+    first.ctimeNs,
+  ]);
+  expect(await inspectAssetManifest(f.db, f.prior)).toEqual(before);
+  await reserveRegisteredRecoveryCheckpointImages(f.options);
+  expect((await retainRegisteredRecoveryCheckpointImages(f.options)).state).toBe("retained");
+});
+it("refuses an undersized derived manifest before asset registration", async () => {
+  const f = await fixture("rebase", false);
+  await expect(
+    saveActionHistoryCheckpointAssets({ ...f.options, assetMaxBytes: 1 }, f.catalog),
+  ).rejects.toThrow("exceeds its limit");
+  const { schemaId: _, ...key } = f.options.expected;
+  expect(await readRecoveryAssetCheckpoint(f.db, key)).toBeNull();
+});
+it("keeps committed asset metadata after save refusal and completes a fresh retry", async () => {
+  const f = await fixture("rebase", false);
+  const before = await inspectAssetManifest(f.db, f.prior);
+  let count = 0;
+  const options = {
+    ...f.options,
+    createValidationDatabase: async () => {
+      if (++count === 3) throw Error("Interrupted asset file validation");
+      return createTestDB();
+    },
+  };
+  await expect(saveActionHistoryCheckpointAssets(options, f.catalog)).rejects.toThrow(
+    "Interrupted asset file validation",
+  );
+  const { schemaId: _, ...key } = f.options.expected;
+  expect(await readRecoveryAssetCheckpoint(f.db, key)).toEqual(f.assets.checkpoint);
+  expect(await inspectAssetManifest(f.db, f.prior)).toEqual(before);
+  const saved = await saveActionHistoryCheckpointAssets(f.options, f.catalog);
+  expect(saved.registrationChanged).toBe(false);
+  expect(saved.changed).toBe(true);
+});
+it("owns asset-save options and catalog before asynchronous source loading", async () => {
+  const f = await fixture("rebase", false);
+  const options = { ...f.options, expected: { ...f.options.expected } };
+  const catalog = structuredClone(f.catalog);
+  const pending = saveActionHistoryCheckpointAssets(options, catalog);
+  options.root = join(root, "redirected");
+  options.assetMaxBytes = 1;
+  options.localMaxBytes = 1;
+  options.expected.deviceId = "changed";
+  options.createValidationDatabase = async () => {
+    throw Error("Changed factory");
+  };
+  catalog.entries.length = 0;
+  expect((await pending).checkpoint).toEqual(f.assets.checkpoint);
+});
+it("refuses a matching-byte source replacement between asset registration and publication", async () => {
+  const f = await fixture("rebase", false);
+  const source = join(root, ".kozane/recovery/actions", `${f.checkpoints.actions.sha256}.json`);
+  let replaced = false;
+  const db = createDatabaseAdapter(new Proxy(f.db, {}), {
+    read: (work) => withReadTx(f.db, (tx) => work(tx as unknown as DatabaseHandle)),
+    write: (work) =>
+      withTx(f.db, async (tx) => {
+        const result = await work(tx);
+        if (
+          !replaced &&
+          result &&
+          typeof result === "object" &&
+          "checkpoint" in result &&
+          "changed" in result
+        ) {
+          replaced = true;
+          const bytes = await fs.readFile(source);
+          await fs.rename(source, `${source}.prior`);
+          await fs.writeFile(source, bytes);
+        }
+        return result;
+      }),
+  });
+  await expect(saveActionHistoryCheckpointAssets({ ...f.options, db }, f.catalog)).rejects.toThrow(
+    "source file changed",
+  );
+  expect(replaced).toBe(true);
+  expect(
+    existsSync(
+      join(root, ".kozane/recovery/asset-manifests", `${f.assets.checkpoint.sha256}.json`),
+    ),
+  ).toBe(false);
+  expect((await saveActionHistoryCheckpointAssets(f.options, f.catalog)).registrationChanged).toBe(
+    false,
+  );
+});
+it("refuses source catalog changes after asset registration before publishing a manifest", async () => {
+  const f = await fixture("rebase", false);
+  let changed = false;
+  const db = createDatabaseAdapter(new Proxy(f.db, {}), {
+    read: (work) => withReadTx(f.db, (tx) => work(tx as unknown as DatabaseHandle)),
+    write: (work) =>
+      withTx(f.db, async (tx) => {
+        const result = await work(tx);
+        if (
+          !changed &&
+          result &&
+          typeof result === "object" &&
+          "checkpoint" in result &&
+          "changed" in result
+        ) {
+          changed = true;
+          await tx.run(
+            sql`UPDATE local_recovery_actions SET descriptor=json_set(descriptor,'$.sha256',${"f".repeat(64)})`,
+          );
+        }
+        return result;
+      }),
+  });
+  await expect(saveActionHistoryCheckpointAssets({ ...f.options, db }, f.catalog)).rejects.toThrow(
+    "source catalogs changed",
+  );
+  expect(changed).toBe(true);
+  expect(
+    existsSync(
+      join(root, ".kozane/recovery/asset-manifests", `${f.assets.checkpoint.sha256}.json`),
+    ),
+  ).toBe(false);
+  await f.db.run(
+    sql`UPDATE local_recovery_actions SET descriptor=${JSON.stringify(f.checkpoints.actions)}`,
+  );
+  expect((await saveActionHistoryCheckpointAssets(f.options, f.catalog)).registrationChanged).toBe(
+    false,
+  );
+});
+it("registers and saves derived assets with isolated WASM validation", async () => {
+  const f = await fixture("rebase", false);
+  const { createTestDB: createWasm } =
+    await import("../../../../../scripts/database-parity/node-db.js");
+  const saved = await saveActionHistoryCheckpointAssets(
+    {
+      ...f.options,
+      createValidationDatabase: async () => (await createWasm()) as unknown as typeof f.db,
+    },
+    f.catalog,
+  );
+  expect(saved.registrationChanged).toBe(true);
+  expect(saved.checkpoint).toEqual(f.assets.checkpoint);
+});
+it("saves assets from a fresh process without captured arrays or image reads", async () => {
+  const f = await fixture("rebase", false);
+  await fs.rename(join(root, ".kozane/assets/images"), join(root, ".kozane/assets/images.offline"));
+  const request = join(root, "asset-save-expectations.json");
+  await fs.writeFile(
+    request,
+    JSON.stringify({
+      url: `file:${join(root, "catalog.sqlite")}`,
+      root,
+      expected: f.checkpointOptions.expected,
+      limits: f.checkpointOptions.limits,
+      catalog: f.catalog,
+      assetCheckpoint: f.assets.checkpoint,
+      save: true,
+    }),
+  );
+  const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
+  expect(
+    execFileSync(
+      process.execPath,
+      [
+        "--import",
+        loader,
+        resolve("packages/kozane/src/test-utils/saved-checkpoint-assets-worker.ts"),
+        request,
+      ],
+      { encoding: "utf8", timeout: 15000 },
+    ),
+  ).toContain("Saved checkpoint assets without captured arrays or image reads");
+});
 it("derives saved-checkpoint assets with isolated WASM validation", async () => {
   const f = await fixture("rebase");
   const { createTestDB: createWasm } =

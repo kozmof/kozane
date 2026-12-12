@@ -18,10 +18,7 @@ trusted expected identity, four source read limits, validation database factory
 and a catalog of immutable image names, byte lengths and SHA-256 hashes.
 
 ```ts
-import { rememberRecoveryAssetCheckpoint } from "@kozane/core/recovery";
-
 const assets = await describeRegisteredActionHistoryCheckpointAssets(options, imageCatalog);
-await rememberRecoveryAssetCheckpoint(db, assets.checkpoint);
 ```
 
 The host helper owns the catalog before loading any source. It reopens all four
@@ -58,7 +55,8 @@ checks validate the resulting manifests.
 
 ## Save, reserve and verify
 
-Save the derived payload through the existing Node asset workflow. Supply both
+Call `saveActionHistoryCheckpointAssets` from the same Node module to derive,
+register and save the manifest from the four saved checkpoint files. Supply both
 execution and original-action limits on every call so all four saved sources
 remain part of verification. All limits must be positive safe integers chosen
 by the host.
@@ -75,10 +73,7 @@ const imageOptions = {
   actionMaxBytes,
   assetMaxBytes,
 };
-await saveRegisteredRecoveryAssetPayload({
-  ...imageOptions,
-  input: assets.payload,
-});
+const saved = await saveActionHistoryCheckpointAssets(imageOptions, imageCatalog);
 const reserved = await reserveRegisteredRecoveryCheckpointImages(imageOptions);
 
 // Release a prior transfer owner only after the reservation commits.
@@ -86,7 +81,27 @@ await releaseAssetManifest(db, priorTransferOwner, "Recovery reservation committ
 const retained = await retainRegisteredRecoveryCheckpointImages(imageOptions);
 ```
 
-The Node helpers live in `lib/server/recovery-asset-payload.ts` and
+The save helper owns options, identity, limits and catalog before asynchronous
+work. It validates the four source payloads and refuses an oversized derived
+manifest before registration. It retains workspace, directory and source-file
+identities and all four original catalog expectations across derivation,
+registration and file publication.
+
+The immutable result includes the saved `path` and `checkpoint`. Its `changed`
+flag reports new file publication, and `registrationChanged` reports new asset
+metadata. Matching retries revalidate the sources and reuse existing metadata
+and files. Registration commits before manifest-file publication. A later refusal
+can leave the matching metadata registered or retain interrupted file evidence.
+Prior image owners stay intact for explicit retry. No complete result is returned
+after a refused phase.
+
+Saving a manifest reads no image bytes and does not reserve or release owners.
+Continue with the explicit reservation and retention steps above. Hosts that
+already own a derived payload can still register it with
+`rememberRecoveryAssetCheckpoint` and save it with
+`saveRegisteredRecoveryAssetPayload` separately.
+
+The file and image helpers live in `lib/server/recovery-asset-payload.ts` and
 `lib/server/recovery-checkpoint-images.ts`. The owner release helper lives in
 `db/api/asset-manifest.ts`. Choose whether to release a prior owner according to
 its other obligations. These helpers never release it automatically.
