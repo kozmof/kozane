@@ -373,6 +373,13 @@ existing local metadata, upload records, other owners and card timestamps.
 Repair requests no generated ID or clock bindings. A no-op still records one
 execution and publishes an empty image manifest.
 
+For existing local image files without a supplied catalog, pass
+`createDiscoveredActionHistoryImageCapture(trustedCaptureMetadata, root)` as
+`capture`. The [Node discovery factory](action-history-storage.md#discover-existing-image-descriptors)
+describes required live or archived bytes under the owning writer lock. Repair
+then reserves and verifies those descriptors in the same transaction. Existing
+immutable name identities continue to apply. Discovery installs no files.
+
 Standalone repair and staged import share the host publication guard in
 `lib/server/captured-action-images.ts`. It binds the workspace directory across
 the attempt, holds the image writer lock before capture entry, preserves exact

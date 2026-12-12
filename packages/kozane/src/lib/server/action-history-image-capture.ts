@@ -7,6 +7,7 @@ import {
   type ActionHistoryCaptureOptions,
 } from "@kozane/core/actions";
 import type { ActionCaptureFactory, ActionImagePublisher } from "./captured-action-images.js";
+import type { Tx } from "../../db/database.js";
 
 /** Own metadata and the complete catalog once. Create one factory per root attempt. */
 export function createActionHistoryImageCapture(
@@ -14,6 +15,16 @@ export function createActionHistoryImageCapture(
   input: unknown,
 ): ActionCaptureFactory {
   const catalog = parseAssetManifest(input);
+  return createActionHistoryImageCaptureWithCatalog(metadata, async () => catalog);
+}
+
+/** Internal shared publication contract. Filesystem discovery stays in its Node-only module. */
+export function createActionHistoryImageCaptureWithCatalog(
+  metadata: ActionHistoryCaptureOptions,
+  resolveCatalog: (tx: Tx, required: readonly string[]) => Promise<unknown>,
+): ActionCaptureFactory {
+  if (typeof resolveCatalog !== "function")
+    throw Error("History image capture requires a catalog resolver");
   let claimed = false;
   let publisher: ActionImagePublisher | undefined;
   const hooks = createActionHistoryCaptureHooks(metadata, async (tx, publication) => {
@@ -23,6 +34,7 @@ export function createActionHistoryImageCapture(
       [publication.invocation, ...publication.executions],
       publication.effects,
     );
+    const catalog = await resolveCatalog(tx, required);
     const manifest = selectAssetManifest(catalog, required);
     await deliver(tx, { kind: "effect-set", id: publication.id, manifest });
   });

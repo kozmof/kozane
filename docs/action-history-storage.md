@@ -220,10 +220,48 @@ invocation images. Missing, changed or symlinked files and failed commits roll
 back rows, history and new ownership together. Retained images remain protected
 from cleanup after their last live reference disappears.
 
-This adapter requires an explicitly supplied catalog and trusted workspace and
-epoch metadata. It does not discover descriptors or retain the initial baseline.
+The supplied-catalog adapter requires independently trusted descriptors and
+workspace and epoch metadata. Initial baseline retention remains separate work.
 See [captured standalone repair](action-execution-scopes.md#run-standalone-inventory-repair-through-capture)
 for the owning host boundary.
+
+### Discover existing image descriptors
+
+For a Node host without a supplied catalog, use
+`createDiscoveredActionHistoryImageCapture` from
+`lib/server/discovered-action-history-image-capture.ts`. Pass the same workspace
+root to this factory and its owning capture runner.
+
+```ts
+const captureFactory = createDiscoveredActionHistoryImageCapture(
+  trustedCaptureMetadata,
+  root,
+);
+```
+
+The factory owns capture metadata before asynchronous work. At publication, it
+derives the complete required names from the finalized invocation, actual
+executions and full before and after images. It holds the image writer lock
+while describing only those files. Reads are bounded by `IMAGE_MAX_BYTES`, bind
+file and directory observations, prefer regular live files and accept readable
+archives while live files remain absent. Unrelated images are not scanned.
+
+Discovery records hashes of the existing bytes for previously unregistered names.
+Existing immutable identities still apply across every manifest and upload state,
+including released owners. Use the supplied-catalog factory to enforce hashes
+retained independently of the current files.
+
+The discovered descriptors enter the same guarded publisher and atomic retention
+boundary. The host verifies bytes again before retaining ownership with canonical
+history. Missing or unsafe files, changed bytes, identity collisions and failed
+commits roll back the capture without replacing files or releasing prior owners.
+A no-op without image requirements reads no image files and retains an empty
+manifest. Invocation-only and transient references still require retained bytes.
+
+Discovery reads existing live or archived files. Stage incoming image bytes before
+capture through the existing upload or import workflow. The filesystem factory
+stays in its Node module, and supplied-catalog capture remains portable. Production
+capture routing and initial baseline image authority remain separate work.
 
 ## Read retained roots
 
