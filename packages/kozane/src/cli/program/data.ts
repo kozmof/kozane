@@ -7,7 +7,7 @@ import { taskspaceAbandon } from "../commands/taskspace-abandon.js";
 import { taskspaceAttach } from "../commands/taskspace-attach.js";
 import { dbExport, dbImport, dbMigrate, dbRestore, dbStatus } from "../commands/db.js";
 import { imageUploads, imageRecover, imageAbandon } from "../commands/image-upload.js";
-import { dbRecoveryInspect } from "../commands/recovery.js";
+import { dbRecoveryInspect, dbRecoveryActivate } from "../commands/recovery.js";
 
 export function registerDataCommands(program: Command): void {
   const image = program.command("image").description("Image upload recovery");
@@ -55,12 +55,18 @@ export function registerDataCommands(program: Command): void {
     .description("Restore database from a backup (defaults to most recent)")
     .action((file) => dbRestore(file));
 
-  db.command("recovery")
-    .description("Staged recovery diagnostics")
+  const recovery = db.command("recovery").description("Staged recovery inspection and activation");
+  recovery
     .command("inspect <expectations>")
     .description("Verify staged recovery progress using independently trusted expectations")
     .option("--json", "Print a compact progress summary as JSON")
     .action((file, opts) => dbRecoveryInspect(file, opts));
+  recovery
+    .command("activate <expectations>")
+    .description("Activate canonical capture from independently trusted staged recovery")
+    .requiredOption("--apply", "Commit verified recovery history, bookkeeping and activation")
+    .option("--json", "Print progress and phase changes as JSON")
+    .action((file, opts) => dbRecoveryActivate(file, opts));
 
   const taskspace = program.command("taskspace").description("Taskspace management");
 

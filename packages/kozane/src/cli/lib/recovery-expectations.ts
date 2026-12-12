@@ -1,4 +1,4 @@
-/** Independently retained expectations for read-only recovery inspection. */
+/** Independently retained expectations for staged recovery commands. */
 import { constants, openSync, closeSync, readSync, fstatSync, lstatSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseRecoveryBundleCheckpoint, parseLocalRecoveryIdentity } from "@kozane/core/recovery";

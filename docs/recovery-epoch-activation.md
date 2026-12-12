@@ -39,6 +39,32 @@ The version 1 file is bounded to 1 MiB. See the
 [CLI reference](../spec/cli.md#kozane-db-recovery-inspect-expectations) for required
 fields, read limits, output and refusal conditions.
 
+## Activate from the CLI
+
+After inspecting the destination, use the same independently trusted expectations
+file to activate canonical capture. Supply `--apply` explicitly.
+
+```sh
+kozane db recovery activate ./trusted-recovery-expectations.json --apply
+kozane db recovery activate ./trusted-recovery-expectations.json --apply --json
+```
+
+The command resumes history restoration, initial bookkeeping, write blocking and
+activation against the persistent destination. Each phase commits separately.
+A later refusal or process termination preserves earlier committed progress for
+inspection and retry. Matching active retries preserve later captured work.
+
+Validation runs in isolated temporary databases initialized with the bundled
+schema. The destination must already have that schema and complete migration
+history. Workspace, database and expectations file identities are checked around
+each transaction and before each phase commits. The source can stay offline.
+
+JSON output includes current progress and the overall and per-phase change flags.
+Success enables canonical captured writes. Direct writes and application routes
+without capture remain blocked. See the
+[CLI reference](../spec/cli.md#kozane-db-recovery-activate-expectations) for output
+and retry behavior.
+
 ## Resume activation from staged artifacts
 
 After [destination staging](action-history-recovery-staging.md), call

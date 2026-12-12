@@ -13,7 +13,7 @@ directory. Without a workspace, they exit 1 and suggest `kozane init`.
 `inventory`, and `taskspace` require current migrations and use the active session database,
 including a running `--memory` server. `status` also uses the session database
 but permits pending migrations. Other commands open the on-disk database directly.
-Migrations are applied only by `db migrate`, which creates a backup first.
+Workspace database migrations are applied only by `db migrate`, which creates a backup first.
 For gapped history, use `db status` and `doctor` rather than migrating.
 Errors print to stderr and exit 1.
 
@@ -938,6 +938,37 @@ The phase is `staged`, `history`, `materialization`, `blocked` or `active`.
 An active destination reports its current selection count after later capture.
 See [recovery activation](../docs/recovery-epoch-activation.md) for the host activation
 workflow and the meaning of each phase.
+
+### `kozane db recovery activate <expectations>`
+
+Activate canonical capture in an independently trusted staged destination. Use
+the same version 1 [expectations file](#kozane-db-recovery-inspect-expectations) as
+inspection. `--apply` is required. The source workspace can be offline.
+
+```sh
+kozane db recovery activate ./trusted-recovery-expectations.json --apply
+kozane db recovery activate ./trusted-recovery-expectations.json --apply --json
+```
+
+Restore canonical history, install initial bookkeeping, block direct writes and
+activate canonical capture through separately committed phases. The persistent
+`.kozane/kozane.db` must already have the bundled schema and complete migration
+history. The command creates isolated temporary validation databases and removes
+them on normal completion or refusal. It never migrates the destination.
+
+Exit 0 after complete activation or a matching active retry. Exit 1 for a missing
+`--apply` flag or refused verification. A later failure preserves earlier phase
+commits. Inspect the destination and retry with reviewed trusted expectations.
+Matching retries preserve earlier observations, sequence counters and later
+captured work. Changed expectations or destination identities cause refusal,
+including before each phase commits.
+
+Print the same compact progress fields as inspection. `--json` also reports
+`changed`, `historyChanged`, `materializationChanged`, `writeBlockChanged` and
+`activationChanged`. An already active matching retry reports all five as false.
+
+Activation admits canonical captured writes. Direct SQL and application routes
+that do not use capture remain blocked.
 
 ### `kozane taskspace list`
 
