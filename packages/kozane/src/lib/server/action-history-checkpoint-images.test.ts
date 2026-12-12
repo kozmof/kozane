@@ -315,6 +315,138 @@ it.each([
   },
   30000,
 );
+it.each([
+  "reservation-before-commit",
+  "reservation-committed",
+  "image-read",
+  "retention-before-commit",
+  "retention-committed",
+])(
+  "resumes checkpoint image retention after process death at %s",
+  async (stop) => {
+    const f = await fixture("rebase", false);
+    const request = join(root, "retention-crash-expectations.json");
+    const metadata = {
+      url: `file:${join(root, "catalog.sqlite")}`,
+      root,
+      expected: f.checkpointOptions.expected,
+      limits: f.checkpointOptions.limits,
+      catalog: f.catalog,
+      assetCheckpoint: f.assets.checkpoint,
+      save: true,
+      retain: true,
+    };
+    await fs.writeFile(request, JSON.stringify(metadata));
+    const roles = [
+      { kind: "local", area: "checkpoints" },
+      { kind: "shared", area: "shared-history" },
+      { kind: "executions", area: "executions" },
+      { kind: "actions", area: "actions" },
+    ] as const;
+    const paths = [
+      ...roles.map(({ kind, area }) =>
+        join(root, ".kozane/recovery", area, `${f.checkpoints[kind].sha256}.json`),
+      ),
+      ...f.catalog.entries.map((entry) => join(root, entry.name)),
+    ];
+    const originals = await Promise.all(
+      paths.map(async (path) => ({
+        path,
+        identity: identity(await fs.stat(path, { bigint: true })),
+        bytes: await fs.readFile(path),
+      })),
+    );
+    const before = await sourceState();
+    const prior = await inspectAssetManifest(f.db, f.prior);
+    let visible: Awaited<ReturnType<typeof sourceState>> | undefined;
+    await killAssetWorker(request, stop, async () => {
+      visible = await sourceState();
+      const client = createClient({ url: metadata.url });
+      try {
+        await client.execute("PRAGMA busy_timeout=1");
+        const write = client.execute(
+          "UPDATE local_recovery_assets SET descriptor=descriptor WHERE 0",
+        );
+        if (stop.endsWith("-committed")) await write;
+        else await expect(write).rejects.toThrow();
+      } finally {
+        client.close();
+      }
+    });
+    const durable = await sourceState();
+    expect(durable).toEqual(visible);
+    expect(durable.definitions).toEqual(before.definitions);
+    for (const [table, rows] of Object.entries(before.tables))
+      if (!["local_recovery_assets", "local_asset_manifest"].includes(table))
+        expect(durable.tables[table]).toEqual(rows);
+    expect(durable.tables.local_recovery_assets).toHaveLength(1);
+    const reserved = stop !== "reservation-before-commit",
+      retained = stop === "retention-committed";
+    const owners = durable.tables.local_asset_manifest as Record<string, unknown>[];
+    expect(owners.filter((row) => row.owner_kind !== "recovery")).toEqual(
+      before.tables.local_asset_manifest,
+    );
+    expect(owners.filter((row) => row.owner_kind === "recovery").map((row) => row.state)).toEqual(
+      reserved ? [retained ? "retained" : "pending"] : [],
+    );
+    const manifest = join(
+      root,
+      ".kozane/recovery/asset-manifests",
+      `${f.assets.checkpoint.sha256}.json`,
+    );
+    const manifestIdentity = identity(await fs.stat(manifest, { bigint: true }));
+    const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
+    const resume = () =>
+      execFileSync(
+        process.execPath,
+        [
+          "--import",
+          loader,
+          resolve("packages/kozane/src/test-utils/saved-checkpoint-assets-worker.ts"),
+          request,
+        ],
+        { encoding: "utf8", timeout: 15000 },
+      );
+    await fs.writeFile(
+      request,
+      JSON.stringify({
+        ...metadata,
+        expectRegistrationChanged: false,
+        expectFileChanged: false,
+        expectReservationState: retained ? "retained" : "pending",
+        expectReservationChanged: !reserved,
+        expectRetentionChanged: !retained,
+      }),
+    );
+    expect(resume()).toContain(
+      "Retained checkpoint images from saved sources without captured arrays",
+    );
+    const finished = await sourceState();
+    await fs.writeFile(
+      request,
+      JSON.stringify({
+        ...metadata,
+        expectRegistrationChanged: false,
+        expectFileChanged: false,
+        expectReservationState: "retained",
+        expectReservationChanged: false,
+        expectRetentionChanged: false,
+      }),
+    );
+    expect(resume()).toContain(
+      "Retained checkpoint images from saved sources without captured arrays",
+    );
+    expect(await sourceState()).toEqual(finished);
+    expect(await inspectAssetManifest(f.db, f.prior)).toEqual(prior);
+    expect(identity(await fs.stat(manifest, { bigint: true }))).toEqual(manifestIdentity);
+    expect(await fs.readFile(manifest, "utf8")).toBe(JSON.stringify(f.assets.payload));
+    for (const original of originals) {
+      expect(identity(await fs.stat(original.path, { bigint: true }))).toEqual(original.identity);
+      expect(await fs.readFile(original.path)).toEqual(original.bytes);
+    }
+  },
+  30000,
+);
 it("retains checkpoint bytes and rechecks physical files on matching retries", async () => {
   const f = await fixture("rebase", false);
   const before = await inspectAssetManifest(f.db, f.prior);

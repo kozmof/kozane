@@ -36,6 +36,14 @@ const openFile = fs.promises.open,
 fs.promises.open = async (...args: Parameters<typeof openFile>) => {
   const handle = await openFile(...args);
   const path = String(args[0]);
+  if (path === join(request.root, request.catalog.entries[0].name)) {
+    const read = handle.read.bind(handle);
+    handle.read = (async (...readArgs: Parameters<typeof read>) => {
+      const result = await read(...readArgs);
+      await boundary("image-read");
+      return result;
+    }) as typeof handle.read;
+  }
   if (path === temporary && typeof args[1] === "number" && args[1] & fs.constants.O_WRONLY) {
     await boundary("manifest-temporary-created");
     const writeFile = handle.writeFile.bind(handle);
@@ -87,6 +95,9 @@ try {
         if (value && typeof value === "object" && "checkpoint" in value && "changed" in value) {
           phase = "path" in value ? "manifest" : "asset-registration";
           await boundary(`${phase}-before-commit`);
+        } else if (value && typeof value === "object" && "state" in value && "owner" in value) {
+          phase = value.state === "retained" ? "retention" : "reservation";
+          await boundary(`${phase}-before-commit`);
         }
         return value;
       });
@@ -122,8 +133,12 @@ try {
     if (request.retain) {
       const completed = await retainActionHistoryCheckpointAssets(saveOptions, request.catalog);
       saved = completed.saved;
-      assert.equal(completed.reservation.state, "pending");
+      assert.equal(completed.reservation.state, request.expectReservationState ?? "pending");
+      if (request.expectReservationChanged !== undefined)
+        assert.equal(completed.reservation.changed, request.expectReservationChanged);
       assert.equal(completed.retention.state, "retained");
+      if (request.expectRetentionChanged !== undefined)
+        assert.equal(completed.retention.changed, request.expectRetentionChanged);
       assert.deepEqual(completed.retention.manifest, assets.payload.manifest);
       console.log("Retained checkpoint images from saved sources without captured arrays");
     } else if (request.reserve) {

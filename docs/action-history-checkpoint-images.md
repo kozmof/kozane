@@ -121,6 +121,23 @@ changes. A final source refusal can leave committed retained protection in place
 without reporting workflow completion. Earlier owners are never released
 automatically.
 
+Native retention crash tests stop on both sides of reservation and retention
+commits and during an actual image read. Fresh connections verify the durable
+owner state and confirm writer exclusion before commit. Uncommitted reservation
+leaves no owner, interrupted byte verification leaves pending protection, and
+committed retention survives restart.
+
+Fresh-process retries use the saved checkpoint and trusted catalog metadata.
+They finish retention or reverify matching retained bytes while preserving exact
+catalog observations, earlier owners, manifests, checkpoint files and image
+identities. No prior owner is released automatically during recovery.
+
+Run the retention crash cases.
+
+```sh
+pnpm exec vitest run --config vitest.source.config.ts packages/kozane/src/lib/server/action-history-checkpoint-images.test.ts -t 'resumes checkpoint image retention after process death' --maxWorkers=1
+```
+
 Native process-death tests stop on both sides of asset registration and manifest
 publication commits, and after temporary creation, write, sync, hard linking and
 publication. Uncommitted registration rolls back. A committed asset descriptor
