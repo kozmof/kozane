@@ -95,6 +95,23 @@ can leave the matching metadata registered or retain interrupted file evidence.
 Prior image owners stay intact for explicit retry. No complete result is returned
 after a refused phase.
 
+Native process-death tests stop on both sides of asset registration and manifest
+publication commits, and after temporary creation, write, sync, hard linking and
+publication. Uncommitted registration rolls back. A committed asset descriptor
+survives later interruption without changing prior image protection.
+
+Temporary evidence remains intact for review, including matching hard links.
+When no temporary evidence remains, a fresh process can complete or acknowledge
+the workflow using saved sources and trusted catalog metadata alone. Repeated
+retries preserve exact SQL observations, source files, image bytes and completed
+manifest identities.
+
+Run the image-manifest crash cases.
+
+```sh
+pnpm exec vitest run --config vitest.source.config.ts packages/kozane/src/lib/server/action-history-checkpoint-images.test.ts -t 'preserves image manifest workflow evidence after process death' --maxWorkers=1
+```
+
 Saving a manifest reads no image bytes and does not reserve or release owners.
 Continue with the explicit reservation and retention steps above. Hosts that
 already own a derived payload can still register it with

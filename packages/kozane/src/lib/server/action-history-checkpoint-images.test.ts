@@ -1,9 +1,10 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, type BigIntStats } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createClient } from "@libsql/client";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { sql } from "drizzle-orm";
@@ -41,6 +42,77 @@ import {
 import { collectUnusedImages } from "./image-assets.js";
 
 let root: string;
+const identity = (stat: BigIntStats) => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs];
+async function sourceState() {
+  const client = createClient({ url: `file:${join(root, "catalog.sqlite")}`, intMode: "bigint" });
+  try {
+    const definitions = (
+      await client.execute("SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name")
+    ).rows.map((row) => ({ ...row }));
+    const tables: Record<string, unknown[]> = {};
+    for (const definition of definitions.filter((row) => row.type === "table")) {
+      const name = String(definition.name).replaceAll('"', '""');
+      tables[String(definition.name)] = (
+        await client.execute(`SELECT * FROM "${name}" ORDER BY 1`)
+      ).rows.map((row) => ({ ...row }));
+    }
+    expect((await client.execute("PRAGMA integrity_check")).rows[0].integrity_check).toBe("ok");
+    expect((await client.execute("PRAGMA foreign_key_check")).rows).toEqual([]);
+    return { definitions, tables };
+  } finally {
+    client.close();
+  }
+}
+async function killAssetWorker(request: string, stop: string, observe: () => Promise<void>) {
+  const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
+  await new Promise<void>((done, reject) => {
+    const child = spawn(
+      process.execPath,
+      [
+        "--expose-gc",
+        "--import",
+        loader,
+        resolve("packages/kozane/src/test-utils/saved-checkpoint-assets-worker.ts"),
+        request,
+        stop,
+      ],
+      { stdio: ["ignore", "pipe", "pipe", "ipc"] },
+    );
+    let output = "",
+      reached = false,
+      failure: unknown;
+    const timer = setTimeout(() => {
+      failure = Error(`Timed out at ${stop}\n${output}`);
+      child.kill("SIGKILL");
+    }, 20000);
+    child.stdout!.on("data", (chunk) => {
+      output += chunk;
+    });
+    child.stderr!.on("data", (chunk) => {
+      output += chunk;
+    });
+    child.on("message", (message: { boundary?: string }) => {
+      if (message.boundary === stop && !reached) {
+        reached = true;
+        observe()
+          .catch((error) => {
+            failure = error;
+          })
+          .finally(() => child.kill("SIGKILL"));
+      }
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      if (failure) reject(failure);
+      else if (reached && signal === "SIGKILL") done();
+      else reject(Error(`Asset worker exited ${code}/${signal} before ${stop}\n${output}`));
+    });
+  });
+}
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
   root = await fs.mkdtemp(join(tmpdir(), "kozane-canonical-checkpoint-images-"));
@@ -115,6 +187,132 @@ async function fixture(later?: "rebase", saveAssets = true) {
     checkpointOptions: { ...common, limits },
   };
 }
+it.each([
+  "asset-registration-before-commit",
+  "asset-registration-committed",
+  "manifest-temporary-created",
+  "manifest-temporary-written",
+  "manifest-temporary-synced",
+  "manifest-linked",
+  "manifest-published",
+  "manifest-before-commit",
+  "manifest-committed",
+])(
+  "preserves image manifest workflow evidence after process death at %s",
+  async (stop) => {
+    const f = await fixture("rebase", false);
+    const request = join(root, "asset-crash-expectations.json");
+    const metadata = {
+      url: `file:${join(root, "catalog.sqlite")}`,
+      root,
+      expected: f.checkpointOptions.expected,
+      limits: f.checkpointOptions.limits,
+      catalog: f.catalog,
+      assetCheckpoint: f.assets.checkpoint,
+      save: true,
+    };
+    await fs.writeFile(request, JSON.stringify(metadata));
+    const roles = [
+      { kind: "local", area: "checkpoints" },
+      { kind: "shared", area: "shared-history" },
+      { kind: "executions", area: "executions" },
+      { kind: "actions", area: "actions" },
+    ] as const;
+    const protectedFiles = [
+      ...roles.map(({ kind, area }) =>
+        join(root, ".kozane/recovery", area, `${f.checkpoints[kind].sha256}.json`),
+      ),
+      ...f.catalog.entries.map((entry) => join(root, entry.name)),
+    ];
+    const originals = await Promise.all(
+      protectedFiles.map(async (path) => ({
+        path,
+        identity: identity(await fs.stat(path, { bigint: true })),
+        bytes: await fs.readFile(path),
+      })),
+    );
+    const before = await sourceState();
+    let visible: Awaited<ReturnType<typeof sourceState>> | undefined;
+    await killAssetWorker(request, stop, async () => {
+      visible = await sourceState();
+    });
+    const durable = await sourceState();
+    expect(durable).toEqual(visible);
+    expect(durable.definitions).toEqual(before.definitions);
+    const registered = stop !== "asset-registration-before-commit";
+    const { schemaId: _, ...key } = f.options.expected;
+    expect(await readRecoveryAssetCheckpoint(f.db, key)).toEqual(
+      registered ? f.assets.checkpoint : null,
+    );
+    for (const [table, rows] of Object.entries(before.tables)) {
+      if (table === "local_recovery_assets")
+        expect(durable.tables[table]).toHaveLength(registered ? 1 : 0);
+      else expect(durable.tables[table]).toEqual(rows);
+    }
+    const temporary = stop.startsWith("manifest-temporary-") || stop === "manifest-linked";
+    const published = [
+      "manifest-linked",
+      "manifest-published",
+      "manifest-before-commit",
+      "manifest-committed",
+    ].includes(stop);
+    const directory = join(root, ".kozane/recovery/asset-manifests");
+    const pending = join(directory, `.pending-${f.assets.checkpoint.sha256}.json`);
+    const final = join(directory, `${f.assets.checkpoint.sha256}.json`);
+    expect(existsSync(pending)).toBe(temporary);
+    expect(existsSync(final)).toBe(published);
+    if (temporary) {
+      const bytes = await fs.readFile(pending);
+      expect(bytes.toString()).toBe(
+        stop === "manifest-temporary-created" ? "" : JSON.stringify(f.assets.payload),
+      );
+      const evidence = identity(await fs.stat(pending, { bigint: true }));
+      if (stop === "manifest-linked")
+        expect((await fs.stat(final, { bigint: true })).ino).toBe(evidence[1]);
+      await expect(saveActionHistoryCheckpointAssets(f.options, f.catalog)).rejects.toThrow();
+      expect(await fs.readFile(pending)).toEqual(bytes);
+      expect(identity(await fs.stat(pending, { bigint: true }))).toEqual(evidence);
+      expect(await sourceState()).toEqual(durable);
+    } else {
+      await fs.writeFile(
+        request,
+        JSON.stringify({
+          ...metadata,
+          expectRegistrationChanged: !registered,
+          expectFileChanged: !published,
+        }),
+      );
+      const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
+      const resume = () =>
+        execFileSync(
+          process.execPath,
+          [
+            "--import",
+            loader,
+            resolve("packages/kozane/src/test-utils/saved-checkpoint-assets-worker.ts"),
+            request,
+          ],
+          { encoding: "utf8", timeout: 15000 },
+        );
+      expect(resume()).toContain("Saved checkpoint assets without captured arrays or image reads");
+      const finished = await sourceState();
+      const fileIdentity = identity(await fs.stat(final, { bigint: true }));
+      await fs.writeFile(
+        request,
+        JSON.stringify({ ...metadata, expectRegistrationChanged: false, expectFileChanged: false }),
+      );
+      expect(resume()).toContain("Saved checkpoint assets without captured arrays or image reads");
+      expect(await sourceState()).toEqual(finished);
+      expect(identity(await fs.stat(final, { bigint: true }))).toEqual(fileIdentity);
+      expect(await fs.readFile(final, "utf8")).toBe(JSON.stringify(f.assets.payload));
+    }
+    for (const original of originals) {
+      expect(identity(await fs.stat(original.path, { bigint: true }))).toEqual(original.identity);
+      expect(await fs.readFile(original.path)).toEqual(original.bytes);
+    }
+  },
+  30000,
+);
 it("registers and saves derived assets with matching retries while preserving prior image protection", async () => {
   const f = await fixture("rebase", false);
   const before = await inspectAssetManifest(f.db, f.prior);

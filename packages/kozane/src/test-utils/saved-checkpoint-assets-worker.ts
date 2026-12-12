@@ -1,18 +1,71 @@
 /** Derive image metadata in a fresh process using saved checkpoint files and trusted expectations. */
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import {
+  createDatabaseAdapter,
+  withReadTx,
+  withTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
 import { join } from "node:path";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { applyMigrations } from "@kozane/core/migrations";
 import { brandDb } from "../db/tx.js";
 import * as schema from "../db/schema.js";
-import {
-  describeRegisteredActionHistoryCheckpointAssets,
-  saveActionHistoryCheckpointAssets,
-} from "../lib/server/action-history-checkpoint-assets.js";
-
-const request = JSON.parse(await readFile(process.argv[2], "utf8"));
+const [requestFile, stop = ""] = process.argv.slice(2);
+const request = JSON.parse(await fs.promises.readFile(requestFile, "utf8"));
+const area = join(request.root, ".kozane/recovery/asset-manifests");
+const temporary = join(area, `.pending-${request.assetCheckpoint.sha256}.json`);
+const published = join(area, `${request.assetCheckpoint.sha256}.json`);
+async function boundary(name: string) {
+  if (name !== stop) return;
+  await new Promise<void>((resume) => {
+    process.on("message", (message) => {
+      if (message === "resume") resume();
+    });
+    setImmediate(() => {
+      global.gc!();
+      process.send!({ boundary: name });
+    });
+  });
+}
+const openFile = fs.promises.open,
+  link = fs.promises.link;
+fs.promises.open = async (...args: Parameters<typeof openFile>) => {
+  const handle = await openFile(...args);
+  const path = String(args[0]);
+  if (path === temporary && typeof args[1] === "number" && args[1] & fs.constants.O_WRONLY) {
+    await boundary("manifest-temporary-created");
+    const writeFile = handle.writeFile.bind(handle);
+    handle.writeFile = async (...writeArgs) => {
+      await writeFile(...writeArgs);
+      await boundary("manifest-temporary-written");
+    };
+    const sync = handle.sync.bind(handle);
+    handle.sync = async () => {
+      await sync();
+      await boundary("manifest-temporary-synced");
+    };
+  }
+  if (path === area) {
+    const sync = handle.sync.bind(handle);
+    handle.sync = async () => {
+      await sync();
+      if (fs.existsSync(published) && !fs.existsSync(temporary))
+        await boundary("manifest-published");
+    };
+  }
+  return handle;
+};
+fs.promises.link = async (...args: Parameters<typeof link>) => {
+  await link(...args);
+  if (String(args[1]) === published) await boundary("manifest-linked");
+};
+syncBuiltinESMExports();
+const { describeRegisteredActionHistoryCheckpointAssets, saveActionHistoryCheckpointAssets } =
+  await import("../lib/server/action-history-checkpoint-assets.js");
 const clients: ReturnType<typeof createClient>[] = [];
 function open(url: string) {
   const client = createClient({ url });
@@ -20,8 +73,25 @@ function open(url: string) {
   return brandDb(drizzle(client, { schema }));
 }
 try {
+  const source = open(request.url);
+  const observed = createDatabaseAdapter(new Proxy(source, {}), {
+    read: (work) => withReadTx(source, (tx) => work(tx as unknown as DatabaseHandle)),
+    write: async (work) => {
+      let phase = "";
+      const result = await withTx(source, async (tx) => {
+        const value = await work(tx);
+        if (value && typeof value === "object" && "checkpoint" in value && "changed" in value) {
+          phase = "path" in value ? "manifest" : "asset-registration";
+          await boundary(`${phase}-before-commit`);
+        }
+        return value;
+      });
+      if (phase) await boundary(`${phase}-committed`);
+      return result;
+    },
+  });
   const options = {
-    db: open(request.url),
+    db: observed,
     root: request.root,
     expected: request.expected,
     limits: request.limits,
@@ -48,11 +118,12 @@ try {
       request.catalog,
     );
     assert.deepEqual(saved.checkpoint, request.assetCheckpoint);
-    assert.equal(saved.registrationChanged, true);
-    assert.equal(saved.changed, true);
+    assert.equal(saved.registrationChanged, request.expectRegistrationChanged ?? true);
+    assert.equal(saved.changed, request.expectFileChanged ?? true);
     console.log("Saved checkpoint assets without captured arrays or image reads");
   }
   console.log("Derived assets from saved checkpoint without captured arrays or image reads");
+  if (stop) throw Error(`Asset workflow never reached ${stop}`);
 } finally {
   for (const client of clients) client.close();
 }
