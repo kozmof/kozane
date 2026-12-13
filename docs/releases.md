@@ -89,13 +89,19 @@ pnpm smoke:package --artifacts=tmp/verified-packages
 
 The verifier checks that its prepared archive hashes remain unchanged. Pass `--artifacts=<directory>` to verify existing archives without rebuilding. Run `pnpm build:packages --output=tmp/packages` to build and pack a candidate without running verification.
 
-Each CI verification job retains its candidate and passes those archives to package smoke checks. The browser job builds its own candidate once, compiles both harnesses from those archives and runs the suites without rebuilding packages.
-CI runs the production dependency audit before verification. The verification
-plan checks the fixed native capture inventory from the full source coverage
-report and runs the Node WASM capture gate separately. Native capture tests run
-once, with the same coverage thresholds and complete suite requirements.
+Each CI package job retains its candidate and passes those archives to package
+smoke checks. It audits production dependencies before package verification.
+Source coverage runs in six parallel shards per Node version, alongside package
+checks and the Node WASM capture gate. The final verification job requires every
+parallel job to pass and merges coverage with the original thresholds. It checks
+every source suite and the fixed native capture inventory without rerunning tests.
+See [parallel CI verification](verification.md#parallel-ci-verification).
+
+The browser job builds its own candidate once, compiles both harnesses from those
+archives and runs the suites without rebuilding packages.
 Before preparing that candidate, the browser job installs Chromium and runs the
 fixed persistent capture gate. A missing or skipped suite refuses the gate even
 if the test process reports success.
 
-Jobs remain independent so the Node versions and browser checks can run in parallel. These are test workflows. Publication continues through the local release flow.
+Browser checks run alongside Node verification. These are test workflows.
+Publication continues through the local release flow.

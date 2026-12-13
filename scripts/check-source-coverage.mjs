@@ -26,7 +26,7 @@ export function sourceCoveragePlan(environment = process.env) {
   };
 }
 
-export function verifySourceCoverageResults(report) {
+export function verifySuccessfulSourceResults(report) {
   if (
     report?.success !== true ||
     report.numFailedTests !== 0 ||
@@ -41,6 +41,10 @@ export function verifySourceCoverageResults(report) {
     )
   )
     throw new Error("Source coverage did not complete successfully");
+}
+
+export function verifySourceCoverageResults(report) {
+  verifySuccessfulSourceResults(report);
   verifyCaptureResults(
     {
       ...report,

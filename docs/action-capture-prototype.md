@@ -62,6 +62,9 @@ The [verification plan](../scripts/verification-plan.mjs) requires the fixed
 native inventory within full source coverage and a separate Node WASM gate,
 including when browser harnesses are omitted. CI runs
 the browser gate after Chromium installation and before package preparation.
+CI merges six source coverage shards per Node version before checking the native
+inventory and global coverage thresholds. Package and WASM checks run alongside
+the source shards. See [parallel CI verification](verification.md#parallel-ci-verification).
 Browser runtime results remain required before P2-01 can close.
 
 These suites cover capture, restoration, checkpoints,
@@ -247,6 +250,7 @@ Workspace verification checks the native inventory from the full source coverage
 report, without running those tests again. The same gate rejects failed, skipped,
 empty or missing native suites. Coverage thresholds remain unchanged. Verification
 also runs the WASM gate, including preparation with `--skip-browser-tests`.
+CI checks the native inventory after merging all six source coverage shards.
 CI runs the browser gate after installing Chromium and
 before preparing browser package fixtures. Full local release preparation also
 runs the browser gate unless browser checks are explicitly skipped.

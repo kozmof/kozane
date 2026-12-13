@@ -1,5 +1,8 @@
 /** No build or pack command belongs in this plan. All checks consume the prepared outputs. */
-export function verificationPlan(directory, { skipBrowserTests = false } = {}) {
+export function verificationPlan(
+  directory,
+  { skipBrowserTests = false, packageChecksOnly = false } = {},
+) {
   return [
     ["pnpm", ["release:check"]],
     ["pnpm", ["--filter", "kozane", "check"]],
@@ -19,8 +22,7 @@ export function verificationPlan(directory, { skipBrowserTests = false } = {}) {
       "check:client-contract",
       "lint",
       "fmt:check",
-      "test:coverage:source",
-      "test:capture:wasm",
+      ...(packageChecksOnly ? [] : ["test:coverage:source", "test:capture:wasm"]),
     ].map((name) => ["pnpm", [name]]),
   ];
 }

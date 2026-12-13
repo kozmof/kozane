@@ -1,0 +1,255 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { balanceSourceSuites, readSourceTimings } from "./source-test-sequencer.mjs";
+import {
+  checkSourceShard,
+  checkSourceShards,
+  mergeSourceShards,
+  sourceShardCount,
+  sourceShardIdentity,
+  sourceTestFiles,
+} from "./check-source-shards.mjs";
+
+function report(files) {
+  return {
+    success: true,
+    numFailedTests: 0,
+    numPassedTests: files.length,
+    numPendingTests: 0,
+    numTodoTests: 0,
+    testResults: files.map((file) => ({
+      name: resolve(file),
+      status: "passed",
+      assertionResults: [{ status: "passed" }],
+      startTime: 100,
+      endTime: 200,
+    })),
+  };
+}
+
+test("timed sharding is deterministic, complete and spreads the longest suites", () => {
+  const files = Array.from({ length: 24 }, (_, index) => `suite-${index}`);
+  const timings = Object.fromEntries(files.map((file, index) => [file, index < 6 ? 100 : 10]));
+  const balanced = balanceSourceSuites(files, 6, timings, () => 1);
+  assert.deepEqual(
+    balanced,
+    balanceSourceSuites([...files].reverse(), 6, timings, () => 1),
+  );
+  assert.deepEqual(balanced.flat().sort(), [...files].sort());
+  for (const shard of balanced)
+    assert.equal(
+      shard.reduce((sum, file) => sum + timings[file], 0),
+      130,
+    );
+  const first = balanceSourceSuites(files, 6, {}, (file) => Number(file.slice(6)) + 1);
+  assert.deepEqual(first.flat().sort(), [...files].sort());
+  assert.throws(() => balanceSourceSuites(files, 0), /Invalid shard count/);
+});
+
+test("timings reject corrupt inputs and allow a cold cache", () => {
+  const directory = mkdtempSync(join(tmpdir(), "kozane-shard-timings-"));
+  const file = join(directory, "timings.json");
+  try {
+    assert.deepEqual(readSourceTimings(file), {});
+    for (const invalid of [[], null, { suite: -1 }, { suite: "100" }]) {
+      writeFileSync(file, JSON.stringify(invalid));
+      assert.throws(() => readSourceTimings(file), /Invalid source test timings/);
+    }
+    writeFileSync(file, JSON.stringify({ suite: 100 }));
+    assert.deepEqual(readSourceTimings(file), { suite: 100 });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("shards retain partial evidence and never accept filters, stale outputs or zero-exit failures", () => {
+  const directory = mkdtempSync(join(tmpdir(), "kozane-shard-run-"));
+  try {
+    let called = 0;
+    const run = (command, args, options) => {
+      called++;
+      assert.equal(command, process.execPath);
+      assert.equal(options.env.KOZANE_DB_BROWSER, "0");
+      assert.equal(args[args.indexOf("--config") + 1], "vitest.source-shard.config.ts");
+      assert.ok(args.includes("--coverage"));
+      assert.ok(args.includes("--allowOnly=false"));
+      assert.ok(args.includes("--shard=1/6"));
+      assert.ok(!args.some((arg) => arg.includes("thresholds")));
+      const output = (name) =>
+        args
+          .find((arg) => arg.startsWith(`--outputFile.${name}=`))
+          .split("=")
+          .slice(1)
+          .join("=");
+      writeFileSync(output("json"), JSON.stringify(report(sourceTestFiles().slice(0, 2))));
+      writeFileSync(output("blob"), "coverage");
+    };
+    checkSourceShard(1, directory, { run, env: {} });
+    assert.equal(JSON.parse(readFileSync(join(directory, "shard-1/manifest.json"))).index, 1);
+    assert.throws(() => checkSourceShard(1, directory, { run, env: {} }), /EEXIST/);
+    assert.equal(called, 1);
+    assert.throws(() => checkSourceShard(2, directory, { run() {} }), /ENOENT/);
+    assert.equal(existsSync(join(directory, "shard-2/manifest.json")), false);
+    for (const args of [
+      [],
+      ["shard", "0", directory],
+      ["shard", "7", directory],
+      ["shard", "1", directory, "--testNamePattern=x"],
+      ["merge", directory, "--coverage=false"],
+    ])
+      assert.throws(
+        () =>
+          checkSourceShards(args, {
+            run() {
+              assert.fail("Must refuse before running");
+            },
+          }),
+        /Usage/,
+      );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("merge requires all source suites and compatible shard evidence before invoking Vitest", () => {
+  const directory = mkdtempSync(join(tmpdir(), "kozane-shard-merge-"));
+  const files = sourceTestFiles();
+  const identity = sourceShardIdentity(resolve("."), {});
+  function seed() {
+    rmSync(directory, { recursive: true, force: true });
+    mkdirSync(directory);
+    for (let index = 1; index <= sourceShardCount; index++) {
+      const suites = files.filter((_, offset) => offset % sourceShardCount === index - 1);
+      const output = join(directory, `shard-${index}`);
+      mkdirSync(output);
+      writeFileSync(join(output, "results.json"), JSON.stringify(report(suites)));
+      writeFileSync(
+        join(output, "manifest.json"),
+        JSON.stringify({ ...identity, index, timingsDigest: "same", suites }),
+      );
+      writeFileSync(join(output, "blob.json"), "coverage");
+    }
+  }
+  function mutate(file, change) {
+    const path = join(directory, file);
+    const value = JSON.parse(readFileSync(path));
+    change(value);
+    writeFileSync(path, JSON.stringify(value));
+  }
+  try {
+    for (const damage of [
+      () => rmSync(join(directory, "shard-6"), { recursive: true }),
+      () =>
+        mutate("shard-1/manifest.json", (value) => {
+          value.index = 2;
+        }),
+      () =>
+        mutate("shard-1/manifest.json", (value) => {
+          value.revision = "stale";
+        }),
+      () =>
+        mutate("shard-1/manifest.json", (value) => {
+          value.node = "different";
+        }),
+      () =>
+        mutate("shard-1/manifest.json", (value) => {
+          value.inventoryDigest = "different";
+        }),
+      () =>
+        mutate("shard-2/manifest.json", (value) => {
+          value.timingsDigest = "different";
+        }),
+      () =>
+        mutate("shard-1/results.json", (value) => {
+          value.success = false;
+        }),
+      () =>
+        mutate("shard-1/results.json", (value) => {
+          value.testResults.pop();
+        }),
+      () => writeFileSync(join(directory, "shard-1/blob.json"), ""),
+      () => {
+        const source = JSON.parse(readFileSync(join(directory, "shard-1/results.json")));
+        const suites = source.testResults.map((suite) => suite.name);
+        writeFileSync(join(directory, "shard-2/results.json"), JSON.stringify(source));
+        mutate("shard-2/manifest.json", (value) => {
+          value.suites = suites.map((file) => file.slice(resolve(".").length + 1)).sort();
+        });
+      },
+    ]) {
+      seed();
+      damage();
+      assert.throws(() =>
+        mergeSourceShards(directory, {
+          env: {},
+          run() {
+            assert.fail("Invalid evidence must never merge");
+          },
+        }),
+      );
+    }
+    seed();
+    const failure = Object.assign(new Error("coverage threshold failed"), { status: 1 });
+    let mergeDirectory;
+    assert.throws(
+      () =>
+        mergeSourceShards(directory, {
+          env: {},
+          run(command, args) {
+            assert.equal(command, process.execPath);
+            assert.equal(args[args.indexOf("--config") + 1], "vitest.source.config.ts");
+            assert.ok(args.includes("--coverage"));
+            assert.ok(!args.some((arg) => arg.includes("thresholds")));
+            mergeDirectory = args.find((arg) => arg.startsWith("--merge-reports=")).slice(16);
+            throw failure;
+          },
+        }),
+      (error) => error === failure,
+    );
+    assert.equal(existsSync(mergeDirectory), false);
+    const timingsFile = resolve("tmp/source-test-timings.json");
+    const previous = existsSync(timingsFile) ? readFileSync(timingsFile) : undefined;
+    try {
+      mergeSourceShards(directory, {
+        env: {},
+        run(_command, args) {
+          writeFileSync(
+            args.find((arg) => arg.startsWith("--outputFile=")).slice(13),
+            JSON.stringify(report(files)),
+          );
+        },
+      });
+      assert.equal(Object.keys(readSourceTimings(timingsFile)).length, files.length);
+    } finally {
+      if (previous) writeFileSync(timingsFile, previous);
+      else rmSync(timingsFile, { force: true });
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("CI runs six source shards per Node version and requires every parallel check before merging", () => {
+  const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
+  const section = (name, next) =>
+    workflow.slice(workflow.indexOf(`  ${name}:`), workflow.indexOf(`  ${next}:`));
+  const source = section("source-tests", "wasm");
+  assert.match(source, /node: \[24, node\]/);
+  assert.match(source, /shard: \[1, 2, 3, 4, 5, 6\]/);
+  assert.match(source, /needs: source-plan/);
+  assert.match(source, /pnpm test:coverage:shard \$\{\{ matrix.shard \}\} tmp\/source-shards/);
+  assert.match(source, /name: source-timing-input-\$\{\{ matrix.node \}\}/);
+  assert.match(source, /if-no-files-found: error/);
+  assert.match(section("wasm", "verify"), /pnpm test:capture:wasm/);
+  const verify = section("verify", "browser-e2e");
+  assert.match(verify, /needs: \[package-checks, source-tests, wasm\]/);
+  for (const result of ["PACKAGE_RESULT", "SOURCE_RESULT", "WASM_RESULT"])
+    assert.ok(verify.includes(`test "$${result}" = success`));
+  assert.match(verify, /pnpm test:coverage:merge tmp\/source-shards/);
+  assert.match(verify, /pattern: source-\$\{\{ matrix.node \}\}-\*/);
+  assert.match(verify, /source-test-timings.json/);
+  assert.ok(!workflow.includes("continue-on-error"));
+});

@@ -92,3 +92,19 @@ test("automatic release can omit browser harnesses while retaining source covera
   assert.ok(full.includes("--client-browser-harness"));
   assert.ok(full.includes("--restoration-harness"));
 });
+
+test("CI package checks retain every non-source check while the default plan stays complete", () => {
+  const options = verificationOptions(["--output=tmp/candidate", "--package-checks-only"]);
+  assert.equal(options.packageChecksOnly, true);
+  const partial = verificationPlan(options.directory, options);
+  const complete = verificationPlan(options.directory);
+  assert.deepEqual(complete, [
+    ...partial,
+    ["pnpm", ["test:coverage:source"]],
+    ["pnpm", ["test:capture:wasm"]],
+  ]);
+  assert.throws(
+    () => verificationOptions(["--package-checks-only", "--package-checks-only"]),
+    /Usage/,
+  );
+});

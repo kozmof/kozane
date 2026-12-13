@@ -144,8 +144,11 @@ test("source coverage propagates child failures and refuses filters before runni
 
 test("CI audits dependencies before expensive verification", () => {
   const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
-  const verify = workflow.slice(workflow.indexOf("  verify:"), workflow.indexOf("  browser-e2e:"));
+  const verify = workflow.slice(
+    workflow.indexOf("  package-checks:"),
+    workflow.indexOf("  source-plan:"),
+  );
   const audit = verify.indexOf("pnpm audit:production");
   assert.ok(audit > verify.indexOf("pnpm install --frozen-lockfile"));
-  assert.ok(verify.indexOf("pnpm verify --output=") > audit);
+  assert.ok(verify.indexOf("pnpm verify --package-checks-only --output=") > audit);
 });

@@ -40,6 +40,35 @@ Each capture gate rejects skipped or missing checks. CI runs the production
 dependency audit before verification so dependency failures surface earlier.
 See the [capture prototype guide](action-capture-prototype.md#run-the-checks).
 
+## Parallel CI verification
+
+CI runs source coverage in six shards for each supported Node version. Package
+checks and the WASM capture gate run alongside those shards. The final `verify`
+job requires every parallel job to pass, merges coverage and enforces the
+original global thresholds. It also requires every source test file exactly once
+and checks the fixed native capture inventory for skipped or missing tests.
+
+Shards use suite durations from the last successful cached run. A shared timing
+snapshot keeps their assignments consistent. The first run estimates costs from
+test file sizes. Merged results and timings remain available as CI artifacts.
+The target is about 30 minutes of elapsed time, subject to runner availability
+and the longest shard. Parallel jobs can use more total CI minutes.
+
+Run `pnpm verify` for complete local verification. CI uses
+`pnpm verify --package-checks-only` for its package job. That flag omits source
+coverage and WASM tests, which CI requires in separate jobs.
+
+To reproduce source shards, use a fresh output directory and run all six before
+merging. The merge requires the same revision, Node version and timing snapshot
+for every shard.
+
+```sh
+for shard in 1 2 3 4 5 6; do
+  pnpm test:coverage:shard "$shard" tmp/source-shards
+done
+pnpm test:coverage:merge tmp/source-shards
+```
+
 For every driver, retain consumer checks for committed writes, rollback after
 callback failure, reads after rollback and subsequent successful writes. Test
 commit and rollback failures in the host that owns the driver hooks.
