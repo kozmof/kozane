@@ -461,7 +461,7 @@ async function imageFixture() {
       sql`INSERT INTO partition(id,namespace_id,name,is_default) VALUES('p','n','Inbox',1)`,
     );
     await tx.run(
-      sql`INSERT INTO card(id,partition_id,layer_id,content) VALUES('image','p','l',${"kozane-image:/api/images/" + filename})`,
+      sql`INSERT INTO card(id,partition_id,layer_id,content,created_at,updated_at) VALUES('image','p','l',${"kozane-image:/api/images/" + filename},123,123)`,
     );
   });
   await runCaptureMigrationBatch(f.db, f.request, 1, async () => {});

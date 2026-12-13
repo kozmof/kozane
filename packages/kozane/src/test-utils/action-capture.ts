@@ -304,8 +304,8 @@ export async function installCapturePrototypeInTx(
     sql`CREATE TABLE capture_selection(position INTEGER PRIMARY KEY,run_id TEXT NOT NULL UNIQUE REFERENCES capture_run(id))`,
   );
   await installCaptureEpochPrototype(tx);
-  // Gate only the canonical mutating triggers in this test database. Validation
-  // triggers stay active during restoration, including the inventory pair check.
+  // Suppress inventory cleanup and timestamp admission during exact restoration.
+  // Inventory pair validation and the remaining constraints stay active.
   for (const name of ["card_inventory_clear_slot", "card_stamp_missing_timestamps"]) {
     const [trigger] = await tx
       .select({ definition: sql<string>`sql` })

@@ -128,9 +128,9 @@ it("completes a large declared batch while preserving unselected protection", as
     INSERT INTO local_image_upload(filename,byte_length,sha256,state,created_at,installed_at)
     SELECT printf('00000000-0000-4000-8000-%012d.svg',n),3,${"a".repeat(64)},'installed',1,2 FROM pins`);
   await db.run(sql`WITH RECURSIVE pins(n) AS (SELECT 100 UNION ALL SELECT n+1 FROM pins WHERE n<1199)
-    INSERT INTO card(id,partition_id,layer_id,content)
+    INSERT INTO card(id,partition_id,layer_id,content,created_at,updated_at)
     SELECT printf('batch-%d',n),${partitionId},${layerId},
-      printf('kozane-image:/api/images/00000000-0000-4000-8000-%012d.svg',n) FROM pins`);
+      printf('kozane-image:/api/images/00000000-0000-4000-8000-%012d.svg',n),123,123 FROM pins`);
   await complete();
   expect(
     (
@@ -412,8 +412,8 @@ it("rolls back completion if a trigger introduces another referenced installatio
     WHEN OLD.state='installed' AND NEW.state='completed' BEGIN
     INSERT INTO local_image_upload(filename,byte_length,sha256,state,created_at,installed_at)
     VALUES('${late}',3,'${"a".repeat(64)}','installed',1,2);
-    INSERT INTO card(id,partition_id,layer_id,content)
-    VALUES('late','${partitionId}','${layerId}','kozane-image:/api/images/${late}'); END`),
+    INSERT INTO card(id,partition_id,layer_id,content,created_at,updated_at)
+    VALUES('late','${partitionId}','${layerId}','kozane-image:/api/images/${late}',123,123); END`),
   );
   await expect(complete()).rejects.toThrow("completion selection changed");
   expect(await db.select().from(localImageUploadTable)).toEqual(before);

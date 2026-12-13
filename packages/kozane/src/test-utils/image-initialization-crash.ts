@@ -62,7 +62,7 @@ export async function runImageInitializationCrash(
     await fs.mkdir(imageDirectory(root), { recursive: true });
     await fs.writeFile(join(root, name), "<svg><text>initial crash</text></svg>");
     await db.run(
-      sql`INSERT INTO card(id,partition_id,layer_id,content,updated_at) SELECT 'initial-card',p.id,l.id,${"kozane-image:/api/images/" + initialCrashFilename},9007199254740993 FROM partition p JOIN layer l ON l.namespace_id=p.namespace_id LIMIT 1`,
+      sql`INSERT INTO card(id,partition_id,layer_id,content,created_at,updated_at) SELECT 'initial-card',p.id,l.id,${"kozane-image:/api/images/" + initialCrashFilename},123,9007199254740993 FROM partition p JOIN layer l ON l.namespace_id=p.namespace_id LIMIT 1`,
     );
     await db.run(
       sql`INSERT INTO inventory(id,namespace_id,name) SELECT 'initial-inventory',id,'Repair box' FROM namespace LIMIT 1`,

@@ -533,7 +533,7 @@ it.each(["linked", "renamed", "namespace"] as const)(
         if (changed === "linked")
           writer
             .prepare(
-              "INSERT INTO card(id,partition_id,layer_id,content,taskspace_id) VALUES(?,?,?,?,?)",
+              "INSERT INTO card(id,partition_id,layer_id,content,taskspace_id,created_at,updated_at) VALUES(?,?,?,?,?,123,123)",
             )
             .run("linked", "p", "l", "Linked", request.taskspaceId);
         else if (changed === "renamed")

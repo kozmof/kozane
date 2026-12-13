@@ -1457,7 +1457,7 @@ const originExpectation: ActionHistoryOriginExpectation = {
     deviceId: "device",
     epochId: "epoch",
     hlc: "1:0",
-    schemaVersion: 45,
+    schemaVersion: migrations.at(-1)!.idx,
   },
   invocation: {
     id: "root",

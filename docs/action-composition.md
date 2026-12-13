@@ -584,8 +584,9 @@ remain the HTTP result.
 
 The root binds the new inventory ID, each piece ID and one creation clock.
 Every piece uses that clock for both shared timestamps, including across insert
-batches. Card clocks must be nonzero and representable as dates. Zero remains a
-legacy SQLite clock sentinel and is refused inside action execution.
+batches. Card clocks must be nonzero and representable as dates. Schema 46 refuses
+zero on new record-mode inserts. Trusted exact restoration preserves historical
+zeros without reading a clock.
 
 Splitting keeps text order and inherits the source's partition, layer, taskspace,
 pinned width and scope memberships. Pieces enter the new inventory unglued.

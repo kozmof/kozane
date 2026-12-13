@@ -68,7 +68,7 @@ async function richRows() {
     "INSERT INTO layer VALUES('l','rich','Layer',0,1)",
     "INSERT INTO taskspace VALUES('t','rich','s','Taskspace',0,0)",
     "INSERT INTO inventory(id,namespace_id,name,pos_x,pos_y) VALUES('i','rich','Inventory',0,0)",
-    "INSERT INTO card(id,partition_id,layer_id,taskspace_id,content,pos_x,pos_y,created_at,updated_at) VALUES('c','p','l','t','initial',9007199254740993,1.5,0,0)",
+    "INSERT INTO card(id,partition_id,layer_id,taskspace_id,content,pos_x,pos_y,created_at,updated_at) VALUES('c','p','l','t','initial',9007199254740993,1.5,123,123)",
     "INSERT INTO glue VALUES('g')",
     "INSERT INTO glue_rel VALUES('g','c')",
     "INSERT INTO scope_rel VALUES('s','c')",
@@ -177,8 +177,13 @@ it("stages exact shared rows for another device with no source local paths, uplo
     checkpoint: f.checkpoint,
     destinationIdentity: receiving,
   });
+  await expect(
+    f.destination.run(
+      sql`INSERT INTO card(id,partition_id,layer_id,content) VALUES('ordinary','p','l','New')`,
+    ),
+  ).rejects.toThrow();
   await f.destination.run(
-    sql`INSERT INTO card(id,partition_id,layer_id,content) VALUES('ordinary','p','l','New')`,
+    sql`INSERT INTO card(id,partition_id,layer_id,content,created_at,updated_at) VALUES('ordinary','p','l','New',123,123)`,
   );
   expect(
     Number(

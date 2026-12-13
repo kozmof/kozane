@@ -389,10 +389,10 @@ and does not authorize live row replacement.
 into a separate, empty test database. It verifies the canonical schema before
 loading, requires complete bundled migration history and refuses temporary schema
 objects. Restoration refuses a factory that returns its live database handle
-before opening a nested validation transaction. The validator suppresses only the
-two mutating card triggers in that isolated transaction. Checks, unique indexes,
-foreign keys and validation-only triggers
-remain active. It also checks the final inventory pair invariant, runs
+before opening a nested validation transaction. The validator suppresses inventory
+cleanup and timestamp admission in that isolated transaction so historical rows
+retain their values. Table constraints, unique indexes, foreign keys and
+inventory pair validation remain active. It also checks the final inventory pair invariant, runs
 `foreign_key_check` and compares every loaded row with the target projection.
 
 Tests reconstruct real cascade effects before validation. Intermediate rows stay
@@ -428,8 +428,8 @@ separate database before changing destination rows. Missing runs, duplicate
 selections and incompatible before images fail before validation begins.
 
 The fixture has an explicit restore mode. Its persistent application guards stay
-installed and require an empty action marker in that mode. Capture and the two
-mutating card triggers run only in record mode. Restoration deletes children
+installed and require an empty action marker in that mode. Restoration suppresses
+capture, inventory cleanup and timestamp admission. It deletes children
 before parents, inserts parents before children, checks foreign keys and reads
 back every row. The selected run list and row replacement commit together after
 the context returns to record mode.

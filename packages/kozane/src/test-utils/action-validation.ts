@@ -61,8 +61,8 @@ export async function validateApplicationProjection(
     if ((await captureApplicationRows(tx)).length)
       throw new Error("Validation requires an empty database");
     if (!(await hasEmptyActionHistory(tx))) throw new Error("Validation requires empty history");
-    // Remove only the two mutating triggers inside this isolated validation transaction.
-    // Keep all table constraints, indexes, FKs and validation-only triggers active.
+    // Suppress inventory cleanup and timestamp admission for exact historical rows.
+    // Keep table constraints, indexes, FKs and inventory pair validation active.
     await tx.run(sql`DROP TRIGGER card_inventory_clear_slot`);
     await tx.run(sql`DROP TRIGGER card_stamp_missing_timestamps`);
     for (const { name } of plan.loadOrder)

@@ -81,23 +81,25 @@ describe("card inventory pairing triggers", () => {
 });
 
 describe("card timestamp trigger", () => {
-  it("stamps an insert that leaves both timestamps at the default", async () => {
+  it("refuses an insert that leaves both timestamps at the default", async () => {
     const db = await setup();
-    const before = Math.floor(Date.now() / 1000);
-    await db.run(
-      sql`INSERT INTO card (id, partition_id, layer_id, content) VALUES ('a', 'p', 'l', 'x')`,
-    );
-    const row = await db.get<{ created_at: number; updated_at: number }>(
-      sql`SELECT created_at, updated_at FROM card WHERE id = 'a'`,
-    );
-    expect(row.created_at).toBeGreaterThanOrEqual(before);
-    expect(row.updated_at).toBe(row.created_at);
+    await expect(
+      db.run(
+        sql`INSERT INTO card (id, partition_id, layer_id, content) VALUES ('a', 'p', 'l', 'x')`,
+      ),
+    ).rejects.toThrow();
+    expect(await db.values(sql`SELECT id FROM card`)).toEqual([]);
   });
 
-  it("gives a missing updated_at the supplied created_at", async () => {
+  it("requires an explicit updated_at instead of normalizing it in a trigger", async () => {
     const db = await setup();
+    await expect(
+      db.run(
+        sql`INSERT INTO card (id, partition_id, layer_id, content, created_at) VALUES ('a', 'p', 'l', 'x', 500)`,
+      ),
+    ).rejects.toThrow();
     await db.run(
-      sql`INSERT INTO card (id, partition_id, layer_id, content, created_at) VALUES ('a', 'p', 'l', 'x', 500)`,
+      sql`INSERT INTO card (id, partition_id, layer_id, content, created_at, updated_at) VALUES ('a', 'p', 'l', 'x', 500, 500)`,
     );
     expect(await db.get(sql`SELECT created_at, updated_at FROM card WHERE id = 'a'`)).toEqual({
       created_at: 500,

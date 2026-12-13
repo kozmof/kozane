@@ -63,7 +63,7 @@ async function fixture() {
     sql`INSERT INTO partition(id,namespace_id,name,is_default) VALUES('p','n','Inbox',1)`,
   );
   await db.run(
-    sql`INSERT INTO card(id,partition_id,layer_id,content) VALUES('seeded','p','l',${"kozane-image:/api/images/" + filename})`,
+    sql`INSERT INTO card(id,partition_id,layer_id,content,created_at,updated_at) VALUES('seeded','p','l',${"kozane-image:/api/images/" + filename},123,123)`,
   );
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('absent','local/retained','workspace_relative',9007199254740993)`,

@@ -81,7 +81,7 @@ async function fixture() {
     sql`INSERT INTO partition(id,namespace_id,name,is_default) VALUES('p','n','Inbox',1)`,
   );
   await db.run(
-    sql`INSERT INTO card(id,partition_id,layer_id,content) VALUES('c','p','l',${"kozane-image:/api/images/" + names[0].split("/").pop()})`,
+    sql`INSERT INTO card(id,partition_id,layer_id,content,created_at,updated_at) VALUES('c','p','l',${"kozane-image:/api/images/" + names[0].split("/").pop()},123,123)`,
   );
   const publish: CaptureAssetPublisher = async (tx, publication) => {
     if (publication.kind !== "baseline") return;

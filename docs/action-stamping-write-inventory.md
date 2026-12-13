@@ -64,7 +64,7 @@ envelopes. Replay interprets the frozen list without rerunning the callback.
 `actions/service-registry.ts` now installs every declared syncable database kind
 through its real `InTx` service, together with `system.compose`. The factory
 requires complete host recovery registrations for local-only kinds and refuses
-attempts to replace database handlers. Version 1 currently supports schemas 19–45.
+attempts to replace database handlers. Version 1 currently supports schemas 19–46.
 Tests record and replay each database kind, check namespace ownership and apply
 the executing host's limits. See the
 [service registry](action-execution-scopes.md#dispatch-real-service-actions).
@@ -117,7 +117,7 @@ envelopes, preserves local metadata and keeps repair explicit. Capture tests cov
 recording, reordered replay, batching and rollback on native and Node WASM.
 The opt-in version 3 service registry now installs `system.import` with
 `{args: {}, body: {tables}}` and supports it as a composition child on schemas
-20–45. Versions 1 and 2 keep their earlier declarations. Live CLI import now uses
+20–46. Versions 1 and 2 keep their earlier declarations. Live CLI import now uses
 the [host replacement boundary](action-composition.md#cli-json-import). See
 [shared imports](action-execution-scopes.md#import-shared-rows-inside-an-action).
 
@@ -176,7 +176,7 @@ Local-only handlers must then be prevented from changing shared rows.
 
 Those declarations remain unchanged in contract version 1. The opt-in version 2
 registry now routes taskspace lifecycle intents through shared database services
-on schemas 20–45. Creation and label changes reject local path and observation fields.
+on schemas 20–46. Creation and label changes reject local path and observation fields.
 The five file methods still require explicit host recovery registrations. Node
 application lifecycle callers retain their existing filesystem workflows until
 their routing is migrated. See the
@@ -325,7 +325,7 @@ through the low-level path separately.
 | CLI taskspace scan/create | `Date.now()` and `new Date()` | Local observation records and bindings where replay/recovery needs them |
 | `drizzle/0011_card_timestamps.sql` | Migration-time `unixepoch()` backfill | Allowed only during migration before baseline capture |
 | `drizzle/0005_layer.sql` | SQL random UUID backfill | Allowed only during migration before baseline capture |
-| `drizzle/0019_card_guards.sql` | `card_stamp_missing_timestamps` calls `unixepoch()` after insert | Replace with record-mode validation in a new migration. Bind import defaults and bypass validation in trusted restore mode |
+| `drizzle/0046_explicit_card_timestamps.sql` | Replaces 0019's wall-clock fallback with `BEFORE INSERT` validation under the retained trigger name | Supply both timestamps as nonzero integer seconds in record mode. Bound imports normalize missing values before SQL. Trusted restore and migrate modes preserve historical values |
 | `api/scope-rel.ts` | Membership creation | Existence checks now run in the same write transaction as ordinary inserts. Duplicate inputs are deduplicated before batching |
 | `api/composite/squash.ts` | Inherited scope relations for newly created cards | Ordinary inserts now run inside the squash transaction. Newly created card IDs cannot already have memberships |
 | Image upload in `lib/server/image-assets.ts` | `randomUUID()` for filenames | Durable staging name reservation outside the DB data transaction |
@@ -371,8 +371,9 @@ lifecycle kinds remain local-only. Version 2 adds the shared service handlers,
 and application filesystem workflows still need separate routing.
 
 Ordinary handles retain their creation defaults. Production application routing
-and raw SQL allocation coverage remain pending. The
-migration 0019 timestamp fallback remains unchanged and must be replaced before activation.
+and raw SQL allocation coverage remain pending. Migration 0046 removes the SQL
+timestamp fallback without changing existing rows. The original migration 0019
+remains unchanged for retained epochs.
 `actions/import-timestamps.ts` resolves missing or zero creation
 timestamps through a binding keyed by the imported card ID. A missing or zero
 update timestamp follows creation time. Supplied nonzero timestamps and the
@@ -395,11 +396,14 @@ Application tables are `namespace`, `scope`, `scope_area`, `partition`, `layer`,
 All have a single `id` primary key except `glue_rel`, whose key is `card_id`,
 and `scope_rel`, whose complete key is `(scope_id, card_id)`.
 
-Migration 0019 adds two validating `BEFORE` triggers for inventory placement.
-Its mutating triggers run `AFTER` and clear inventory slots or fill timestamps.
-Capture must observe the slot-clearing update and all foreign-key cascade/set-null
-writes. Replace the timestamp fallback before activation. Gate mutating triggers
-out of trusted restore mode without disabling write guards.
+Migration 0019 adds two validating `BEFORE` triggers for inventory placement and
+an `AFTER` trigger for inventory slot cleanup. Migration 0046 replaces its
+timestamp mutation with a `BEFORE INSERT` admission guard. The guard retains the
+name `card_stamp_missing_timestamps` so existing trusted installation boundaries
+can suppress it while loading historical values. It allocates no clock and
+changes no stored row. Capture must still observe inventory cleanup and all
+foreign-key cascade and set-null writes. Exact restoration suppresses timestamp
+admission and business mutations while retaining write guards and constraints.
 
 The Node/libsql setup, WASM parity adapter and browser restoration worker now use
 `configureActionConnection` to enable and verify `foreign_keys` and

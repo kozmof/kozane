@@ -29,7 +29,7 @@ Contract version 8 keeps version 7's envelopes and binds namespace-move identiti
 to the destination namespace and exact source name. Use
 `createServiceActionRegistryV8` and `composeActionsV8` with `ActionInputsV8`,
 `CompositionOptionsV8`, `CompositionAccessV8` and `LocalRecoveryHandlersV8`.
-It supports schemas 39–45. New CLI and HTTP namespace moves select version 8.
+It supports schemas 39–46. New CLI and HTTP namespace moves select version 8.
 Earlier contracts retain their original allocation paths for historical replay.
 
 Contract version 5 adds `taskspaces.prune` on schema 39. Use
@@ -795,13 +795,24 @@ original input or source segment roles. Taskspace reattachment retains its
 caller-supplied identity. Composition children use explicit paths and retain
 their generated IDs when query results reorder or replay skips a branch.
 Local file-operation IDs, image names and recovery receipt clocks belong to host
-bookkeeping rather than shared intent replay. Production scope enforcement and
-the remaining migration timestamp fallback stay in phases 3 and P1-03.
+bookkeeping rather than shared intent replay. Production scope enforcement remains
+in phase 3. Migration 0046 replaces the SQL timestamp fallback with admission
+validation without changing these binding paths.
 
-Bound card times must be nonzero and fit a JavaScript Date. Zero would invoke
-migration 0019's wall-clock fallback. Invalid times and unbound allocations latch
+Bound card times must be nonzero and fit a JavaScript Date. New card inserts in
+record mode require explicit nonzero integer seconds for both timestamp columns.
+Migration 0046 replaces 0019's wall-clock trigger with validation under the same
+name. It leaves existing timestamps unchanged. Trusted restore and migrate modes
+preserve exact historical timestamps, including zero and signed 64-bit values.
+Invalid times and unbound allocations latch
 the root failure even when a direct record caller catches the error. Valid
 historical timestamps before the Unix epoch remain supported.
+
+The [timestamp migration checks](../packages/kozane/src/db/api/card-timestamp-migration.test.ts)
+verify raw SQL refusal, populated upgrades, migration rollback, exact shared
+installation and restoration cleanup on each adapter. The fixed capture gates
+require this suite, with browser runtime verification in CI. Import normalization
+remains in the binding resolver and does not run during exact restoration.
 
 Taskspace record creation binds one ID and one timestamp for both creation columns.
 Label requests bind a clock even when the name is unchanged. Their SQL comparison

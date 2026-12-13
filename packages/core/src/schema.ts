@@ -805,9 +805,9 @@ export const cardTable = sqliteTable(
     /** A null card width follows the configured default. */
     width: integer(),
     /**
-     * Migration 0011 leaves `DEFAULT 0` on both database columns. Since migration 0019, a
-     * trigger stamps raw SQL inserts that omit them with the insert time. Epoch timestamps from
-     * before 0019 can remain, and `kozane doctor` reports them.
+     * Migration 0011 leaves `DEFAULT 0` on both database columns. Migration 0046 requires
+     * explicit nonzero integer seconds for new rows in record mode. Historical zeros remain
+     * unchanged, and trusted restoration preserves their exact values.
      *
      * Application writers set both timestamps explicitly from one clock reading, and batch
      * writers share that reading across all rows. The `$defaultFn` is a fallback called

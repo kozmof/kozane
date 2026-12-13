@@ -41,9 +41,11 @@ all five phases before enabling mandatory guards and preparing the PR.
   callers against the [execution scope contract](action-execution-scopes.md).
   Evidence is in the [binding audit](action-execution-scopes.md#invocations-and-allocations),
   allocation and replay suites, and contract 8 namespace-move coverage.
-- [ ] P1-03 Replace migration 0019's timestamp fallback with explicit bindings
+- [x] P1-03 Replace migration 0019's timestamp fallback with explicit bindings
   and record-mode validation. Normalize imported timestamps when recording and
   preserve historical timestamps during exact restoration.
+  Evidence is in [migration 46](../drizzle/0046_explicit_card_timestamps.sql) and the
+  [adapter migration and restoration checks](../packages/kozane/src/db/api/card-timestamp-migration.test.ts).
 - [ ] P1-04 Verify complete envelopes, changed replay branches, import timestamp
   normalization and versioned contract compatibility across the covered writers.
 

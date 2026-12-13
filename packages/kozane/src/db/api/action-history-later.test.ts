@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
+import { migrations } from "../../../../core/src/generated/migrations.js";
 import type { Tx } from "../../../../core/src/database.js";
 import {
   publishLaterActionHistory,
@@ -183,7 +184,7 @@ it("requires a completed origin before recording a later execution", async () =>
     original = await source.run(),
     f = await fixture();
   await f.db.run(
-    sql`INSERT INTO action(id,root_id,kind,contract_ver,input,generated,hlc,device_id,epoch_id,schema_ver) VALUES(${original.invocation.id},${original.invocation.id},'root',1,'{}',${JSON.stringify(original.generated)},'1:0','device','epoch',45)`,
+    sql`INSERT INTO action(id,root_id,kind,contract_ver,input,generated,hlc,device_id,epoch_id,schema_ver) VALUES(${original.invocation.id},${original.invocation.id},'root',1,'{}',${JSON.stringify(original.generated)},'1:0','device','epoch',${migrations.at(-1)!.idx})`,
   );
   const before = await state(f.db);
   await expect(

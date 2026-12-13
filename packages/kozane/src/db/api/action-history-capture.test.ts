@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { sql, type SQL } from "drizzle-orm";
 import { SQLiteAsyncDialect } from "drizzle-orm/sqlite-core";
+import { migrations } from "../../../../core/src/generated/migrations.js";
 import { withTx, type Tx } from "../../../../core/src/database.js";
 import {
   createActionHistoryCaptureHooks,
@@ -34,7 +35,7 @@ const options: ActionHistoryCaptureOptions = {
   deviceId: "device",
   epochId: "epoch",
   hlc: "1:0",
-  schemaVersion: 45,
+  schemaVersion: migrations.at(-1)!.idx,
 };
 const contextName = "kozane_action_capture_context";
 type Context = { db: Tx; actions: ActionFrameAccess };
@@ -58,7 +59,7 @@ async function custom(
   let allocated = 0;
   const registry = defineActionRegistry<{ root: unknown; child: unknown }, Context>({
     contractVersion: 1,
-    schemaVersions: [45],
+    schemaVersions: [migrations.at(-1)!.idx],
     definitions: {
       root: {
         eligibility: "syncable",
@@ -77,7 +78,7 @@ async function custom(
     runActionGroup({
       db: f.db,
       registry,
-      schemaVersion: 45,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: { id: "automatic-root", kind: "root", contractVersion: 1, input: {} },
       bindings: createActionBindings({
         mode: "record",
@@ -126,10 +127,50 @@ it("tracks durable nested handler ownership and publication then clears the scop
   );
   await f.run();
   expect(observations).toEqual([
-    [["automatic-root", "automatic-root", "automatic-set", "device", "epoch", "45", "handler"]],
-    [["automatic-root", "child-1", "automatic-set", "device", "epoch", "45", "handler"]],
-    [["automatic-root", "automatic-root", "automatic-set", "device", "epoch", "45", "handler"]],
-    [["automatic-root", null, "automatic-set", "device", "epoch", "45", "publication"]],
+    [
+      [
+        "automatic-root",
+        "automatic-root",
+        "automatic-set",
+        "device",
+        "epoch",
+        String(migrations.at(-1)!.idx),
+        "handler",
+      ],
+    ],
+    [
+      [
+        "automatic-root",
+        "child-1",
+        "automatic-set",
+        "device",
+        "epoch",
+        String(migrations.at(-1)!.idx),
+        "handler",
+      ],
+    ],
+    [
+      [
+        "automatic-root",
+        "automatic-root",
+        "automatic-set",
+        "device",
+        "epoch",
+        String(migrations.at(-1)!.idx),
+        "handler",
+      ],
+    ],
+    [
+      [
+        "automatic-root",
+        null,
+        "automatic-set",
+        "device",
+        "epoch",
+        String(migrations.at(-1)!.idx),
+        "publication",
+      ],
+    ],
   ]);
   expect(await f.db.values(sql`SELECT 1 FROM action_capture_scope`)).toHaveLength(0);
 });

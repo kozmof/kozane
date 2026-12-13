@@ -225,7 +225,7 @@ it.each(["read", "final-read", "installed-retry", "retry-intent", "retry-referen
                 );
               else if (phase === "retry-reference")
                 await tx.run(
-                  sql`INSERT INTO card(id,layer_id,partition_id,content) VALUES('late',${layer.id},${partition.id},${"kozane-image:/api/images/" + target})`,
+                  sql`INSERT INTO card(id,layer_id,partition_id,content,created_at,updated_at) VALUES('late',${layer.id},${partition.id},${"kozane-image:/api/images/" + target},123,123)`,
                 );
               else
                 await tx.run(

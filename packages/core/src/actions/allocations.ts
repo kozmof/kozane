@@ -64,7 +64,7 @@ export function boundEntityId(
   return resolve(db, (bindings) => bindings.entityId(actionBindingPath("entity", table, ...keys)));
 }
 
-/** Card timestamp zero is a legacy SQL sentinel and would invoke an unbound trigger clock. */
+/** Zero is reserved for historical card timestamps, not newly bound clock readings. */
 export function boundCardTimestamp(db: AnyDB, ...keys: readonly string[]): Date | undefined {
   return boundTimestamp(db, "card", "Card", true, keys);
 }

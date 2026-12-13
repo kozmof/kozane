@@ -445,9 +445,9 @@ it.each([{ taskspaceId: "n" }, { namespaceId: "n", path: "local" }])(
     expect(r.supportsSchema(39)).toBe(true);
     expect(r.supportsSchema(38)).toBe(false);
     expect(r.supportsSchema(40)).toBe(true);
-    for (let schemaVersion = 41; schemaVersion <= 45; schemaVersion++)
+    for (let schemaVersion = 41; schemaVersion <= 46; schemaVersion++)
       expect(r.supportsSchema(schemaVersion)).toBe(true);
-    expect(r.supportsSchema(46)).toBe(false);
+    expect(r.supportsSchema(47)).toBe(false);
     await expect(
       runActionGroup({
         db: f.db,

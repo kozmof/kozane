@@ -19,6 +19,7 @@ import {
 } from "../../../core/src/actions/history-writer.js";
 import { sharedRecoveryPlan } from "../../../core/src/actions/shared-recovery.js";
 import { canonicalSchemaManifest } from "../../../core/src/generated/schema-manifest.js";
+import { migrations } from "../../../core/src/generated/migrations.js";
 import { captureRowSql, decodeCapturedRow } from "../../../core/src/actions/sql-codec.js";
 import { renameInTx } from "../../../core/src/services/namespaces.js";
 import {
@@ -30,7 +31,12 @@ import { createActionHistoryCaptureHooks } from "../../../core/src/actions/histo
 
 type Context = { db: Tx; actions: ActionFrameAccess };
 type Effect = OriginHistoryPublication["effects"][number];
-const metadata = { deviceId: "device", epochId: "epoch", hlc: "1:0", schemaVersion: 45 };
+const metadata = {
+  deviceId: "device",
+  epochId: "epoch",
+  hlc: "1:0",
+  schemaVersion: migrations.at(-1)!.idx,
+};
 export async function captureHistorySharedRows(tx: Tx | ReadTx): Promise<ProjectionRow[]> {
   const rows: ProjectionRow[] = [];
   for (const table of sharedRecoveryPlan.loadOrder) {
@@ -139,7 +145,7 @@ export async function originHistoryWriterFixture() {
       Context
     >({
       contractVersion: 1,
-      schemaVersions: [45],
+      schemaVersions: [metadata.schemaVersion],
       definitions: {
         root: {
           eligibility: "syncable",
@@ -187,7 +193,7 @@ export async function originHistoryWriterFixture() {
     });
     const groupOptions = {
       registry,
-      schemaVersion: 45,
+      schemaVersion: metadata.schemaVersion,
       invocation: options.later?.original.invocation ?? {
         id: runId,
         kind: "root",
