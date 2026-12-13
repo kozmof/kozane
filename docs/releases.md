@@ -90,7 +90,10 @@ pnpm smoke:package --artifacts=tmp/verified-packages
 The verifier checks that its prepared archive hashes remain unchanged. Pass `--artifacts=<directory>` to verify existing archives without rebuilding. Run `pnpm build:packages --output=tmp/packages` to build and pack a candidate without running verification.
 
 Each CI verification job retains its candidate and passes those archives to package smoke checks. The browser job builds its own candidate once, compiles both harnesses from those archives and runs the suites without rebuilding packages.
-The verification plan requires the fixed native and Node WASM capture gates.
+CI runs the production dependency audit before verification. The verification
+plan checks the fixed native capture inventory from the full source coverage
+report and runs the Node WASM capture gate separately. Native capture tests run
+once, with the same coverage thresholds and complete suite requirements.
 Before preparing that candidate, the browser job installs Chromium and runs the
 fixed persistent capture gate. A missing or skipped suite refuses the gate even
 if the test process reports success.

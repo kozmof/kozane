@@ -33,9 +33,11 @@ production candidate, including package installation and browser behavior.
 The verification plan consumes prepared artifacts. Use `pnpm verify` to run the
 workspace verification entry point. Use `pnpm release:local` for release preparation.
 
-The verification plan always includes the focused WASM capture gate. CI and full
-local release preparation also run the browser capture gate. The fixed runner
-checks the complete suite inventory and rejects skipped or missing checks.
+The verification plan checks the fixed native capture inventory from the full
+source coverage report, so those tests run once. It also runs the focused WASM
+capture gate. CI and full local release preparation run the browser capture gate.
+Each capture gate rejects skipped or missing checks. CI runs the production
+dependency audit before verification so dependency failures surface earlier.
 See the [capture prototype guide](action-capture-prototype.md#run-the-checks).
 
 For every driver, retain consumer checks for committed writes, rollback after

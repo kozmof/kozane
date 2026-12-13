@@ -59,7 +59,8 @@ that intermediate state without SQL constraints, then compares the completed
 projection with the committed database.
 
 The [verification plan](../scripts/verification-plan.mjs) requires the fixed
-native and Node WASM gates, including when browser harnesses are omitted. CI runs
+native inventory within full source coverage and a separate Node WASM gate,
+including when browser harnesses are omitted. CI runs
 the browser gate after Chromium installation and before package preparation.
 Browser runtime results remain required before P2-01 can close.
 
@@ -242,8 +243,11 @@ filters or focused tests. It checks
 the test report for every required file and rejects failed, skipped, empty or
 missing suites. These commands do not build packages.
 
-Workspace verification always runs the native and WASM gates, including preparation with
-`--skip-browser-tests`. CI runs the browser gate after installing Chromium and
+Workspace verification checks the native inventory from the full source coverage
+report, without running those tests again. The same gate rejects failed, skipped,
+empty or missing native suites. Coverage thresholds remain unchanged. Verification
+also runs the WASM gate, including preparation with `--skip-browser-tests`.
+CI runs the browser gate after installing Chromium and
 before preparing browser package fixtures. Full local release preparation also
 runs the browser gate unless browser checks are explicitly skipped.
 
