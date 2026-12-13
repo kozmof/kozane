@@ -5,11 +5,11 @@ Complete phases 1–5, take stamping and restoration through a PR, then start
 The [implementation history](action-stamping-progress.md) preserves earlier work
 and maps every original open requirement to a task below.
 
-| Stage | Status | Completion gate |
-| --- | --- | --- |
-| Phases 1–5 | In progress | Production integration and verification below |
-| PR | Waiting for phases 1–5 | Review and required CI pass |
-| Phases 6–9 | Deferred until after the PR | Separate sync checklist |
+| Stage      | Status                      | Completion gate                               |
+| ---------- | --------------------------- | --------------------------------------------- |
+| Phases 1–5 | In progress                 | Production integration and verification below |
+| PR         | Waiting for phases 1–5      | Review and required CI pass                   |
+| Phases 6–9 | Deferred until after the PR | Separate sync checklist                       |
 
 Existing opt-in primitives are evidence for these tasks, not completion of a
 whole phase. Close each task only when its production path and acceptance checks
@@ -31,25 +31,25 @@ all five phases before enabling mandatory guards and preparing the PR.
 ### 1. Inventory writes and define action contracts
 
 - [x] P1-01 Complete the [write inventory](action-stamping-write-inventory.md)
-  against every service, record, CLI, HTTP and system writer. For every registered
-  kind, specify the complete envelope, routing and target IDs, `syncable` or
-  `local-only` eligibility, and replay or filesystem recovery handler.
-  Evidence is in the [contract inventory](action-contract-inventory.md) and its
-  linked coverage test. Production routing and local journals remain in phases 3–5.
+      against every service, record, CLI, HTTP and system writer. For every registered
+      kind, specify the complete envelope, routing and target IDs, `syncable` or
+      `local-only` eligibility, and replay or filesystem recovery handler.
+      Evidence is in the [contract inventory](action-contract-inventory.md) and its
+      linked coverage test. Production routing and local journals remain in phases 3–5.
 - [x] P1-02 Finish stable bindings for entity IDs, child action IDs and clocks.
-  Preserve bindings when query ordering or replay branches change. Audit remaining
-  callers against the [execution scope contract](action-execution-scopes.md).
-  Evidence is in the [binding audit](action-execution-scopes.md#invocations-and-allocations),
-  allocation and replay suites, and contract 8 namespace-move coverage.
+      Preserve bindings when query ordering or replay branches change. Audit remaining
+      callers against the [execution scope contract](action-execution-scopes.md).
+      Evidence is in the [binding audit](action-execution-scopes.md#invocations-and-allocations),
+      allocation and replay suites, and contract 8 namespace-move coverage.
 - [x] P1-03 Replace migration 0019's timestamp fallback with explicit bindings
-  and record-mode validation. Normalize imported timestamps when recording and
-  preserve historical timestamps during exact restoration.
-  Evidence is in [migration 46](../drizzle/0046_explicit_card_timestamps.sql) and the
-  [adapter migration and restoration checks](../packages/kozane/src/db/api/card-timestamp-migration.test.ts).
+      and record-mode validation. Normalize imported timestamps when recording and
+      preserve historical timestamps during exact restoration.
+      Evidence is in [migration 46](../drizzle/0046_explicit_card_timestamps.sql) and the
+      [adapter migration and restoration checks](../packages/kozane/src/db/api/card-timestamp-migration.test.ts).
 - [x] P1-04 Verify complete envelopes, changed replay branches, import timestamp
-  normalization and versioned contract compatibility across the covered writers.
-  Evidence is in the [cross-version replay checks](../packages/kozane/src/db/api/action-contract-compatibility.test.ts)
-  and the [writer coverage evidence](action-contract-inventory.md#coverage-evidence).
+      normalization and versioned contract compatibility across the covered writers.
+      Evidence is in the [cross-version replay checks](../packages/kozane/src/db/api/action-contract-compatibility.test.ts)
+      and the [writer coverage evidence](action-contract-inventory.md#coverage-evidence).
 
 Done when every writer has an explicit contract or local recovery boundary and
 the coverage checks account for every inventory entry.
@@ -57,27 +57,28 @@ the coverage checks account for every inventory entry.
 ### 2. Prove capture and restoration on every adapter
 
 - [ ] P2-01 Complete the persistent `BEFORE` capture and unconstrained projection
-  gate on native, Node WASM and browser adapters. Require the full fixed suite
-  inventory without skipped, missing or focused suites. Obtain browser runtime
-  results from CI and verify `foreign_keys` and `recursive_triggers` at runtime.
-  The [fixed adapter gate](action-capture-prototype.md#run-the-checks) includes
-  projection, connection, execution and replay checks. Native and Node WASM pass
-  and run in the verification plan. Browser runtime results remain pending in CI.
+      gate on native, Node WASM and browser adapters. Require the full fixed suite
+      inventory without skipped, missing or focused suites. Obtain browser runtime
+      results from CI and verify `foreign_keys` and `recursive_triggers` at runtime.
+      The [fixed adapter gate](action-capture-prototype.md#run-the-checks) includes
+      projection, connection, execution and replay checks. Native and Node WASM pass
+      and run in the verification plan. Browser CI must be rerun after the recovery
+      test portability fixes.
 - [x] P2-02 Prove exact capture, reconstruction and installation together. Cover
-  signed 64-bit integers without JavaScript number conversion, storage classes,
-  finite REAL bits, NULL, Unicode, embedded NUL characters and blobs. Refuse
-  malformed encodings and unsupported baseline or stamped values without changing
-  application data. Refuse activation if an adapter fails the codec contract.
-  Evidence is in the [codec compatibility checks](../packages/kozane/src/db/api/action-codec-compatibility.test.ts)
-  and [exact installation checks](action-capture-prototype.md#reconstruct-and-verify-installation).
-  Native and Node WASM pass. Browser runtime results remain part of P2-01.
+      signed 64-bit integers without JavaScript number conversion, storage classes,
+      finite REAL bits, NULL, Unicode, embedded NUL characters and blobs. Refuse
+      malformed encodings and unsupported baseline or stamped values without changing
+      application data. Refuse activation if an adapter fails the codec contract.
+      Evidence is in the [codec compatibility checks](../packages/kozane/src/db/api/action-codec-compatibility.test.ts)
+      and [exact installation checks](action-capture-prototype.md#reconstruct-and-verify-installation).
+      Native and Node WASM pass. Browser runtime results remain part of P2-01.
 - [ ] P2-03 Verify nested triggers, repeated updates, foreign-key cascades and
-  intermediate row images under different trigger creation orders. Restrict
-  mutating business triggers to `AFTER` execution. Refuse primary-key changes and
-  unsupported skipped-write behavior.
+      intermediate row images under different trigger creation orders. Restrict
+      mutating business triggers to `AFTER` execution. Refuse primary-key changes and
+      unsupported skipped-write behavior.
 - [ ] P2-04 Connect [durable history](action-history-storage.md) to production
-  capture and enrollment after the adapter gate passes. Verify unstamped raw
-  writes fail and marker cleanup survives success, rollback and failed commit.
+      capture and enrollment after the adapter gate passes. Verify unstamped raw
+      writes fail and marker cleanup survives success, rollback and failed commit.
 
 Done when the [capture gate](action-capture-prototype.md) proves lossless behavior
 on every supported adapter and production enrollment uses that verified path.
@@ -85,21 +86,21 @@ on every supported adapter and production enrollment uses that verified path.
 ### 3. Route writes through stamped boundaries
 
 - [ ] P3-01 Route every service and record write through a stamped adapter
-  transaction, including direct layer creation and rename. Require active action
-  groups in transaction-bound methods and account for CLI, HTTP and system callers.
+      transaction, including direct layer creation and rename. Require active action
+      groups in transaction-bound methods and account for CLI, HTTP and system callers.
 - [ ] P3-02 Finish production stamped import and CLI repair routing. Join the
-  existing recording, history and image-retention primitives at the persistent
-  host boundary and verify rollback of the complete operation.
+      existing recording, history and image-retention primitives at the persistent
+      host boundary and verify rollback of the complete operation.
 - [ ] P3-03 Migrate composition callers that use direct SQL or need replayed
-  control flow to dispatcher calls or named handlers. Follow the
-  [composition API](action-composition.md).
+      control flow to dispatcher calls or named handlers. Follow the
+      [composition API](action-composition.md).
 - [ ] P3-04 Separate filesystem handlers from syncable database handlers. Refuse
-  local-only children in generic compositions and named syncable handlers. Verify
-  shared restoration preserves local taskspace metadata and installs no remote
-  directory attachments.
+      local-only children in generic compositions and named syncable handlers. Verify
+      shared restoration preserves local taskspace metadata and installs no remote
+      directory attachments.
 - [ ] P3-05 Verify production write coverage, caught failures, overlapping calls,
-  outstanding children, nested execution order and serialized composition replay.
-  Reconcile the results with the phase 1 inventory.
+      outstanding children, nested execution order and serialized composition replay.
+      Reconcile the results with the phase 1 inventory.
 
 Done when normal application writes use stamped boundaries and the coverage
 matrix has no unexplained writer or replay path.
@@ -107,39 +108,39 @@ matrix has no unexplained writer or replay path.
 ### 4. Implement baselines, restoration and migration recovery
 
 - [ ] P4-01 Finish normal workspace and epoch authority with schema and encoding
-  versions, baseline hashes and ordered restoration selections. Connect existing
-  recovery primitives to production enrollment.
+      versions, baseline hashes and ordered restoration selections. Connect existing
+      recovery primitives to production enrollment.
 - [ ] P4-02 Finish restartable initial baseline capture for populated and seeded
-  databases. Block application writes across connections and restarts until
-  validated activation completes.
+      databases. Block application writes across connections and restarts until
+      validated activation completes.
 - [ ] P4-03 Integrate baseline reconstruction and selected complete effect sets
-  in materialization order. Check every full before image. Validate in an isolated
-  database with epoch constraints, foreign keys and trigger invariants. Read back
-  with the tagged codec and compare storage classes and exact REAL bits. Refuse
-  unsupported or cyclic load schemas before changing live rows.
+      in materialization order. Check every full before image. Validate in an isolated
+      database with epoch constraints, foreign keys and trigger invariants. Read back
+      with the tagged codec and compare storage classes and exact REAL bits. Refuse
+      unsupported or cyclic load schemas before changing live rows.
 - [ ] P4-04 Finish trusted restore mode with guards active and capture, mutating
-  business triggers and timestamp normalization suppressed. Stage standalone
-  restoration and atomically activate only after validation and installation of
-  required history and bookkeeping. Provide atomic shared-row replacement inside
-  a caller-owned reconciliation transaction while preserving local metadata and
-  log tables. Connect the sync protocol to this boundary in phase 9.
+      business triggers and timestamp normalization suppressed. Stage standalone
+      restoration and atomically activate only after validation and installation of
+      required history and bookkeeping. Provide atomic shared-row replacement inside
+      a caller-owned reconciliation transaction while preserving local metadata and
+      log tables. Connect the sync protocol to this boundary in phase 9.
 - [ ] P4-05 Rebuild derived data after installation. Keep explicitly requested
-  repair separate from exact restoration.
+      repair separate from exact restoration.
 - [ ] P4-06 Integrate full local recovery snapshots and shared checkpoint
-  selections from one consistent database read transaction. Retain required
-  history and assets throughout bundle assembly and publish only complete bundles.
-  Use the [recovery bundle contract](action-history-recovery-bundles.md).
+      selections from one consistent database read transaction. Retain required
+      history and assets throughout bundle assembly and publish only complete bundles.
+      Use the [recovery bundle contract](action-history-recovery-bundles.md).
 - [ ] P4-07 Finish durable epoch transitions and trusted migrate mode. Block
-  application writes across connections and restarts. Commit schema, data,
-  migration history, progress and mode cleanup in atomic batches. Resume without
-  rerunning committed repair, then validate guards and rows before atomically
-  activating the new baseline. Follow the
-  [epoch transition prototype](prototype-epoch-transitions.md).
+      application writes across connections and restarts. Commit schema, data,
+      migration history, progress and mode cleanup in atomic batches. Resume without
+      rerunning committed repair, then validate guards and rows before atomically
+      activating the new baseline. Follow the
+      [epoch transition prototype](prototype-epoch-transitions.md).
 - [ ] P4-08 Verify baseline replay against the compatibility corpus, populated
-  upgrades, restoration constraints, corrupt images and interrupted activation.
-  Reject storage-class or REAL-bit mismatches even when constraints pass and
-  preserve the destination on failure. Verify consistent local snapshots and
-  interruption before and after every durable migration boundary.
+      upgrades, restoration constraints, corrupt images and interrupted activation.
+      Reject storage-class or REAL-bit mismatches even when constraints pass and
+      preserve the destination on failure. Verify consistent local snapshots and
+      interruption before and after every durable migration boundary.
 
 Done when normal enrollment, exact restoration and migration recovery use the
 validated production path and survive interruption without losing local evidence.
@@ -147,21 +148,21 @@ validated production path and survive interruption without losing local evidence
 ### 5. Record filesystem operations and protect assets
 
 - [ ] P5-01 Complete the filesystem coverage audit against
-  [local file-operation records](local-file-operations.md). Require pending and
-  confirmed records with affected paths and intended hashes where applicable.
+      [local file-operation records](local-file-operations.md). Require pending and
+      confirmed records with affected paths and intended hashes where applicable.
 - [ ] P5-02 Integrate [asset manifests](action-asset-manifests.md) with production
-  baselines and effect sets. Cover invocations and full before and after images.
-  Protect assets needed by live rows, uploads, staged transfers, pending work,
-  retained history and recovery records.
+      baselines and effect sets. Cover invocations and full before and after images.
+      Protect assets needed by live rows, uploads, staged transfers, pending work,
+      retained history and recovery records.
 - [ ] P5-03 Commit image references, manifests and staging completion together.
-  Preserve staging pins after rollback. Serialize file installation, staging
-  transitions and cleanup decisions so protection transfers without a gap.
+      Preserve staging pins after rollback. Serialize file installation, staging
+      transitions and cleanup decisions so protection transfers without a gap.
 - [ ] P5-04 Verify cleanup races and crashes before file creation, after
-  installation and after action commit across the production paths. Preserve
-  newer files and retained recovery evidence when interrupted work is inspected.
+      installation and after action commit across the production paths. Preserve
+      newer files and retained recovery evidence when interrupted work is inspected.
 - [ ] P5-05 Enable mandatory guards only after P1-01 through P5-04 and their
-  verification pass. Confirm the shipping defaults use production capture,
-  enrollment and stamped routing.
+      verification pass. Confirm the shipping defaults use production capture,
+      enrollment and stamped routing.
 
 Done when all filesystem paths have durable evidence, asset protection survives
 crashes and cleanup, and version one can ship with mandatory guards.
@@ -169,13 +170,13 @@ crashes and cleanup, and version one can ship with mandatory guards.
 ## PR checkpoint
 
 - [ ] PR-01 Confirm all phases 1–5 tasks are checked with evidence. Review the
-  write inventory, restoration and migration boundaries, and filesystem coverage
-  together. Resolve remaining opt-in or prototype gaps in the shipping path.
+      write inventory, restoration and migration boundaries, and filesystem coverage
+      together. Resolve remaining opt-in or prototype gaps in the shipping path.
 - [ ] PR-02 Prepare the stamping and restoration PR with its scope, behavior,
-  validation and remaining sync work. Run required checks and require passing
-  browser runtime verification in CI.
+      validation and remaining sync work. Run required checks and require passing
+      browser runtime verification in CI.
 - [ ] PR-03 Address review and CI failures and complete the repository's PR
-  process before starting phases 6–9.
+      process before starting phases 6–9.
 
 Continue with the [later sync checklist](action-sync-tasks.md) after this
 checkpoint. Start with phase 6 policy decisions before implementing the protocol.

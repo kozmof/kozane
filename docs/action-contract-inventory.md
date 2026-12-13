@@ -27,63 +27,63 @@ handlers enter explicit host journal recovery. Service handler names refer to
 `packages/core/src/services`. Import and composition
 handlers refer to `packages/core/src/actions`.
 
-| Kind | First version | Routing keys | Body | Eligibility | Replay or recovery handler |
-| --- | --- | --- | --- | --- | --- |
-| `system.compose` | 1 | | `{children}` | syncable | Versioned composition dispatcher |
-| `system.repair` | 1 | | `{target: "inventories"}` | syncable | `repair.runRequestedRepairInTx` |
-| `system.import` | 3 | | `{tables: SharedImportTables}` | syncable | `import-shared.importSharedRowsInTx` |
-| `cards.create` | 1 | namespaceId | `CardCreateInput` | syncable | `cards.createInTx` |
-| `cards.createBatch` | 4 | namespaceId | `CardBatchCreateInput` | syncable | `card-batch.createInTx` |
-| `cards.update` | 1 | namespaceId, cardId | `CardUpdateInput` | syncable | `cards.updateInTx` |
-| `cards.updatePositions` | 1 | namespaceId | `CardUpdatePositionsInput` | syncable | `cards.updatePositionsInTx` |
-| `cards.remove` | 1 | namespaceId | `CardRemoveInput` | syncable | `cards.removeInTx` |
-| `cards.removeOne` | 1 | namespaceId, cardId | none | syncable | `cards.removeOneInTx` |
-| `cards.move` | 1 | namespaceId | `CardMoveInput` | syncable | `cards.moveInTx` |
-| `cards.setLayer` | 1 | namespaceId | `CardSetLayerInput` | syncable | `cards.setLayerInTx` |
-| `cards.setPartition` | 1 | namespaceId | `CardSetPartitionInput` | syncable | `cards.setPartitionInTx` |
-| `cards.setStacking` | 1 | namespaceId | `CardSetStackingInput` | syncable | `cards.setStackingInTx` |
-| `cards.squash` | 1 | namespaceId | `CardSquashInput` | syncable | `cards.squashInTx` |
-| `glues.create` | 1 | namespaceId | `GlueCreateInput` | syncable | `glues.createInTx` |
-| `glues.remove` | 1 | namespaceId | `GlueRemoveInput` | syncable | `glues.removeInTx` |
-| `layers.create` | 1 | namespaceId | `LayerCreateInput` | syncable | `layers.createInTx` |
-| `layers.rename` | 1 | namespaceId, layerId | `LayerRenameInput` | syncable | `layers.renameInTx` |
-| `layers.remove` | 1 | namespaceId, layerId | none | syncable | `layers.removeInTx` |
-| `layers.reorder` | 1 | namespaceId | `LayerReorderInput` | syncable | `layers.reorderInTx` |
-| `partitions.create` | 1 | namespaceId | `PartitionCreateInput` | syncable | `partitions.createInTx` |
-| `partitions.rename` | 1 | namespaceId, partitionId | `PartitionRenameInput` | syncable | `partitions.renameInTx` |
-| `partitions.remove` | 1 | namespaceId, partitionId | none | syncable | `partitions.removeInTx` |
-| `scopes.create` | 1 | namespaceId | `ScopeCreateInput` | syncable | `scopes.createInTx` |
-| `scopes.rename` | 1 | namespaceId, scopeId | `ScopeRenameInput` | syncable | `scopes.renameInTx` |
-| `scopes.remove` | 1 | namespaceId, scopeId | none | syncable | `scopes.removeInTx` |
-| `scopes.addMembers` | 1 | namespaceId, scopeId | `ScopeAddMembersInput` | syncable | `scopes.addMembersInTx` |
-| `scopes.removeMembers` | 1 | namespaceId, scopeId | `ScopeRemoveMembersInput` | syncable | `scopes.removeMembersInTx` |
-| `scopes.createArea` | 1 | namespaceId, scopeId | `ScopeCreateAreaInput` | syncable | `scopes.createAreaInTx` |
-| `scopes.updateArea` | 1 | namespaceId, scopeId, areaId | `ScopeUpdateAreaInput` | syncable | `scopes.updateAreaInTx` |
-| `scopes.removeArea` | 1 | namespaceId, scopeId, areaId | none | syncable | `scopes.removeAreaInTx` |
-| `scopes.removeWorkspace` | 1 | scopeId | none | syncable | `scopes.removeWorkspaceInTx` |
-| `warps.create` | 1 | namespaceId | `WarpCreateInput` | syncable | `warps.createInTx` |
-| `warps.update` | 1 | namespaceId, warpId | `WarpUpdateInput` | syncable | `warps.updateInTx` |
-| `warps.remove` | 1 | namespaceId, warpId | none | syncable | `warps.removeInTx` |
-| `inventories.create` | 1 | namespaceId | `InventoryCreateInput` | syncable | `inventories.createInTx` |
-| `inventories.update` | 1 | namespaceId, inventoryId | `InventoryUpdateInput` | syncable | `inventories.updateInTx` |
-| `inventories.remove` | 1 | namespaceId, inventoryId | none | syncable | `inventories.removeInTx` |
-| `inventories.stow` | 1 | namespaceId, inventoryId | `InventoryStowInput` | syncable | `inventories.stowInTx` |
-| `inventories.take` | 1 | namespaceId | `InventoryTakeInput` | syncable | `inventories.takeInTx` |
-| `namespaces.create` | 1 | | `NamespaceCreateInput` | syncable | `namespaces.createInTx` |
-| `namespaces.rename` | 1 | namespaceId | `NamedInput` | syncable | `namespaces.renameInTx` |
-| `namespaces.remove` | 1 | namespaceId | none | syncable | `namespaces.removeInTx` |
-| `namespaces.setDefault` | 1 | namespaceId | none | syncable | `namespaces.setDefaultInTx` |
-| `taskspaces.create` | 1 | namespaceId | `{name, scopeId}` | syncable | `taskspaces.createInTx` |
-| `taskspaces.createExact` | 7 | namespaceId | `TaskspaceExactCreateInput` | syncable | `taskspaces.createExactInTx` |
-| `taskspaces.rename` | 1 | namespaceId, taskspaceId | `NamedInput` | syncable | `taskspaces.renameInTx` |
-| `taskspaces.remove` | 1 | namespaceId, taskspaceId | none | syncable | `taskspaces.removeInTx` |
-| `taskspaces.prune` | 5 | taskspaceId | none | syncable | `taskspaces.pruneInTx` |
-| `taskspaces.reattach` | 6 | taskspaceId | `TaskspaceReattachInput` | syncable | `taskspaces.reattachInTx` |
-| `taskspaces.createFile` | 1 | namespaceId, taskspaceId | `{path}` | local-only | Explicit host registration using `recoverFileOperation` |
-| `taskspaces.saveFile` | 1 | namespaceId, taskspaceId | `{path, content, signature}` | local-only | Explicit host registration using `recoverFileOperation` |
-| `taskspaces.createDirectory` | 1 | namespaceId, taskspaceId | `{path}` | local-only | Explicit host registration using `recoverFileOperation` |
-| `taskspaces.renameEntry` | 1 | namespaceId, taskspaceId | `{path, name}` | local-only | Explicit host registration using `recoverFileOperation` |
-| `taskspaces.removeEntry` | 1 | namespaceId, taskspaceId, path | none | local-only | Explicit host registration using `recoverFileOperation` |
+| Kind                         | First version | Routing keys                   | Body                           | Eligibility | Replay or recovery handler                              |
+| ---------------------------- | ------------- | ------------------------------ | ------------------------------ | ----------- | ------------------------------------------------------- |
+| `system.compose`             | 1             |                                | `{children}`                   | syncable    | Versioned composition dispatcher                        |
+| `system.repair`              | 1             |                                | `{target: "inventories"}`      | syncable    | `repair.runRequestedRepairInTx`                         |
+| `system.import`              | 3             |                                | `{tables: SharedImportTables}` | syncable    | `import-shared.importSharedRowsInTx`                    |
+| `cards.create`               | 1             | namespaceId                    | `CardCreateInput`              | syncable    | `cards.createInTx`                                      |
+| `cards.createBatch`          | 4             | namespaceId                    | `CardBatchCreateInput`         | syncable    | `card-batch.createInTx`                                 |
+| `cards.update`               | 1             | namespaceId, cardId            | `CardUpdateInput`              | syncable    | `cards.updateInTx`                                      |
+| `cards.updatePositions`      | 1             | namespaceId                    | `CardUpdatePositionsInput`     | syncable    | `cards.updatePositionsInTx`                             |
+| `cards.remove`               | 1             | namespaceId                    | `CardRemoveInput`              | syncable    | `cards.removeInTx`                                      |
+| `cards.removeOne`            | 1             | namespaceId, cardId            | none                           | syncable    | `cards.removeOneInTx`                                   |
+| `cards.move`                 | 1             | namespaceId                    | `CardMoveInput`                | syncable    | `cards.moveInTx`                                        |
+| `cards.setLayer`             | 1             | namespaceId                    | `CardSetLayerInput`            | syncable    | `cards.setLayerInTx`                                    |
+| `cards.setPartition`         | 1             | namespaceId                    | `CardSetPartitionInput`        | syncable    | `cards.setPartitionInTx`                                |
+| `cards.setStacking`          | 1             | namespaceId                    | `CardSetStackingInput`         | syncable    | `cards.setStackingInTx`                                 |
+| `cards.squash`               | 1             | namespaceId                    | `CardSquashInput`              | syncable    | `cards.squashInTx`                                      |
+| `glues.create`               | 1             | namespaceId                    | `GlueCreateInput`              | syncable    | `glues.createInTx`                                      |
+| `glues.remove`               | 1             | namespaceId                    | `GlueRemoveInput`              | syncable    | `glues.removeInTx`                                      |
+| `layers.create`              | 1             | namespaceId                    | `LayerCreateInput`             | syncable    | `layers.createInTx`                                     |
+| `layers.rename`              | 1             | namespaceId, layerId           | `LayerRenameInput`             | syncable    | `layers.renameInTx`                                     |
+| `layers.remove`              | 1             | namespaceId, layerId           | none                           | syncable    | `layers.removeInTx`                                     |
+| `layers.reorder`             | 1             | namespaceId                    | `LayerReorderInput`            | syncable    | `layers.reorderInTx`                                    |
+| `partitions.create`          | 1             | namespaceId                    | `PartitionCreateInput`         | syncable    | `partitions.createInTx`                                 |
+| `partitions.rename`          | 1             | namespaceId, partitionId       | `PartitionRenameInput`         | syncable    | `partitions.renameInTx`                                 |
+| `partitions.remove`          | 1             | namespaceId, partitionId       | none                           | syncable    | `partitions.removeInTx`                                 |
+| `scopes.create`              | 1             | namespaceId                    | `ScopeCreateInput`             | syncable    | `scopes.createInTx`                                     |
+| `scopes.rename`              | 1             | namespaceId, scopeId           | `ScopeRenameInput`             | syncable    | `scopes.renameInTx`                                     |
+| `scopes.remove`              | 1             | namespaceId, scopeId           | none                           | syncable    | `scopes.removeInTx`                                     |
+| `scopes.addMembers`          | 1             | namespaceId, scopeId           | `ScopeAddMembersInput`         | syncable    | `scopes.addMembersInTx`                                 |
+| `scopes.removeMembers`       | 1             | namespaceId, scopeId           | `ScopeRemoveMembersInput`      | syncable    | `scopes.removeMembersInTx`                              |
+| `scopes.createArea`          | 1             | namespaceId, scopeId           | `ScopeCreateAreaInput`         | syncable    | `scopes.createAreaInTx`                                 |
+| `scopes.updateArea`          | 1             | namespaceId, scopeId, areaId   | `ScopeUpdateAreaInput`         | syncable    | `scopes.updateAreaInTx`                                 |
+| `scopes.removeArea`          | 1             | namespaceId, scopeId, areaId   | none                           | syncable    | `scopes.removeAreaInTx`                                 |
+| `scopes.removeWorkspace`     | 1             | scopeId                        | none                           | syncable    | `scopes.removeWorkspaceInTx`                            |
+| `warps.create`               | 1             | namespaceId                    | `WarpCreateInput`              | syncable    | `warps.createInTx`                                      |
+| `warps.update`               | 1             | namespaceId, warpId            | `WarpUpdateInput`              | syncable    | `warps.updateInTx`                                      |
+| `warps.remove`               | 1             | namespaceId, warpId            | none                           | syncable    | `warps.removeInTx`                                      |
+| `inventories.create`         | 1             | namespaceId                    | `InventoryCreateInput`         | syncable    | `inventories.createInTx`                                |
+| `inventories.update`         | 1             | namespaceId, inventoryId       | `InventoryUpdateInput`         | syncable    | `inventories.updateInTx`                                |
+| `inventories.remove`         | 1             | namespaceId, inventoryId       | none                           | syncable    | `inventories.removeInTx`                                |
+| `inventories.stow`           | 1             | namespaceId, inventoryId       | `InventoryStowInput`           | syncable    | `inventories.stowInTx`                                  |
+| `inventories.take`           | 1             | namespaceId                    | `InventoryTakeInput`           | syncable    | `inventories.takeInTx`                                  |
+| `namespaces.create`          | 1             |                                | `NamespaceCreateInput`         | syncable    | `namespaces.createInTx`                                 |
+| `namespaces.rename`          | 1             | namespaceId                    | `NamedInput`                   | syncable    | `namespaces.renameInTx`                                 |
+| `namespaces.remove`          | 1             | namespaceId                    | none                           | syncable    | `namespaces.removeInTx`                                 |
+| `namespaces.setDefault`      | 1             | namespaceId                    | none                           | syncable    | `namespaces.setDefaultInTx`                             |
+| `taskspaces.create`          | 1             | namespaceId                    | `{name, scopeId}`              | syncable    | `taskspaces.createInTx`                                 |
+| `taskspaces.createExact`     | 7             | namespaceId                    | `TaskspaceExactCreateInput`    | syncable    | `taskspaces.createExactInTx`                            |
+| `taskspaces.rename`          | 1             | namespaceId, taskspaceId       | `NamedInput`                   | syncable    | `taskspaces.renameInTx`                                 |
+| `taskspaces.remove`          | 1             | namespaceId, taskspaceId       | none                           | syncable    | `taskspaces.removeInTx`                                 |
+| `taskspaces.prune`           | 5             | taskspaceId                    | none                           | syncable    | `taskspaces.pruneInTx`                                  |
+| `taskspaces.reattach`        | 6             | taskspaceId                    | `TaskspaceReattachInput`       | syncable    | `taskspaces.reattachInTx`                               |
+| `taskspaces.createFile`      | 1             | namespaceId, taskspaceId       | `{path}`                       | local-only  | Explicit host registration using `recoverFileOperation` |
+| `taskspaces.saveFile`        | 1             | namespaceId, taskspaceId       | `{path, content, signature}`   | local-only  | Explicit host registration using `recoverFileOperation` |
+| `taskspaces.createDirectory` | 1             | namespaceId, taskspaceId       | `{path}`                       | local-only  | Explicit host registration using `recoverFileOperation` |
+| `taskspaces.renameEntry`     | 1             | namespaceId, taskspaceId       | `{path, name}`                 | local-only  | Explicit host registration using `recoverFileOperation` |
+| `taskspaces.removeEntry`     | 1             | namespaceId, taskspaceId, path | none                           | local-only  | Explicit host registration using `recoverFileOperation` |
 
 The version 1 lifecycle kinds `taskspaces.create`, `taskspaces.rename` and
 `taskspaces.remove` remain local-only. Their historical recovery registrations
@@ -120,20 +120,20 @@ the filesystem callback. Installing these adapters remains part of P3-04.
 These are write boundaries, not additional registered action kinds. Keep local
 observations, files and recovery authority outside shared invocations.
 
-| Writer | Shared boundary | Local boundary and remaining integration |
-| --- | --- | --- |
-| HTTP and CLI database edits | Registered service kind or versioned composition above | Production capture and write coverage in P3-01 and P3-05 |
-| Direct record calls and composite helpers | Owning service kind or named syncable handler with stable bindings | Require the owning action scope in P3-01 and P3-03 |
-| Namespace initialization | Version 3 composition of namespace creation and default selection | Restartable initial baseline activation in P4-02 |
-| JSON import and explicit inventory repair | `system.import` and `system.repair`, with separate exact restoration | Local row replacement, image staging and persistent CLI integration in P3-02 |
-| Taskspace directory claim, attach, rename, removal and recovery | Versioned shared lifecycle intent where shared rows change | `taskspace.claim` and `taskspace.directory` journals with explicit evidence inspection in [local file operations](local-file-operations.md). Host registration and routing remain in P3-04 |
-| Taskspace file and directory-entry mutations | None | `taskspace.file` journal and `taskspace-service/recover-file.ts`. Bind explicit host recovery to the recorded operation ID and intent. Never replay the original disk callback |
-| Taskspace paths, scan observations and layout moves | Prune or reattach only when shared identity changes | Device-local metadata, layout journal and explicit recovery. Preserve shared timestamps and destination attachments |
-| Config CLI, workspace config and config editor | None | Local-only atomic file replacement. The editor checks the original file signature. Implement the local config intent below under P5-01 |
-| Image upload, completion, abandonment and cleanup | Owning card edit for references | Upload tracking, staging pins, manifest owners and image writer lock. Production coverage remains in P5-02 through P5-04 |
-| Migration and repair during epoch transition | Trusted migrate mode, separate from ordinary actions | Durable transition gate, atomic migration history and resumable activation in P4-07 |
-| Backup, exact restoration and recovery activation | Baseline and complete effect-set selection, not intent replay | Consistent local snapshot, staged installation, retained history, assets and destination authority in P4-03 through P4-08 |
-| Derived indexes, static output, generated API files and authentication cookies | None | Rebuildable output or host session state. Keep outside shared action history |
+| Writer                                                                         | Shared boundary                                                      | Local boundary and remaining integration                                                                                                                                                   |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| HTTP and CLI database edits                                                    | Registered service kind or versioned composition above               | Production capture and write coverage in P3-01 and P3-05                                                                                                                                   |
+| Direct record calls and composite helpers                                      | Owning service kind or named syncable handler with stable bindings   | Require the owning action scope in P3-01 and P3-03                                                                                                                                         |
+| Namespace initialization                                                       | Version 3 composition of namespace creation and default selection    | Restartable initial baseline activation in P4-02                                                                                                                                           |
+| JSON import and explicit inventory repair                                      | `system.import` and `system.repair`, with separate exact restoration | Local row replacement, image staging and persistent CLI integration in P3-02                                                                                                               |
+| Taskspace directory claim, attach, rename, removal and recovery                | Versioned shared lifecycle intent where shared rows change           | `taskspace.claim` and `taskspace.directory` journals with explicit evidence inspection in [local file operations](local-file-operations.md). Host registration and routing remain in P3-04 |
+| Taskspace file and directory-entry mutations                                   | None                                                                 | `taskspace.file` journal and `taskspace-service/recover-file.ts`. Bind explicit host recovery to the recorded operation ID and intent. Never replay the original disk callback             |
+| Taskspace paths, scan observations and layout moves                            | Prune or reattach only when shared identity changes                  | Device-local metadata, layout journal and explicit recovery. Preserve shared timestamps and destination attachments                                                                        |
+| Config CLI, workspace config and config editor                                 | None                                                                 | Local-only atomic file replacement. The editor checks the original file signature. Implement the local config intent below under P5-01                                                     |
+| Image upload, completion, abandonment and cleanup                              | Owning card edit for references                                      | Upload tracking, staging pins, manifest owners and image writer lock. Production coverage remains in P5-02 through P5-04                                                                   |
+| Migration and repair during epoch transition                                   | Trusted migrate mode, separate from ordinary actions                 | Durable transition gate, atomic migration history and resumable activation in P4-07                                                                                                        |
+| Backup, exact restoration and recovery activation                              | Baseline and complete effect-set selection, not intent replay        | Consistent local snapshot, staged installation, retained history, assets and destination authority in P4-03 through P4-08                                                                  |
+| Derived indexes, static output, generated API files and authentication cookies | None                                                                 | Rebuildable output or host session state. Keep outside shared action history                                                                                                               |
 
 ## Local config recovery contract
 

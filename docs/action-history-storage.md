@@ -6,13 +6,13 @@ does not install application capture triggers, enroll a workspace or activate sy
 
 ## Stored records
 
-| Table | Purpose |
-| --- | --- |
-| `action` | First-record sequence, original invocation and bindings, root and parent identity, kind, contract, device, epoch, HLC and schema metadata |
-| `action_effect_set` | One root execution identified as origin, rebase or authoritative, with an explicit publication flag |
-| `action_execution` | Actual invocation, bindings, parent and entry ordinal for each action that ran in a set, including actions with no effects |
-| `action_effect` | Ordered full before and after row images, complete row key and execution attribution |
-| `action_context` | One persistent context row with root, set and current action markers, independent effect and execution counters, and execution mode |
+| Table               | Purpose                                                                                                                                   |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `action`            | First-record sequence, original invocation and bindings, root and parent identity, kind, contract, device, epoch, HLC and schema metadata |
+| `action_effect_set` | One root execution identified as origin, rebase or authoritative, with an explicit publication flag                                       |
+| `action_execution`  | Actual invocation, bindings, parent and entry ordinal for each action that ran in a set, including actions with no effects                |
+| `action_effect`     | Ordered full before and after row images, complete row key and execution attribution                                                      |
+| `action_context`    | One persistent context row with root, set and current action markers, independent effect and execution counters, and execution mode       |
 
 The first-record sequence is a SQLite integer. Read it with the tagged SQL codec
 or a decimal-string query rather than converting it through a JavaScript number.
@@ -233,10 +233,7 @@ For a Node host without a supplied catalog, use
 root to this factory and its owning capture runner.
 
 ```ts
-const captureFactory = createDiscoveredActionHistoryImageCapture(
-  trustedCaptureMetadata,
-  root,
-);
+const captureFactory = createDiscoveredActionHistoryImageCapture(trustedCaptureMetadata, root);
 ```
 
 The factory owns capture metadata before asynchronous work. At publication, it

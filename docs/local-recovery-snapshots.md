@@ -31,22 +31,22 @@ the main database. A reader that introduces a temporary shadow, removes a local
 table or changes its columns causes capture to fail. The read transaction rolls
 those schema changes back without returning a partial snapshot.
 
-| Table | Retained data |
-| --- | --- |
-| `taskspace_local` | Current attachments and observations, including absent taskspaces |
-| `local_file_operation` | Pending, confirmed and abandoned operations and their evidence |
-| `local_image_upload` | Upload intent, installation evidence, errors and decisions |
-| `local_asset_manifest` | Pending, retained and released owners and their manifests |
-| `local_recovery_checkpoint` | Previously registered checkpoint descriptors and registration timestamps |
-| `local_recovery_shared_history` | Shared-history descriptors, their original local descriptor bindings and registration timestamps |
-| `local_recovery_assets` | Asset descriptors bound to original shared/local expectations and registration timestamps |
-| `local_recovery_executions` | Selected-execution descriptors, original local bindings and registration timestamps |
-| `local_recovery_actions` | Original-action descriptors, original local bindings and registration timestamps |
-| `local_recovery_retained_history` | Retained-run descriptors, original local bindings and registration timestamps |
-| `local_recovery_retained_assets` | Retained-manifest descriptors with exact source bindings and registration timestamps |
-| `local_recovery_action_archives` | Broader original-action archive descriptors, original local bindings and registration timestamps |
-| `local_recovery_run_archives` | Broader run descriptors, original local bindings and registration timestamps |
-| `local_recovery_run_assets` | Broader run-manifest descriptors with exact source bindings and registration timestamps |
+| Table                             | Retained data                                                                                    |
+| --------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `taskspace_local`                 | Current attachments and observations, including absent taskspaces                                |
+| `local_file_operation`            | Pending, confirmed and abandoned operations and their evidence                                   |
+| `local_image_upload`              | Upload intent, installation evidence, errors and decisions                                       |
+| `local_asset_manifest`            | Pending, retained and released owners and their manifests                                        |
+| `local_recovery_checkpoint`       | Previously registered checkpoint descriptors and registration timestamps                         |
+| `local_recovery_shared_history`   | Shared-history descriptors, their original local descriptor bindings and registration timestamps |
+| `local_recovery_assets`           | Asset descriptors bound to original shared/local expectations and registration timestamps        |
+| `local_recovery_executions`       | Selected-execution descriptors, original local bindings and registration timestamps              |
+| `local_recovery_actions`          | Original-action descriptors, original local bindings and registration timestamps                 |
+| `local_recovery_retained_history` | Retained-run descriptors, original local bindings and registration timestamps                    |
+| `local_recovery_retained_assets`  | Retained-manifest descriptors with exact source bindings and registration timestamps             |
+| `local_recovery_action_archives`  | Broader original-action archive descriptors, original local bindings and registration timestamps |
+| `local_recovery_run_archives`     | Broader run descriptors, original local bindings and registration timestamps                     |
+| `local_recovery_run_assets`       | Broader run-manifest descriptors with exact source bindings and registration timestamps          |
 
 SQL encodes values before driver conversion. The version 1 tagged row codec keeps
 signed 64-bit integers as decimal strings and preserves finite REAL bits, TEXT,

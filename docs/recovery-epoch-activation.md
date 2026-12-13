@@ -25,14 +25,17 @@ recovery. Retain it separately from the staged artifacts.
 ```ts
 import * as fs from "node:fs/promises";
 
-await fs.writeFile(expectationsPath, JSON.stringify({
-  version: 1,
-  checkpoint,
-  expected: originatingIdentity,
-  destinationExpected,
-  mode: "shared-only",
-  ...readLimits,
-}));
+await fs.writeFile(
+  expectationsPath,
+  JSON.stringify({
+    version: 1,
+    checkpoint,
+    expected: originatingIdentity,
+    destinationExpected,
+    mode: "shared-only",
+    ...readLimits,
+  }),
+);
 ```
 
 The version 1 file is bounded to 1 MiB. See the
@@ -223,13 +226,13 @@ changes no rows, files or connection settings.
 The portable inspector accepts a database, write transaction or read transaction.
 A database opens one read snapshot. A supplied transaction is reused.
 
-| Phase | Verified durable progress |
-| --- | --- |
-| `staged` | Staged rows and retained image ownership, with no restored history |
-| `history` | Exact canonical history and sequence head |
-| `materialization` | Matching initial bookkeeping after history restoration |
-| `blocked` | Matching durable write block after bookkeeping |
-| `active` | Matching activation and verified current materialization |
+| Phase             | Verified durable progress                                          |
+| ----------------- | ------------------------------------------------------------------ |
+| `staged`          | Staged rows and retained image ownership, with no restored history |
+| `history`         | Exact canonical history and sequence head                          |
+| `materialization` | Matching initial bookkeeping after history restoration             |
+| `blocked`         | Matching durable write block after bookkeeping                     |
+| `active`          | Matching activation and verified current materialization           |
 
 An empty required ledger is already satisfied and reports at least `history`.
 Before activation, shared rows must match the bundle and applied materialization
@@ -255,9 +258,7 @@ Use the current bundled schema and require an empty runtime capture scope.
 Call the Node helper with the destination options.
 
 ```ts
-import {
-  activateStagedRecoveryEpoch,
-} from "./lib/server/recovery-action-history-installation.js";
+import { activateStagedRecoveryEpoch } from "./lib/server/recovery-action-history-installation.js";
 
 const activation = await activateStagedRecoveryEpoch({
   db: destination,

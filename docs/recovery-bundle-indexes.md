@@ -37,16 +37,16 @@ combined manifest.
 
 The index has one reference for each payload in this fixed order.
 
-| Kind | Referenced contents |
-| --- | --- |
-| `local-snapshot` | Exact original local rows and shared selection |
-| `shared-history` | Current shared baseline and selected row effects |
-| `executions` | Selected executions and effect attribution |
-| `original-actions` | Current first-recorded action inputs and bindings |
-| `action-archive` | Broader root and original-action inventories |
-| `run-archive` | Broader runs with independent before-states and complete records |
-| `current-assets` | Current shared, selected execution and local requirements |
-| `run-assets` | Broader per-run and original-input requirements and their exact union |
+| Kind               | Referenced contents                                                   |
+| ------------------ | --------------------------------------------------------------------- |
+| `local-snapshot`   | Exact original local rows and shared selection                        |
+| `shared-history`   | Current shared baseline and selected row effects                      |
+| `executions`       | Selected executions and effect attribution                            |
+| `original-actions` | Current first-recorded action inputs and bindings                     |
+| `action-archive`   | Broader root and original-action inventories                          |
+| `run-archive`      | Broader runs with independent before-states and complete records      |
+| `current-assets`   | Current shared, selected execution and local requirements             |
+| `run-assets`       | Broader per-run and original-input requirements and their exact union |
 
 Each reference contains `kind`, `byteLength` and lowercase `sha256`. References
 must match the original nested descriptors exactly. Missing, duplicate, reordered

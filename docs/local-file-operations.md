@@ -176,12 +176,12 @@ attachments are supported under the same checks.
 
 Each operation requires its recorded outcome.
 
-| Operation | Required disk state |
-| --- | --- |
+| Operation             | Required disk state                               |
+| --------------------- | ------------------------------------------------- |
 | Create or save a file | Regular file with the exact intended content hash |
-| Create a directory | Directory at the recorded path |
-| Rename an entry | Destination present and source absent |
-| Remove an entry | Recorded entry absent |
+| Create a directory    | Directory at the recorded path                    |
+| Rename an entry       | Destination present and source absent             |
+| Remove an entry       | Recorded entry absent                             |
 
 Review disk state before applying confirmation. These observations establish the
 current outcome, not which process produced it. Version 1 file intents do not

@@ -165,9 +165,7 @@ it("stages all twelve shared tables exactly while preserving local rows and cano
       f.destination,
       sql`SELECT CAST(pos_x AS TEXT),created_at,updated_at,hex(content) FROM card`,
     ),
-  ).toEqual([
-    ["9007199254740993", 0, 0, Buffer.from("\ufeffexact\0🪁").toString("hex").toUpperCase()],
-  ]);
+  ).toEqual([["9007199254740993", 0, 0, "EFBBBF657861637400F09FAA81"]]);
   expect(await values(f.destination, sql`SELECT CAST(pos_x AS TEXT) FROM warp`)).toEqual([
     ["-9223372036854775808"],
   ]);

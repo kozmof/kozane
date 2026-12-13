@@ -49,10 +49,10 @@ JavaScript date range or unusual SQLite storage classes.
 Each observation contains its exact `record` and one observation label. Supported
 version 1 records reuse the existing read-only observers.
 
-| Kind | Reported evidence |
-| --- | --- |
-| `taskspace.claim` | Directory presence and exact marker-hash agreement |
-| `taskspace.file` | Current entry presence, content-hash agreement or rename endpoint presence |
+| Kind                  | Reported evidence                                                                                |
+| --------------------- | ------------------------------------------------------------------------------------------------ |
+| `taskspace.claim`     | Directory presence and exact marker-hash agreement                                               |
+| `taskspace.file`      | Current entry presence, content-hash agreement or rename endpoint presence                       |
 | `taskspace.directory` | Managed directory and marker identity at the recorded source, intermediate and destination paths |
 
 Malformed intents retain their original bytes and report `invalid-intent`.

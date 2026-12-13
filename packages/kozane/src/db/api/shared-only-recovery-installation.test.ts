@@ -170,9 +170,7 @@ it("stages exact shared rows for another device with no source local paths, uplo
       f.destination,
       sql`SELECT CAST(pos_x AS TEXT),created_at,updated_at,hex(content) FROM card`,
     ),
-  ).toEqual([
-    ["9007199254740993", 0, 0, Buffer.from("\ufeffexact\0🪁").toString("hex").toUpperCase()],
-  ]);
+  ).toEqual([["9007199254740993", 0, 0, "EFBBBF657861637400F09FAA81"]]);
   expect(await recovery.inspectSharedOnlyRecoveryInstallation(f.destination)).toEqual({
     checkpoint: f.checkpoint,
     destinationIdentity: receiving,

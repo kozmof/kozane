@@ -16,10 +16,7 @@ Own the eight original contents and describe their index through the public
 recovery entry.
 
 ```ts
-import {
-  parseRecoveryBundleSources,
-  describeRecoveryBundleIndex,
-} from "@kozane/core/recovery";
+import { parseRecoveryBundleSources, describeRecoveryBundleIndex } from "@kozane/core/recovery";
 
 const contents = parseRecoveryBundleSources({
   localSnapshot: captured.local.snapshot,
@@ -31,10 +28,7 @@ const contents = parseRecoveryBundleSources({
   currentAssets: assets.currentAssets.payload,
   runAssets: assets.runAssets.payload,
 });
-const bundle = await describeRecoveryBundleIndex(
-  assets.runAssets.checkpoint,
-  contents,
-);
+const bundle = await describeRecoveryBundleIndex(assets.runAssets.checkpoint, contents);
 ```
 
 `parseRecoveryBundleSources` copies and freezes the closed eight-field inventory.
@@ -115,11 +109,11 @@ unselected original inputs through the retained recovery owner.
 
 The immutable result has three fields.
 
-| Field | Contents |
-| --- | --- |
-| `publication` | Existing publisher receipt with `path`, `index`, `checkpoint`, image `owner` and index `changed` flag |
-| `payloads` | Eight immutable `{ path, changed }` receipts keyed by `local`, `shared`, `executions`, `actions`, `actionArchive`, `runArchive`, `currentAssets` and `runAssets` |
-| `contents` | All eight payloads reopened and verified by the final registered loader |
+| Field         | Contents                                                                                                                                                         |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `publication` | Existing publisher receipt with `path`, `index`, `checkpoint`, image `owner` and index `changed` flag                                                            |
+| `payloads`    | Eight immutable `{ path, changed }` receipts keyed by `local`, `shared`, `executions`, `actions`, `actionArchive`, `runArchive`, `currentAssets` and `runAssets` |
+| `contents`    | All eight payloads reopened and verified by the final registered loader                                                                                          |
 
 `publication.changed` reports index publication only. Each payload reports its
 own new file. A matching complete retry leaves every flag false.

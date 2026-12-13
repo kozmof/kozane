@@ -134,7 +134,7 @@ it("installs exact local rows and commits one destination-owned receipt", async 
       f.destination,
       sql`SELECT CAST(last_seen_at AS TEXT),hex(path) FROM taskspace_local`,
     ),
-  ).toEqual([["9007199254740993", Buffer.from("local/🪁\0file").toString("hex").toUpperCase()]]);
+  ).toEqual([["9007199254740993", "6C6F63616C2FF09FAA810066696C65"]]);
   expect(
     await values(
       f.destination,

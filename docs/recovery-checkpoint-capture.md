@@ -10,11 +10,7 @@ Import the helper and its result types from `@kozane/core/recovery`.
 ```ts
 import { captureRecoveryCheckpoint } from "@kozane/core/recovery";
 
-const captured = await captureRecoveryCheckpoint(
-  db,
-  expectedIdentity,
-  readCompletedHistory,
-);
+const captured = await captureRecoveryCheckpoint(db, expectedIdentity, readCompletedHistory);
 ```
 
 ## Capture from canonical action history
@@ -178,9 +174,9 @@ The helper performs no source writes or filesystem work.
 
 The immutable `CapturedRecoveryCheckpoint` result contains two existing shapes.
 
-| Field | Contents |
-| --- | --- |
-| `local` | Local `snapshot` and its `checkpoint` descriptor |
+| Field    | Contents                                                                             |
+| -------- | ------------------------------------------------------------------------------------ |
+| `local`  | Local `snapshot` and its `checkpoint` descriptor                                     |
 | `shared` | Shared history `payload`, reconstructed `projection` and its `checkpoint` descriptor |
 
 Both hashes start after the adapter read transaction and cleanup complete.

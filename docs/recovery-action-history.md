@@ -13,9 +13,7 @@ receiving identity and explicit mode used for staging.
 Call the Node host installer with the destination database and root.
 
 ```ts
-import {
-  installStagedRecoveryActionHistory,
-} from "./lib/server/recovery-action-history-installation.js";
+import { installStagedRecoveryActionHistory } from "./lib/server/recovery-action-history-installation.js";
 
 const installed = await installStagedRecoveryActionHistory({
   db: destination,

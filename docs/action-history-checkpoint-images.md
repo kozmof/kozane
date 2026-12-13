@@ -41,11 +41,11 @@ when they no longer require bytes. Unrelated catalog entries are omitted.
 
 Requirements come from the complete verified contents.
 
-| Manifest | Required image references |
-| --- | --- |
-| Baseline | All baseline row TEXT values |
+| Manifest            | Required image references                                                                                              |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Baseline            | All baseline row TEXT values                                                                                           |
 | Selected effect set | Full before and after row TEXT values, root invocation, actual execution inputs and every original input for that root |
-| Combined checkpoint | Baseline and selected-set requirements plus active local uploads and manifest owners |
+| Combined checkpoint | Baseline and selected-set requirements plus active local uploads and manifest owners                                   |
 
 Original inputs include skipped children and earlier arguments that differ from
 a later execution. Intermediate effects remain required even when the final
@@ -74,7 +74,10 @@ const imageOptions = {
   actionMaxBytes,
   assetMaxBytes,
 };
-const { saved, reservation, retention } = await retainActionHistoryCheckpointAssets(imageOptions, imageCatalog);
+const { saved, reservation, retention } = await retainActionHistoryCheckpointAssets(
+  imageOptions,
+  imageCatalog,
+);
 
 // Choose whether this owner has other obligations before releasing it.
 await releaseAssetManifest(db, priorTransferOwner, "Checkpoint images retained");

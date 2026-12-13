@@ -19,9 +19,7 @@ receiving identity and explicit recovery mode throughout.
 Retain the payloads with the Node host helper.
 
 ```ts
-import {
-  retainRegisteredRecoveryBundleInDestination,
-} from "./lib/server/staged-recovery-bundle.js";
+import { retainRegisteredRecoveryBundleInDestination } from "./lib/server/staged-recovery-bundle.js";
 
 const retained = await retainRegisteredRecoveryBundleInDestination({
   ...sourceOptions,

@@ -30,13 +30,13 @@ trusted selection order and requires strictly increasing sequence values.
 
 Each `SharedRecoveryActionRecord` contains these fields.
 
-| Fields | Retained data |
-| --- | --- |
-| `id`, `rootId`, `parentId` | Original action identity and tree |
-| `kind`, `contractVersion`, `input` | First recorded invocation |
-| `generated` | Complete root provider snapshot or original child frame bindings |
-| `seq` | Positive signed SQLite INTEGER as a canonical decimal string |
-| `hlc`, `deviceId`, `epochId`, `schemaId` | Recorded provenance |
+| Fields                                   | Retained data                                                    |
+| ---------------------------------------- | ---------------------------------------------------------------- |
+| `id`, `rootId`, `parentId`               | Original action identity and tree                                |
+| `kind`, `contractVersion`, `input`       | First recorded invocation                                        |
+| `generated`                              | Complete root provider snapshot or original child frame bindings |
+| `seq`                                    | Positive signed SQLite INTEGER as a canonical decimal string     |
+| `hlc`, `deviceId`, `epochId`, `schemaId` | Recorded provenance                                              |
 
 Keep `seq` as a string, including values beyond JavaScript's safe integer range.
 Values range from `"1"` through `"9223372036854775807"`. Gaps are allowed.

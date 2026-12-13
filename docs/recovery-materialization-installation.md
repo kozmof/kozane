@@ -14,9 +14,7 @@ explicit mode throughout.
 Call the Node installer with the destination database and root.
 
 ```ts
-import {
-  installStagedRecoveryMaterialization,
-} from "./lib/server/recovery-action-history-installation.js";
+import { installStagedRecoveryMaterialization } from "./lib/server/recovery-action-history-installation.js";
 
 const installed = await installStagedRecoveryMaterialization({
   db: destination,

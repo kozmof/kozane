@@ -27,13 +27,13 @@ cannot establish completeness.
 
 Every effect-set record contains these fields.
 
-| Field | Retained data |
-| --- | --- |
-| `id` | Selected effect-set identity |
-| `invocation` | Root `id`, `kind`, `contractVersion` and JSON `input` |
-| `generated` | Complete binding-provider snapshot for that root execution |
+| Field        | Retained data                                                         |
+| ------------ | --------------------------------------------------------------------- |
+| `id`         | Selected effect-set identity                                          |
+| `invocation` | Root `id`, `kind`, `contractVersion` and JSON `input`                 |
+| `generated`  | Complete binding-provider snapshot for that root execution            |
 | `executions` | Actual root and child records, including children with no row effects |
-| `effects` | One attribution record for each selected shared row effect |
+| `effects`    | One attribution record for each selected shared row effect            |
 
 Execution entries use `ActionExecutionRecord` fields. They include invocation
 data, `parentId`, `executionOrd` and the bindings used by that frame. The root

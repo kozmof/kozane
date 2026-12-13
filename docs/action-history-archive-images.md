@@ -45,13 +45,13 @@ existing `payload` and `checkpoint`. The current result matches
 `describeActionHistoryCheckpointAssets` for the same four current sources and
 catalog.
 
-| Result | Required image references |
-| --- | --- |
-| Current assets | Current baseline, selected effects and inputs, current originals and active local requirements |
-| Each archived baseline | All TEXT image references in that run's complete before-state |
-| Each archived effect set | Full before and after row images plus actual root and child inputs |
-| `originalImages` | Every input in the broader original archive, including unselected roots and skipped children |
-| Broader combined manifest | Exact union of current assets, all archived run manifests and `originalImages` |
+| Result                    | Required image references                                                                      |
+| ------------------------- | ---------------------------------------------------------------------------------------------- |
+| Current assets            | Current baseline, selected effects and inputs, current originals and active local requirements |
+| Each archived baseline    | All TEXT image references in that run's complete before-state                                  |
+| Each archived effect set  | Full before and after row images plus actual root and child inputs                             |
+| `originalImages`          | Every input in the broader original archive, including unselected roots and skipped children   |
+| Broader combined manifest | Exact union of current assets, all archived run manifests and `originalImages`                 |
 
 Original inputs remain required when no archived run executes them. An empty
 run inventory may still produce a nonempty broader manifest. Baseline-only

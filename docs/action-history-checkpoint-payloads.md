@@ -190,12 +190,12 @@ The existing file protocol writes canonical UTF-8 bytes to synced exclusive
 temporary files and publishes them without replacing existing evidence. Files
 are saved in dependency order.
 
-| Role | Existing recovery area |
-| --- | --- |
-| Local snapshot | `checkpoints` |
-| Shared row history | `shared-history` |
-| Executions | `executions` |
-| Original actions | `actions` |
+| Role               | Existing recovery area |
+| ------------------ | ---------------------- |
+| Local snapshot     | `checkpoints`          |
+| Shared row history | `shared-history`       |
+| Executions         | `executions`           |
+| Original actions   | `actions`              |
 
 The immutable result contains `checkpoints`, `files` and `changed`. Each file
 entry has `path` and `changed`. The overall flag reports whether any new file

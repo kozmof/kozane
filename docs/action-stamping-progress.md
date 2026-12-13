@@ -690,8 +690,7 @@ the earlier contracts and the same five file recovery registrations.
 Version 6 adds discovered shared identity reattachment on schema 39 with the same
 recovery requirements and earlier contracts unchanged.
 
-Version 7 adds exact-name creation with explicit nullable scope selection on schema
-39. Earlier contracts remain unchanged.
+Version 7 adds exact-name creation with explicit nullable scope selection on schema 39. Earlier contracts remain unchanged.
 
 The public `@kozane/core/actions` entry now exposes opt-in version 3–7 service
 execution, binding providers, composition and replay sessions. Portable capture

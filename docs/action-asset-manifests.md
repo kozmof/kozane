@@ -25,11 +25,11 @@ unsupported byte lengths reject the build. It does not return a partial manifest
 
 Version 1 entries contain these fields.
 
-| Field | Meaning |
-| --- | --- |
-| `name` | Workspace-relative image path |
-| `byteLength` | Integer length from 1 byte through `IMAGE_MAX_BYTES` |
-| `sha256` | SHA-256 digest of the bytes, encoded as lowercase hexadecimal |
+| Field        | Meaning                                                       |
+| ------------ | ------------------------------------------------------------- |
+| `name`       | Workspace-relative image path                                 |
+| `byteLength` | Integer length from 1 byte through `IMAGE_MAX_BYTES`          |
+| `sha256`     | SHA-256 digest of the bytes, encoded as lowercase hexadecimal |
 
 The builder uses Web Crypto and copies read buffers before hashing. It verifies
 byte identity rather than image syntax. Upload validation remains responsible for

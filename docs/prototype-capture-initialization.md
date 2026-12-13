@@ -86,7 +86,11 @@ allocating a validation database or reserving a candidate pin.
 
 ```ts
 const prepared = await prepareCaptureInitialization(
-  db, initialization, createValidationDatabase, catalog, readAsset,
+  db,
+  initialization,
+  createValidationDatabase,
+  catalog,
+  readAsset,
 );
 ```
 
@@ -158,12 +162,12 @@ request, completed and total batch counts, initial staging owner and protection
 state, and any committed candidate's hash, owner and protection state. Returned
 objects and request batches are frozen.
 
-| Phase | Recorded state |
-| --- | --- |
-| `repair-pending` | Requested repair has not committed. |
-| `validation-pending` | Batches are complete and no candidate has committed. |
-| `activation-pending` | A candidate with matching retained protection awaits activation. |
-| `active` | Initialization completed and its epoch remains selected without another blocking transition. |
+| Phase                | Recorded state                                                                               |
+| -------------------- | -------------------------------------------------------------------------------------------- |
+| `repair-pending`     | Requested repair has not committed.                                                          |
+| `validation-pending` | Batches are complete and no candidate has committed.                                         |
+| `activation-pending` | A candidate with matching retained protection awaits activation.                             |
+| `active`             | Initialization completed and its epoch remains selected without another blocking transition. |
 
 Inspection requires the exact staged identity and repair plan. It checks progress,
 guards, empty markers, candidate hashes and image-requirement metadata. Prepared

@@ -748,21 +748,21 @@ they can fall back to a new ID or clock reading.
 The following allocation keys are scoped by the selected contract, handler and
 invocation hierarchy.
 
-| Write | Key passed to the handler's provider |
-| --- | --- |
-| One namespace, partition, layer, scope, scope area, warp, inventory, glue, card or taskspace | `["entity", table]` |
-| Cards supplied as a batch | `["entity", "card", "batch", inputIndex]` |
-| One card's creation time | `["clock", "card", "create"]` |
-| A batch's shared creation time | `["clock", "card", "batch"]` |
-| A card's text update | `["clock", "card", "update", cardId]` |
-| A squash inventory | `["entity", "inventory", "squash", sourceCardId]` |
-| A squash piece | `["entity", "card", "squash", sourceCardId, segmentIndex]` |
-| A squash's shared creation time | `["clock", "card", "squash", sourceCardId]` |
-| One taskspace's shared creation time | `["clock", "taskspace", "create"]` |
-| A taskspace label request | `["clock", "taskspace", "update", taskspaceId]` |
-| Taskspace reattachment with an explicit ID | `["clock", "taskspace", "reattach", taskspaceId]` |
-| An imported card with a missing or zero creation time | `["system.import", "card", cardId, "created_at"]` |
-| A missing destination partition or layer in contract 8 | `["entity", table, "move", targetNamespaceId, JSON.stringify(name)]` |
+| Write                                                                                        | Key passed to the handler's provider                                 |
+| -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| One namespace, partition, layer, scope, scope area, warp, inventory, glue, card or taskspace | `["entity", table]`                                                  |
+| Cards supplied as a batch                                                                    | `["entity", "card", "batch", inputIndex]`                            |
+| One card's creation time                                                                     | `["clock", "card", "create"]`                                        |
+| A batch's shared creation time                                                               | `["clock", "card", "batch"]`                                         |
+| A card's text update                                                                         | `["clock", "card", "update", cardId]`                                |
+| A squash inventory                                                                           | `["entity", "inventory", "squash", sourceCardId]`                    |
+| A squash piece                                                                               | `["entity", "card", "squash", sourceCardId, segmentIndex]`           |
+| A squash's shared creation time                                                              | `["clock", "card", "squash", sourceCardId]`                          |
+| One taskspace's shared creation time                                                         | `["clock", "taskspace", "create"]`                                   |
+| A taskspace label request                                                                    | `["clock", "taskspace", "update", taskspaceId]`                      |
+| Taskspace reattachment with an explicit ID                                                   | `["clock", "taskspace", "reattach", taskspaceId]`                    |
+| An imported card with a missing or zero creation time                                        | `["system.import", "card", cardId, "created_at"]`                    |
+| A missing destination partition or layer in contract 8                                       | `["entity", table, "move", targetNamespaceId, JSON.stringify(name)]` |
 
 Namespace-move keys in version 8 stay the same when replay finds some destination
 names already present. Reuse those rows and retain the original bindings for the

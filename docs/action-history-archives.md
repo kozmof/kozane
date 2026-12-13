@@ -9,15 +9,11 @@ Supply the expected host identity and a trusted selection reader.
 ```ts
 import { captureActionHistoryArchives } from "@kozane/core/recovery";
 
-const captured = await captureActionHistoryArchives(
-  db,
-  expectedIdentity,
-  async (tx) => ({
-    checkpoint: await readBaselineAndMaterialization(tx),
-    originals: await readArchiveOriginalInventory(tx),
-    runs: await readRequiredRunContexts(tx),
-  }),
-);
+const captured = await captureActionHistoryArchives(db, expectedIdentity, async (tx) => ({
+  checkpoint: await readBaselineAndMaterialization(tx),
+  originals: await readArchiveOriginalInventory(tx),
+  runs: await readRequiredRunContexts(tx),
+}));
 ```
 
 The three reader functions in this example belong to the host. Read mutable
@@ -29,11 +25,11 @@ baseline authority or retention policy from transported payloads.
 
 The reader returns an `ActionHistoryArchivesSelection` with three fields.
 
-| Field | Required contents |
-| --- | --- |
+| Field        | Required contents                                                                                   |
+| ------------ | --------------------------------------------------------------------------------------------------- |
 | `checkpoint` | The existing `ActionHistoryCheckpointSelection` with the current baseline and ordered selected sets |
-| `originals` | Ordered `rootIds` and all `actionIds` for those roots, including every current checkpoint root |
-| `runs` | Ordered run entries with `id`, `rootId`, `source`, `baseline`, `effectCount` and `executionCount` |
+| `originals`  | Ordered `rootIds` and all `actionIds` for those roots, including every current checkpoint root      |
+| `runs`       | Ordered run entries with `id`, `rootId`, `source`, `baseline`, `effectCount` and `executionCount`   |
 
 Each run baseline has `id` and a complete `projection`. Supply its exact
 before-state independently of the row effects being loaded. Counts must come

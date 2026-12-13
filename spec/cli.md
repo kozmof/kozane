@@ -781,8 +781,8 @@ Preview an upload using the full filename from `image uploads` or `doctor`. The 
 shows byte length, hash, published and temporary file observations, and whether a card
 references the image. The default is read-only.
 
-| Option | Description |
-| --- | --- |
+| Option    | Description                                                               |
+| --------- | ------------------------------------------------------------------------- |
 | `--apply` | Confirm verified local upload bookkeeping without changing files or cards |
 
 Recovery requires matching published bytes, no temporary file and no recorded filesystem
@@ -806,10 +806,10 @@ prior pin and current disk state for review without repeating installation.
 
 Preview release of a reviewed image upload pin. The default is read-only.
 
-| Option | Description |
-| --- | --- |
+| Option              | Description                                                                                              |
+| ------------------- | -------------------------------------------------------------------------------------------------------- |
 | `--reason <reason>` | Required reason of 1–1000 characters without NUL, trimmed before recording. Malformed Unicode is refused |
-| `--apply` | Release only this upload pin and retain its evidence and decision |
+| `--apply`           | Release only this upload pin and retain its evidence and decision                                        |
 
 Applying records an abandonment time and reason while preserving intent, errors and
 installation evidence. It changes no files or card references and does not run cleanup.
@@ -910,16 +910,16 @@ kozane db recovery inspect ./trusted-recovery-expectations.json --json
 Retain the expectations file independently of the staged artifacts. Supply a
 regular UTF-8 JSON file of at most 1,048,576 bytes with exactly these fields.
 
-| Field | Value |
-| --- | --- |
-| `version` | `1` |
-| `checkpoint` | Independently trusted complete recovery bundle descriptor |
-| `expected` | Originating local recovery identity |
-| `destinationExpected` | Independently chosen receiving identity |
-| `mode` | `complete` or `shared-only` |
-| `localMaxBytes`, `sharedMaxBytes` | Positive safe integer limits for local and shared payloads |
-| `executionMaxBytes`, `actionMaxBytes` | Positive safe integer limits for executions and originals |
-| `actionArchiveMaxBytes`, `runArchiveMaxBytes` | Positive safe integer limits for retained history |
+| Field                                           | Value                                                         |
+| ----------------------------------------------- | ------------------------------------------------------------- |
+| `version`                                       | `1`                                                           |
+| `checkpoint`                                    | Independently trusted complete recovery bundle descriptor     |
+| `expected`                                      | Originating local recovery identity                           |
+| `destinationExpected`                           | Independently chosen receiving identity                       |
+| `mode`                                          | `complete` or `shared-only`                                   |
+| `localMaxBytes`, `sharedMaxBytes`               | Positive safe integer limits for local and shared payloads    |
+| `executionMaxBytes`, `actionMaxBytes`           | Positive safe integer limits for executions and originals     |
+| `actionArchiveMaxBytes`, `runArchiveMaxBytes`   | Positive safe integer limits for retained history             |
 | `assetMaxBytes`, `runAssetMaxBytes`, `maxBytes` | Positive safe integer limits for both manifests and the index |
 
 Identities use `workspaceId`, `deviceId`, `epochId`, `checkpointId` and `schemaId`.
@@ -1105,8 +1105,8 @@ path and whether the operation can be confirmed. Completed mutation previews als
 show the action and any destination or new label. File previews include the action
 and any intended content hash or destination.
 
-| Option | Description |
-| --- | --- |
+| Option    | Description                                                             |
+| --------- | ----------------------------------------------------------------------- |
 | `--apply` | Finish verified database changes and confirm the journal entry together |
 
 An apply call captures journal identity, intent, creation time, state and recorded
@@ -1168,10 +1168,10 @@ Preview abandonment of a reviewed pending local filesystem operation. Use the fu
 operation ID printed by `doctor`. Finish reviewing disk state and any running work before
 applying this decision.
 
-| Option | Description |
-| --- | --- |
+| Option              | Description                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------ |
 | `--reason <reason>` | Required reason of 1–1000 characters, without NUL. Surrounding whitespace is removed |
-| `--apply` | Mark abandoned and retain the reason, timestamp, original intent and error |
+| `--apply`           | Mark abandoned and retain the reason, timestamp, original intent and error           |
 
 The default is read-only. Abandonment leaves files, shared rows and attachments unchanged.
 It does not complete, retry, reverse or cancel filesystem work. Confirmed operations are
@@ -1189,10 +1189,10 @@ Attach a directory on this device to an existing shared taskspace. Accept a full
 unambiguous short taskspace ID. The taskspace must belong to an existing namespace
 and have no directory attachment or pending local operation.
 
-| Option | Required | Description |
-|---|---|---|
-| `--dir <path>` | Yes | Directory to create or adopt. Resolve relative paths from the current directory. Store paths inside the workspace as relative and external paths as absolute. |
-| `--namespace <namespaceId>` | No | Require this full or unambiguous short namespace ID. Defaults to the taskspace's namespace. |
+| Option                      | Required | Description                                                                                                                                                   |
+| --------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--dir <path>`              | Yes      | Directory to create or adopt. Resolve relative paths from the current directory. Store paths inside the workspace as relative and external paths as absolute. |
+| `--namespace <namespaceId>` | No       | Require this full or unambiguous short namespace ID. Defaults to the taskspace's namespace.                                                                   |
 
 An existing target must be an unmarked directory. Symlinks and existing markers are
 refused. The marker leaves the directory user-owned even when this command creates

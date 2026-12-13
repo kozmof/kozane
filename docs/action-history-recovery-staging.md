@@ -12,10 +12,10 @@ Supply a separate destination database with the bundled migrations and an
 existing destination root directory. Keep the originating bundle identity and
 the receiving host identity independently trusted. Choose a mode explicitly.
 
-| Mode | Staged application state | Receiving identity |
-| --- | --- | --- |
-| `complete` | Original local snapshot, then the selected shared projection | All fields match the originating identity |
-| `shared-only` | Selected shared projection without source local attachments | Same workspace, epoch, checkpoint and schema, with an independently chosen device ID |
+| Mode          | Staged application state                                     | Receiving identity                                                                   |
+| ------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| `complete`    | Original local snapshot, then the selected shared projection | All fields match the originating identity                                            |
+| `shared-only` | Selected shared projection without source local attachments  | Same workspace, epoch, checkpoint and schema, with an independently chosen device ID |
 
 The existing one-time installers require an eligible empty destination for their
 first stages. They refuse conflicting receipts, modes, identities and populated
@@ -71,14 +71,14 @@ constraints, exact read-back, image verification and publication checks.
 
 The result is immutable.
 
-| Field | Meaning |
-| --- | --- |
-| `bundle` | Verified staged metadata, destination image owner, original index and all eight original contents |
-| `localChanged` | This attempt installed the complete local snapshot |
-| `sharedChanged` | This attempt installed complete or shared-only shared rows |
-| `imagesChanged` | Image installation changed destination files or protection |
-| `artifactsChanged` | Artifact retention published new files |
-| `changed` | At least one durable phase reported a change |
+| Field              | Meaning                                                                                           |
+| ------------------ | ------------------------------------------------------------------------------------------------- |
+| `bundle`           | Verified staged metadata, destination image owner, original index and all eight original contents |
+| `localChanged`     | This attempt installed the complete local snapshot                                                |
+| `sharedChanged`    | This attempt installed complete or shared-only shared rows                                        |
+| `imagesChanged`    | Image installation changed destination files or protection                                        |
+| `artifactsChanged` | Artifact retention published new files                                                            |
+| `changed`          | At least one durable phase reported a change                                                      |
 
 The returned contents describe the retained original bundle. Current destination
 rows may contain later edits preserved by earlier staging receipts.

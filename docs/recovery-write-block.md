@@ -16,9 +16,7 @@ exact completed state and does not protect an earlier incomplete staging attempt
 Call the Node helper with the same destination options and independent expectations.
 
 ```ts
-import {
-  blockStagedRecoveryWrites,
-} from "./lib/server/recovery-action-history-installation.js";
+import { blockStagedRecoveryWrites } from "./lib/server/recovery-action-history-installation.js";
 
 const blocked = await blockStagedRecoveryWrites({
   db: destination,

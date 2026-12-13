@@ -40,15 +40,15 @@ Use pure helpers directly when a feature only needs a local calculation or previ
 
 Import from these seven entry points. Private module paths are unsupported and may change.
 
-| Entry point               | Purpose                                                                    |
-| ------------------------- | -------------------------------------------------------------------------- |
-| `@kozane/core`            | Domain types, errors, limits, and pure helpers                             |
-| `@kozane/core/database`   | Adapter registration, transactions, service context, and low-level records |
-| `@kozane/core/schema`     | Drizzle tables and relations                                               |
-| `@kozane/core/services`   | Resource operations and domain input validation                            |
-| `@kozane/core/actions` | Opt-in version 3–7 service groups, bindings, composition and recording/replay savepoints |
-| `@kozane/core/migrations` | Migration application, history checks, and schema comparison               |
-| `@kozane/core/recovery` | Shared reconstruction, content binding and projection validation, local snapshot capture, descriptor storage and asset requirements |
+| Entry point               | Purpose                                                                                                                             |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `@kozane/core`            | Domain types, errors, limits, and pure helpers                                                                                      |
+| `@kozane/core/database`   | Adapter registration, transactions, service context, and low-level records                                                          |
+| `@kozane/core/schema`     | Drizzle tables and relations                                                                                                        |
+| `@kozane/core/services`   | Resource operations and domain input validation                                                                                     |
+| `@kozane/core/actions`    | Opt-in version 3–7 service groups, bindings, composition and recording/replay savepoints                                            |
+| `@kozane/core/migrations` | Migration application, history checks, and schema comparison                                                                        |
+| `@kozane/core/recovery`   | Shared reconstruction, content binding and projection validation, local snapshot capture, descriptor storage and asset requirements |
 
 The actions entry exposes version 3–7 service execution for trusted hosts.
 Version 4 adds atomic parsed-card batch creation on schema 39. Use
