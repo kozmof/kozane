@@ -56,14 +56,14 @@ the coverage checks account for every inventory entry.
 
 ### 2. Prove capture and restoration on every adapter
 
-- [ ] P2-01 Complete the persistent `BEFORE` capture and unconstrained projection
+- [x] P2-01 Complete the persistent `BEFORE` capture and unconstrained projection
       gate on native, Node WASM and browser adapters. Require the full fixed suite
       inventory without skipped, missing or focused suites. Obtain browser runtime
       results from CI and verify `foreign_keys` and `recursive_triggers` at runtime.
       The [fixed adapter gate](action-capture-prototype.md#run-the-checks) includes
-      projection, connection, execution and replay checks. Native and Node WASM pass
-      and run in the verification plan. Browser CI must be rerun after the recovery
-      test portability fixes.
+      projection, connection, execution and replay checks. Native, Node WASM and
+      Chromium passed CI for `4572336c`, including runtime connection flags and the
+      fixed suite inventory. New capture changes remain subject to those CI gates.
 - [x] P2-02 Prove exact capture, reconstruction and installation together. Cover
       signed 64-bit integers without JavaScript number conversion, storage classes,
       finite REAL bits, NULL, Unicode, embedded NUL characters and blobs. Refuse
@@ -71,11 +71,15 @@ the coverage checks account for every inventory entry.
       application data. Refuse activation if an adapter fails the codec contract.
       Evidence is in the [codec compatibility checks](../packages/kozane/src/db/api/action-codec-compatibility.test.ts)
       and [exact installation checks](action-capture-prototype.md#reconstruct-and-verify-installation).
-      Native and Node WASM pass. Browser runtime results remain part of P2-01.
+      Native, Node WASM and browser runtime checks passed as part of P2-01.
 - [ ] P2-03 Verify nested triggers, repeated updates, foreign-key cascades and
       intermediate row images under different trigger creation orders. Restrict
       mutating business triggers to `AFTER` execution. Refuse primary-key changes and
       unsupported skipped-write behavior.
+      The [trigger admission and ordering checks](action-capture-prototype.md#business-trigger-policy)
+      cover independent capture and business trigger creation orders, exact intermediate
+      images, primary keys and skipped or replacement writes. Native and Node WASM
+      pass. The new browser cases must pass CI before closing this task.
 - [ ] P2-04 Connect [durable history](action-history-storage.md) to production
       capture and enrollment after the adapter gate passes. Verify unstamped raw
       writes fail and marker cleanup survives success, rollback and failed commit.

@@ -18,6 +18,13 @@ import {
   type ProjectionEffect,
 } from "../../../../core/src/actions/projection.js";
 import { captureRecoveryDestinationRows } from "../../../../core/src/actions/recovery-destination.js";
+import {
+  requireCaptureTriggerPolicy,
+  ActionTriggerPolicyError,
+} from "../../../../core/src/actions/trigger-policy.js";
+import { normalizeSchemaSql } from "../../../../core/src/migrations/schema-reader.js";
+import { canonicalSchemaManifest } from "../../../../core/src/generated/schema-manifest.js";
+import { sharedRecoveryPlan } from "../../../../core/src/actions/shared-recovery.js";
 
 // Fixture identifiers contain no question marks. Production integration will use driver bindings.
 function statement(value: InstallationValue): SQL {
@@ -63,7 +70,7 @@ async function effects(db: DB | Tx): Promise<ProjectionEffect[]> {
     after: after === null ? null : decodeCapturedRow(after as string),
   }));
 }
-async function setup(reverse = false) {
+async function setup(reverse = false, reverseBusiness = false) {
   const db = await createTestDB();
   await db.run(sql`PRAGMA foreign_keys=ON`);
   await db.run(sql`PRAGMA recursive_triggers=ON`);
@@ -105,10 +112,14 @@ async function setup(reverse = false) {
   const installBusiness = async () => {
     await db.run(sql`CREATE TRIGGER parent_child AFTER INSERT ON probe_parent WHEN NEW.id='auto' AND (SELECT mode FROM probe_context)='record'
       BEGIN INSERT INTO probe_row VALUES('auto-child',NEW.id,1); END`);
-    await db.run(sql`CREATE TRIGGER row_add AFTER INSERT ON probe_row WHEN NEW.id='auto-child' AND (SELECT mode FROM probe_context)='record'
-      BEGIN UPDATE probe_row SET value=value+1 WHERE id=NEW.id; END`);
-    await db.run(sql`CREATE TRIGGER row_multiply AFTER INSERT ON probe_row WHEN NEW.id='auto-child' AND (SELECT mode FROM probe_context)='record'
-      BEGIN UPDATE probe_row SET value=value*3 WHERE id=NEW.id; END`);
+    const rowTriggers = [
+      sql`CREATE TRIGGER row_add AFTER INSERT ON probe_row WHEN NEW.id='auto-child' AND (SELECT mode FROM probe_context)='record'
+      BEGIN UPDATE probe_row SET value=value+1 WHERE id=NEW.id; END`,
+      sql`CREATE TRIGGER row_multiply AFTER INSERT ON probe_row WHEN NEW.id='auto-child' AND (SELECT mode FROM probe_context)='record'
+      BEGIN UPDATE probe_row SET value=value*3 WHERE id=NEW.id; END`,
+    ];
+    for (const trigger of reverseBusiness ? rowTriggers.reverse() : rowTriggers)
+      await db.run(trigger);
   };
   if (reverse) {
     await installBusiness();
@@ -139,6 +150,89 @@ async function root<T>(db: DB, operation: (tx: Tx) => Promise<T>): Promise<T> {
     return value;
   });
 }
+
+it("admits canonical business triggers with validation-only BEFORE guards", () => {
+  requireCaptureTriggerPolicy(
+    canonicalSchemaManifest,
+    sharedRecoveryPlan.loadOrder.map((table) => table.name),
+  );
+  const definition =
+    "create trigger policy before insert on probe_row begin select raise(abort, 'UPDATE; INSERT OR IGNORE'); end";
+  requireCaptureTriggerPolicy(
+    [{ type: "trigger", name: "policy", table: "probe_row", sql: normalizeSchemaSql(definition) }],
+    ["probe_row"],
+  );
+  requireCaptureTriggerPolicy(
+    [
+      {
+        type: "trigger",
+        name: "policy",
+        table: "probe_row",
+        sql: normalizeSchemaSql(
+          "CREATE TRIGGER policy AFTER INSERT ON probe_row BEGIN UPDATE probe_row SET value=replace(value, 'old', 'new') WHERE id=NEW.id; END",
+        ),
+      },
+    ],
+    ["probe_row"],
+  );
+});
+
+it.each([
+  "BEFORE INSERT ON probe_row BEGIN UPDATE probe_row SET value=2 WHERE id=NEW.id; END",
+  "BEFORE INSERT ON probe_row WHEN NEW.after=1 BEGIN UPDATE probe_row SET value=2 WHERE id=NEW.id; END",
+  "BEFORE UPDATE ON probe_row BEGIN DELETE FROM probe_row WHERE id=OLD.id; END",
+  "BEFORE DELETE ON probe_row BEGIN INSERT INTO probe_row VALUES('new',NULL,1); END",
+  "AFTER INSERT ON probe_row BEGIN SELECT RAISE(IGNORE); END",
+  "AFTER INSERT ON probe_row WHEN RAISE(IGNORE) BEGIN SELECT 1; END",
+  "BEFORE UPDATE ON probe_row BEGIN SELECT RAISE(IGNORE); END",
+  "AFTER INSERT ON probe_row BEGIN INSERT OR IGNORE INTO probe_row VALUES('new',NULL,1); END",
+  "AFTER INSERT ON probe_row BEGIN UPDATE OR IGNORE probe_row SET value=1; END",
+  "AFTER INSERT ON probe_row BEGIN INSERT OR REPLACE INTO probe_row VALUES('new',NULL,1); END",
+  "AFTER INSERT ON probe_row BEGIN REPLACE INTO probe_row VALUES('new',NULL,1); END",
+  "AFTER INSERT ON probe_row BEGIN INSERT INTO probe_row VALUES('new',NULL,1) ON CONFLICT DO NOTHING; END",
+])("refuses unsafe business trigger policy %s", (definition) => {
+  expect(() =>
+    requireCaptureTriggerPolicy(
+      [
+        {
+          type: "trigger",
+          name: "policy",
+          table: "probe_row",
+          sql: normalizeSchemaSql(`CREATE TRIGGER policy ${definition}`),
+        },
+      ],
+      ["probe_row"],
+    ),
+  ).toThrow(ActionTriggerPolicyError);
+});
+
+it("refuses incomplete shared trigger definitions while excluding capture bookkeeping", () => {
+  const incomplete = { type: "trigger", name: "policy", table: "probe_row", sql: null };
+  expect(() => requireCaptureTriggerPolicy([incomplete], ["probe_row"])).toThrow(
+    "complete trigger",
+  );
+  requireCaptureTriggerPolicy([{ ...incomplete, table: "capture_bookkeeping" }], ["probe_row"]);
+});
+
+it("reads timing after qualified names and IF NOT EXISTS without treating identifiers as timing", () => {
+  const manifest = (definition: string) => [
+    { type: "trigger", name: "after", table: "probe_row", sql: normalizeSchemaSql(definition) },
+  ];
+  requireCaptureTriggerPolicy(
+    manifest(
+      "CREATE TRIGGER IF NOT EXISTS main.after AFTER UPDATE ON probe_row BEGIN UPDATE probe_row SET value=1 WHERE id=NEW.id; END",
+    ),
+    ["probe_row"],
+  );
+  expect(() =>
+    requireCaptureTriggerPolicy(
+      manifest(
+        "CREATE TRIGGER IF NOT EXISTS main.after BEFORE UPDATE ON probe_row BEGIN UPDATE probe_row SET value=1 WHERE id=NEW.id; END",
+      ),
+      ["probe_row"],
+    ),
+  ).toThrow(ActionTriggerPolicyError);
+});
 
 it("captures and installs full storage classes without driver coercion", async () => {
   const db = await setup();
@@ -233,10 +327,14 @@ it("reconstructs a temporary foreign-key violation before applying the complete 
   expect(intermediate.rows("probe_parent")).toEqual([]);
 });
 
-it.each([false, true])(
-  "orders BEFORE effects across nested business triggers and FK cascades (reverse=%s)",
-  async (reverse) => {
-    const db = await setup(reverse);
+it.each(
+  [false, true].flatMap((reverse) =>
+    [false, true].map((reverseBusiness) => ({ reverse, reverseBusiness })),
+  ),
+)(
+  "orders BEFORE effects across nested business triggers and FK cascades (capture=$reverse, business=$reverseBusiness)",
+  async ({ reverse, reverseBusiness }) => {
+    const db = await setup(reverse, reverseBusiness);
     await root(db, async (tx) => {
       await tx.run(sql`INSERT INTO probe_parent VALUES('auto')`);
       await tx.run(sql`UPDATE probe_row SET value=value+10 WHERE id='auto-child'`);
@@ -250,6 +348,27 @@ it.each([false, true])(
       ["probe_row", "U"],
       ["probe_row", "U"],
     ]);
+    const child = first.filter((effect) => effect.table === "probe_row");
+    expect(child[0].after!.value).toEqual(["integer", "1"]);
+    for (let index = 1; index < child.length; index++)
+      expect(child[index].before).toEqual(child[index - 1].after);
+    // SQLite does not promise a relative order for sibling business triggers.
+    // Both legal orders must retain each intermediate image and the final direct update.
+    const changes = child
+      .slice(1)
+      .map((effect) => [effect.before!.value[1], effect.after!.value[1]]);
+    expect([
+      [
+        ["1", "2"],
+        ["2", "6"],
+        ["6", "16"],
+      ],
+      [
+        ["1", "3"],
+        ["3", "4"],
+        ["4", "14"],
+      ],
+    ]).toContainEqual(changes);
     const materialized = baseline.apply(first);
     expect(materialized.rows("probe_row")).toEqual(
       await capture(db, "probe_row", tables[1].columns),

@@ -465,6 +465,8 @@ it.each([
   "migration",
   "primary-key",
   "ignored-insert",
+  "ignored-update",
+  "replacement-insert",
   "connection",
 ])("refuses %s interference and removes temporary capture state on rollback", async (fault) => {
   const f = await custom(async ({ context }, raw) => {
@@ -488,6 +490,14 @@ it.each([
       if (fault === "connection") await raw.run(sql`PRAGMA recursive_triggers=OFF`);
       if (fault === "ignored-insert")
         await raw.run(sql`INSERT OR IGNORE INTO namespace VALUES('n','Skipped',0)`);
+      if (fault === "ignored-update") {
+        await raw.run(
+          sql`INSERT INTO layer(id,namespace_id,name,is_default) VALUES('other','n','Other',0)`,
+        );
+        await raw.run(sql`UPDATE OR IGNORE layer SET name='Base' WHERE id='other'`);
+      }
+      if (fault === "replacement-insert")
+        await raw.run(sql`INSERT OR REPLACE INTO namespace VALUES('n','Replaced',1)`);
     }),
     before = await state(f.db);
   await expect(f.run()).rejects.toThrow();

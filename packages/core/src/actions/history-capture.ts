@@ -3,6 +3,8 @@ import { sql } from "drizzle-orm";
 import type { Tx } from "../database.js";
 import { isDatabaseHandle } from "../database-handles.js";
 import { migrations } from "../generated/migrations.js";
+import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
+import { requireCaptureTriggerPolicy } from "./trigger-policy.js";
 import { normalizeSchemaSql } from "../migrations/schema-reader.js";
 import { array, fields, id, integer, invocation } from "./recovery-action-data.js";
 import { actionBindingPath, type ActionBindingMap } from "./bindings.js";
@@ -347,6 +349,10 @@ export function createActionHistoryCaptureHooks(
         rootId = entry.id;
         await configureActionConnection((query) => tx.values(sql.raw(query)));
         await requireRecoveryDestinationSchema(tx);
+        requireCaptureTriggerPolicy(
+          canonicalSchemaManifest,
+          sharedRecoveryPlan.loadOrder.map((table) => table.name),
+        );
         try {
           activated = (await requireRecoveryCaptureAdmission(tx, metadata, source)) === true;
         } catch (error) {

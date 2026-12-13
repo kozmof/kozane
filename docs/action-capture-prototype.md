@@ -1,8 +1,8 @@
 # Action capture prototype
 
 The prototype tests persistent row capture and exact installation on libsql and
-SQLite WASM. Production stamping remains disabled. The browser check must pass
-before production stamping is enabled.
+SQLite WASM. The native, Node WASM and browser gates passed CI for `4572336c`.
+Production stamping remains disabled while production integration is completed.
 
 ## Run the checks
 
@@ -65,7 +65,7 @@ the browser gate after Chromium installation and before package preparation.
 CI merges six source coverage shards per Node version before checking the native
 inventory and global coverage thresholds. Package and WASM checks run alongside
 the source shards. See [parallel CI verification](verification.md#parallel-ci-verification).
-Browser runtime results remain required before P2-01 can close.
+That CI run closes P2-01. New capture changes still require the browser gate.
 
 These suites cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
@@ -255,9 +255,9 @@ CI runs the browser gate after installing Chromium and
 before preparing browser package fixtures. Full local release preparation also
 runs the browser gate unless browser checks are explicitly skipped.
 
-Native and Node WASM checks pass locally. Browser runtime verification is assigned
-to CI and remains pending. Production activation remains gated until an actual
-browser run passes for the tested revision.
+Native, Node WASM and browser checks passed CI for `4572336c`. Browser runtime
+verification continues in CI. Production activation also requires the remaining
+integration tasks in the [completion checklist](action-stamping-tasks.md).
 
 The test fixture also exercises [durable epoch transitions](prototype-epoch-transitions.md).
 Migration progress survives restarts, committed repair is not repeated and
@@ -300,7 +300,30 @@ The `probe_context` and `probe_effect` tables belong only to test databases.
 They are not migrations or the production action log format. The fixture and
 opt-in action scopes use the shared connection configuration and verification
 helpers. Node hosts, the WASM parity adapter and the restoration worker also
-configure both flags. Browser runtime verification remains pending.
+configure both flags. Those runtime checks passed the browser CI gate for `4572336c`.
+
+## Business trigger policy
+
+Canonical action capture checks the admitted main-schema business triggers before
+installing its temporary capture guards. Business triggers that write rows must
+run `AFTER` the original write. Validation-only `BEFORE` guards may abort invalid
+writes. The temporary capture guards record row images and ownership separately.
+
+Admission refuses `RAISE(IGNORE)`, `INSERT OR IGNORE`, `UPDATE OR IGNORE`,
+replacement writes and trigger UPSERT clauses. SQLite documents
+[undefined effects from mutating BEFORE triggers and abandoned writes from RAISE(IGNORE)](https://www.sqlite.org/lang_createtrigger.html#cautions_on_the_use_of_before_triggers).
+Normal action inserts also refuse ORM conflict clauses. Final projection checks
+roll back unsupported skipped or replacement raw writes with the rest of the root.
+
+The [capture suite](../packages/kozane/src/db/api/action-capture.test.ts) varies
+capture guard creation and sibling business trigger creation independently. It
+checks the full row-image chain through nested inserts, repeated updates and
+foreign-key cascades, then reconstructs and installs the exact result. It accepts
+either sibling trigger execution order. The
+[canonical capture suite](../packages/kozane/src/db/api/action-history-capture.test.ts)
+also requires rollback of ignored updates and replacement inserts, including
+history, ownership markers and temporary capture state. Both suites belong to
+every fixed adapter gate.
 
 ## Capture real service actions
 
@@ -378,8 +401,8 @@ P2-04 and phase 4.
 
 The fixed adapter inventory also requires the tagged row codec and restoration
 planning suites. The planner checks the 12 shared application tables and excludes
-history, local metadata and recovery authority tables. Browser runtime verification
-remains part of P2-01.
+history, local metadata and recovery authority tables. Those checks passed the
+browser CI gate for `4572336c` as part of P2-01.
 
 The corpus includes signed 64-bit limits, integers outside the JavaScript safe
 range, integral REAL values, signed zeros, subnormal boundaries, maximum finite
