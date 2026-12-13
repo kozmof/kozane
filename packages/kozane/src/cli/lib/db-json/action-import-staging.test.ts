@@ -321,9 +321,18 @@ it.each([false, true])(
   async (rollback) => {
     await seedLocalState();
     const before = await localState();
-    expect(Object.values(before).every((rows) => Array.isArray(rows) && rows.length === 1)).toBe(
-      true,
-    );
+    // Live execution and activation authority must start empty for an application import.
+    const emptyAuthority = new Set([
+      "recovery_materialization_installation",
+      "recovery_write_block",
+      "action_capture_scope",
+      "recovery_epoch_activation",
+      "recovery_materialization",
+    ]);
+    for (const [name, rows] of Object.entries(before)) {
+      expect(Array.isArray(rows), name).toBe(true);
+      expect(rows, name).toHaveLength(emptyAuthority.has(name) ? 0 : 1);
+    }
     await db.insert(namespaceTable).values({ id: "old", name: "Existing", isDefault: true });
     const staged = await stage();
     expect(await localState()).toEqual(before);

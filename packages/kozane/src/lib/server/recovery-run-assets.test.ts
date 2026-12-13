@@ -45,6 +45,8 @@ import {
 vi.mock("./run-archive-asset-payload.js", async (original) => ({
   ...(await original<typeof import("./run-archive-asset-payload.js")>()),
 }));
+// Durable file setup and verification also run with V8 coverage in CI.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 let root: string,
   db: Awaited<ReturnType<typeof factory>>,
   source: Awaited<ReturnType<typeof runArchiveAssetFixture>>,

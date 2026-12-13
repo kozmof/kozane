@@ -37,6 +37,8 @@ vi.mock("node:fs/promises", async (original) => ({
 vi.mock("@kozane/core/recovery", async (original) => ({
   ...(await original<typeof import("@kozane/core/recovery")>()),
 }));
+// Durable file setup and verification also run with V8 coverage in CI.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 let root: string;
 let db: Awaited<ReturnType<typeof factory>>;
 let source: Awaited<ReturnType<typeof runArchiveAssetFixture>>;

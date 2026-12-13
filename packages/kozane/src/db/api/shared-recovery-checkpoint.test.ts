@@ -82,6 +82,10 @@ async function fixture() {
 const database = async () => (await createTestDB()) as unknown as DB;
 // Retain earlier schema vectors when adding new bundled migrations.
 const vectors: Record<string, { byteLength: number; sha256: string }> = {
+  "0046_explicit_card_timestamps": {
+    byteLength: 1548,
+    sha256: "4cad7547e55736ad67ae75c9dc431826f7fa55b7dee1df4318bdc0422f8920b6",
+  },
   "0039_shared_only_recovery_installation": {
     byteLength: 1566,
     sha256: "6812bba41dbb60d293e49195e4a015313496c224a9079f246445fa9bb34b1fe6",
@@ -138,6 +142,10 @@ const vectors: Record<string, { byteLength: number; sha256: string }> = {
 
 it("binds canonical UTF-8 history bytes, counts and checkpoint identity to an independent SHA-256 vector", async () => {
   const f = await fixture();
+  expect(
+    vectors[identity.schemaId],
+    `Missing canonical vector for ${identity.schemaId}`,
+  ).toBeDefined();
   expect(f.checkpoint).toEqual({ version: 1, identity, selection, ...vectors[identity.schemaId] });
   const json = JSON.stringify(f.payload);
   expect(f.checkpoint.byteLength).toBeGreaterThan(json.length);

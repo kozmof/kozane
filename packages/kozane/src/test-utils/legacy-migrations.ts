@@ -1,10 +1,20 @@
 /** Remove durable history only when constructing historical migration fixtures. */
 import { canonicalSchemaManifest } from "../../../core/src/generated/schema-manifest.js";
+import { migrations } from "../../../core/src/generated/migrations.js";
+const legacyTimestampTrigger = migrations
+  .find(({ idx }) => idx === 19)!
+  .statements.find((statement) =>
+    statement.includes("CREATE TRIGGER `card_stamp_missing_timestamps`"),
+  )!;
 export const UNDO_RECOVERY_WRITE_GUARDS_SQL = canonicalSchemaManifest
   .filter((entry) => entry.type === "trigger" && entry.name.startsWith("recovery_write_block_"))
   .map((entry) => `DROP TRIGGER "${entry.name}"`);
 export const UNDO_ACTION_HISTORY_SQL = [
   ...UNDO_RECOVERY_WRITE_GUARDS_SQL,
+  // Schema 46's timestamp admission references action_context. Restore the
+  // historical trigger before removing that table or rebuilding older schemas.
+  "DROP TRIGGER card_stamp_missing_timestamps",
+  legacyTimestampTrigger,
   "DROP TABLE action_context",
   "DROP TABLE action_effect",
   "DROP TABLE action_execution",

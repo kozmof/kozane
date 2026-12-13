@@ -43,6 +43,8 @@ import {
 } from "./recovery-checkpoint-images.js";
 import { collectUnusedImages } from "./image-assets.js";
 
+// Multi-file retention and validation also run with V8 coverage in CI.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 let root: string;
 const identity = (stat: BigIntStats) => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs];
 async function sourceState() {

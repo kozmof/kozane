@@ -33,6 +33,10 @@ const keys = {
 const selected = { baselineId: "baseline", effectSetIds: ["origin-a", "origin-b"] };
 // Independently hashed canonical vectors. Retain older records when the bundled schema changes.
 const vectors: Record<string, { byteLength: number; sha256: string }> = {
+  "0046_explicit_card_timestamps": {
+    byteLength: 1079,
+    sha256: "d6f299acc5073d1b119b4f11a7253879153ab3a1b173edc2d7b2e6ad629604a7",
+  },
   "0039_shared_only_recovery_installation": {
     byteLength: 1088,
     sha256: "8b9649910c74258f1ce54e3c8a2f0e56f1c26d1467eafa8e5395138e81dc3144",
@@ -103,6 +107,7 @@ async function fixture() {
 it("binds canonical UTF-8 snapshot bytes to a SHA-256 descriptor", async () => {
   const f = await fixture();
   const canonical = JSON.stringify(f.snapshot);
+  expect(vectors[keys.schemaId], `Missing canonical vector for ${keys.schemaId}`).toBeDefined();
   expect(f.checkpoint).toEqual({
     version: 1,
     identity: keys,
