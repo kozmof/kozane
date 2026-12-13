@@ -18,6 +18,7 @@ import * as recovery from "@kozane/core/recovery";
 import { migrateNodeDatabase } from "../../db/tx.js";
 import { runArchiveAssetFixture } from "../../test-utils/run-archive-assets.js";
 import { openDb } from "../../db/client.js";
+import { createRecoveryValidationFactory } from "../../test-utils/recovery-validation-database.js";
 import { identity, clone, manifest } from "../../test-utils/retained-recovery-assets.js";
 import * as localLoader from "./local-recovery-payload.js";
 import * as sharedLoader from "./shared-recovery-payload.js";
@@ -51,8 +52,9 @@ const key = {
 };
 let mainDatabase: Awaited<ReturnType<typeof openDb>> | undefined;
 const validationDatabases: Awaited<ReturnType<typeof openDb>>[] = [];
+const openValidationDb = createRecoveryValidationFactory();
 const factory = async () => {
-  const opened = await openDb(":memory:");
+  const opened = await openValidationDb();
   validationDatabases.push(opened);
   return opened.db;
 };

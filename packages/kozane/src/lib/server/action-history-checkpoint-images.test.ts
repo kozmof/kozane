@@ -1,4 +1,5 @@
-import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, expect, it, vi, onTestFinished } from "vitest";
+import { createRecoveryValidationFactory } from "../../test-utils/recovery-validation-database.js";
 import * as fs from "node:fs/promises";
 import { existsSync, type BigIntStats } from "node:fs";
 import { createHash } from "node:crypto";
@@ -46,6 +47,12 @@ import { collectUnusedImages } from "./image-assets.js";
 // Multi-file retention and validation also run with V8 coverage in CI.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 let root: string;
+const openValidationDb = createRecoveryValidationFactory();
+const createValidationDatabase = async () => {
+  const opened = await openValidationDb();
+  onTestFinished(opened.close);
+  return opened.db;
+};
 const identity = (stat: BigIntStats) => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs];
 async function sourceState() {
   const client = createClient({ url: `file:${join(root, "catalog.sqlite")}`, intMode: "bigint" });
@@ -154,7 +161,7 @@ async function fixture(later?: "rebase", saveAssets = true) {
     root,
     db,
     expected: source.checkpoints.local.identity,
-    createValidationDatabase: () => createTestDB(),
+    createValidationDatabase,
   };
   await saveRegisteredActionHistoryCheckpointPayloads({
     ...common,

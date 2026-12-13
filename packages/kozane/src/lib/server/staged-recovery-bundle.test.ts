@@ -13,6 +13,7 @@ import * as recovery from "@kozane/core/recovery";
 import { migrateNodeDatabase } from "../../db/tx.js";
 import { runArchiveAssetFixture } from "../../test-utils/run-archive-assets.js";
 import { openDb } from "../../db/client.js";
+import { createRecoveryValidationFactory } from "../../test-utils/recovery-validation-database.js";
 import { localImageUploadTable } from "../../db/schema.js";
 import { identity, filename } from "../../test-utils/retained-recovery-assets.js";
 import { collectUnusedImages, storeImage } from "./image-assets.js";
@@ -50,8 +51,9 @@ let uploads: (typeof localImageUploadTable.$inferSelect)[];
 const stage = { kind: "transfer" as const, id: "stage" };
 let mainDatabase: Awaited<ReturnType<typeof openDb>> | undefined;
 const validationDatabases: Awaited<ReturnType<typeof openDb>>[] = [];
+const openValidationDb = createRecoveryValidationFactory();
 const factory = async () => {
-  const opened = await openDb(":memory:");
+  const opened = await openValidationDb();
   validationDatabases.push(opened);
   return opened.db;
 };

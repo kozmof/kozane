@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi, onTestFinished } from "vitest";
+import { createRecoveryValidationFactory } from "../../test-utils/recovery-validation-database.js";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -47,6 +48,7 @@ import {
 vi.mock("./retained-recovery-asset-payload.js", async (original) => ({
   ...(await original<typeof import("./retained-recovery-asset-payload.js")>()),
 }));
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 let root: string,
   db: Awaited<ReturnType<typeof createTestDB>>,
   source: Awaited<ReturnType<typeof retainedRecoveryAssetFixture>>,
@@ -55,7 +57,12 @@ let uploads: (typeof localImageUploadTable.$inferSelect)[];
 const required = [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 const stage = { kind: "transfer" as const, id: "stage" };
 const owner = () => registeredLocalRecoveryImageOwner(identity);
-const factory = () => createTestDB();
+const openValidationDb = createRecoveryValidationFactory();
+const factory = async () => {
+  const opened = await openValidationDb();
+  onTestFinished(opened.close);
+  return opened.db;
+};
 const file = (n: number) => join(imageDirectory(root), uploads[n].filename);
 function checkpoints() {
   const retained = source.binding.checkpoint,
