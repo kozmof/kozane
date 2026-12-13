@@ -46,8 +46,10 @@ all five phases before enabling mandatory guards and preparing the PR.
   preserve historical timestamps during exact restoration.
   Evidence is in [migration 46](../drizzle/0046_explicit_card_timestamps.sql) and the
   [adapter migration and restoration checks](../packages/kozane/src/db/api/card-timestamp-migration.test.ts).
-- [ ] P1-04 Verify complete envelopes, changed replay branches, import timestamp
+- [x] P1-04 Verify complete envelopes, changed replay branches, import timestamp
   normalization and versioned contract compatibility across the covered writers.
+  Evidence is in the [cross-version replay checks](../packages/kozane/src/db/api/action-contract-compatibility.test.ts)
+  and the [writer coverage evidence](action-contract-inventory.md#coverage-evidence).
 
 Done when every writer has an explicit contract or local recovery boundary and
 the coverage checks account for every inventory entry.

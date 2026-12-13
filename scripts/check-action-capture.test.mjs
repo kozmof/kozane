@@ -12,6 +12,9 @@ import {
 
 test("all adapters retain the complete capture, restoration, asset and epoch gate", () => {
   assert.ok(Object.isFrozen(captureSuites));
+  assert.ok(
+    captureSuites.includes("packages/kozane/src/db/api/action-contract-compatibility.test.ts"),
+  );
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/card-timestamp-migration.test.ts"));
   assert.ok(
     captureSuites.includes("packages/kozane/src/db/api/taskspace-exact-creation-action.test.ts"),
@@ -30,7 +33,7 @@ test("all adapters retain the complete capture, restoration, asset and epoch gat
   );
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/taskspace-removal-action.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/taskspace-action.test.ts"));
-  assert.equal(new Set(captureSuites).size, 79);
+  assert.equal(new Set(captureSuites).size, 80);
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/recovery-action-history.test.ts"));
   assert.ok(
     captureSuites.includes("packages/kozane/src/db/api/action-history-recovery-bundle.test.ts"),

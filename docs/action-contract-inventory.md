@@ -190,6 +190,30 @@ or become shared action kinds. P3-04 and P5-01 cover enforcement and host covera
 checks this table against all eight contract versions and the real service
 registries. It verifies complete routing and body presence, rejects malformed
 envelopes and prevents older versions from admitting later kinds. Service,
-capture and host workflow tests remain responsible for execution and recovery.
-Passing this inventory check does not activate stamping or complete production
-routing, local journal integration or restoration verification.
+capture and host workflow tests cover execution and recovery.
+
+[`action-contract-compatibility.test.ts`](../packages/kozane/src/db/api/action-contract-compatibility.test.ts)
+checks malformed envelopes through the real registries for versions 1–8. It
+verifies that incompatible versions and schemas leave SQL and binding sources
+untouched. Persisted roots select their recorded registry and reuse their clocks
+when replay changes the card edit branch. Later rebase and authoritative effect
+sets preserve the original invocation, bindings and origin effects.
+
+The same portable suite checks imported cards with missing, zero and supplied
+timestamps for versions 3–8. Distinct clocks remain attached to card IDs when the
+handler processes a reversed working copy of the imported rows. Original input
+and local attachment metadata remain intact. The suite is required by the fixed
+native, Node WASM and browser capture gates. Browser runtime verification runs in CI.
+
+Writer execution coverage includes
+[`action-service-registry.test.ts`](../packages/kozane/src/db/api/action-service-registry.test.ts)
+for every syncable version 1 kind,
+[`action-taskspace-v2.test.ts`](../packages/kozane/src/db/api/action-taskspace-v2.test.ts)
+for shared taskspace lifecycle semantics and
+[`action-import-registry.test.ts`](../packages/kozane/src/db/api/action-import-registry.test.ts)
+for registered import and composition replay. The
+[binding audit](action-execution-scopes.md#invocations-and-allocations) links
+allocation and later-version writer checks.
+
+These checks complete phase 1 contract verification. Production routing, local
+journal integration and restoration verification remain in phases 2–5.
