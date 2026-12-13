@@ -119,6 +119,13 @@ export {
   type ActionHistoryCaptureOptions,
   type ActionHistoryCaptureReceipt,
 } from "./actions/history-capture.js";
+export {
+  enrollEmptyActionWorkspace,
+  readActionWorkspaceEnrollment,
+  ActionWorkspaceEnrollmentError,
+  type ActionWorkspaceIdentity,
+  type ActionWorkspaceEnrollment,
+} from "./actions/workspace-enrollment.js";
 export { composeActionsV3 } from "./actions/composition-v3.js";
 export {
   defineCompositionReader,

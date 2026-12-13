@@ -53,9 +53,9 @@ describe.each(versions)("contract version $registry.contractVersion", ({ contrac
   it("supports the complete audited schema range and refuses both boundaries", () => {
     const first = firstSchemas[registry.contractVersion - 1];
     expect(registry.supportsSchema(first - 1)).toBe(false);
-    for (let schema = first; schema <= 46; schema++)
+    for (let schema = first; schema <= 47; schema++)
       expect(registry.supportsSchema(schema), `schema ${schema}`).toBe(true);
-    expect(registry.supportsSchema(47)).toBe(false);
+    expect(registry.supportsSchema(48)).toBe(false);
   });
 
   it("admits complete original envelopes and preserves historical handler eligibility", () => {

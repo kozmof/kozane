@@ -4,6 +4,10 @@ Schema 40 adds durable action history tables. Application writes continue to use
 in-memory groups unless a trusted host supplies persistent capture. This migration
 does not install application capture triggers, enroll a workspace or activate sync.
 
+Schema 47 adds explicit [empty-workspace enrollment](action-workspace-enrollment.md).
+Its persistent guards admit shared writes through canonical capture with matching
+workspace, device and epoch metadata. Ordinary workspaces remain unenrolled.
+
 ## Stored records
 
 | Table               | Purpose                                                                                                                                   |
@@ -108,7 +112,8 @@ function return still requires the caller's commit to succeed. The writer accept
 an existing transaction and refuses an ordinary database handle. It does not
 allocate identities or clocks, install capture triggers, enroll a workspace or
 track handler entry while handlers run. Use the public capture hooks below to
-collect effects during handler execution. Workspace enrollment remains pending.
+collect effects during handler execution. Explicit empty-workspace enrollment is
+available. Populated baseline enrollment remains in phase 4.
 
 ## Publish later execution sets
 
@@ -192,8 +197,8 @@ leave no capture objects behind. A failed replay root can be retried with fresh
 hooks after its savepoint rolls back.
 
 These hooks are opt-in. They do not change the permanent schema,
-install workspace-wide guards, enroll a workspace, replace historical timestamp
-fallbacks or block ordinary writes outside a captured group. Workspace and epoch
+install workspace-wide guards or enroll a workspace on their own. Explicit
+empty-workspace enrollment binds them to persistent write guards. Workspace and epoch
 authority, durable baseline activation and default application routing remain
 separate integration work. Browser execution of this path runs in CI.
 

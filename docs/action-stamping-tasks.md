@@ -72,17 +72,22 @@ the coverage checks account for every inventory entry.
       Evidence is in the [codec compatibility checks](../packages/kozane/src/db/api/action-codec-compatibility.test.ts)
       and [exact installation checks](action-capture-prototype.md#reconstruct-and-verify-installation).
       Native, Node WASM and browser runtime checks passed as part of P2-01.
-- [ ] P2-03 Verify nested triggers, repeated updates, foreign-key cascades and
+- [x] P2-03 Verify nested triggers, repeated updates, foreign-key cascades and
       intermediate row images under different trigger creation orders. Restrict
       mutating business triggers to `AFTER` execution. Refuse primary-key changes and
       unsupported skipped-write behavior.
       The [trigger admission and ordering checks](action-capture-prototype.md#business-trigger-policy)
       cover independent capture and business trigger creation orders, exact intermediate
-      images, primary keys and skipped or replacement writes. Native and Node WASM
-      pass. The new browser cases must pass CI before closing this task.
+      images, primary keys and skipped or replacement writes. The fixed native,
+      Node WASM and browser gates passed CI for `53246f88`.
 - [ ] P2-04 Connect [durable history](action-history-storage.md) to production
       capture and enrollment after the adapter gate passes. Verify unstamped raw
       writes fail and marker cleanup survives success, rollback and failed commit.
+      [Empty-workspace enrollment](action-workspace-enrollment.md) now binds an
+      explicit workspace, device and epoch to persistent guards and canonical
+      history capture. Native, Node WASM and packed-consumer checks pass. The new
+      browser cases must pass CI. Default host routing continues in P3-01 and
+      populated initialization in P4-02.
 
 Done when the [capture gate](action-capture-prototype.md) proves lossless behavior
 on every supported adapter and production enrollment uses that verified path.

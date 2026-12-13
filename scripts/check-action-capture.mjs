@@ -27,6 +27,7 @@ export const captureSuites = Object.freeze([
   "packages/kozane/src/db/api/action-recording.test.ts",
   "packages/kozane/src/lib/server/action-history-image-capture.portable.test.ts",
   "packages/kozane/src/db/api/action-history-capture.test.ts",
+  "packages/kozane/src/db/api/action-workspace-enrollment.test.ts",
   "packages/kozane/src/db/api/action-history-later.test.ts",
   "packages/kozane/src/db/api/action-history-writer.test.ts",
   "packages/kozane/src/db/api/action-history-schema.test.ts",

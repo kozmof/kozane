@@ -558,7 +558,7 @@ it("keeps contracts 1–5 unchanged and pins version 6 to schema 39", () => {
   expect(catalog.select(6, 39)).toBe(current);
   expect(() => catalog.select(6, 38)).toThrow();
 });
-it.each([20, 38, 47])("rejects unsupported schema %s before clocks", async (schema) => {
+it.each([20, 38, 48])("rejects unsupported schema %s before clocks", async (schema) => {
   const f = await fixture(),
     before = await f.state();
   await expect(

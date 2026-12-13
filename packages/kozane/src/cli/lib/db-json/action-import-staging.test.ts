@@ -323,6 +323,7 @@ it.each([false, true])(
     const before = await localState();
     // Live execution and activation authority must start empty for an application import.
     const emptyAuthority = new Set([
+      "action_workspace_enrollment",
       "recovery_materialization_installation",
       "recovery_write_block",
       "action_capture_scope",

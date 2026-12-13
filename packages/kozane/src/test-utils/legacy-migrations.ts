@@ -6,9 +6,15 @@ const legacyTimestampTrigger = migrations
   .statements.find((statement) =>
     statement.includes("CREATE TRIGGER `card_stamp_missing_timestamps`"),
   )!;
-export const UNDO_RECOVERY_WRITE_GUARDS_SQL = canonicalSchemaManifest
-  .filter((entry) => entry.type === "trigger" && entry.name.startsWith("recovery_write_block_"))
-  .map((entry) => `DROP TRIGGER "${entry.name}"`);
+export const UNDO_RECOVERY_WRITE_GUARDS_SQL = [
+  ...canonicalSchemaManifest
+    .filter((entry) => entry.type === "trigger" && entry.name.startsWith("action_workspace_guard_"))
+    .map((entry) => `DROP TRIGGER "${entry.name}"`),
+  "DROP TABLE action_workspace_enrollment",
+  ...canonicalSchemaManifest
+    .filter((entry) => entry.type === "trigger" && entry.name.startsWith("recovery_write_block_"))
+    .map((entry) => `DROP TRIGGER "${entry.name}"`),
+];
 export const UNDO_ACTION_HISTORY_SQL = [
   ...UNDO_RECOVERY_WRITE_GUARDS_SQL,
   // Schema 46's timestamp admission references action_context. Restore the

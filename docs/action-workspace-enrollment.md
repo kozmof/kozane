@@ -1,0 +1,74 @@
+# Enroll an empty action workspace
+
+Empty workspaces can opt into durable action capture. Enrollment binds a workspace,
+device and epoch to the current schema, row encoding and empty shared baseline.
+Schema 47 installs guards but leaves workspaces unenrolled until explicitly requested.
+
+## Enroll before shared rows exist
+
+Import `enrollEmptyActionWorkspace` and `readActionWorkspaceEnrollment` from
+`@kozane/core/actions`. Start with a migrated database with no shared rows, prior
+action history, recovery activation or active capture state.
+
+```ts
+const identity = { workspaceId, deviceId, epochId };
+const enrollment = await enrollEmptyActionWorkspace(db, identity);
+const current = await readActionWorkspaceEnrollment(db);
+```
+
+Enrollment owns identity values before asynchronous work. One transaction checks
+the canonical schema, migration history, trigger policy and connection flags, then
+commits the immutable enrollment record. Its baseline hash binds canonical UTF-8
+`[]` bytes. The schema and encoding versions identify the empty shared row format.
+
+Matching retries acknowledge the original enrollment, including after later
+captured actions. Different identities refuse enrollment. Populated databases
+refuse enrollment without changing their rows or history. An enrollment commit
+failure leaves the workspace unenrolled and permits a fresh attempt.
+
+## Capture enrolled writes
+
+Include the expected workspace ID with the existing history capture metadata.
+Use fresh hooks and bindings for each attempt.
+
+```ts
+const capture = createActionHistoryCaptureHooks({
+  workspaceId,
+  deviceId,
+  epochId,
+  schemaVersion,
+  id: effectSetId,
+  source: "origin",
+  hlc,
+});
+```
+
+Pass those hooks to the action group or
+[recording session](action-execution-scopes.md). Entry requires matching workspace,
+device, epoch and schema authority before a handler runs. Enrolled normal
+workspaces currently accept origin capture. Rebase and authoritative application
+belong to the later reconciliation boundary.
+
+Persistent `BEFORE` guards cover inserts, updates and deletes on all twelve shared
+tables. They require the owning handler scope and matching enrolled metadata.
+Raw shared writes fail before, between and after captured roots. Context modes
+alone grant no restore or migration authority. Guards remain effective across
+other connections and database reopen. Device-local metadata remains outside
+shared capture and enrollment authority stays outside portable snapshots.
+
+Canonical completion removes temporary capture objects and durable ownership
+markers while publishing the root and complete effects in the same transaction.
+Callback or commit failures roll back rows, history and markers together. The
+[portable enrollment suite](../packages/kozane/src/db/api/action-workspace-enrollment.test.ts)
+runs in every fixed adapter gate. The
+[native host suite](../packages/kozane/src/lib/server/action-workspace-enrollment.test.ts)
+covers independent connections, reopen and a driver commit rejection.
+
+## Remaining production integration
+
+Application startup does not enroll databases automatically. Seeded and populated
+baseline initialization remains in P4-02. Default stamped routing, populated
+baselines, normal restoration and migration authority, and baseline image
+protection remain in phases 3–5 of the
+[completion checklist](action-stamping-tasks.md). Existing captured image
+publication still uses the [serialized host boundary](action-history-storage.md#retain-images-with-canonical-capture).

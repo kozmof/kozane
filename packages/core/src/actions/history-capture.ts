@@ -5,6 +5,10 @@ import { isDatabaseHandle } from "../database-handles.js";
 import { migrations } from "../generated/migrations.js";
 import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
 import { requireCaptureTriggerPolicy } from "./trigger-policy.js";
+import {
+  actionWorkspaceEnrollmentInTx,
+  requireActionWorkspaceCaptureAdmission,
+} from "./workspace-enrollment.js";
 import { normalizeSchemaSql } from "../migrations/schema-reader.js";
 import { array, fields, id, integer, invocation } from "./recovery-action-data.js";
 import { actionBindingPath, type ActionBindingMap } from "./bindings.js";
@@ -32,6 +36,8 @@ import {
 } from "./history-writer.js";
 
 export interface ActionHistoryCaptureOptions {
+  /** Required when capturing an explicitly enrolled normal workspace. */
+  readonly workspaceId?: string;
   readonly id: string;
   readonly source: "origin" | "rebase" | "authoritative";
   readonly deviceId: string;
@@ -241,7 +247,16 @@ export function createActionHistoryCaptureHooks(
   input: ActionHistoryCaptureOptions,
   publishLocal?: (tx: Tx, publication: ActionHistoryCaptureReceipt) => Promise<void>,
 ) {
-  const value = fields(input, ["id", "source", "deviceId", "epochId", "hlc", "schemaVersion"]);
+  const value = fields(input, [
+    "id",
+    "source",
+    "deviceId",
+    "epochId",
+    "hlc",
+    "schemaVersion",
+    ...(input && Object.hasOwn(input, "workspaceId") ? ["workspaceId"] : []),
+  ]);
+  const workspaceId = value.workspaceId === undefined ? undefined : id(value.workspaceId);
   if (value.source !== "origin" && value.source !== "rebase" && value.source !== "authoritative")
     throw new ActionHistoryCaptureError("Capture requires an explicit history source");
   const metadata = Object.freeze({
@@ -267,6 +282,7 @@ export function createActionHistoryCaptureHooks(
     protectedRows = "",
     epochReceipt = "",
     materializationReceipt = "",
+    enrollmentReceipt = "",
     activated = false,
     rootId = "";
   let baseline: readonly ProjectionRow[] = [];
@@ -304,6 +320,8 @@ export function createActionHistoryCaptureHooks(
       throw new ActionHistoryCaptureError("Capture changed protected history or schema");
     if ((await recoveryEpochReceipt(tx)) !== epochReceipt)
       throw new ActionHistoryCaptureError("Capture changed recovery epoch authority");
+    if (JSON.stringify(await actionWorkspaceEnrollmentInTx(tx)) !== enrollmentReceipt)
+      throw new ActionHistoryCaptureError("Capture changed workspace enrollment authority");
     if (JSON.stringify(await recoveryMaterializationReceipt(tx)) !== materializationReceipt)
       throw new ActionHistoryCaptureError("Capture changed current materialization");
   };
@@ -352,6 +370,9 @@ export function createActionHistoryCaptureHooks(
         requireCaptureTriggerPolicy(
           canonicalSchemaManifest,
           sharedRecoveryPlan.loadOrder.map((table) => table.name),
+        );
+        enrollmentReceipt = JSON.stringify(
+          await requireActionWorkspaceCaptureAdmission(tx, { ...metadata, workspaceId }, source),
         );
         try {
           activated = (await requireRecoveryCaptureAdmission(tx, metadata, source)) === true;

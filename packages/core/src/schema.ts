@@ -17,6 +17,13 @@ import { actionTable, actionEffectSetTable } from "./actions/history-schema.js";
 export { PATH_KINDS, type PathKind } from "./constants/workspace.js";
 export * from "./actions/history-schema.js";
 
+/** Explicit empty-workspace enrollment. Shared writes require an owning capture scope. */
+export const actionWorkspaceEnrollmentTable = sqliteTable("action_workspace_enrollment", {
+  singleton: integer("singleton").primaryKey().notNull(),
+  descriptor: text("descriptor").notNull(),
+  schemaVersion: integer("schema_ver").notNull(),
+});
+
 /** Ordered applied sets in an activated recovery epoch. Capture appends under publication ownership. */
 export const recoveryMaterializationTable = sqliteTable(
   "recovery_materialization",

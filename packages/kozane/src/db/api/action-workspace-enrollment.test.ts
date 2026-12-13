@@ -1,0 +1,350 @@
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { sql } from "drizzle-orm";
+import { createTestDB } from "../../test-utils/db.js";
+import {
+  withTx,
+  withReadTx,
+  createDatabaseAdapter,
+  type DB,
+  type Tx,
+  type DatabaseHandle,
+} from "../../../../core/src/database.js";
+import {
+  enrollEmptyActionWorkspace,
+  readActionWorkspaceEnrollment,
+  type ActionWorkspaceIdentity,
+} from "../../../../core/src/actions/workspace-enrollment.js";
+import {
+  createActionHistoryCaptureHooks,
+  type ActionHistoryCaptureOptions,
+} from "../../../../core/src/actions/history-capture.js";
+import { runActionGroup, type ActionFrameAccess } from "../../../../core/src/actions/execution.js";
+import { defineActionRegistry } from "../../../../core/src/actions/registry.js";
+import { createActionBindings } from "../../../../core/src/actions/bindings.js";
+import { withActionRecordingTransaction } from "../../../../core/src/actions/replay.js";
+import { sharedRecoveryPlan } from "../../../../core/src/actions/shared-recovery.js";
+import { migrations } from "../../../../core/src/generated/migrations.js";
+import { captureHistoryWriterState as state } from "../../test-utils/action-history-writer.js";
+
+const identity: ActionWorkspaceIdentity = {
+  workspaceId: "workspace",
+  deviceId: "device",
+  epochId: "epoch",
+};
+beforeEach(async () => {
+  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+async function fixture() {
+  const db = (await createTestDB()) as unknown as DB;
+  type Context = { db: Tx; actions: ActionFrameAccess };
+  function options(
+    label: string,
+    configuration: {
+      metadata?: Partial<ActionHistoryCaptureOptions>;
+      work?: (tx: Tx) => Promise<unknown>;
+      complete?: (tx: Tx) => Promise<void>;
+    } = {},
+  ) {
+    const hooks = createActionHistoryCaptureHooks({
+      id: `set-${label}`,
+      source: "origin",
+      ...identity,
+      hlc: "1:0",
+      schemaVersion: migrations.at(-1)!.idx,
+      ...configuration.metadata,
+    });
+    const registry = defineActionRegistry<{ root: { label: string } }, Context>({
+      contractVersion: 1,
+      schemaVersions: [migrations.at(-1)!.idx],
+      definitions: {
+        root: {
+          eligibility: "syncable",
+          prepare: (input) => input as { label: string },
+          replay: async (_input, { context }) =>
+            configuration.work
+              ? configuration.work(context.db)
+              : context.db.run(sql`INSERT INTO namespace VALUES(${label},${label},0)`),
+        },
+      },
+    });
+    return {
+      schemaVersion: migrations.at(-1)!.idx,
+      registry,
+      invocation: {
+        id: `root-${label}`,
+        kind: "root" as const,
+        contractVersion: 1,
+        input: { label },
+      },
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => `${label}-child`,
+        now: () => 1700000000,
+      }),
+      createContext: (actions: ActionFrameAccess, db: Tx) => ({ actions, db }),
+      enter: hooks.enter,
+      leave: hooks.leave,
+      complete: async (tx: Tx, group: Parameters<typeof hooks.complete>[1]) => {
+        await hooks.complete(tx, group);
+        await configuration.complete?.(tx);
+      },
+    };
+  }
+  return {
+    db,
+    options,
+    run: (label: string, configuration?: Parameters<typeof options>[1]) =>
+      runActionGroup({ db, ...options(label, configuration) }),
+  };
+}
+async function markers(db: DB) {
+  expect(await db.values(sql`SELECT 1 FROM action_capture_scope`)).toHaveLength(0);
+  expect(
+    (
+      await db.values(
+        sql`SELECT root_id,action_id,effect_set_id,next_ord,next_execution_ord,mode FROM action_context`,
+      )
+    ).map((row) => Array.from(row)),
+  ).toEqual([[null, null, null, 0, 0, "record"]]);
+  expect(await db.values(sql`SELECT 1 FROM sqlite_temp_schema`)).toHaveLength(0);
+}
+function failedCommit(db: DB, failure: Error) {
+  return createDatabaseAdapter(new Proxy(db, {}) as unknown as DatabaseHandle, {
+    read: (operation) => withReadTx(db, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(db, async (tx) => {
+        await operation(tx as unknown as DatabaseHandle);
+        throw failure;
+      }),
+  });
+}
+async function refused(pending: Promise<unknown>, message: string) {
+  let failure: unknown;
+  try {
+    await pending;
+  } catch (error) {
+    failure = error;
+  }
+  const messages: string[] = [];
+  while (failure instanceof Error) {
+    messages.push(failure.message);
+    failure = failure.cause;
+  }
+  expect(messages.join("\n")).toContain(message);
+}
+
+it("leaves ordinary workspaces unenrolled and refuses populated enrollment without changing rows", async () => {
+  const f = await fixture();
+  expect(await readActionWorkspaceEnrollment(f.db)).toBeNull();
+  await f.db.run(sql`INSERT INTO namespace VALUES('existing','Existing',0)`);
+  const before = await state(f.db);
+  await expect(enrollEmptyActionWorkspace(f.db, identity)).rejects.toThrow("empty workspace");
+  expect(await state(f.db)).toEqual(before);
+  expect(await readActionWorkspaceEnrollment(f.db)).toBeNull();
+});
+it("enrolls an empty baseline and binds its independently hashed bytes and versioned identity", async () => {
+  const f = await fixture();
+  const enrolled = await enrollEmptyActionWorkspace(f.db, identity);
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode("[]")),
+  );
+  expect(enrolled).toEqual({
+    version: 1,
+    ...identity,
+    schemaId: migrations.at(-1)!.id,
+    rowEncodingVersion: 1,
+    baselineSha256: Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join(""),
+  });
+  expect(await readActionWorkspaceEnrollment(f.db)).toEqual(enrolled);
+  await markers(f.db);
+});
+it("refuses prior no-effect history and pending recovery authority even when shared rows are empty", async () => {
+  const prior = await fixture();
+  await prior.run("prior", { work: async () => {} });
+  const history = await state(prior.db);
+  await expect(enrollEmptyActionWorkspace(prior.db, identity)).rejects.toThrow(
+    "empty action history",
+  );
+  expect(await state(prior.db)).toEqual(history);
+  const pending = await fixture();
+  const descriptor = JSON.stringify({
+    version: 1,
+    checkpoint: {},
+    destinationIdentity: {},
+    mode: "shared-only",
+    selection: { baseline: {}, effectSets: [] },
+  });
+  await pending.db.run(sql`INSERT INTO recovery_write_block VALUES(1,${descriptor},0)`);
+  const blocked = await state(pending.db);
+  await expect(enrollEmptyActionWorkspace(pending.db, identity)).rejects.toThrow(
+    "recovery authority",
+  );
+  expect(await state(pending.db)).toEqual(blocked);
+});
+it.each(sharedRecoveryPlan.loadOrder.map((table) => table.name))(
+  "blocks unstamped insertion into %s after enrollment",
+  async (table) => {
+    const f = await fixture();
+    await enrollEmptyActionWorkspace(f.db, identity);
+    await refused(
+      f.db.run(sql`INSERT INTO ${sql.identifier(table)} DEFAULT VALUES`),
+      "requires stamped capture",
+    );
+    await markers(f.db);
+  },
+);
+it("captures durable roots while blocking raw updates and deletes before, between and after roots", async () => {
+  const f = await fixture();
+  const enrolled = await enrollEmptyActionWorkspace(f.db, identity);
+  await withActionRecordingTransaction(f.db, async (session) => {
+    await refused(
+      session.db.run(sql`INSERT INTO namespace VALUES('raw','Raw',0)`),
+      "requires stamped capture",
+    );
+    await session.record(f.options("first"));
+    await refused(
+      session.db.run(sql`UPDATE namespace SET name='Raw' WHERE id='first'`),
+      "requires stamped capture",
+    );
+    await session.record(f.options("second"));
+  });
+  await refused(f.db.run(sql`DELETE FROM namespace WHERE id='first'`), "requires stamped capture");
+  expect(
+    (await f.db.values(sql`SELECT id FROM namespace ORDER BY id`)).map((row) => row[0]),
+  ).toEqual(["first", "second"]);
+  expect((await f.db.values(sql`SELECT id FROM action ORDER BY seq`)).map((row) => row[0])).toEqual(
+    ["root-first", "root-second"],
+  );
+  expect(
+    (await f.db.values(sql`SELECT id,complete FROM action_effect_set ORDER BY id`)).map((row) =>
+      Array.from(row),
+    ),
+  ).toEqual([
+    ["set-first", 1],
+    ["set-second", 1],
+  ]);
+  expect(await enrollEmptyActionWorkspace(f.db, identity)).toEqual(enrolled);
+  await markers(f.db);
+});
+it.each(["workspaceId", "deviceId", "epochId"] as const)(
+  "refuses a conflicting enrollment or captured %s without invoking handlers",
+  async (key) => {
+    const f = await fixture();
+    await enrollEmptyActionWorkspace(f.db, identity);
+    const before = await state(f.db);
+    await expect(
+      enrollEmptyActionWorkspace(f.db, { ...identity, [key]: "different" }),
+    ).rejects.toThrow("identity mismatch");
+    const work = vi.fn(async () => {});
+    await expect(f.run("mismatch", { metadata: { [key]: "different" }, work })).rejects.toThrow(
+      "differs from the enrolled workspace",
+    );
+    expect(work).not.toHaveBeenCalled();
+    expect(await state(f.db)).toEqual(before);
+    await markers(f.db);
+  },
+);
+it("requires an explicit workspace binding and refuses later replay until normal epoch reconciliation exists", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  for (const metadata of [
+    { workspaceId: undefined },
+    { source: "authoritative" as const },
+    { source: "rebase" as const },
+  ])
+    await expect(f.run("unsupported", { metadata })).rejects.toThrow(
+      "differs from the enrolled workspace",
+    );
+  await markers(f.db);
+});
+it("rolls back completed capture and its markers after callback and outer commit failures, then retries cleanly", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  const before = await state(f.db);
+  const failure = new Error("commit failed");
+  await expect(
+    f.run("failure", {
+      complete: async () => {
+        throw failure;
+      },
+    }),
+  ).rejects.toBe(failure);
+  expect(await state(f.db)).toEqual(before);
+  await markers(f.db);
+  await expect(
+    runActionGroup({ db: failedCommit(f.db, failure), ...f.options("failure") }),
+  ).rejects.toBe(failure);
+  expect(await state(f.db)).toEqual(before);
+  await markers(f.db);
+  await f.run("retry");
+  await markers(f.db);
+});
+it("does not activate guards after an enrollment commit failure and owns request values before yielding", async () => {
+  const f = await fixture();
+  const before = await state(f.db);
+  const failure = new Error("enrollment commit failed");
+  await expect(enrollEmptyActionWorkspace(failedCommit(f.db, failure), identity)).rejects.toBe(
+    failure,
+  );
+  expect(await state(f.db)).toEqual(before);
+  await f.db.run(sql`INSERT INTO namespace VALUES('still-unenrolled','Raw write still allowed',0)`);
+  await f.db.run(sql`DELETE FROM namespace WHERE id='still-unenrolled'`);
+  const input = { ...identity };
+  const pending = enrollEmptyActionWorkspace(f.db, input);
+  input.deviceId = "changed";
+  expect(await pending).toMatchObject(identity);
+});
+it("keeps local metadata outside shared capture and refuses enrollment record mutation or replacement", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('absent','local-only','workspace_relative',1)`,
+  );
+  for (const statement of [
+    sql`DELETE FROM action_workspace_enrollment`,
+    sql`UPDATE action_workspace_enrollment SET descriptor=descriptor`,
+    sql`INSERT OR REPLACE INTO action_workspace_enrollment SELECT * FROM action_workspace_enrollment`,
+    sql`INSERT OR IGNORE INTO action_workspace_enrollment SELECT * FROM action_workspace_enrollment`,
+  ])
+    await expect(f.db.run(statement)).rejects.toThrow();
+  await f.run("local");
+  expect((await f.db.values(sql`SELECT path FROM taskspace_local`))[0][0]).toBe("local-only");
+  expect(
+    await f.db.values(sql`SELECT 1 FROM action_effect WHERE tbl='taskspace_local'`),
+  ).toHaveLength(0);
+});
+it.each(["restore", "migrate"])(
+  "does not let the %s context mode bypass enrolled workspace guards",
+  async (mode) => {
+    const f = await fixture();
+    await enrollEmptyActionWorkspace(f.db, identity);
+    await refused(
+      withTx(f.db, async (tx) => {
+        await tx.run(sql`UPDATE action_context SET mode=${mode} WHERE singleton=1`);
+        await tx.run(sql`INSERT INTO namespace VALUES('raw','Raw',0)`);
+      }),
+      "requires stamped capture",
+    );
+    await markers(f.db);
+  },
+);
+it("records no-effect roots and refuses an invalid persisted baseline identity before entering handlers", async () => {
+  const f = await fixture();
+  const enrolled = await enrollEmptyActionWorkspace(f.db, identity);
+  await f.run("noop", { work: async () => {} });
+  expect((await f.db.values(sql`SELECT count(*) FROM action_effect`))[0][0]).toBe(0);
+  expect((await f.db.values(sql`SELECT count(*) FROM action`))[0][0]).toBe(1);
+  await markers(f.db);
+  const other = await fixture();
+  await other.db.run(
+    sql`INSERT INTO action_workspace_enrollment VALUES(1,${JSON.stringify({ ...enrolled, baselineSha256: "0".repeat(64) })},${migrations.at(-1)!.idx})`,
+  );
+  await expect(readActionWorkspaceEnrollment(other.db)).rejects.toThrow("descriptor mismatch");
+  const work = vi.fn(async () => {});
+  await expect(other.run("invalid", { work })).rejects.toThrow("descriptor mismatch");
+  expect(work).not.toHaveBeenCalled();
+});

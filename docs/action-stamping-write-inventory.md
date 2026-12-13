@@ -64,7 +64,7 @@ envelopes. Replay interprets the frozen list without rerunning the callback.
 `actions/service-registry.ts` now installs every declared syncable database kind
 through its real `InTx` service, together with `system.compose`. The factory
 requires complete host recovery registrations for local-only kinds and refuses
-attempts to replace database handlers. Version 1 currently supports schemas 19–46.
+attempts to replace database handlers. Version 1 currently supports schemas 19–47.
 Tests record and replay each database kind, check namespace ownership and apply
 the executing host's limits. See the
 [service registry](action-execution-scopes.md#dispatch-real-service-actions).
@@ -117,7 +117,7 @@ envelopes, preserves local metadata and keeps repair explicit. Capture tests cov
 recording, reordered replay, batching and rollback on native and Node WASM.
 The opt-in version 3 service registry now installs `system.import` with
 `{args: {}, body: {tables}}` and supports it as a composition child on schemas
-20–46. Versions 1 and 2 keep their earlier declarations. Live CLI import now uses
+20–47. Versions 1 and 2 keep their earlier declarations. Live CLI import now uses
 the [host replacement boundary](action-composition.md#cli-json-import). See
 [shared imports](action-execution-scopes.md#import-shared-rows-inside-an-action).
 
@@ -176,7 +176,7 @@ Local-only handlers must then be prevented from changing shared rows.
 
 Those declarations remain unchanged in contract version 1. The opt-in version 2
 registry now routes taskspace lifecycle intents through shared database services
-on schemas 20–46. Creation and label changes reject local path and observation fields.
+on schemas 20–47. Creation and label changes reject local path and observation fields.
 The five file methods still require explicit host recovery registrations. Node
 application lifecycle callers retain their existing filesystem workflows until
 their routing is migrated. See the
@@ -312,6 +312,15 @@ still needs persistent capture and image retention for each transaction. Keep
 repair separate from exact restoration. Likewise, service partition removal
 currently reassigns cards rather than deleting them. Test cascading deletes
 through the low-level path separately.
+
+`packages/core/src/actions/workspace-enrollment.ts` owns normal empty-workspace
+authority. It inserts immutable device-local enrollment metadata in a canonical
+writer transaction after checking the empty shared baseline and history. Migration
+47 installs persistent shared-table guards, which remain inactive until enrollment.
+Canonical capture binds the expected workspace, device and epoch before admitting
+an enrolled handler. This trusted metadata boundary is outside shared action
+envelopes. Populated initialization and default host routing remain open in
+P2-04 and phases 3–4. See [empty-workspace enrollment](action-workspace-enrollment.md).
 
 ## Allocations, clocks and conflict modes
 

@@ -42,6 +42,8 @@ import {
   createServiceActionRegistryV8,
   composeActionsV8,
   createActionHistoryCaptureHooks,
+  enrollEmptyActionWorkspace,
+  readActionWorkspaceEnrollment,
   readActionHistoryRoot,
   inspectActionHistoryOrigin,
   effectAssetNames,
@@ -1292,6 +1294,47 @@ for (const driver of ["libsql", "wasm"]) {
       checkpointId: `packed-current-${driver}`,
     });
     await assert.rejects(destination.run(sql`UPDATE namespace SET name='Uncaptured'`));
+    const enrolledDb = await createValidationDatabase();
+    const enrolledIdentity = {
+      workspaceId: `packed-workspace-${driver}`,
+      deviceId: `packed-device-${driver}`,
+      epochId: `packed-epoch-${driver}`,
+    };
+    const enrollment = await enrollEmptyActionWorkspace(enrolledDb, enrolledIdentity);
+    assert.deepEqual(await readActionWorkspaceEnrollment(enrolledDb), enrollment);
+    await assert.rejects(enrolledDb.run(sql`INSERT INTO namespace VALUES('raw','Raw',0)`));
+    await composeActionsV7({
+      db: enrolledDb,
+      id: `packed-enrolled-root-${driver}`,
+      registry: exactRegistry,
+      schemaVersion,
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => `packed-enrolled-id-${driver}-${++allocated}`,
+        now: () => 1700000000,
+      }),
+      value: context,
+      readers: {},
+      operation: (actions) =>
+        actions.dispatch(["namespace"], "namespaces.create", {
+          args: {},
+          body: { name: `Enrolled ${driver}` },
+        }),
+      ...createActionHistoryCaptureHooks({
+        ...enrolledIdentity,
+        id: `packed-enrolled-set-${driver}`,
+        source: "origin",
+        hlc: "enrolled",
+        schemaVersion,
+      }),
+    });
+    assert.ok(await readActionHistoryRoot(enrolledDb, `packed-enrolled-root-${driver}`));
+    assert.equal(
+      (await enrolledDb.values(sql`SELECT count(*) FROM action_capture_scope`))[0][0],
+      0,
+    );
+    await assert.rejects(enrolledDb.run(sql`UPDATE namespace SET name='Uncaptured'`));
+    assert.deepEqual(await enrollEmptyActionWorkspace(enrolledDb, enrolledIdentity), enrollment);
     assert.deepEqual(await taskspaces.prune(db, context, "already-absent"), { ok: true });
   } finally {
     for (const validation of validationEngines) validation.close();

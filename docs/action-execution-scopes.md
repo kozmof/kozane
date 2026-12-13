@@ -29,7 +29,7 @@ Contract version 8 keeps version 7's envelopes and binds namespace-move identiti
 to the destination namespace and exact source name. Use
 `createServiceActionRegistryV8` and `composeActionsV8` with `ActionInputsV8`,
 `CompositionOptionsV8`, `CompositionAccessV8` and `LocalRecoveryHandlersV8`.
-It supports schemas 39–46. New CLI and HTTP namespace moves select version 8.
+It supports schemas 39–47. New CLI and HTTP namespace moves select version 8.
 Earlier contracts retain their original allocation paths for historical replay.
 
 Contract version 5 adds `taskspaces.prune` on schema 39. Use

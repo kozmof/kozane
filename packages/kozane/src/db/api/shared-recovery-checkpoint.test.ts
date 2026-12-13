@@ -82,6 +82,10 @@ async function fixture() {
 const database = async () => (await createTestDB()) as unknown as DB;
 // Retain earlier schema vectors when adding new bundled migrations.
 const vectors: Record<string, { byteLength: number; sha256: string }> = {
+  "0047_action_workspace_enrollment": {
+    byteLength: 1554,
+    sha256: "b158aa8c50ca736ac71e6ce303ae7fe6fc5bd22eeff11d99629177014c8271d1",
+  },
   "0046_explicit_card_timestamps": {
     byteLength: 1548,
     sha256: "4cad7547e55736ad67ae75c9dc431826f7fa55b7dee1df4318bdc0422f8920b6",
