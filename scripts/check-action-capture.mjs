@@ -9,6 +9,9 @@ const repository = resolve(fileURLToPath(new URL("..", import.meta.url)));
 export const captureSuites = Object.freeze([
   "packages/kozane/src/services/action-connection.test.ts",
   "packages/kozane/src/services/action-projection.test.ts",
+  "packages/kozane/src/services/action-row-codec.test.ts",
+  "packages/kozane/src/services/action-restoration-plan.test.ts",
+  "packages/kozane/src/db/api/action-codec-compatibility.test.ts",
   "packages/kozane/src/db/api/action-execution.test.ts",
   "packages/kozane/src/db/api/action-replay.test.ts",
   "packages/kozane/src/db/api/action-contract-compatibility.test.ts",

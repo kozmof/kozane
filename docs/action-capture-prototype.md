@@ -12,7 +12,7 @@ Run the fixed capture gate on Node libsql.
 pnpm test:capture:native
 ```
 
-Run the native host and restoration planning checks separately.
+Run the native host checks separately.
 
 ```sh
 pnpm exec vitest run --config vitest.source.config.ts --maxWorkers=1 \
@@ -27,8 +27,7 @@ pnpm exec vitest run --config vitest.source.config.ts --maxWorkers=1 \
   packages/kozane/src/lib/server/action-history-recovery-bundle.test.ts \
   packages/kozane/src/lib/server/action-history-recovery-staging.test.ts \
   packages/kozane/src/cli/lib/action-history-image-capture.test.ts \
-  packages/kozane/src/lib/server/image-crash.test.ts \
-  packages/kozane/src/services/action-restoration-plan.test.ts
+  packages/kozane/src/lib/server/image-crash.test.ts
 ```
 
 Run the same gate against SQLite WASM in Node.
@@ -243,14 +242,14 @@ filters or focused tests. It checks
 the test report for every required file and rejects failed, skipped, empty or
 missing suites. These commands do not build packages.
 
-Workspace verification always runs the WASM gate, including preparation with
+Workspace verification always runs the native and WASM gates, including preparation with
 `--skip-browser-tests`. CI runs the browser gate after installing Chromium and
 before preparing browser package fixtures. Full local release preparation also
 runs the browser gate unless browser checks are explicitly skipped.
 
-The libsql and Node WASM commands pass. Browser runtime verification is assigned
-to CI and remains pending. Production log schema and activation remain gated
-until an actual browser run passes for the tested revision.
+Native and Node WASM checks pass locally. Browser runtime verification is assigned
+to CI and remains pending. Production activation remains gated until an actual
+browser run passes for the tested revision.
 
 The test fixture also exercises [durable epoch transitions](prototype-epoch-transitions.md).
 Migration progress survives restarts, committed repair is not repeated and
@@ -352,6 +351,27 @@ their native forms.
 checks complete keys, row counts, storage classes and REAL bits. The prototype
 rejects installation if column affinity changes a value, and rolls back the
 destination. Restoration suppresses capture and mutating business triggers.
+
+The portable
+[`action-codec-compatibility.test.ts`](../packages/kozane/src/db/api/action-codec-compatibility.test.ts)
+records mixed storage classes, reconstructs JSON-transported baseline and effect
+rows, then restores both the baseline and the selected history. It checks signed
+64-bit limits, unsafe integers, adjacent and subnormal REAL values, NULL, Unicode,
+embedded NUL characters and empty and nonempty blobs together. Exact history,
+sequence values and opaque local observations survive both restorations.
+
+Malformed retained encodings are refused before a validation database is
+allocated. Invalid UTF-8 and non-finite initial values leave application data and
+schema unchanged. Initialization tests inject validation adapters that round an
+integer, change REAL bits or change a storage class. Read-back refuses each
+candidate, leaves the initial baseline and write block in place, and permits
+activation after a correct validation retry. Production enrollment remains in
+P2-04 and phase 4.
+
+The fixed adapter inventory also requires the tagged row codec and restoration
+planning suites. The planner checks the 12 shared application tables and excludes
+history, local metadata and recovery authority tables. Browser runtime verification
+remains part of P2-01.
 
 The corpus includes signed 64-bit limits, integers outside the JavaScript safe
 range, integral REAL values, signed zeros, subnormal boundaries, maximum finite

@@ -63,11 +63,14 @@ the coverage checks account for every inventory entry.
   The [fixed adapter gate](action-capture-prototype.md#run-the-checks) includes
   projection, connection, execution and replay checks. Native and Node WASM pass
   and run in the verification plan. Browser runtime results remain pending in CI.
-- [ ] P2-02 Prove exact capture, reconstruction and installation together. Cover
+- [x] P2-02 Prove exact capture, reconstruction and installation together. Cover
   signed 64-bit integers without JavaScript number conversion, storage classes,
   finite REAL bits, NULL, Unicode, embedded NUL characters and blobs. Refuse
   malformed encodings and unsupported baseline or stamped values without changing
   application data. Refuse activation if an adapter fails the codec contract.
+  Evidence is in the [codec compatibility checks](../packages/kozane/src/db/api/action-codec-compatibility.test.ts)
+  and [exact installation checks](action-capture-prototype.md#reconstruct-and-verify-installation).
+  Native and Node WASM pass. Browser runtime results remain part of P2-01.
 - [ ] P2-03 Verify nested triggers, repeated updates, foreign-key cascades and
   intermediate row images under different trigger creation orders. Restrict
   mutating business triggers to `AFTER` execution. Refuse primary-key changes and

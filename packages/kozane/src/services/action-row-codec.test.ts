@@ -9,6 +9,7 @@ import {
   taggedRowsEqual,
   type StorageValue,
 } from "../../../core/src/actions/row-codec.js";
+import { decodeCapturedRow } from "../../../core/src/actions/sql-codec.js";
 
 it.each([-(1n << 63n), (1n << 63n) - 1n, -9007199254740993n, 9007199254740993n, 0n])(
   "preserves INTEGER %s through JSON without a number conversion",
@@ -160,4 +161,19 @@ it("refuses tuple accessors and extra tuple properties without invoking them", (
   expect(() => parseTaggedValue(Object.assign(["null"], { hidden: true }))).toThrow(
     "Malformed tagged row value",
   );
+});
+
+it.each(["80", "c080", "eda080", "f4908080", "e282", "ff"])(
+  "refuses captured UTF-8 bytes %s instead of replacing or normalizing them",
+  (bytes) => {
+    expect(() => decodeCapturedRow(JSON.stringify({ content: ["text-utf8", bytes] }))).toThrow(
+      "Unsupported UTF-8 TEXT in column content",
+    );
+  },
+);
+
+it("preserves a captured BOM, embedded NUL and combining characters through UTF-8 decoding", () => {
+  expect(decodeCapturedRow('{"content":["text-utf8","efbbbf6500cc81"]}')).toEqual({
+    content: ["text", "\ufeffe\0\u0301"],
+  });
 });

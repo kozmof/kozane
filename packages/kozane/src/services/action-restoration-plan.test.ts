@@ -4,7 +4,11 @@ import {
   RestorationSchemaError,
 } from "../../../core/src/actions/restoration-plan.js";
 import { canonicalSchemaManifest } from "../../../core/src/generated/schema-manifest.js";
-import { localTableNames } from "../../../core/src/actions/local-tables.js";
+import {
+  localTableNames,
+  recoveryDestinationTableNames,
+} from "../../../core/src/actions/local-tables.js";
+import { actionHistoryTableNames } from "../../../core/src/actions/history-tables.js";
 import type { SchemaObject } from "../../../core/src/schema-types.js";
 
 const table = (name: string, parents: string[] = []): SchemaObject => ({
@@ -26,11 +30,14 @@ const table = (name: string, parents: string[] = []): SchemaObject => ({
 });
 
 it("plans the current application schema with parents before children and complete composite keys", () => {
+  const excluded = new Set([
+    "__drizzle_migrations",
+    ...localTableNames,
+    ...actionHistoryTableNames,
+    ...recoveryDestinationTableNames,
+  ]);
   const names = canonicalSchemaManifest
-    .filter(
-      ({ type, name }) =>
-        type === "table" && name !== "__drizzle_migrations" && !localTableNames.includes(name),
-    )
+    .filter(({ type, name }) => type === "table" && !excluded.has(name))
     .map(({ name }) => name);
   const original = JSON.stringify(canonicalSchemaManifest);
   const plan = createRestorationPlan(canonicalSchemaManifest, names.reverse());
