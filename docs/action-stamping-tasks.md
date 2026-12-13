@@ -60,6 +60,9 @@ the coverage checks account for every inventory entry.
   gate on native, Node WASM and browser adapters. Require the full fixed suite
   inventory without skipped, missing or focused suites. Obtain browser runtime
   results from CI and verify `foreign_keys` and `recursive_triggers` at runtime.
+  The [fixed adapter gate](action-capture-prototype.md#run-the-checks) includes
+  projection, connection, execution and replay checks. Native and Node WASM pass
+  and run in the verification plan. Browser runtime results remain pending in CI.
 - [ ] P2-02 Prove exact capture, reconstruction and installation together. Cover
   signed 64-bit integers without JavaScript number conversion, storage classes,
   finite REAL bits, NULL, Unicode, embedded NUL characters and blobs. Refuse

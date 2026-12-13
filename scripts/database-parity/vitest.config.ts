@@ -30,6 +30,8 @@ export default defineConfig({
   },
   test: {
     include: [
+      "packages/kozane/src/services/action-connection.test.ts",
+      "packages/kozane/src/services/action-projection.test.ts",
       "packages/kozane/src/db/api/**/*.test.ts",
       "packages/kozane/src/lib/server/action-history-image-capture.portable.test.ts",
       "packages/kozane/src/cli/lib/layer-move-action.test.ts",

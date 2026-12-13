@@ -2,7 +2,7 @@
 
 The prototype tests persistent row capture and exact installation on libsql and
 SQLite WASM. Production stamping remains disabled. The browser check must pass
-before the production log schema is finalized.
+before production stamping is enabled.
 
 ## Run the checks
 
@@ -12,7 +12,7 @@ Run the fixed capture gate on Node libsql.
 pnpm test:capture:native
 ```
 
-Run the native host and pure projection checks separately.
+Run the native host and restoration planning checks separately.
 
 ```sh
 pnpm exec vitest run --config vitest.source.config.ts --maxWorkers=1 \
@@ -28,7 +28,6 @@ pnpm exec vitest run --config vitest.source.config.ts --maxWorkers=1 \
   packages/kozane/src/lib/server/action-history-recovery-staging.test.ts \
   packages/kozane/src/cli/lib/action-history-image-capture.test.ts \
   packages/kozane/src/lib/server/image-crash.test.ts \
-  packages/kozane/src/services/action-projection.test.ts \
   packages/kozane/src/services/action-restoration-plan.test.ts
 ```
 
@@ -44,8 +43,28 @@ Run SQLite WASM in a browser with Chromium installed for Playwright.
 pnpm test:capture:browser
 ```
 
-All three commands use the same 77 suite files from
-`scripts/check-action-capture.mjs`. They cover capture, restoration, checkpoints,
+All three commands use the same fixed suite inventory from
+[`scripts/check-action-capture.mjs`](../scripts/check-action-capture.mjs). The
+Node WASM and browser gates also require the adapter concurrency suite. Every
+required file must run with passing assertions. Failed, skipped, pending, todo,
+empty, missing or duplicate suites refuse the gate. Focused tests and command
+line filters are refused too.
+
+The gate includes the pure projection and connection checks alongside real
+execution and replay transactions. Runtime checks read back `foreign_keys` and
+`recursive_triggers`, exercise recursive writes on recycled connections and
+refuse disabled foreign keys before handlers run. Disabling recursive triggers
+during a handler, completion hook or replay bookkeeping rolls back the action.
+The deferred foreign-key case captures a child before its parent, reconstructs
+that intermediate state without SQL constraints, then compares the completed
+projection with the committed database.
+
+The [verification plan](../scripts/verification-plan.mjs) requires the fixed
+native and Node WASM gates, including when browser harnesses are omitted. CI runs
+the browser gate after Chromium installation and before package preparation.
+Browser runtime results remain required before P2-01 can close.
+
+These suites cover capture, restoration, checkpoints,
 asset history and publication, epochs, upload completion, manifest protection,
 local snapshot capture, isolated validation, recovery catalog publication and
 reentrant child admission, transaction-bound shared imports and version 3 import

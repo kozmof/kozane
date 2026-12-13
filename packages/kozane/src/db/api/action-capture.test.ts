@@ -207,6 +207,32 @@ it("captures and installs full storage classes without driver coercion", async (
   expect(await effects(db)).toEqual(recorded);
 });
 
+it("reconstructs a temporary foreign-key violation before applying the complete action", async () => {
+  const db = await setup();
+  await root(db, async (tx) => {
+    await tx.run(sql`INSERT INTO probe_row VALUES('child','later-parent',1)`);
+    expect(await query(tx, sql`PRAGMA foreign_key_check`)).toHaveLength(1);
+    await tx.run(sql`INSERT INTO probe_parent VALUES('later-parent')`);
+    expect(await query(tx, sql`PRAGMA foreign_key_check`)).toEqual([]);
+  });
+  const recorded = await effects(db);
+  expect(recorded.map((effect) => [effect.table, effect.op])).toEqual([
+    ["probe_row", "I"],
+    ["probe_parent", "I"],
+  ]);
+  const baseline = createRowProjection(tables, []);
+  const intermediate = baseline.apply(recorded.slice(0, 1));
+  expect(intermediate.rows("probe_parent")).toEqual([]);
+  expect(intermediate.rows("probe_row")).toEqual([
+    { id: ["text", "child"], parent_id: ["text", "later-parent"], value: ["integer", "1"] },
+  ]);
+  const complete = intermediate.apply(recorded.slice(1));
+  for (const table of tables)
+    complete.verifyInstalledRows(table.name, await capture(db, table.name, table.columns));
+  expect(baseline.rows("probe_row")).toEqual([]);
+  expect(intermediate.rows("probe_parent")).toEqual([]);
+});
+
 it.each([false, true])(
   "orders BEFORE effects across nested business triggers and FK cascades (reverse=%s)",
   async (reverse) => {
