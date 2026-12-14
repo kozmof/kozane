@@ -4,6 +4,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import {
   withTx,
   withReadTx,
+  withMigration,
   createDatabaseAdapter,
   type DB,
   type Tx,
@@ -24,6 +25,11 @@ import { createActionBindings } from "../../../../core/src/actions/bindings.js";
 import { withActionRecordingTransaction } from "../../../../core/src/actions/replay.js";
 import { sharedRecoveryPlan } from "../../../../core/src/actions/shared-recovery.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
+import { createServiceContext } from "../../../../core/src/services/context.js";
+import { repairInTx } from "../../../../core/src/services/inventories.js";
+import { createInTx as createLayerInTx } from "../../../../core/src/services/layers.js";
+import { updateTaskspaceLocationInTx } from "../../../../core/src/api/taskspace.js";
+import { UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL } from "../../test-utils/legacy-migrations.js";
 import { captureHistoryWriterState as state } from "../../test-utils/action-history-writer.js";
 
 const identity: ActionWorkspaceIdentity = {
@@ -347,4 +353,154 @@ it("records no-effect roots and refuses an invalid persisted baseline identity b
   const work = vi.fn(async () => {});
   await expect(other.run("invalid", { work })).rejects.toThrow("descriptor mismatch");
   expect(work).not.toHaveBeenCalled();
+});
+
+it("requires the owning captured service frame after enrollment, including no-effect repairs", async () => {
+  const f = await fixture();
+  const context = createServiceContext();
+  const empty = { moved: [], unglued: [], cleared: [] };
+  expect(await withTx(f.db, (tx) => repairInTx(tx, context))).toEqual(empty);
+  await enrollEmptyActionWorkspace(f.db, identity);
+  const before = await state(f.db);
+  await expect(withTx(f.db, (tx) => repairInTx(tx, context))).rejects.toMatchObject({
+    code: "action-scope-required",
+  });
+  const input = {
+    get name(): string {
+      throw Error("Service input should not be read");
+    },
+  };
+  await expect(
+    withTx(f.db, (tx) => createLayerInTx(tx, context, "missing", input)),
+  ).rejects.toMatchObject({
+    code: "action-scope-required",
+  });
+  expect(await state(f.db)).toEqual(before);
+  expect((await f.run("service-noop", { work: (tx) => repairInTx(tx, context) })).result).toEqual(
+    empty,
+  );
+  expect(await f.db.values(sql`SELECT 1 FROM action_effect`)).toHaveLength(0);
+  expect(await f.db.values(sql`SELECT 1 FROM action`)).toHaveLength(1);
+  await markers(f.db);
+});
+
+it("refuses service calls in an uncaptured action group and latches caught admission failures", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  const before = await state(f.db);
+  const options = f.options("uncaptured-service", {
+    work: async (tx) => {
+      await expect(repairInTx(tx, createServiceContext())).rejects.toMatchObject({
+        code: "action-scope-required",
+      });
+    },
+  });
+  const { enter: _enter, leave: _leave, complete: _complete, ...uncaptured } = options;
+  await expect(runActionGroup({ db: f.db, ...uncaptured })).rejects.toMatchObject({
+    code: "action-scope-required",
+  });
+  expect(await state(f.db)).toEqual(before);
+  await markers(f.db);
+});
+
+it.each(["root_id", "action_id", "device_id", "epoch_id"])(
+  "refuses a service frame with mismatched %s capture ownership even when the failure is caught",
+  async (column) => {
+    const f = await fixture();
+    await enrollEmptyActionWorkspace(f.db, identity);
+    const before = await state(f.db);
+    await expect(
+      f.run("wrong-owner", {
+        work: async (tx) => {
+          await tx.run(sql`INSERT INTO namespace VALUES('earlier','Earlier captured write',0)`);
+          await tx.run(sql`UPDATE action_capture_scope SET ${sql.identifier(column)}='other'`);
+          await expect(repairInTx(tx, createServiceContext())).rejects.toMatchObject({
+            code: "action-scope-required",
+          });
+        },
+      }),
+    ).rejects.toMatchObject({ code: "action-scope-required" });
+    expect(await state(f.db)).toEqual(before);
+    await markers(f.db);
+  },
+);
+
+it("keeps local taskspace observations writable outside shared service capture", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.run("taskspace", {
+    work: async (tx) => {
+      await tx.run(sql`INSERT INTO scope VALUES('scope','Scope')`);
+      await tx.run(
+        sql`INSERT INTO taskspace(id,scope_id,name,created_at,updated_at) VALUES('task','scope','Task',1,1)`,
+      );
+    },
+  });
+  const before = await state(f.db);
+  await withTx(f.db, (tx) =>
+    updateTaskspaceLocationInTx({
+      db: tx,
+      taskspaceId: "task",
+      path: "device-only",
+      pathKind: "workspace_relative",
+      lastSeenAt: new Date(2000),
+    }),
+  );
+  expect(
+    (await f.db.values(sql`SELECT path,last_seen_at FROM taskspace_local`)).map((row) =>
+      Array.from(row),
+    ),
+  ).toEqual([["device-only", 2]]);
+  expect((await f.db.values(sql`SELECT count(*) FROM action`))[0][0]).toBe(1);
+  expect((await f.db.values(sql`SELECT count(*) FROM action_effect`))[0][0]).toBe(2);
+  expect((await state(f.db)).taskspace).toEqual(before.taskspace);
+});
+
+it("preserves ordinary service calls on schemas before workspace enrollment", async () => {
+  const f = await fixture();
+  await withMigration(f.db, async () => [
+    ...UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL.map((text) => ({ sql: text, args: [] })),
+    { sql: "DELETE FROM __drizzle_migrations WHERE created_at=?", args: [migrations.at(-1)!.when] },
+  ]);
+  expect(await withTx(f.db, (tx) => repairInTx(tx, createServiceContext()))).toEqual({
+    moved: [],
+    unglued: [],
+    cleared: [],
+  });
+});
+
+it("admits each nested service through its own captured handler frame", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  type Context = { db: Tx; actions: ActionFrameAccess };
+  const calls = vi.fn();
+  const registry = defineActionRegistry<{ root: {}; child: {} }, Context>({
+    contractVersion: 1,
+    schemaVersions: [migrations.at(-1)!.idx],
+    definitions: {
+      root: {
+        eligibility: "syncable",
+        prepare: () => ({}),
+        replay: async (_input, { context }) => {
+          await repairInTx(context.db, createServiceContext());
+          await context.actions.child(["repair"], "child", {});
+          await repairInTx(context.db, createServiceContext());
+          calls("root");
+        },
+      },
+      child: {
+        eligibility: "syncable",
+        prepare: () => ({}),
+        replay: async (_input, { context }) => {
+          await repairInTx(context.db, createServiceContext());
+          calls("child");
+        },
+      },
+    },
+  });
+  await runActionGroup({ ...f.options("nested-services"), db: f.db, registry });
+  expect(calls.mock.calls).toEqual([["child"], ["root"]]);
+  expect(await f.db.values(sql`SELECT 1 FROM action`)).toHaveLength(2);
+  expect(await f.db.values(sql`SELECT 1 FROM action_effect`)).toHaveLength(0);
+  await markers(f.db);
 });

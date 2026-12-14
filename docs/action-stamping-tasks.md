@@ -97,6 +97,9 @@ on every supported adapter and production enrollment uses that verified path.
 - [ ] P3-01 Route every service and record write through a stamped adapter
       transaction, including direct layer creation and rename. Require active action
       groups in transaction-bound methods and account for CLI, HTTP and system callers.
+      [Enrolled service admission](action-workspace-enrollment.md#capture-enrolled-writes)
+      now requires the owning captured handler, including no-effect services, while
+      preserving local taskspace observations. Default host routing remains open.
 - [ ] P3-02 Finish production stamped import and CLI repair routing. Join the
       existing recording, history and image-retention primitives at the persistent
       host boundary and verify rollback of the complete operation.

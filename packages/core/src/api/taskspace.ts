@@ -4,7 +4,7 @@ import { and, eq, getTableColumns, isNull, or, sql } from "drizzle-orm";
 import { withTx, type Tx } from "../database.js";
 import { isDatabaseHandle } from "../database-handles.js";
 import { boundEntityId, boundTaskspaceTimestamp } from "../actions/allocations.js";
-import { withActionService } from "../actions/service-frame.js";
+import { withActionService, withLocalActionService } from "../actions/service-frame.js";
 import type {
   ReadsNamespace,
   NeedsDB,
@@ -30,10 +30,11 @@ function taskspaceRows(db: NeedsReader["db"]) {
 }
 
 /** Multi-table compatibility writes open one boundary or reuse their caller's transaction. */
-function write<T>(db: NeedsDB["db"], operation: (tx: Tx) => Promise<T>): Promise<T> {
+function write<T>(db: NeedsDB["db"], operation: (tx: Tx) => Promise<T>, shared = true): Promise<T> {
+  const boundary = shared ? withActionService : withLocalActionService;
   return isDatabaseHandle(db)
-    ? withTx(db, (tx) => withActionService(tx, () => operation(tx)))
-    : withActionService(db, () => operation(db));
+    ? withTx(db, (tx) => boundary(tx, () => operation(tx)))
+    : boundary(db, () => operation(db));
 }
 
 /** Includes retained attachments whose shared taskspace is currently absent. */
@@ -139,7 +140,8 @@ type UpdateTaskspace = NeedsTaskspace & {
   lastSeenAt?: Date | null;
 };
 export function updateTaskspace(input: UpdateTaskspace): Promise<void> {
-  return write(input.db, (tx) => writeTaskspace({ ...input, db: tx }));
+  const owned = { ...input };
+  return write(owned.db, (tx) => writeTaskspace({ ...owned, db: tx }), owned.name !== undefined);
 }
 
 /** Change the label without moving directories or updating local observations. */

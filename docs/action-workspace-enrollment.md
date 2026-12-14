@@ -56,6 +56,15 @@ alone grant no restore or migration authority. Guards remain effective across
 other connections and database reopen. Device-local metadata remains outside
 shared capture and enrollment authority stays outside portable snapshots.
 
+Transaction-bound shared services require their owning captured handler after
+enrollment. This includes no-effect operations, which have no row writes for SQL
+guards to reject. A group without capture hooks cannot run those services. Caught
+admission failures still fail the root and roll back its earlier work. Nested
+services use the current child's captured scope and return to the parent's scope
+when the child finishes. Local taskspace paths and observations remain writable
+outside shared capture. Unenrolled and historical databases keep ordinary service
+transactions.
+
 Canonical completion removes temporary capture objects and durable ownership
 markers while publishing the root and complete effects in the same transaction.
 Callback or commit failures roll back rows, history and markers together. The

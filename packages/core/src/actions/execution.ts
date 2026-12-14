@@ -409,6 +409,8 @@ export async function runActionGroupAtBoundary<Inputs extends object, C>(
           },
         });
         unbind = bindActionServiceFrame(handle, {
+          rootId: invocation.id,
+          actionId: action.id,
           check: () => assertOwner(frame),
           track: <T>(operation: Promise<T>): Promise<T> =>
             observe(
