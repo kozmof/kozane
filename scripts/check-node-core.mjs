@@ -238,50 +238,94 @@ if (!process.execArgv.includes(flag)) {
     }
   }
   const nodeCards = await legacy("services/cards.js");
-  const cardProbeHandle = {
-    query: {},
-    ...Object.fromEntries(
-      ["select", "selectDistinct", "all", "get", "values", "insert", "update", "delete", "run"].map(
-        (name) => [
-          name,
-          () => {
-            throw new Error("Card validation must precede SQL");
-          },
-        ],
+  const actions = await import(import.meta.resolve("@kozane/core/actions", parent));
+  const { SQLiteSyncDialect } = await import(
+    import.meta.resolve("drizzle-orm/sqlite-core", parent)
+  );
+  const cardProbeDialect = new SQLiteSyncDialect();
+  const enrollmentSchemaRead =
+    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_workspace_enrollment'";
+  const enrollmentRead = "SELECT 1 FROM action_workspace_enrollment LIMIT 1";
+  function createCardProbe(state) {
+    const reads = [];
+    const cardProbeHandle = {
+      query: {},
+      ...Object.fromEntries(
+        ["select", "selectDistinct", "all", "get", "insert", "update", "delete", "run"].map(
+          (name) => [
+            name,
+            () => {
+              throw new Error("Card admission and validation must precede application SQL");
+            },
+          ],
+        ),
       ),
-    ),
-  };
-  const cardProbeDb = database.createDatabaseAdapter(cardProbeHandle, {
-    read: async () => {
-      throw new Error("Unexpected card probe read boundary");
-    },
-    write: (operation) => operation(cardProbeHandle),
-  });
-  for (const method of ["create", "createInTx", "update", "updateInTx"]) {
-    const invalid = { partitionId: "partition", content: 7 };
-    if (["create", "update"].includes(method))
-      // Prepared card writes reject accessors before opening an action boundary.
-      Object.defineProperty(invalid, "content", {
-        enumerable: true,
-        get() {
-          throw Error("Card input getter must not execute");
-        },
-      });
-    const args = [
-      database.createServiceContext(),
-      "namespace",
-      ...(method.startsWith("update") ? ["card"] : []),
-      invalid,
-    ];
-    await assert.rejects(
-      () =>
-        method.endsWith("InTx")
-          ? database.withTx(cardProbeDb, (tx) => nodeCards[method](tx, ...args))
-          : nodeCards[method](cardProbeDb, ...args),
-      (error) => error instanceof core.ValidationError,
-      `Node card adapter must preserve public core validation identity: ${method}`,
-    );
+      values(query) {
+        // Admission can inspect enrollment before domain validation. Keep every
+        // application read and write forbidden in this package identity probe.
+        const statement = cardProbeDialect.sqlToQuery(query.getSQL());
+        assert.deepEqual(statement.params, []);
+        assert.ok(
+          [enrollmentSchemaRead, enrollmentRead].includes(statement.sql),
+          `Unexpected card probe SQL: ${statement.sql}`,
+        );
+        reads.push(statement.sql);
+        if (statement.sql === enrollmentSchemaRead) return state === "historical" ? [] : [[1]];
+        assert.notEqual(state, "historical");
+        return state === "enrolled" ? [[1]] : [];
+      },
+    };
+    const cardProbeDb = database.createDatabaseAdapter(cardProbeHandle, {
+      read: async () => {
+        throw new Error("Unexpected card probe read boundary");
+      },
+      write: (operation) => operation(cardProbeHandle),
+    });
+    return { db: cardProbeDb, reads };
   }
+  for (const state of ["historical", "unenrolled", "enrolled"]) {
+    const { db: cardProbeDb, reads } = createCardProbe(state);
+    for (const method of ["create", "createInTx", "update", "updateInTx"]) {
+      reads.length = 0;
+      const invalid = { partitionId: "partition", content: 7 };
+      if (["create", "update"].includes(method))
+        // Prepared card writes reject accessors before opening an action boundary.
+        Object.defineProperty(invalid, "content", {
+          enumerable: true,
+          get() {
+            throw Error("Card input getter must not execute");
+          },
+        });
+      const args = [
+        database.createServiceContext(),
+        "namespace",
+        ...(method.startsWith("update") ? ["card"] : []),
+        invalid,
+      ];
+      const expectedError =
+        method.endsWith("InTx") && state === "enrolled"
+          ? actions.ActionScopeRequiredError
+          : core.ValidationError;
+      await assert.rejects(
+        () =>
+          method.endsWith("InTx")
+            ? database.withTx(cardProbeDb, (tx) => nodeCards[method](tx, ...args))
+            : nodeCards[method](cardProbeDb, ...args),
+        (error) => error instanceof expectedError,
+        `Node card adapter must preserve public core error identity: ${method} (${state})`,
+      );
+      assert.deepEqual(
+        [...new Set(reads)],
+        method.endsWith("InTx")
+          ? state === "historical"
+            ? [enrollmentSchemaRead]
+            : [enrollmentSchemaRead, enrollmentRead]
+          : [],
+        `Node card adapter must inspect only enrollment before refusing input: ${method} (${state})`,
+      );
+    }
+  }
+  const { db: cardProbeDb, reads: recordingProbeReads } = createCardProbe("unenrolled");
   for (const [family, methods] of [
     ["Layer", ["create", "rename", "remove", "reorder"]],
     ["Partition", ["create", "rename", "remove"]],
@@ -397,6 +441,7 @@ if (!process.execArgv.includes(flag)) {
         new RegExp(`${family} recording requires enter, leave and complete hooks`),
         `Node ${family.toLowerCase()} adapter must require complete recording before SQL: ${method}`,
       );
+      assert.deepEqual(recordingProbeReads, [], "Incomplete recording must reject before SQL");
     }
   }
   assert.equal(
