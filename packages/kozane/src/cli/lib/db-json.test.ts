@@ -1,6 +1,7 @@
 import { createClient } from "@libsql/client";
 import type { SharedRecoveryExecutionSelection } from "@kozane/core/recovery";
 import { actionHistoryTableNames } from "../../../../core/src/actions/history-tables.js";
+import { recoveryDestinationTableNames } from "../../../../core/src/actions/local-tables.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1704,17 +1705,7 @@ describe("export table list", () => {
       .map((table) => getTableConfig(table as SQLiteTable))
       .filter(
         (table) =>
-          ![
-            ...actionHistoryTableNames,
-            "local_recovery_installation",
-            "shared_recovery_installation",
-            "recovery_materialization",
-            "recovery_epoch_activation",
-            "action_capture_scope",
-            "recovery_write_block",
-            "recovery_materialization_installation",
-            "shared_only_recovery_installation",
-          ].includes(table.name),
+          ![...actionHistoryTableNames, ...recoveryDestinationTableNames].includes(table.name),
       );
 
   /**

@@ -6,11 +6,15 @@ const legacyTimestampTrigger = migrations
   .statements.find((statement) =>
     statement.includes("CREATE TRIGGER `card_stamp_missing_timestamps`"),
   )!;
-export const UNDO_RECOVERY_WRITE_GUARDS_SQL = [
+/** Remove schema 47 authority and its cross-table guards before downgrading a fixture. */
+export const UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL = [
   ...canonicalSchemaManifest
     .filter((entry) => entry.type === "trigger" && entry.name.startsWith("action_workspace_guard_"))
     .map((entry) => `DROP TRIGGER "${entry.name}"`),
   "DROP TABLE action_workspace_enrollment",
+];
+export const UNDO_RECOVERY_WRITE_GUARDS_SQL = [
+  ...UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL,
   ...canonicalSchemaManifest
     .filter((entry) => entry.type === "trigger" && entry.name.startsWith("recovery_write_block_"))
     .map((entry) => `DROP TRIGGER "${entry.name}"`),

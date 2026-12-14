@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { sql, type SQL } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
+import { UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL } from "../../test-utils/legacy-migrations.js";
 import { captureApplicationRows, capturedTables } from "../../test-utils/action-tables.js";
 import { withMigration, withTx, type DB } from "../../../../core/src/database.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
@@ -14,6 +15,9 @@ import {
 } from "../../../../core/src/actions/shared-recovery.js";
 
 const migration = migrations.find(({ idx }) => idx === 46)!;
+const pendingMigrationIds = migrations
+  .filter(({ idx }) => idx >= migration.idx)
+  .map(({ id }) => id);
 const legacyTrigger = migrations[19].statements.find((statement) =>
   statement.includes("CREATE TRIGGER `card_stamp_missing_timestamps`"),
 )!;
@@ -144,11 +148,12 @@ it.each([false, true])(
   "upgrades populated schema 45 without rewriting timestamps (fail first=%s)",
   async (failFirst) => {
     const db = await fixture();
-    // Schema 46 changes only this trigger. Reinstall the exact schema-45 trigger and ledger.
+    // Remove later authority before reinstating the exact schema-45 trigger and ledger.
     await withMigration(db, async () => [
+      ...UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL.map((text) => ({ sql: text, args: [] })),
       { sql: "DROP TRIGGER card_stamp_missing_timestamps", args: [] },
       { sql: legacyTrigger, args: [] },
-      { sql: "DELETE FROM __drizzle_migrations WHERE created_at=?", args: [migration.when] },
+      { sql: "DELETE FROM __drizzle_migrations WHERE created_at>=?", args: [migration.when] },
     ]);
     await insert(db, "123", "456");
     await db.run(sql`UPDATE card SET created_at=0,updated_at=9223372036854775807 WHERE id='c'`);
@@ -156,7 +161,7 @@ it.each([false, true])(
       oldTrigger = await trigger(db);
     expect(
       (await validateDatabaseMigrationHistory(db, "prefix")).pending.map(({ id }) => id),
-    ).toEqual([migration.id]);
+    ).toEqual(pendingMigrationIds);
     if (failFirst) {
       await db.run(
         sql.raw(
@@ -168,10 +173,10 @@ it.each([false, true])(
       expect(await trigger(db)).toEqual(oldTrigger);
       expect(
         (await validateDatabaseMigrationHistory(db, "prefix")).pending.map(({ id }) => id),
-      ).toEqual([migration.id]);
+      ).toEqual(pendingMigrationIds);
       await db.run(sql`DROP TRIGGER reject_timestamp_migration`);
     }
-    expect((await applyMigrations(db)).appliedIds).toEqual([migration.id]);
+    expect((await applyMigrations(db)).appliedIds).toEqual(pendingMigrationIds);
     expect(await captureApplicationRows(db)).toEqual(before);
     expect(String((await trigger(db))[0][0])).toContain(message);
     expect((await applyMigrations(db)).appliedIds).toEqual([]);
@@ -194,7 +199,7 @@ it.each([false, true])(
     const projection = parseSharedRecoveryProjection({
       version: 1,
       rowEncodingVersion: 1,
-      schemaId: migration.id,
+      schemaId: migrations.at(-1)!.id,
       tables: capturedTables.map(({ name }) => ({
         name,
         rows: rows.filter((row) => row.table === name).map((row) => row.row),

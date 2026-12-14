@@ -6,6 +6,10 @@ import { migrations } from "../../../../core/src/generated/migrations.js";
 import { canonicalSchemaManifest } from "../../../../core/src/generated/schema-manifest.js";
 import { createRestorationPlan } from "../../../../core/src/actions/restoration-plan.js";
 import { actionHistoryTableNames } from "../../../../core/src/actions/history-tables.js";
+import {
+  localTableNames,
+  recoveryDestinationTableNames,
+} from "../../../../core/src/actions/local-tables.js";
 import { UNDO_ACTION_HISTORY_SQL } from "../../test-utils/legacy-migrations.js";
 import { applyMigrations } from "../../../../core/src/migrations/apply.js";
 import {
@@ -27,29 +31,9 @@ it.each([false, true])(
           type === "table" &&
           ![
             ...actionHistoryTableNames,
+            ...localTableNames,
+            ...recoveryDestinationTableNames,
             "__drizzle_migrations",
-            "taskspace_local",
-            "local_file_operation",
-            "local_image_upload",
-            "local_asset_manifest",
-            "local_recovery_checkpoint",
-            "local_recovery_shared_history",
-            "local_recovery_assets",
-            "local_recovery_executions",
-            "local_recovery_actions",
-            "local_recovery_retained_history",
-            "local_recovery_retained_assets",
-            "local_recovery_action_archives",
-            "local_recovery_run_archives",
-            "local_recovery_run_assets",
-            "local_recovery_installation",
-            "shared_recovery_installation",
-            "recovery_materialization",
-            "recovery_epoch_activation",
-            "action_capture_scope",
-            "recovery_write_block",
-            "recovery_materialization_installation",
-            "shared_only_recovery_installation",
           ].includes(name),
       )
       .map(({ name }) => name);

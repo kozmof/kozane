@@ -104,15 +104,25 @@ const repair = async (tx: Tx) => {
 };
 async function rebuild(tx: Tx) {
   const definitions = await tx.values(
-    sql`SELECT definition FROM capture_guard_catalog WHERE name IN ('capture_scope_I','capture_scope_U','capture_scope_D') ORDER BY name`,
+    sql`SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND (tbl_name='scope' OR name='action_workspace_enrollment_admission') ORDER BY name`,
   );
+  // Suspend the cross-table enrollment check while scope is absent. Reinstall
+  // every attached guard as well as the capture triggers in this same batch.
+  for (const row of definitions) await tx.run(sql`DROP TRIGGER ${sql.identifier(String(row[0]))}`);
   await tx.run(
     sql`CREATE TABLE scope_replacement(id TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL)`,
   );
   await tx.run(sql`INSERT INTO scope_replacement SELECT * FROM scope`);
   await tx.run(sql`DROP TABLE scope`);
   await tx.run(sql`ALTER TABLE scope_replacement RENAME TO scope`);
-  for (const row of definitions) await tx.run(sql.raw(String(row[0])));
+  for (const row of definitions) await tx.run(sql.raw(String(row[1])));
+  expect(
+    (
+      await tx.values(
+        sql`SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND (tbl_name='scope' OR name='action_workspace_enrollment_admission') ORDER BY name`,
+      )
+    ).map((row) => Array.from(row)),
+  ).toEqual(definitions.map((row) => Array.from(row)));
 }
 async function completeBatches(f: Awaited<ReturnType<typeof fixture>>) {
   await beginCaptureEpochTransition(f.db, f.request);

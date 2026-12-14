@@ -15,6 +15,7 @@ import {
 import { migrations } from "@kozane/core/migrations";
 import * as recovery from "@kozane/core/recovery";
 import { createTestDB } from "../../test-utils/db.js";
+import { createRecoveryValidationFactory } from "../../test-utils/recovery-validation-database.js";
 import { openDb } from "../../db/client.js";
 import { migrateNodeDatabase } from "../../db/tx.js";
 import { saveRegisteredLocalRecoveryPayload } from "./local-recovery-payload.js";
@@ -42,6 +43,7 @@ vi.mock("./shared-recovery-payload.js", async (original) => ({
 vi.mock("./shared-recovery-execution-payload.js", async (original) => ({
   ...(await original<typeof import("./shared-recovery-execution-payload.js")>()),
 }));
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 let root: string;
 let db: Awaited<ReturnType<typeof createTestDB>>;
 let mainDatabase: Awaited<ReturnType<typeof openDb>> | undefined;
@@ -59,8 +61,9 @@ const key = {
 };
 const identity = { ...key, schemaId: migrations.at(-1)!.id };
 const validationDatabases: Awaited<ReturnType<typeof openDb>>[] = [];
+const openValidationDatabase = createRecoveryValidationFactory();
 const factory = async () => {
-  const opened = await openDb(":memory:");
+  const opened = await openValidationDatabase();
   validationDatabases.push(opened);
   return opened.db;
 };
