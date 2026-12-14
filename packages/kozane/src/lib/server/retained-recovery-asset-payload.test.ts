@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { constants, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -16,6 +16,7 @@ import {
 import { migrations } from "@kozane/core/migrations";
 import * as recovery from "@kozane/core/recovery";
 import { createTestDB } from "../../test-utils/db.js";
+import { createRecoveryValidationFactory } from "../../test-utils/recovery-validation-database.js";
 import { openDb } from "../../db/client.js";
 import {
   retainedRecoveryAssetFixture,
@@ -40,6 +41,8 @@ vi.mock("node:fs/promises", async (original) => ({
 vi.mock("@kozane/core/recovery", async (original) => ({
   ...(await original<typeof import("@kozane/core/recovery")>()),
 }));
+// Durable file setup and verification also run with V8 coverage in CI.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 let root: string;
 let db: Awaited<ReturnType<typeof createTestDB>>;
 let source: Awaited<ReturnType<typeof retainedRecoveryAssetFixture>>;
@@ -50,7 +53,12 @@ const key = {
   epochId: identity.epochId,
   checkpointId: identity.checkpointId,
 };
-const factory = () => createTestDB();
+const openValidationDatabase = createRecoveryValidationFactory();
+const factory = async () => {
+  const opened = await openValidationDatabase();
+  onTestFinished(opened.close);
+  return opened.db;
+};
 const directory = () => join(root, ".kozane", "recovery", "retained-asset-manifests");
 const published = () => join(directory(), `${assets.checkpoint.sha256}.json`);
 const temporary = () => join(directory(), `.pending-${assets.checkpoint.sha256}.json`);
