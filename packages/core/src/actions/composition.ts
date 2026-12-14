@@ -18,7 +18,7 @@ import {
   type defineActionRegistry,
 } from "./registry.js";
 import type { ActionReplaySession } from "./replay.js";
-import { withActionService } from "./service-frame.js";
+import { withActionServiceFrame } from "./service-frame.js";
 
 export type CompositionReadHandle = Pick<Tx, "select" | "selectDistinct" | "query">;
 export interface CompositionReader<I, O> {
@@ -214,9 +214,11 @@ export async function composeActionsForContract<
           preparing = false;
         }
       }
+      // Reserve preparation synchronously before input copying can reenter.
+      // Dispatched shared services enforce capture in their own handler frames.
       const methods: CompositionAccess<R, Inputs, Kind> = Object.freeze({
         read: <K extends keyof R & string>(kind: K, input: Parameters<R[K]["read"]>[1]) =>
-          withActionService<Awaited<ReturnType<R[K]["read"]>>>(
+          withActionServiceFrame<Awaited<ReturnType<R[K]["read"]>>>(
             handle,
             async (): Promise<Awaited<ReturnType<R[K]["read"]>>> => {
               const { reader, prepared } = prepare(() => {
@@ -231,7 +233,7 @@ export async function composeActionsForContract<
           ),
         dispatch: <K extends Kind>(path: readonly string[], kind: K, input: Inputs[K]) => {
           let reserved = false;
-          const work = withActionService(handle, async () => {
+          const work = withActionServiceFrame(handle, async () => {
             const { copied, keys } = prepare(() => ({
               copied: prepareInput(input),
               keys: prepareInput([...path]),

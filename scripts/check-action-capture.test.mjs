@@ -20,6 +20,7 @@ test("all adapters retain the complete capture, restoration, asset and epoch gat
     "db/api/action-codec-compatibility",
     "db/api/action-execution",
     "db/api/action-replay",
+    "db/api/action-composition",
   ])
     assert.ok(captureSuites.includes(`packages/kozane/src/${suite}.test.ts`));
   assert.ok(
@@ -43,7 +44,7 @@ test("all adapters retain the complete capture, restoration, asset and epoch gat
   );
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/taskspace-removal-action.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/taskspace-action.test.ts"));
-  assert.equal(new Set(captureSuites).size, 88);
+  assert.equal(new Set(captureSuites).size, 89);
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/recovery-action-history.test.ts"));
   assert.ok(
     captureSuites.includes("packages/kozane/src/db/api/action-history-recovery-bundle.test.ts"),

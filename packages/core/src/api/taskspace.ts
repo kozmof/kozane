@@ -4,7 +4,7 @@ import { and, eq, getTableColumns, isNull, or, sql } from "drizzle-orm";
 import { withTx, type Tx } from "../database.js";
 import { isDatabaseHandle } from "../database-handles.js";
 import { boundEntityId, boundTaskspaceTimestamp } from "../actions/allocations.js";
-import { withActionService, withLocalActionService } from "../actions/service-frame.js";
+import { withActionService, withActionServiceFrame } from "../actions/service-frame.js";
 import type {
   ReadsNamespace,
   NeedsDB,
@@ -31,7 +31,7 @@ function taskspaceRows(db: NeedsReader["db"]) {
 
 /** Multi-table compatibility writes open one boundary or reuse their caller's transaction. */
 function write<T>(db: NeedsDB["db"], operation: (tx: Tx) => Promise<T>, shared = true): Promise<T> {
-  const boundary = shared ? withActionService : withLocalActionService;
+  const boundary = shared ? withActionService : withActionServiceFrame;
   return isDatabaseHandle(db)
     ? withTx(db, (tx) => boundary(tx, () => operation(tx)))
     : boundary(db, () => operation(db));

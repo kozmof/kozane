@@ -42,7 +42,7 @@ export function bindActionServiceFrame(handle: Tx, frame: ServiceFrame): () => v
 
 /** Latch validation and domain failures even if a caller catches them before any SQL runs. */
 export function withActionService<T>(handle: DB | Tx, operation: () => Promise<T>): Promise<T> {
-  return withLocalActionService(handle, async () => {
+  return withActionServiceFrame(handle, async () => {
     const frame = frames.get(handle);
     await requireEnrolledServiceCapture(handle, frame);
     frame?.check();
@@ -50,8 +50,8 @@ export function withActionService<T>(handle: DB | Tx, operation: () => Promise<T
   });
 }
 
-/** Local observations share the failure latch without requiring shared capture. */
-export function withLocalActionService<T>(
+/** Track control flow and local observations synchronously without shared service admission. */
+export function withActionServiceFrame<T>(
   handle: DB | Tx,
   operation: () => Promise<T>,
 ): Promise<T> {

@@ -30,6 +30,12 @@ import { repairInTx } from "../../../../core/src/services/inventories.js";
 import { createInTx as createLayerInTx } from "../../../../core/src/services/layers.js";
 import { updateTaskspaceLocationInTx } from "../../../../core/src/api/taskspace.js";
 import { UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL } from "../../test-utils/legacy-migrations.js";
+import { composeActionsV3 } from "../../../../core/src/actions/composition-v3.js";
+import {
+  defineCompositionReader,
+  type CompositionReadHandle,
+} from "../../../../core/src/actions/composition.js";
+import { createServiceActionRegistryV3 } from "../../../../core/src/actions/service-registry.js";
 import { captureHistoryWriterState as state } from "../../test-utils/action-history-writer.js";
 
 const identity: ActionWorkspaceIdentity = {
@@ -504,3 +510,54 @@ it("admits each nested service through its own captured handler frame", async ()
   expect(await f.db.values(sql`SELECT 1 FROM action_effect`)).toHaveLength(0);
   await markers(f.db);
 });
+
+it.each([false, true])(
+  "requires captured services for a composition with readers (capture=%s)",
+  async (capture) => {
+    const f = await fixture();
+    await enrollEmptyActionWorkspace(f.db, identity);
+    const before = await state(f.db);
+    const { invocation, bindings, enter, leave, complete } = f.options("composed-service");
+    const recover = async () => {
+      throw Error("Unexpected filesystem recovery");
+    };
+    const registry = createServiceActionRegistryV3({
+      "taskspaces.createFile": { recover },
+      "taskspaces.saveFile": { recover },
+      "taskspaces.createDirectory": { recover },
+      "taskspaces.renameEntry": { recover },
+      "taskspaces.removeEntry": { recover },
+    });
+    const read = vi.fn(async (handle: CompositionReadHandle) =>
+      handle.select({ id: sql<string>`id` }).from(sql`namespace`),
+    );
+    const pending = composeActionsV3({
+      db: f.db,
+      id: invocation.id,
+      schemaVersion: migrations.at(-1)!.idx,
+      registry,
+      bindings,
+      value: createServiceContext(),
+      readers: { names: defineCompositionReader({ prepare: () => ({}), read }) },
+      operation: async (access) => {
+        expect(await access.read("names", {})).toEqual([]);
+        await access.dispatch(["repair"], "system.repair", {
+          args: {},
+          body: { target: "inventories" },
+        });
+        expect(await access.read("names", {})).toEqual([]);
+      },
+      ...(capture ? { enter, leave, complete } : {}),
+    });
+    if (capture) {
+      await pending;
+      expect(await f.db.values(sql`SELECT 1 FROM action`)).toHaveLength(2);
+      expect(await f.db.values(sql`SELECT 1 FROM action_effect`)).toHaveLength(0);
+    } else {
+      await expect(pending).rejects.toMatchObject({ code: "action-scope-required" });
+      expect(await state(f.db)).toEqual(before);
+    }
+    expect(read).toHaveBeenCalledTimes(capture ? 2 : 0);
+    await markers(f.db);
+  },
+);
