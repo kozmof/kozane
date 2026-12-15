@@ -2,7 +2,7 @@ import type { Handle } from "@sveltejs/kit";
 import { error } from "@sveltejs/kit";
 import { building } from "$app/environment";
 import { randomUUID } from "node:crypto";
-import { getDb } from "./db/client";
+import { getServiceDb as getDb } from "./lib/server/service-database";
 import { getDBURL, getWorkspaceRoot } from "./db/internal/config";
 import { isMemoryDbUrl } from "./lib/db-url";
 import { isSsgBuild } from "./lib/server/ssg";

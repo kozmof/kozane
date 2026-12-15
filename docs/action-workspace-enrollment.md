@@ -73,11 +73,46 @@ runs in every fixed adapter gate. The
 [native host suite](../packages/kozane/src/lib/server/action-workspace-enrollment.test.ts)
 covers independent connections, reopen and a driver commit rejection.
 
+## Capture Node resource services
+
+After explicit enrollment, the server and CLI workspace commands automatically
+record resource service calls on `<root>/.kozane/kozane.db`. Namespace, layer, card
+and other resource service calls no longer need supplied recording hooks on those
+connections. Each successful root publishes complete
+history and a retained effect-set image manifest in the same transaction, including
+roots that change no rows.
+
+The server uses `getServiceDb` and workspace commands use `openServiceDb` to install
+the native host. The low-level database opener records file identities without
+depending on server services.
+
+The host discovers image requirements from invocations and complete effects. It
+retains image protection together with card upload completion. A failed handler,
+image check, local completion or commit rolls back rows, history, manifests and
+upload completion together. Existing upload pins and changed files remain available
+for inspection and retry. The database file and managed directories must still
+match the identities captured when the connection opened.
+The workspace root, managed directory and database file must not be symbolic links.
+
+The host allocates `node-service-v1:<milliseconds>:<counter>` clock metadata under
+the writer lock. It advances from the last committed clock for that device and
+epoch, including across connections and restarts. Backwards or unchanged wall time
+increments the exact decimal counter. Other hosts' clock strings remain opaque.
+Malformed metadata using this host's prefix refuses new automatic captures.
+
+Explicit recording hooks retain their existing authority and publication duties.
+Callers using raw database handles, custom database paths or portable adapters
+still supply trusted capture explicitly. Unenrolled connections retain ordinary
+service behavior.
+The [Node host tests](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts)
+cover automatic routing, image handoff, clock ordering, owned inputs, rollback and
+workspace replacement.
+
 ## Remaining production integration
 
 Application startup does not enroll databases automatically. Seeded and populated
-baseline initialization remains in P4-02. Default stamped routing, populated
-baselines, normal restoration and migration authority, and baseline image
-protection remain in phases 3–5 of the
+baseline initialization remains in P4-02. CLI compositions, remaining direct record
+and system writers, populated baselines, normal restoration and migration authority,
+and baseline image protection remain in phases 3–5 of the
 [completion checklist](action-stamping-tasks.md). Existing captured image
 publication still uses the [serialized host boundary](action-history-storage.md#retain-images-with-canonical-capture).

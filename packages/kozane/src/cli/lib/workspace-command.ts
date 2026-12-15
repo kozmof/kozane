@@ -1,4 +1,4 @@
-import { openDb } from "../../db/client.js";
+import { openServiceDb as openDb } from "../../lib/server/service-database.js";
 import type { DB } from "../../db/tx.js";
 import { commandDbUrl, type WorkspaceConfig } from "./config.js";
 import { requireCurrentMigrations } from "./db.js";

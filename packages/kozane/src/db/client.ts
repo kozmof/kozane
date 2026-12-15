@@ -2,14 +2,15 @@ import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrateNodeDatabase as migrate } from "./tx.js";
 import { getDBURL } from "./internal/config.js";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, lstatSync, type BigIntStats } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, dirname, basename } from "node:path";
 import { dbPathFromUrl, fileDbUrl, isMemoryDbUrl } from "../lib/db-url.js";
 import { applyConnectionPragmas, BUSY_TIMEOUT_MS } from "./pragmas.js";
 import { resolveMigrationsFolder } from "./internal/migrations.js";
 import * as schema from "./schema.js";
 import { brandDb, type DB } from "./tx.js";
+import { rememberServiceWorkspaceFile } from "./service-action-host.js";
 
 export type { DB, Tx, ReadTx, AnyDB } from "./tx.js";
 export { withTx, withReadTx } from "./tx.js";
@@ -32,7 +33,28 @@ export async function openDb(url: string): Promise<OpenedDb> {
     // URL aliases share one instance. Atomic replacement starts a new instance even
     // while an old handle still retains its revision state.
     const identity = file ? `file:${file.dev}:${file.ino}:${file.birthtimeNs}` : url;
-    return { db: brandDb(drizzle(client, { schema }), identity), close: () => client.close() };
+    const db = brandDb(drizzle(client, { schema }), identity);
+    if (path && file) {
+      const fullPath = resolve(path),
+        managed = dirname(fullPath),
+        root = dirname(managed);
+      if (basename(fullPath) === "kozane.db" && basename(managed) === ".kozane") {
+        const receipt = ({ dev, ino, birthtimeNs }: BigIntStats) =>
+          Object.freeze({ dev, ino, birthtimeNs });
+        rememberServiceWorkspaceFile(
+          db,
+          Object.freeze({
+            path: fullPath,
+            root,
+            managed,
+            fileIdentity: receipt(file),
+            rootIdentity: receipt(lstatSync(root, { bigint: true })),
+            managedIdentity: receipt(lstatSync(managed, { bigint: true })),
+          }),
+        );
+      }
+    }
+    return { db, close: () => client.close() };
   } catch (error) {
     client.close();
     throw error;

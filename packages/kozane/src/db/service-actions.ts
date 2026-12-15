@@ -26,6 +26,7 @@ import {
 } from "@kozane/core/services";
 import { isUniqueConstraintError } from "./api/utils.js";
 import { createServiceContext, type DB, type Tx, type ServiceContext } from "./database.js";
+import { serviceActionHost } from "./service-action-host.js";
 
 export type ServiceActionResults = {
   "taskspaces.create": Awaited<ReturnType<typeof taskspaces.create>>;
@@ -250,8 +251,9 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
         now: () => Math.floor(Date.now() / 1000),
       });
   const schemaVersion = migrations.at(-1)!.idx;
-  return async () => {
-    const group = await runActionGroup({
+  const host = recording ? undefined : serviceActionHost(db);
+  const execute = (persistence: CompositionPersistence) =>
+    runActionGroup({
       db,
       registry,
       bindings,
@@ -259,7 +261,19 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
       invocation: { id, kind, contractVersion: serviceRegistry.contractVersion, input: request },
       createContext: (actions, db) => ({ actions, db, value }),
       ...persistence,
-    }).catch((cause: unknown) => {
+    });
+  return async () => {
+    const group = await (
+      host
+        ? host({
+            id,
+            beforeLocal: startLocal,
+            completeLocal: finishLocal,
+            execute,
+            withoutCapture: () => execute(persistence),
+          })
+        : execute(persistence)
+    ).catch((cause: unknown) => {
       // Adapters may normalize SQL-shaped hook failures after rollback.
       for (const failure of hookFailures) if (causedBy(cause, failure)) throw failure;
       if (cause instanceof UnavailableError) throw cause;

@@ -80,13 +80,14 @@ the coverage checks account for every inventory entry.
       cover independent capture and business trigger creation orders, exact intermediate
       images, primary keys and skipped or replacement writes. The fixed native,
       Node WASM and browser gates passed CI for `53246f88`.
-- [ ] P2-04 Connect [durable history](action-history-storage.md) to production
+- [x] P2-04 Connect [durable history](action-history-storage.md) to production
       capture and enrollment after the adapter gate passes. Verify unstamped raw
       writes fail and marker cleanup survives success, rollback and failed commit.
       [Empty-workspace enrollment](action-workspace-enrollment.md) now binds an
       explicit workspace, device and epoch to persistent guards and canonical
-      history capture. Native, Node WASM and packed-consumer checks pass. The new
-      browser cases must pass CI. Default host routing continues in P3-01 and
+      history capture. Native, Node WASM, browser and package checks passed CI
+      for `0c7edc3b`, including service admission and composition preparation.
+      Default host routing continues in P3-01 and
       populated initialization in P4-02.
 
 Done when the [capture gate](action-capture-prototype.md) proves lossless behavior
@@ -99,7 +100,9 @@ on every supported adapter and production enrollment uses that verified path.
       groups in transaction-bound methods and account for CLI, HTTP and system callers.
       [Enrolled service admission](action-workspace-enrollment.md#capture-enrolled-writes)
       now requires the owning captured handler, including no-effect services, while
-      preserving local taskspace observations. Default host routing remains open.
+      preserving local taskspace observations. [Managed Node resource services](action-workspace-enrollment.md#capture-node-resource-services)
+      now publish history and image protection automatically after explicit enrollment.
+      CLI compositions, remaining record writers and system callers remain open.
 - [ ] P3-02 Finish production stamped import and CLI repair routing. Join the
       existing recording, history and image-retention primitives at the persistent
       host boundary and verify rollback of the complete operation.
