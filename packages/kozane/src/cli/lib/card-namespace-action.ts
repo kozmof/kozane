@@ -10,7 +10,11 @@ import { namespaceTable } from "../../db/schema.js";
 import { resolveCardGroup } from "./card-refs.js";
 import { ownCardReferences } from "./card-reference-input.js";
 import { resolveShortId } from "./short-id.js";
-import { prepareCliReferenceActionV8, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceActionV8,
+  type CliActionRecording,
+} from "./reference-action.js";
 
 type Request = { cards: string[]; target: string };
 type Resolution = {
@@ -52,33 +56,36 @@ export async function moveCardsWithActions(options: {
     runtime = prepareCliReferenceActionV8(context, recording);
   let resolved: Resolution | undefined;
   let dispatchedError: ValidationError | undefined;
-  const group = await composeActionsV8({
-    db,
-    ...runtime,
-    readers,
-    operation: async (actions) => {
-      resolved = await actions.read("namespaceMove", request);
-      try {
-        await actions.dispatch(["move"], "cards.move", {
-          args: { namespaceId: resolved.namespaceId },
-          body: { cardIds: resolved.cardIds, targetNamespaceId: resolved.targetNamespaceId },
-        });
-      } catch (error) {
-        if (
-          error instanceof ValidationError &&
-          [
-            "Some cards do not belong to this namespace",
-            "Target namespace not found",
-            "Target namespace must differ from source",
-            "cardIds must be unique",
-            `cardIds must have at most ${BATCH_MAX} items`,
-          ].includes(error.message)
-        )
-          dispatchedError = error;
-        throw error;
-      }
-    },
-  }).catch((error: unknown) => {
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV8({
+      db,
+      ...runtime,
+      ...persistence,
+      readers,
+      operation: async (actions) => {
+        resolved = await actions.read("namespaceMove", request);
+        try {
+          await actions.dispatch(["move"], "cards.move", {
+            args: { namespaceId: resolved.namespaceId },
+            body: { cardIds: resolved.cardIds, targetNamespaceId: resolved.targetNamespaceId },
+          });
+        } catch (error) {
+          if (
+            error instanceof ValidationError &&
+            [
+              "Some cards do not belong to this namespace",
+              "Target namespace not found",
+              "Target namespace must differ from source",
+              "cardIds must be unique",
+              `cardIds must have at most ${BATCH_MAX} items`,
+            ].includes(error.message)
+          )
+            dispatchedError = error;
+          throw error;
+        }
+      },
+    }),
+  ).catch((error: unknown) => {
     if (dispatchedError && error === dispatchedError)
       throw Error(
         dispatchedError.message === "Target namespace not found"

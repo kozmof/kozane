@@ -2,7 +2,11 @@
 import { composeActionsV3, defineCompositionReader } from "@kozane/core/actions";
 import { createServiceContext, type DB } from "../../db/database.js";
 import { namespaceTable } from "../../db/schema.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceAction,
+  type CliActionRecording,
+} from "./reference-action.js";
 
 const readers = {
   emptyNamespaces: defineCompositionReader({
@@ -26,21 +30,24 @@ export async function seedNamespaceWithActions(options: {
   const { db, name, recording } = options;
   if (name !== "main" && name !== ":memory:") throw Error("Invalid initial namespace name");
   const runtime = prepareCliReferenceAction(createServiceContext(), recording);
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    readers,
-    operation: async (actions) => {
-      await actions.read("emptyNamespaces", null);
-      const created = (await actions.dispatch(["namespace"], "namespaces.create", {
-        args: {},
-        body: { name },
-      })) as { id: string; name: string };
-      await actions.dispatch(["default"], "namespaces.setDefault", {
-        args: { namespaceId: created.id },
-      });
-      return { ...created, isDefault: true as const };
-    },
-  });
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      readers,
+      operation: async (actions) => {
+        await actions.read("emptyNamespaces", null);
+        const created = (await actions.dispatch(["namespace"], "namespaces.create", {
+          args: {},
+          body: { name },
+        })) as { id: string; name: string };
+        await actions.dispatch(["default"], "namespaces.setDefault", {
+          args: { namespaceId: created.id },
+        });
+        return { ...created, isDefault: true as const };
+      },
+    }),
+  );
   return { namespace: group.result as { id: string; name: string; isDefault: true }, group };
 }

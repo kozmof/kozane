@@ -102,10 +102,16 @@ on every supported adapter and production enrollment uses that verified path.
       now requires the owning captured handler, including no-effect services, while
       preserving local taskspace observations. [Managed Node resource services](action-workspace-enrollment.md#capture-node-resource-services)
       now publish history and image protection automatically after explicit enrollment.
-      CLI compositions, remaining record writers and system callers remain open.
+      Those service changes passed all CI checks for `e9150ae5`.
+      [CLI action roots](action-workspace-enrollment.md#capture-cli-action-roots) now use
+      the same host for finalized compositions, repair, prune and reattach.
+      Remaining record writers and system callers remain open.
 - [ ] P3-02 Finish production stamped import and CLI repair routing. Join the
       existing recording, history and image-retention primitives at the persistent
       host boundary and verify rollback of the complete operation.
+      CLI inventory repair now captures automatically on enrolled managed workspaces,
+      including image verification and failed repair retries. JSON import still needs
+      its local recovery staging joined to capture before this task can close.
 - [ ] P3-03 Migrate composition callers that use direct SQL or need replayed
       control flow to dispatcher calls or named handlers. Follow the
       [composition API](action-composition.md).

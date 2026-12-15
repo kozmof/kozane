@@ -18,7 +18,9 @@ import {
   type ActionGroupResult,
 } from "@kozane/core/actions";
 import { migrations } from "@kozane/core/migrations";
-import { createServiceContext, type ServiceContext, type Tx } from "../../db/database.js";
+import { createServiceContext, type DB, type ServiceContext, type Tx } from "../../db/database.js";
+import { serviceActionHost } from "../../db/service-action-host.js";
+import { completeImageUploadsInTx } from "../../db/api/image-upload.js";
 
 export type CliActionRecording = {
   readonly id: string;
@@ -34,6 +36,36 @@ type CliReferenceActionV4 = Pick<
   CompositionOptionsV4<ServiceContext, CompositionReaders>,
   keyof CliReferenceAction
 >;
+type CliActionBoundary = Pick<CliReferenceAction, "id" | "enter" | "leave" | "complete">;
+const attempts = new WeakMap<
+  CliActionBoundary,
+  {
+    readonly explicit: boolean;
+    readonly persistence: CompositionPersistence;
+    readonly completeLocal?: (tx: Tx) => Promise<void>;
+  }
+>();
+
+/** Execute one prepared root through the connection's host, preserving explicit capture. */
+export function runCliAction(
+  db: DB,
+  runtime: CliActionBoundary,
+  execute: (persistence: CompositionPersistence) => Promise<ActionGroupResult>,
+): Promise<ActionGroupResult> {
+  const attempt = attempts.get(runtime);
+  if (!attempt) throw Error("CLI execution requires its prepared action runtime");
+  const host = attempt.explicit ? undefined : serviceActionHost(db);
+  if (!host) return execute(attempt.persistence);
+  return host({
+    id: runtime.id,
+    execute,
+    withoutCapture: () => execute(attempt.persistence),
+    completeLocal: async (tx) => {
+      await attempt.completeLocal?.(tx);
+      if (attempt.completeLocal !== completeImageUploadsInTx) await completeImageUploadsInTx(tx);
+    },
+  });
+}
 
 function localRecoveryHandlers() {
   const recover = async () => {
@@ -123,7 +155,7 @@ function prepareCliAction<R>(
         now: () => Math.floor(Date.now() / 1000),
       });
   const complete = hooks.complete;
-  return {
+  const runtime = Object.freeze({
     id,
     bindings,
     registry,
@@ -138,5 +170,11 @@ function prepareCliAction<R>(
           },
         }
       : {}),
-  };
+  });
+  attempts.set(runtime, {
+    explicit: Boolean(recording),
+    completeLocal,
+    persistence: { enter: runtime.enter, leave: runtime.leave, complete: runtime.complete },
+  });
+  return runtime;
 }

@@ -208,7 +208,7 @@ function finalizedCompositionEntry(
 ): Entry {
   if (
     entered.kind !== "system.compose" ||
-    entered.contractVersion > 7 ||
+    entered.contractVersion > 8 ||
     JSON.stringify(entered.input) !== '{"args":{},"body":{"children":[]}}'
   )
     return entered;

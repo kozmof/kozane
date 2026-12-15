@@ -9,7 +9,11 @@ import type { DB, ServiceContext } from "../../db/database.js";
 import { namespaceTable, warpTable } from "../../db/schema.js";
 import { pickNamespaceId } from "./namespace-selection.js";
 import { resolveShortId } from "./short-id.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceAction,
+  type CliActionRecording,
+} from "./reference-action.js";
 
 type Request = { warp: string; namespace?: string };
 type Resolution = { namespaceId: string; warpId: string; ids: string[] };
@@ -58,16 +62,19 @@ export async function deleteWarpWithActions(options: {
   const request = ownRequest({ warp, namespace });
   const runtime = prepareCliReferenceAction(context, recording);
   let resolved: Resolution | undefined;
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    readers,
-    operation: async (actions) => {
-      resolved = await actions.read("warpTarget", request);
-      await actions.dispatch(["delete"], "warps.remove", {
-        args: { namespaceId: resolved.namespaceId, warpId: resolved.warpId },
-      });
-    },
-  });
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      readers,
+      operation: async (actions) => {
+        resolved = await actions.read("warpTarget", request);
+        await actions.dispatch(["delete"], "warps.remove", {
+          args: { namespaceId: resolved.namespaceId, warpId: resolved.warpId },
+        });
+      },
+    }),
+  );
   return { ...resolved!, group };
 }

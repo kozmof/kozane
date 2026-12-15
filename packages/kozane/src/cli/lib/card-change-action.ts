@@ -13,7 +13,11 @@ import { cardTable, partitionTable } from "../../db/schema.js";
 import { clamp } from "../../lib/constants.js";
 import { movedCoordinate } from "./card-refs.js";
 import { findById, resolveShortId } from "./short-id.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceAction,
+  type CliActionRecording,
+} from "./reference-action.js";
 
 type Target = { allIds: string[]; cardId: string; namespaceId: string };
 type Position = { posX: number; posY: number };
@@ -76,40 +80,47 @@ export async function moveCardWithActions(
   let resolved: Target | undefined;
   let position: Position | undefined;
   let dispatchedError: ValidationError | undefined;
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    readers,
-    operation: async (actions) => {
-      const target = await actions.read("positionTarget", requested);
-      resolved = { allIds: target.allIds, cardId: target.cardId, namespaceId: target.namespaceId };
-      position = {
-        posX: Math.round(
-          clamp(
-            x === undefined ? target.posX : movedCoordinate(x, target.posX),
-            0,
-            runtime.value.canvasWidth,
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      readers,
+      operation: async (actions) => {
+        const target = await actions.read("positionTarget", requested);
+        resolved = {
+          allIds: target.allIds,
+          cardId: target.cardId,
+          namespaceId: target.namespaceId,
+        };
+        position = {
+          posX: Math.round(
+            clamp(
+              x === undefined ? target.posX : movedCoordinate(x, target.posX),
+              0,
+              runtime.value.canvasWidth,
+            ),
           ),
-        ),
-        posY: Math.round(
-          clamp(
-            y === undefined ? target.posY : movedCoordinate(y, target.posY),
-            0,
-            runtime.value.canvasHeight,
+          posY: Math.round(
+            clamp(
+              y === undefined ? target.posY : movedCoordinate(y, target.posY),
+              0,
+              runtime.value.canvasHeight,
+            ),
           ),
-        ),
-      };
-      try {
-        await actions.dispatch(["move"], "cards.updatePositions", {
-          args: { namespaceId: target.namespaceId },
-          body: { positions: [{ cardId: target.cardId, ...position }] },
-        });
-      } catch (error) {
-        if (error instanceof ValidationError) dispatchedError = error;
-        throw error;
-      }
-    },
-  }).catch((error: unknown) => {
+        };
+        try {
+          await actions.dispatch(["move"], "cards.updatePositions", {
+            args: { namespaceId: target.namespaceId },
+            body: { positions: [{ cardId: target.cardId, ...position }] },
+          });
+        } catch (error) {
+          if (error instanceof ValidationError) dispatchedError = error;
+          throw error;
+        }
+      },
+    }),
+  ).catch((error: unknown) => {
     if (dispatchedError && error === dispatchedError)
       throw Error("Card does not belong to the namespace.", { cause: error });
     throw error;
@@ -130,23 +141,26 @@ export async function editCardWithActions(
   let resolved: Target | undefined;
   let updated: Updated | undefined;
   let dispatchedError: ValidationError | undefined;
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    readers,
-    operation: async (actions) => {
-      resolved = await actions.read("cardTarget", requested);
-      try {
-        updated = (await actions.dispatch(["edit"], "cards.update", {
-          args: { namespaceId: resolved.namespaceId, cardId: resolved.cardId },
-          body: { content },
-        })) as Updated;
-      } catch (error) {
-        if (error instanceof ValidationError) dispatchedError = error;
-        throw error;
-      }
-    },
-  }).catch((error: unknown) => {
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      readers,
+      operation: async (actions) => {
+        resolved = await actions.read("cardTarget", requested);
+        try {
+          updated = (await actions.dispatch(["edit"], "cards.update", {
+            args: { namespaceId: resolved.namespaceId, cardId: resolved.cardId },
+            body: { content },
+          })) as Updated;
+        } catch (error) {
+          if (error instanceof ValidationError) dispatchedError = error;
+          throw error;
+        }
+      },
+    }),
+  ).catch((error: unknown) => {
     if (
       dispatchedError &&
       error === dispatchedError &&

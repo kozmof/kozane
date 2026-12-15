@@ -11,7 +11,11 @@ import { namespaceTable, inventoryTable } from "../../db/schema.js";
 import { NAME_MAX } from "../../lib/constants.js";
 import { pickNamespaceId } from "./namespace-selection.js";
 import { resolveShortId } from "./short-id.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceAction,
+  type CliActionRecording,
+} from "./reference-action.js";
 
 type Request = { inventory: string; namespace?: string } & (
   | { operation: "rename"; name: string }
@@ -78,23 +82,26 @@ export async function changeInventoryWithActions(
   let resolved: Resolution | undefined;
   let saved: Inventory | undefined;
   let releasedCardIds: string[] = [];
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    readers,
-    operation: async (actions) => {
-      resolved = await actions.read("inventoryTarget", request);
-      const args = { namespaceId: resolved.namespaceId, inventoryId: resolved.inventory.id };
-      if (request.operation === "rename")
-        saved = (await actions.dispatch(["rename"], "inventories.update", {
-          args,
-          body: { name: checkedInventoryName(request.name) },
-        })) as Inventory;
-      else
-        ({ releasedCardIds } = (await actions.dispatch(["delete"], "inventories.remove", {
-          args,
-        })) as { releasedCardIds: string[] });
-    },
-  });
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      readers,
+      operation: async (actions) => {
+        resolved = await actions.read("inventoryTarget", request);
+        const args = { namespaceId: resolved.namespaceId, inventoryId: resolved.inventory.id };
+        if (request.operation === "rename")
+          saved = (await actions.dispatch(["rename"], "inventories.update", {
+            args,
+            body: { name: checkedInventoryName(request.name) },
+          })) as Inventory;
+        else
+          ({ releasedCardIds } = (await actions.dispatch(["delete"], "inventories.remove", {
+            args,
+          })) as { releasedCardIds: string[] });
+      },
+    }),
+  );
   return { ...resolved!, inventory: saved ?? resolved!.inventory, releasedCardIds, group };
 }

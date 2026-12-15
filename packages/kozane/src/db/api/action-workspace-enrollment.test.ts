@@ -31,11 +31,15 @@ import { createInTx as createLayerInTx } from "../../../../core/src/services/lay
 import { updateTaskspaceLocationInTx } from "../../../../core/src/api/taskspace.js";
 import { UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL } from "../../test-utils/legacy-migrations.js";
 import { composeActionsV3 } from "../../../../core/src/actions/composition-v3.js";
+import { composeActionsV8 } from "../../../../core/src/actions/composition-v8.js";
 import {
   defineCompositionReader,
   type CompositionReadHandle,
 } from "../../../../core/src/actions/composition.js";
-import { createServiceActionRegistryV3 } from "../../../../core/src/actions/service-registry.js";
+import {
+  createServiceActionRegistryV3,
+  createServiceActionRegistryV8,
+} from "../../../../core/src/actions/service-registry.js";
 import { captureHistoryWriterState as state } from "../../test-utils/action-history-writer.js";
 
 const identity: ActionWorkspaceIdentity = {
@@ -561,3 +565,58 @@ it.each([false, true])(
     await markers(f.db);
   },
 );
+
+it("publishes the finalized version 8 composition and its ordered captured children", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  const { invocation, enter, leave, complete } = f.options("composed-v8");
+  let allocated = 0;
+  const recover = async () => {
+    throw Error("Unexpected filesystem recovery");
+  };
+  const group = await composeActionsV8({
+    db: f.db,
+    id: invocation.id,
+    schemaVersion: migrations.at(-1)!.idx,
+    registry: createServiceActionRegistryV8({
+      "taskspaces.createFile": { recover },
+      "taskspaces.saveFile": { recover },
+      "taskspaces.createDirectory": { recover },
+      "taskspaces.renameEntry": { recover },
+      "taskspaces.removeEntry": { recover },
+    }),
+    bindings: createActionBindings({
+      mode: "record",
+      allocateId: () => `v8-${++allocated}`,
+      now: () => 1,
+    }),
+    value: createServiceContext(),
+    readers: {},
+    operation: async (access) => {
+      await access.dispatch(["namespace"], "namespaces.create", {
+        args: {},
+        body: { name: "Captured" },
+      });
+      await access.dispatch(["repair"], "system.repair", {
+        args: {},
+        body: { target: "inventories" },
+      });
+    },
+    enter,
+    leave,
+    complete,
+  });
+  const stored = (await f.db.values(sql`SELECT input FROM action WHERE id=${invocation.id}`))[0][0];
+  expect(JSON.parse(String(stored))).toEqual(group.invocation.input);
+  expect(
+    (await f.db.values(sql`SELECT kind,contract_ver FROM action ORDER BY seq`)).map((row) =>
+      Array.from(row),
+    ),
+  ).toEqual([
+    ["system.compose", 8],
+    ["namespaces.create", 8],
+    ["system.repair", 8],
+  ]);
+  expect(await f.db.values(sql`SELECT 1 FROM action_effect`)).toHaveLength(3);
+  await markers(f.db);
+});

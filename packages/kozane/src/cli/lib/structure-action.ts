@@ -12,7 +12,11 @@ import { namespaceTable, layerTable, partitionTable } from "../../db/schema.js";
 import { pickNamespaceId } from "./namespace-selection.js";
 import { resolveLayerRef } from "./layer-ref.js";
 import { resolveShortId } from "./short-id.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceAction,
+  type CliActionRecording,
+} from "./reference-action.js";
 
 type Request = { kind: "layer" | "partition"; namespace?: string } & (
   | { operation: "create"; name: string }
@@ -95,46 +99,49 @@ export async function changeStructureWithActions(
     runtime = prepareCliReferenceAction(context, recording);
   let resolved: Target | undefined, created: { id: string; position?: number } | undefined;
   let nameConflict = false;
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    readers,
-    operation: async (actions) => {
-      resolved = await actions.read("structureTarget", request);
-      try {
-        if (request.operation === "create")
-          created = (await actions.dispatch(
-            ["create"],
-            request.kind === "layer" ? "layers.create" : "partitions.create",
-            {
-              args: { namespaceId: resolved.namespaceId },
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      readers,
+      operation: async (actions) => {
+        resolved = await actions.read("structureTarget", request);
+        try {
+          if (request.operation === "create")
+            created = (await actions.dispatch(
+              ["create"],
+              request.kind === "layer" ? "layers.create" : "partitions.create",
+              {
+                args: { namespaceId: resolved.namespaceId },
+                body: { name: request.name },
+              },
+            )) as { id: string; position?: number };
+          else if (request.operation === "rename")
+            await actions.dispatch(["rename"], "layers.rename", {
+              args: { namespaceId: resolved.namespaceId, layerId: resolved.targetId! },
               body: { name: request.name },
-            },
-          )) as { id: string; position?: number };
-        else if (request.operation === "rename")
-          await actions.dispatch(["rename"], "layers.rename", {
-            args: { namespaceId: resolved.namespaceId, layerId: resolved.targetId! },
-            body: { name: request.name },
-          });
-        else if (request.kind === "layer")
-          await actions.dispatch(["delete"], "layers.remove", {
-            args: { namespaceId: resolved.namespaceId, layerId: resolved.targetId! },
-          });
-        else
-          await actions.dispatch(["delete"], "partitions.remove", {
-            args: { namespaceId: resolved.namespaceId, partitionId: resolved.targetId! },
-          });
-      } catch (error) {
-        nameConflict =
-          request.operation !== "delete" &&
-          isUniqueConstraintError(error) &&
-          (!(error instanceof ConflictError) ||
-            (error.message === `A ${request.kind} named "${request.name}" already exists` &&
-              isUniqueConstraintError(error.cause)));
-        throw error;
-      }
-    },
-  }).catch((error: unknown) => {
+            });
+          else if (request.kind === "layer")
+            await actions.dispatch(["delete"], "layers.remove", {
+              args: { namespaceId: resolved.namespaceId, layerId: resolved.targetId! },
+            });
+          else
+            await actions.dispatch(["delete"], "partitions.remove", {
+              args: { namespaceId: resolved.namespaceId, partitionId: resolved.targetId! },
+            });
+        } catch (error) {
+          nameConflict =
+            request.operation !== "delete" &&
+            isUniqueConstraintError(error) &&
+            (!(error instanceof ConflictError) ||
+              (error.message === `A ${request.kind} named "${request.name}" already exists` &&
+                isUniqueConstraintError(error.cause)));
+          throw error;
+        }
+      },
+    }),
+  ).catch((error: unknown) => {
     // The action latch retains the SQL error. Restore the service wording after rollback.
     if (
       nameConflict &&

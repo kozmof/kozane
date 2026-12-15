@@ -7,7 +7,11 @@ import {
 import type { DB, Tx, ServiceContext } from "../../db/database.js";
 import { namespaceTable } from "../../db/schema.js";
 import { resolveShortId, findById } from "./short-id.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceAction,
+  type CliActionRecording,
+} from "./reference-action.js";
 
 type Request = { operation: "create"; name: string } | { operation: "default"; target: string };
 type Resolution = { id: string; name: string; ids: string[] };
@@ -50,25 +54,28 @@ export async function changeNamespaceWithActions(
   const request = ownRequest(options),
     runtime = prepareCliReferenceAction(context, recording);
   let resolved: Resolution | undefined;
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    readers,
-    operation: async (actions) => {
-      if (request.operation === "create") {
-        const created = (await actions.dispatch(["create"], "namespaces.create", {
-          args: {},
-          body: { name: request.name },
-        })) as { id: string; name: string };
-        resolved = { id: created.id, name: created.name, ids: [] };
-      } else {
-        resolved = await actions.read("defaultNamespace", request.target);
-        await actions.dispatch(["default"], "namespaces.setDefault", {
-          args: { namespaceId: resolved.id },
-        });
-      }
-    },
-  });
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      readers,
+      operation: async (actions) => {
+        if (request.operation === "create") {
+          const created = (await actions.dispatch(["create"], "namespaces.create", {
+            args: {},
+            body: { name: request.name },
+          })) as { id: string; name: string };
+          resolved = { id: created.id, name: created.name, ids: [] };
+        } else {
+          resolved = await actions.read("defaultNamespace", request.target);
+          await actions.dispatch(["default"], "namespaces.setDefault", {
+            args: { namespaceId: resolved.id },
+          });
+        }
+      },
+    }),
+  );
   return { ...resolved!, group };
 }
 
@@ -93,21 +100,24 @@ export async function deleteNamespaceWithActions(options: {
     throw Error("Namespace deletion requires before and complete local hooks");
   const runtime = prepareCliReferenceAction(context, recording, complete);
   let resolved: Resolution | undefined;
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    enter: async (tx, entry) => {
-      await runtime.enter?.(tx, entry);
-      if (before && entry.parentId === runtime.id && entry.kind === "namespaces.remove")
-        await before(tx, Object.freeze({ namespaceId: resolved!.id }));
-    },
-    readers,
-    operation: async (actions) => {
-      resolved = await actions.read("defaultNamespace", target);
-      await actions.dispatch(["delete"], "namespaces.remove", {
-        args: { namespaceId: resolved.id },
-      });
-    },
-  });
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      enter: async (tx, entry) => {
+        await persistence.enter?.(tx, entry);
+        if (before && entry.parentId === runtime.id && entry.kind === "namespaces.remove")
+          await before(tx, Object.freeze({ namespaceId: resolved!.id }));
+      },
+      readers,
+      operation: async (actions) => {
+        resolved = await actions.read("defaultNamespace", target);
+        await actions.dispatch(["delete"], "namespaces.remove", {
+          args: { namespaceId: resolved.id },
+        });
+      },
+    }),
+  );
   return { ...resolved!, group };
 }

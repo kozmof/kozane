@@ -1,8 +1,10 @@
 # Action composition
 
-The internal composition API records a callback's direct action calls and replays
-the recorded list. It is opt-in. Existing `composeWrite` callers retain their
-current transaction API until they are migrated. Stamping remains disabled.
+The composition API records a callback's direct action calls and replays the
+recorded list. CLI workspace commands automatically capture prepared roots after
+[explicit enrollment](action-workspace-enrollment.md#capture-cli-action-roots).
+Programmatic compositions still require supplied capture hooks. Existing
+`composeWrite` callers retain their current transaction API until they are migrated.
 
 ## Record a composition
 

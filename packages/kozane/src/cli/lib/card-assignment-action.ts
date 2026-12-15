@@ -11,7 +11,11 @@ import { cardTable, partitionTable, layerTable } from "../../db/schema.js";
 import { ownCardReferences } from "./card-reference-input.js";
 import { resolveLayerRef } from "./layer-ref.js";
 import { findById, resolveShortId } from "./short-id.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceAction,
+  type CliActionRecording,
+} from "./reference-action.js";
 
 type Request = { operation: "layer" | "partition"; cards: string[]; target: string };
 type Resolution = {
@@ -91,29 +95,32 @@ export async function assignCardsWithActions(options: {
   const runtime = prepareCliReferenceAction(context, recording);
   let resolved: Resolution | undefined;
   let dispatchedError: ValidationError | undefined;
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    readers,
-    operation: async (actions) => {
-      resolved = await actions.read("assignmentTargets", request);
-      try {
-        if (request.operation === "layer")
-          await actions.dispatch(["assign"], "cards.setLayer", {
-            args: { namespaceId: resolved.namespaceId },
-            body: { cardIds: resolved.cardIds, layerId: resolved.targetId },
-          });
-        else
-          await actions.dispatch(["assign"], "cards.setPartition", {
-            args: { namespaceId: resolved.namespaceId },
-            body: { cardIds: resolved.cardIds, partitionId: resolved.targetId },
-          });
-      } catch (error) {
-        if (error instanceof ValidationError) dispatchedError = error;
-        throw error;
-      }
-    },
-  }).catch((error: unknown) => {
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      readers,
+      operation: async (actions) => {
+        resolved = await actions.read("assignmentTargets", request);
+        try {
+          if (request.operation === "layer")
+            await actions.dispatch(["assign"], "cards.setLayer", {
+              args: { namespaceId: resolved.namespaceId },
+              body: { cardIds: resolved.cardIds, layerId: resolved.targetId },
+            });
+          else
+            await actions.dispatch(["assign"], "cards.setPartition", {
+              args: { namespaceId: resolved.namespaceId },
+              body: { cardIds: resolved.cardIds, partitionId: resolved.targetId },
+            });
+        } catch (error) {
+          if (error instanceof ValidationError) dispatchedError = error;
+          throw error;
+        }
+      },
+    }),
+  ).catch((error: unknown) => {
     // Translate the dispatched service failure after the root rolls back its latched error.
     if (dispatchedError && error === dispatchedError)
       throw Error(

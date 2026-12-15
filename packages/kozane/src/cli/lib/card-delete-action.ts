@@ -8,7 +8,11 @@ import {
 import type { DB, Tx, ServiceContext } from "../../db/database.js";
 import { resolveCardGroup } from "./card-refs.js";
 import { ownCardReferences } from "./card-reference-input.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceAction,
+  type CliActionRecording,
+} from "./reference-action.js";
 
 type Resolution = { allIds: string[]; cardIds: string[]; namespaceId: string };
 type DeletionScope = { readonly namespaceId: string; readonly cardIds: readonly string[] };
@@ -52,46 +56,49 @@ export async function deleteCardsWithActions(options: {
       throw error;
     }
   };
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    enter: (tx, entry) =>
-      host(async () => {
-        await runtime.enter?.(tx, entry);
-        if (entry.parentId === runtime.id && entry.kind === "cards.remove") {
-          if (before)
-            await before(
-              tx,
-              Object.freeze({
-                namespaceId: resolved!.namespaceId,
-                cardIds: Object.freeze([...resolved!.cardIds]),
-              }),
-            );
-          enteredRemoval = true;
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      enter: (tx, entry) =>
+        host(async () => {
+          await persistence.enter?.(tx, entry);
+          if (entry.parentId === runtime.id && entry.kind === "cards.remove") {
+            if (before)
+              await before(
+                tx,
+                Object.freeze({
+                  namespaceId: resolved!.namespaceId,
+                  cardIds: Object.freeze([...resolved!.cardIds]),
+                }),
+              );
+            enteredRemoval = true;
+          }
+        }),
+      leave: (tx, id, parentId) =>
+        host(async () => {
+          await persistence.leave?.(tx, id, parentId);
+        }),
+      complete: (tx, group) =>
+        host(async () => {
+          await persistence.complete?.(tx, group);
+        }),
+      readers,
+      operation: async (actions) => {
+        resolved = await actions.read("deletionTargets", request);
+        try {
+          await actions.dispatch(["delete"], "cards.remove", {
+            args: { namespaceId: resolved.namespaceId },
+            body: { cardIds: resolved.cardIds },
+          });
+        } catch (error) {
+          if (error instanceof ValidationError) dispatchedError = error;
+          throw error;
         }
-      }),
-    leave: (tx, id, parentId) =>
-      host(async () => {
-        await runtime.leave?.(tx, id, parentId);
-      }),
-    complete: (tx, group) =>
-      host(async () => {
-        await runtime.complete?.(tx, group);
-      }),
-    readers,
-    operation: async (actions) => {
-      resolved = await actions.read("deletionTargets", request);
-      try {
-        await actions.dispatch(["delete"], "cards.remove", {
-          args: { namespaceId: resolved.namespaceId },
-          body: { cardIds: resolved.cardIds },
-        });
-      } catch (error) {
-        if (error instanceof ValidationError) dispatchedError = error;
-        throw error;
-      }
-    },
-  }).catch((error: unknown) => {
+      },
+    }),
+  ).catch((error: unknown) => {
     if (enteredRemoval && dispatchedError && error === dispatchedError && !hostErrors.has(error))
       throw Error("Cards must belong to the same namespace.", { cause: error });
     throw error;

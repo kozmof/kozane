@@ -14,7 +14,11 @@ import { estimateCardHeight } from "../../lib/warp-list.js";
 import { ownCardReferences } from "./card-reference-input.js";
 import { resolveCardGroup, loadCards } from "./card-refs.js";
 import { findById } from "./short-id.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceAction,
+  type CliActionRecording,
+} from "./reference-action.js";
 import { GRID } from "./card-layout.js";
 
 type Layout = { defaultCardWidth: number; defaultFontSize: number };
@@ -154,35 +158,38 @@ export async function glueCardsWithActions(
   let resolved: Targets | undefined,
     result: Glued | undefined,
     dispatchedError: ValidationError | undefined;
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    readers,
-    operation: async (actions) => {
-      resolved = await actions.read("glueTargets", request);
-      try {
-        result = (await actions.dispatch(["glue"], "glues.create", {
-          args: { namespaceId: resolved.namespaceId },
-          body: { cardIds: resolved.cardIds },
-        })) as Glued;
-      } catch (error) {
-        if (error instanceof ValidationError) dispatchedError = error;
-        throw error;
-      }
-      if (layout) {
-        const positions = await actions.read("listPositions", {
-          cards: resolved.cardIds,
-          layout,
-          canvasWidth: runtime.value.canvasWidth,
-          canvasHeight: runtime.value.canvasHeight,
-        });
-        await actions.dispatch(["align"], "cards.updatePositions", {
-          args: { namespaceId: resolved.namespaceId },
-          body: { positions },
-        });
-      }
-    },
-  }).catch((error: unknown) => {
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      readers,
+      operation: async (actions) => {
+        resolved = await actions.read("glueTargets", request);
+        try {
+          result = (await actions.dispatch(["glue"], "glues.create", {
+            args: { namespaceId: resolved.namespaceId },
+            body: { cardIds: resolved.cardIds },
+          })) as Glued;
+        } catch (error) {
+          if (error instanceof ValidationError) dispatchedError = error;
+          throw error;
+        }
+        if (layout) {
+          const positions = await actions.read("listPositions", {
+            cards: resolved.cardIds,
+            layout,
+            canvasWidth: runtime.value.canvasWidth,
+            canvasHeight: runtime.value.canvasHeight,
+          });
+          await actions.dispatch(["align"], "cards.updatePositions", {
+            args: { namespaceId: resolved.namespaceId },
+            body: { positions },
+          });
+        }
+      },
+    }),
+  ).catch((error: unknown) => {
     if (dispatchedError && error === dispatchedError)
       throw Error(
         dispatchedError.message === "Stored cards cannot be glued"
@@ -202,23 +209,26 @@ export async function unglueCardsWithActions(
   const request = ownRequest({ operation: "unglue", cards: options.cards, add: false });
   const runtime = prepareCliReferenceAction(context, recording);
   let resolved: Targets | undefined, dispatchedError: ValidationError | undefined;
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    readers,
-    operation: async (actions) => {
-      resolved = await actions.read("glueTargets", request);
-      try {
-        await actions.dispatch(["unglue"], "glues.remove", {
-          args: { namespaceId: resolved.namespaceId },
-          body: { cardIds: resolved.cardIds },
-        });
-      } catch (error) {
-        if (error instanceof ValidationError) dispatchedError = error;
-        throw error;
-      }
-    },
-  }).catch((error: unknown) => {
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      readers,
+      operation: async (actions) => {
+        resolved = await actions.read("glueTargets", request);
+        try {
+          await actions.dispatch(["unglue"], "glues.remove", {
+            args: { namespaceId: resolved.namespaceId },
+            body: { cardIds: resolved.cardIds },
+          });
+        } catch (error) {
+          if (error instanceof ValidationError) dispatchedError = error;
+          throw error;
+        }
+      },
+    }),
+  ).catch((error: unknown) => {
     if (dispatchedError && error === dispatchedError)
       throw Error("Cards must belong to the same namespace.", { cause: error });
     throw error;

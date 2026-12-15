@@ -10,7 +10,11 @@ import type { DB, ServiceContext } from "../../db/database.js";
 import { namespaceTable, scopeTable, cardTable, partitionTable } from "../../db/schema.js";
 import { pickNamespaceId } from "./namespace-selection.js";
 import { resolveShortId } from "./short-id.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceAction,
+  type CliActionRecording,
+} from "./reference-action.js";
 import { ownCardReferences } from "./card-reference-input.js";
 import { isUniqueConstraintError } from "../../db/api/utils.js";
 
@@ -102,28 +106,31 @@ export async function createScopeWithActions(options: {
       })
     );
   }
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    enter: protect(runtime.enter),
-    leave: protect(runtime.leave),
-    complete: protect(runtime.complete),
-    readers: {},
-    operation: async (actions) => {
-      try {
-        created = (await actions.dispatch(["create"], "scopes.create", {
-          // The legacy routing field is unused by workspace-wide scope creation.
-          args: { namespaceId: "" },
-          body: { name },
-        })) as { id: string };
-      } catch (error) {
-        nameConflict =
-          isUniqueConstraintError(error) &&
-          (!(error instanceof ConflictError) || error.message === conflictMessage);
-        throw error;
-      }
-    },
-  }).catch((error: unknown) => {
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      enter: protect(persistence.enter),
+      leave: protect(persistence.leave),
+      complete: protect(persistence.complete),
+      readers: {},
+      operation: async (actions) => {
+        try {
+          created = (await actions.dispatch(["create"], "scopes.create", {
+            // The legacy routing field is unused by workspace-wide scope creation.
+            args: { namespaceId: "" },
+            body: { name },
+          })) as { id: string };
+        } catch (error) {
+          nameConflict =
+            isUniqueConstraintError(error) &&
+            (!(error instanceof ConflictError) || error.message === conflictMessage);
+          throw error;
+        }
+      },
+    }),
+  ).catch((error: unknown) => {
     // Restore service wording only after rollback, keeping capture and rollback failures intact.
     if (
       nameConflict &&
@@ -151,34 +158,37 @@ export async function changeScopeWithActions(options: {
   const runtime = prepareCliReferenceAction(context, recording);
   let resolved: Resolution | undefined;
   let membershipError: ValidationError | undefined;
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    readers,
-    operation: async (actions) => {
-      resolved = await actions.read("scopeTargets", request);
-      if (request.operation === "delete")
-        await actions.dispatch(["delete"], "scopes.removeWorkspace", {
-          args: { scopeId: resolved.scopeId },
-        });
-      else {
-        try {
-          await actions.dispatch(
-            ["members"],
-            request.operation === "add" ? "scopes.addMembers" : "scopes.removeMembers",
-            {
-              args: { namespaceId: resolved.namespaceId!, scopeId: resolved.scopeId },
-              body: { cardIds: resolved.cardIds },
-            },
-          );
-        } catch (error) {
-          if (error instanceof ValidationError) membershipError = error;
-          throw error;
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      readers,
+      operation: async (actions) => {
+        resolved = await actions.read("scopeTargets", request);
+        if (request.operation === "delete")
+          await actions.dispatch(["delete"], "scopes.removeWorkspace", {
+            args: { scopeId: resolved.scopeId },
+          });
+        else {
+          try {
+            await actions.dispatch(
+              ["members"],
+              request.operation === "add" ? "scopes.addMembers" : "scopes.removeMembers",
+              {
+                args: { namespaceId: resolved.namespaceId!, scopeId: resolved.scopeId },
+                body: { cardIds: resolved.cardIds },
+              },
+            );
+          } catch (error) {
+            if (error instanceof ValidationError) membershipError = error;
+            throw error;
+          }
         }
-      }
-      return resolved;
-    },
-  }).catch((error: unknown) => {
+        return resolved;
+      },
+    }),
+  ).catch((error: unknown) => {
     // The root rethrows its latched failure, so translate the service error after rollback.
     if (membershipError && error === membershipError)
       throw Error(

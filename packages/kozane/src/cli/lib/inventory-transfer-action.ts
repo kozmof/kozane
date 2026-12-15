@@ -13,7 +13,11 @@ import { BatchValidationError } from "../../services/rejection.js";
 import { cardTable, partitionTable, inventoryTable } from "../../db/schema.js";
 import { clamp } from "../../lib/constants.js";
 import { findById, resolveShortId } from "./short-id.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceAction,
+  type CliActionRecording,
+} from "./reference-action.js";
 import { ownCardReferences } from "./card-reference-input.js";
 
 type PutRequest = { operation: "put"; inventory: string; slot?: number };
@@ -117,55 +121,58 @@ export async function transferInventoryWithActions(
   const runtime = prepareCliReferenceAction(context, recording);
   let output: PutOutput | TakeOutput | undefined;
   let dispatchedError: BatchValidationError | undefined;
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    readers,
-    operation: async (actions) => {
-      const targets = await actions.read("cardTargets", request.cards);
-      if (request.operation === "put") {
-        const destination = await actions.read("inventoryTarget", {
-          namespaceId: targets.namespaceId,
-          inventory: request.inventory,
-        });
-        try {
-          const result = (await actions.dispatch(["stow"], "inventories.stow", {
-            args: { namespaceId: targets.namespaceId, inventoryId: destination.inventory.id },
-            body: {
-              cardIds: targets.cardIds,
-              ...(request.slot === undefined ? {} : { slot: request.slot }),
-            },
-          })) as PutOutput["result"];
-          output = { ...targets, ...destination, result };
-        } catch (error) {
-          if (error instanceof BatchValidationError) dispatchedError = error;
-          throw error;
-        }
-      } else {
-        const position =
-          request.x === undefined
-            ? undefined
-            : {
-                posX: Math.round(clamp(request.x, 0, runtime.value.canvasWidth)),
-                posY: Math.round(clamp(request.y!, 0, runtime.value.canvasHeight)),
-              };
-        try {
-          await actions.dispatch(["take"], "inventories.take", {
-            args: { namespaceId: targets.namespaceId },
-            body: {
-              cards: targets.cardIds.map((cardId) =>
-                position ? { cardId, ...position } : { cardId },
-              ),
-            },
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      readers,
+      operation: async (actions) => {
+        const targets = await actions.read("cardTargets", request.cards);
+        if (request.operation === "put") {
+          const destination = await actions.read("inventoryTarget", {
+            namespaceId: targets.namespaceId,
+            inventory: request.inventory,
           });
-          output = { ...targets, ...(position ? { position } : {}) };
-        } catch (error) {
-          if (error instanceof BatchValidationError) dispatchedError = error;
-          throw error;
+          try {
+            const result = (await actions.dispatch(["stow"], "inventories.stow", {
+              args: { namespaceId: targets.namespaceId, inventoryId: destination.inventory.id },
+              body: {
+                cardIds: targets.cardIds,
+                ...(request.slot === undefined ? {} : { slot: request.slot }),
+              },
+            })) as PutOutput["result"];
+            output = { ...targets, ...destination, result };
+          } catch (error) {
+            if (error instanceof BatchValidationError) dispatchedError = error;
+            throw error;
+          }
+        } else {
+          const position =
+            request.x === undefined
+              ? undefined
+              : {
+                  posX: Math.round(clamp(request.x, 0, runtime.value.canvasWidth)),
+                  posY: Math.round(clamp(request.y!, 0, runtime.value.canvasHeight)),
+                };
+          try {
+            await actions.dispatch(["take"], "inventories.take", {
+              args: { namespaceId: targets.namespaceId },
+              body: {
+                cards: targets.cardIds.map((cardId) =>
+                  position ? { cardId, ...position } : { cardId },
+                ),
+              },
+            });
+            output = { ...targets, ...(position ? { position } : {}) };
+          } catch (error) {
+            if (error instanceof BatchValidationError) dispatchedError = error;
+            throw error;
+          }
         }
-      }
-    },
-  }).catch((error: unknown) => {
+      },
+    }),
+  ).catch((error: unknown) => {
     // The root rethrows its latched failure. Translate only the dispatched service error.
     if (dispatchedError && error === dispatchedError) {
       const refusals: Partial<Record<BatchValidationError["reason"], string>> =

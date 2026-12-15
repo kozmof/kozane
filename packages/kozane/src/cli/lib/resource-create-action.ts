@@ -9,7 +9,11 @@ import type { Warp, Inventory } from "../../db/api/types.js";
 import { namespaceTable } from "../../db/schema.js";
 import { checkedInventoryName } from "./inventory-action.js";
 import { pickNamespaceId } from "./namespace-selection.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceAction,
+  type CliActionRecording,
+} from "./reference-action.js";
 
 type Request = { namespace?: string; x: number; y: number };
 type Options = Request & {
@@ -57,18 +61,21 @@ export async function createWarpWithActions(options: Options): Promise<{
   const request = ownRequest(options);
   const runtime = prepareCliReferenceAction(context, recording);
   let namespaceId: string | undefined, warp: Warp | undefined;
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    readers,
-    operation: async (actions) => {
-      namespaceId = await actions.read("namespaceTarget", request);
-      warp = (await actions.dispatch(["create"], "warps.create", {
-        args: { namespaceId },
-        body: { posX: request.x, posY: request.y },
-      })) as Warp;
-    },
-  });
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      readers,
+      operation: async (actions) => {
+        namespaceId = await actions.read("namespaceTarget", request);
+        warp = (await actions.dispatch(["create"], "warps.create", {
+          args: { namespaceId },
+          body: { posX: request.x, posY: request.y },
+        })) as Warp;
+      },
+    }),
+  );
   return { namespaceId: namespaceId!, warp: warp!, group };
 }
 
@@ -84,21 +91,24 @@ export async function createInventoryWithActions(
   if (name !== undefined && typeof name !== "string") throw Error("Invalid inventory name");
   const runtime = prepareCliReferenceAction(context, recording);
   let namespaceId: string | undefined, inventory: Inventory | undefined;
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    readers,
-    operation: async (actions) => {
-      namespaceId = await actions.read("namespaceTarget", request);
-      inventory = (await actions.dispatch(["create"], "inventories.create", {
-        args: { namespaceId },
-        body: {
-          posX: request.x,
-          posY: request.y,
-          ...(name === undefined ? {} : { name: checkedInventoryName(name) }),
-        },
-      })) as Inventory;
-    },
-  });
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      readers,
+      operation: async (actions) => {
+        namespaceId = await actions.read("namespaceTarget", request);
+        inventory = (await actions.dispatch(["create"], "inventories.create", {
+          args: { namespaceId },
+          body: {
+            posX: request.x,
+            posY: request.y,
+            ...(name === undefined ? {} : { name: checkedInventoryName(name) }),
+          },
+        })) as Inventory;
+      },
+    }),
+  );
   return { namespaceId: namespaceId!, inventory: inventory!, group };
 }

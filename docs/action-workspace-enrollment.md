@@ -108,11 +108,30 @@ The [Node host tests](../packages/kozane/src/lib/server/enrolled-service-actions
 cover automatic routing, image handoff, clock ordering, owned inputs, rollback and
 workspace replacement.
 
+## Capture CLI action roots
+
+CLI workspace commands use the same native host for prepared action roots after
+explicit enrollment. Reference resolution runs inside the root transaction.
+Compositions publish their finalized child list, generated bindings and complete
+effects together. Standalone inventory repair, taskspace prune and taskspace
+reattach publish their own roots through this boundary.
+
+Local deletion and taskspace observation callbacks remain in the owning
+transaction. Image verification, retained manifests and upload completion commit
+with history. Failure rolls back the complete operation and preserves earlier
+pins and files for inspection and retry. Explicit CLI recording hooks continue
+to own publication when supplied.
+
+The [managed CLI tests](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts)
+cover contract versions 3, 4, 5, 6 and 8, finalized compositions, image deletion,
+upload handoff, local observations, repair retries and fresh CLI processes.
+
 ## Remaining production integration
 
 Application startup does not enroll databases automatically. Seeded and populated
-baseline initialization remains in P4-02. CLI compositions, remaining direct record
-and system writers, populated baselines, normal restoration and migration authority,
+baseline initialization remains in P4-02. JSON import still needs its local recovery
+staging joined to capture. Remaining direct record and system writers,
+normal restoration and migration authority,
 and baseline image protection remain in phases 3–5 of the
 [completion checklist](action-stamping-tasks.md). Existing captured image
 publication still uses the [serialized host boundary](action-history-storage.md#retain-images-with-canonical-capture).

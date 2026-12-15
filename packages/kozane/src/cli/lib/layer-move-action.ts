@@ -10,7 +10,11 @@ import type { DB, ServiceContext } from "../../db/database.js";
 import { layerTable, namespaceTable } from "../../db/schema.js";
 import { pickNamespaceId } from "./namespace-selection.js";
 import { resolveLayerRef } from "./layer-ref.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceAction,
+  type CliActionRecording,
+} from "./reference-action.js";
 
 type Request = { layer: string; direction: "up" | "down"; namespace?: string };
 type Resolution = {
@@ -72,24 +76,27 @@ export async function moveLayerWithActions(options: {
   const request: Request = { layer, direction, ...(namespace === undefined ? {} : { namespace }) };
   const runtime = prepareCliReferenceAction(context, recording);
   let resolved: Resolution | undefined;
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    readers,
-    operation: async (actions) => {
-      resolved = await actions.read("layerStep", request);
-      try {
-        await actions.dispatch(["reorder"], "layers.reorder", {
-          args: { namespaceId: resolved.namespaceId },
-          body: { layerIds: resolved.reordered },
-        });
-      } catch (error) {
-        if (error instanceof ValidationError)
-          throw Error("Failed to reorder layers (stale).", { cause: error });
-        throw error;
-      }
-      return resolved;
-    },
-  });
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      readers,
+      operation: async (actions) => {
+        resolved = await actions.read("layerStep", request);
+        try {
+          await actions.dispatch(["reorder"], "layers.reorder", {
+            args: { namespaceId: resolved.namespaceId },
+            body: { layerIds: resolved.reordered },
+          });
+        } catch (error) {
+          if (error instanceof ValidationError)
+            throw Error("Failed to reorder layers (stale).", { cause: error });
+          throw error;
+        }
+        return resolved;
+      },
+    }),
+  );
   return { ...resolved!, group };
 }

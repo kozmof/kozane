@@ -9,7 +9,11 @@ import {
   type CardCreationTargets,
 } from "./card-create-action.js";
 import { ownStringArray } from "./string-array-input.js";
-import { prepareCliReferenceActionV4, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceActionV4,
+  type CliActionRecording,
+} from "./reference-action.js";
 
 export async function createCardBatchWithActions(
   options: CardCreationReferences & {
@@ -35,24 +39,27 @@ export async function createCardBatchWithActions(
   const runtime = prepareCliReferenceActionV4(context, recording);
   let resolved: CardCreationTargets | undefined,
     created: { inventory: Inventory; ids: string[] } | undefined;
-  const group = await composeActionsV4({
-    db,
-    ...runtime,
-    readers: cardCreationReaders,
-    operation: async (actions) => {
-      resolved = await actions.read("creationTargets", references);
-      created = (await actions.dispatch(["create"], "cards.createBatch", {
-        args: { namespaceId: resolved.namespaceId },
-        body: {
-          partitionId: resolved.partitionId,
-          layerId: resolved.layerId,
-          ...(resolved.scopeId === undefined ? {} : { scopeId: resolved.scopeId }),
-          contents,
-          posX: x,
-          posY: y,
-        },
-      })) as { inventory: Inventory; ids: string[] };
-    },
-  });
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV4({
+      db,
+      ...runtime,
+      ...persistence,
+      readers: cardCreationReaders,
+      operation: async (actions) => {
+        resolved = await actions.read("creationTargets", references);
+        created = (await actions.dispatch(["create"], "cards.createBatch", {
+          args: { namespaceId: resolved.namespaceId },
+          body: {
+            partitionId: resolved.partitionId,
+            layerId: resolved.layerId,
+            ...(resolved.scopeId === undefined ? {} : { scopeId: resolved.scopeId }),
+            contents,
+            posX: x,
+            posY: y,
+          },
+        })) as { inventory: Inventory; ids: string[] };
+      },
+    }),
+  );
   return { ...resolved!, ...created!, group };
 }

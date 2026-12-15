@@ -2,7 +2,11 @@
 import { runActionGroup, type ActionGroupResult } from "@kozane/core/actions";
 import { prepareInput, type TaskspaceReattachInput } from "@kozane/core/services";
 import type { DB, Tx, ServiceContext } from "../../db/database.js";
-import { prepareCliReferenceActionV6, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceActionV6,
+  type CliActionRecording,
+} from "./reference-action.js";
 
 export async function reattachTaskspaceWithActions(options: {
   readonly db: DB;
@@ -17,15 +21,18 @@ export async function reattachTaskspaceWithActions(options: {
     throw Error("Taskspace ID is required");
   const body = prepareInput(input);
   const runtime = prepareCliReferenceActionV6(context, recording, completeLocal);
-  return runActionGroup({
-    db,
-    ...runtime,
-    invocation: {
-      id: runtime.id,
-      kind: "taskspaces.reattach",
-      contractVersion: 6,
-      input: { args: { taskspaceId }, body },
-    },
-    createContext: (actions, db) => ({ actions, db, value: runtime.value }),
-  });
+  return runCliAction(db, runtime, (persistence) =>
+    runActionGroup({
+      db,
+      ...runtime,
+      ...persistence,
+      invocation: {
+        id: runtime.id,
+        kind: "taskspaces.reattach",
+        contractVersion: 6,
+        input: { args: { taskspaceId }, body },
+      },
+      createContext: (actions, db) => ({ actions, db, value: runtime.value }),
+    }),
+  );
 }

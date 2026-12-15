@@ -7,7 +7,11 @@ import {
 import type { DB, Tx, ServiceContext } from "../../db/database.js";
 import { resolvePartitionId, resolveLayerId, resolveScopeId } from "./card-refs.js";
 import { resolveNamespaceId } from "./namespace-selection.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import {
+  runCliAction,
+  prepareCliReferenceAction,
+  type CliActionRecording,
+} from "./reference-action.js";
 
 export type CardCreationReferences = {
   namespace?: string;
@@ -68,25 +72,28 @@ export async function createCardWithActions(
     throw Error("Invalid card position");
   const runtime = prepareCliReferenceAction(context, recording, completeLocal);
   let resolved: CardCreationTargets | undefined, id: string | undefined;
-  const group = await composeActionsV3({
-    db,
-    ...runtime,
-    readers: cardCreationReaders,
-    operation: async (actions) => {
-      resolved = await actions.read("creationTargets", references);
-      const created = (await actions.dispatch(["create"], "cards.create", {
-        args: { namespaceId: resolved.namespaceId },
-        body: {
-          partitionId: resolved.partitionId,
-          layerId: resolved.layerId,
-          ...(resolved.scopeId === undefined ? {} : { scopeId: resolved.scopeId }),
-          content,
-          posX: x,
-          posY: y,
-        },
-      })) as { id: string };
-      id = created.id;
-    },
-  });
+  const group = await runCliAction(db, runtime, (persistence) =>
+    composeActionsV3({
+      db,
+      ...runtime,
+      ...persistence,
+      readers: cardCreationReaders,
+      operation: async (actions) => {
+        resolved = await actions.read("creationTargets", references);
+        const created = (await actions.dispatch(["create"], "cards.create", {
+          args: { namespaceId: resolved.namespaceId },
+          body: {
+            partitionId: resolved.partitionId,
+            layerId: resolved.layerId,
+            ...(resolved.scopeId === undefined ? {} : { scopeId: resolved.scopeId }),
+            content,
+            posX: x,
+            posY: y,
+          },
+        })) as { id: string };
+        id = created.id;
+      },
+    }),
+  );
   return { ...resolved!, id: id!, group };
 }
