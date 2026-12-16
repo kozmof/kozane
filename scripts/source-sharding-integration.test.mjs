@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -31,8 +31,10 @@ test("installed Vitest merges shard coverage and enforces the original global th
       );
     const configuration = `import base from ${JSON.stringify(join(root, "vitest.source.config.ts"))};
 import Sequencer from ${JSON.stringify(join(root, "scripts/source-test-sequencer.mjs"))};
+import { sourceWorkerPool } from ${JSON.stringify(join(root, "scripts/source-worker-diagnostics.mjs"))};
 export default { ...base, test: { ...base.test,
   include: [${JSON.stringify(join(directory, "*.test.mjs"))}], setupFiles: [], environment: 'node',
+  pool: sourceWorkerPool,
   sequence: { sequencer: Sequencer },
   coverage: { ...base.test.coverage, include: [${JSON.stringify(join(directory, "calculation.mjs"))}], exclude: [],
     reportsDirectory: ${JSON.stringify(join(directory, "coverage"))}, reporter: ['json-summary'],
@@ -89,6 +91,90 @@ export default { ...base, test: { ...base.test,
         error.status === 1 &&
         /Coverage for (functions|lines|statements|branches).*threshold/.test(error.stderr),
     );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("source worker diagnostics retain the interrupted suite and exit reason without accepting a crash", () => {
+  const root = resolve(".");
+  const directory = mkdtempSync(join(root, "tmp/source-worker-integration-"));
+  const output = join(directory, "worker-events.jsonl");
+  const fixture = join(directory, "worker.test.mjs");
+  const config = join(directory, "config.mjs");
+  writeFileSync(
+    config,
+    `import base from ${JSON.stringify(join(root, "vitest.source-shard.config.ts"))};
+export default { ...base, test: { ...base.test,
+  include: [${JSON.stringify(fixture)}], setupFiles: [], environment: 'node',
+  coverage: { enabled: false },
+} };`,
+  );
+  try {
+    for (const [work, exit, signal] of [
+      ["expect(1).toBe(1)", 0, null],
+      ["expect(1).toBe(2)", 1, null],
+      // Vitest intercepts process.exit and turns it into a test assertion error.
+      ["process.reallyExit(86)", 86, null],
+      ['process.kill(process.pid, "SIGKILL")', null, "SIGKILL"],
+    ]) {
+      writeFileSync(output, "");
+      writeFileSync(
+        fixture,
+        `import { test, expect } from 'vitest';
+test('worker boundary', () => { ${work}; });`,
+      );
+      const result = spawnSync(
+        process.execPath,
+        [
+          resolve("node_modules/vitest/vitest.mjs"),
+          "run",
+          "--config",
+          config,
+          "--maxWorkers=1",
+          "--allowOnly=false",
+          "--reporter=default",
+          "--reporter=./scripts/source-worker-diagnostics.mjs",
+        ],
+        {
+          cwd: root,
+          encoding: "utf8",
+          timeout: 30_000,
+          env: { ...process.env, KOZANE_SOURCE_DIAGNOSTICS: output },
+        },
+      );
+      assert.ifError(result.error);
+      assert.equal(result.status, exit === 0 ? 0 : 1, result.stdout + result.stderr);
+      const events = readFileSync(output, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const workerExit = events.find((event) => event.event === "worker-exit");
+      assert.ok(workerExit, result.stderr);
+      assert.deepEqual(workerExit.files, [fixture.slice(root.length + 1)]);
+      assert.equal(
+        workerExit.expected,
+        exit === 0 || exit === 1,
+        JSON.stringify({ work, workerExit, events }) + result.stdout + result.stderr,
+      );
+      const finished = events.find((event) => event.event === "run-end");
+      assert.ok(finished, result.stderr);
+      if (exit === 86 || signal) {
+        assert.equal(workerExit.signal, signal);
+        assert.equal(workerExit.code, exit);
+        assert.match(result.stderr, /Unexpected exit/);
+        assert.match(result.stderr, /Unfinished suite/);
+        assert.equal(finished.pending[0].file, fixture.slice(root.length + 1));
+        // A hard exit can lose buffered test-start events. The pool still owns the file.
+        if (events.some((event) => event.event === "test-start"))
+          assert.equal(finished.pending[0].test, "worker boundary");
+        assert.ok(finished.errors.length > 0);
+        assert.ok(!events.some((event) => event.event === "suite-end" && event.state === "passed"));
+      } else {
+        assert.deepEqual(finished.pending, []);
+        assert.ok(!result.stderr.includes("Unexpected exit"));
+      }
+    }
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -77,6 +77,11 @@ test("shards retain partial evidence and never accept filters, stale outputs or 
       assert.ok(args.includes("--coverage"));
       assert.ok(args.includes("--allowOnly=false"));
       assert.ok(args.includes("--shard=1/6"));
+      assert.ok(args.includes("--reporter=./scripts/source-worker-diagnostics.mjs"));
+      assert.equal(
+        options.env.KOZANE_SOURCE_DIAGNOSTICS,
+        join(directory, "shard-1/worker-events.jsonl"),
+      );
       assert.ok(!args.some((arg) => arg.includes("thresholds")));
       const output = (name) =>
         args
@@ -243,6 +248,7 @@ test("CI runs six source shards per Node version and requires every parallel che
   assert.match(source, /pnpm test:coverage:shard \$\{\{ matrix.shard \}\} tmp\/source-shards/);
   assert.match(source, /name: source-timing-input-\$\{\{ matrix.node \}\}/);
   assert.match(source, /if-no-files-found: error/);
+  assert.match(source, /if: \$\{\{ !cancelled\(\) \}\}/);
   assert.match(section("wasm", "verify"), /pnpm test:capture:wasm/);
   const verify = section("verify", "browser-e2e");
   assert.match(verify, /needs: \[package-checks, source-tests, wasm\]/);

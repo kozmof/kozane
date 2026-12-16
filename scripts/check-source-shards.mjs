@@ -94,10 +94,15 @@ export function checkSourceShard(
       "--reporter=default",
       "--reporter=json",
       "--reporter=blob",
+      "--reporter=./scripts/source-worker-diagnostics.mjs",
       "--outputFile.json=" + join(output, "results.json"),
       "--outputFile.blob=" + join(output, "blob.json"),
     ],
-    { cwd: root, env: plan.env, stdio: "inherit" },
+    {
+      cwd: root,
+      env: { ...plan.env, KOZANE_SOURCE_DIAGNOSTICS: join(output, "worker-events.jsonl") },
+      stdio: "inherit",
+    },
   );
   const report = JSON.parse(readFileSync(join(output, "results.json"), "utf8"));
   const suites = inventory(report, root);
