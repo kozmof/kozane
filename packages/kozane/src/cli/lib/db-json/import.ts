@@ -1,7 +1,7 @@
 /** Replacing a workspace database's rows with a JSON dump. */
-import { openDb } from "../../../db/client.js";
+import { openServiceDb as openDb } from "../../../lib/server/service-database.js";
 import type { TableName } from "./format.js";
-import { prepareDbJsonImportAction } from "./import-action.js";
+import { prepareManagedDbJsonImport, type ManagedDbJsonImportResult } from "./managed-import.js";
 
 export type ImportDbJsonOptions = {
   /**
@@ -10,6 +10,8 @@ export type ImportDbJsonOptions = {
    * on this machine to the board.
    */
   allowAbsolutePaths?: boolean;
+  /** Compose repair with enrolled imports. Legacy CLI imports retain separate repair. */
+  repair?: "inventories";
 };
 
 export async function importDbJson(
@@ -17,11 +19,19 @@ export async function importDbJson(
   input: unknown,
   options: ImportDbJsonOptions = {},
 ): Promise<Record<TableName, number>> {
-  const execute = prepareDbJsonImportAction({ input, importOptions: options });
+  return { ...(await importDbJsonWithResult(dbUrl, input, options)).counts };
+}
+
+export async function importDbJsonWithResult(
+  dbUrl: string,
+  input: unknown,
+  options: ImportDbJsonOptions = {},
+): Promise<ManagedDbJsonImportResult> {
+  const execute = prepareManagedDbJsonImport(input, options);
   const { db, close } = await openDb(dbUrl);
 
   try {
-    return { ...(await execute(db)).counts };
+    return await execute(db);
   } finally {
     close();
   }

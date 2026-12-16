@@ -1271,19 +1271,21 @@ complete shared table map. Local rows and unrelated dump fields stay outside tha
 envelope. Card creation timestamps of zero use bindings keyed by card ID. A zero
 update timestamp follows creation, while supplied nonzero times stay unchanged.
 
-The shared handler replaces the 12 shared tables. An owned host completion replaces
-the 14 portable local tables in dependency order before capture publication.
-Shared and local replacement commit together, including across insert batches.
-The three destination installation authorities remain untouched. Shared replay
-uses the recorded bindings and leaves destination-local rows unchanged.
+The shared handler replaces the 12 shared tables. On explicitly enrolled managed
+workspaces, the [native import boundary](action-workspace-enrollment.md#capture-json-imports)
+preserves destination-local rows and stages incoming image requirements before
+replacement. The CLI records import and inventory repair as ordered composition
+children. Shared replacement, repair, history, upload completion and image handoff
+commit together. Failed execution retains the earlier staging owner for inspection.
 
-The CLI retains backups, table counts, path permission checks, limit warnings and
-the separate post-import inventory repair transaction. Failed repair leaves the
-committed import and its backup available. Ordinary imports use in-memory groups
-and install no durable capture history. The staged shared-only import runner and
-its image handoff remain separate from this local metadata replacement policy.
-Production capture, managed-image history integration and durable outcomes remain
-pending.
+Unenrolled imports replace the 14 portable local tables in dependency order in the
+same transaction as shared replacement. Their inventory repair remains a separate
+post-import transaction. Failed repair leaves the committed import and its backup
+available. The three destination installation authorities remain untouched in both
+policies. Shared replay uses recorded bindings and preserves destination-local rows.
+
+The CLI retains backups, counts, path permission checks and limit warnings.
+Enrolled imports report preserved local tables and ignored incoming counts.
 
 Native and Node WASM host tests verify owned input and hooks, captured replacement,
 shared-only replay, empty imports and rollback after shared SQL, local deletion,
@@ -1308,18 +1310,19 @@ with the same request and an empty generated map. Trusted adapters can supply
 fresh bindings and all capture hooks. Replay runs the explicit repair against
 current rows, so it may repair a different set or find nothing to change.
 
-The existing post-import repair uses the same helper in its own transaction
-after the JSON import commits. Import counts, limit warnings, backup reporting
-and repair output retain their existing order. A failed repair rolls back its
-changes while preserving the committed import and backup.
+Unenrolled post-import repair uses the same helper in its own transaction after
+the JSON import commits. A failed repair rolls back its changes while preserving
+the committed import and backup. Enrolled CLI imports record repair as the second
+child of their captured composition, so failure rolls back the import as well.
 
 Native and Node WASM tests cover global repair, no-op execution, reversed-read
 replay, legacy half placements, exact signed 64-bit timestamps, retained local
 authorities, owned routing and hooks, and SQL, publication and deferred commit
 rollback with fresh attempts. The portable suite is required in browser CI.
 CLI subprocess tests cover repair output, no-op output and imported rows after
-failed post-import repair. Production capture, durable history and managed-image
-retention integration remain pending. The separate
+failed post-import repair. [Managed Node routing](action-workspace-enrollment.md#capture-cli-action-roots)
+now publishes durable history and retained image protection automatically after
+explicit enrollment. The separate
 [captured repair runner](action-execution-scopes.md#run-standalone-inventory-repair-through-capture)
 continues to require trusted image publication.
 

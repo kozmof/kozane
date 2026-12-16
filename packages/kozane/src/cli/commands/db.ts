@@ -16,7 +16,7 @@ import {
   dumpLimitWarnings,
   exportDbJson,
   hasDbJsonRows,
-  importDbJson,
+  importDbJsonWithResult,
   stringifyDbJson,
 } from "../lib/db-json.js";
 import { canvasBoundsForRoot } from "../../lib/server/canvas.js";
@@ -177,13 +177,20 @@ export async function dbImport(file: string, options: DbImportOptions = {}): Pro
   }
 
   try {
-    const counts = await importDbJson(url, parsed, {
+    const imported = await importDbJsonWithResult(url, parsed, {
       allowAbsolutePaths: options.allowAbsolutePaths,
+      repair: "inventories",
     });
     console.log(`Backup created: ${backupPath}`);
     console.log(`Database imported: ${source}`);
-    for (const [table, count] of Object.entries(counts)) {
-      console.log(`${table}: ${count}`);
+    for (const [table, count] of Object.entries(imported.counts)) {
+      const ignored =
+        imported.ignoredLocalCounts[table as keyof typeof imported.ignoredLocalCounts];
+      console.log(
+        ignored === undefined
+          ? `${table}: ${count}`
+          : `${table}: preserved (${ignored} incoming ${ignored === 1 ? "row" : "rows"} ignored)`,
+      );
     }
     // Report limit warnings after the import commits. `dumpLimitWarnings` explains why imports
     // retain rows that exceed local policy. `kozane doctor` can report the same conditions
@@ -193,14 +200,18 @@ export async function dbImport(file: string, options: DbImportOptions = {}): Pro
       ...canvasBoundsForRoot(workspaceRoot),
     });
     for (const warning of warnings) console.warn(`Warning: ${warning}`);
-    // A dump can hold stored cards that overlap, whether written by hand or sized by an older
-    // layout. Repair them now rather than on each inventory's next write.
+    // Enrolled imports already repaired inside their captured group. Legacy imports
+    // keep the separate repair transaction for overlapping stored cards.
     const { db, close } = await openDb(url);
     try {
-      const { repair } = await repairInventoriesWithActions({
-        db,
-        context: createServiceContext(),
-      });
+      const repair =
+        imported.repair ??
+        (
+          await repairInventoriesWithActions({
+            db,
+            context: createServiceContext(),
+          })
+        ).repair;
       if (repairChanged(repair)) {
         console.log("Inventories repaired:");
         printInventoryRepair(repair, await allCardIds(db));

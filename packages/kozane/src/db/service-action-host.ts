@@ -1,11 +1,19 @@
 /** Native hosts can supply durable capture without adding filesystem imports to services. */
 import type { ActionGroupResult, CompositionPersistence } from "@kozane/core/actions";
+import type { AssetManifest } from "@kozane/core";
+import type { AssetManifestRecord } from "./api/asset-manifest-state.js";
 import type { DB, Tx } from "./database.js";
 
 export type ServiceActionHost = (request: {
   readonly id: string;
+  /** Commit required staging only after enrolled workspace identity has been checked. */
+  readonly prepare?: () => Promise<void>;
   readonly beforeLocal?: (tx: Tx) => Promise<void>;
   readonly completeLocal?: (tx: Tx, group: ActionGroupResult) => Promise<void>;
+  readonly publishImages?: (
+    tx: Tx,
+    publication: { readonly id: string; readonly manifest: AssetManifest },
+  ) => Promise<readonly AssetManifestRecord[]>;
   readonly execute: (persistence: Required<CompositionPersistence>) => Promise<ActionGroupResult>;
   readonly withoutCapture: () => Promise<ActionGroupResult>;
 }) => Promise<ActionGroupResult>;

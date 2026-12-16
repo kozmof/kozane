@@ -126,11 +126,37 @@ The [managed CLI tests](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts)
 cover contract versions 3, 4, 5, 6 and 8, finalized compositions, image deletion,
 upload handoff, local observations, repair retries and fresh CLI processes.
 
+## Capture JSON imports
+
+`kozane db import` uses the managed host on explicitly enrolled workspaces. It
+validates and owns the dump before opening the database, then stages and verifies
+incoming image requirements before shared replacement. The command records import
+and inventory repair as ordered children of one composition. A repair or commit
+failure rolls back shared rows, history, upload completion and the image handoff.
+
+Enrolled imports preserve destination-local paths, pending file operations,
+recovery records and installation authority. Incoming local rows stay outside
+the recorded action and are reported as ignored. Unenrolled imports keep their
+existing local replacement policy and separate post-import repair.
+
+Successful capture retains a complete effect-set manifest, including images from
+deleted destination rows, before releasing the import staging owner. Failed
+execution retains staging committed before the root. Changed files and earlier
+pins remain available for inspection. A fresh import attempt uses a new root and
+does not release protection from earlier failed attempts.
+
+`importDbJson` retains its table-count result and records a standalone import by
+default. The CLI requests inventory repair through `importDbJsonWithResult` and
+reports its result after the combined group commits. Backups, path permissions
+and limit warnings still apply. The
+[managed import tests](../packages/kozane/src/cli/enrolled-import.e2e.test.ts)
+cover real CLI execution, local preservation, owned inputs, image changes,
+workspace replacement and rollback after repair, publication and commit failures.
+
 ## Remaining production integration
 
 Application startup does not enroll databases automatically. Seeded and populated
-baseline initialization remains in P4-02. JSON import still needs its local recovery
-staging joined to capture. Remaining direct record and system writers,
+baseline initialization remains in P4-02. Remaining direct record and system writers,
 normal restoration and migration authority,
 and baseline image protection remain in phases 3–5 of the
 [completion checklist](action-stamping-tasks.md). Existing captured image

@@ -124,8 +124,9 @@ the [host replacement boundary](action-composition.md#cli-json-import). See
 `prepareSharedImportInput` now exposes owned shared-envelope preparation through
 the public core API. The CLI preparation bridge validates current and legacy
 dumps, projects shared columns and retains local rows separately. Omitted card
-timestamps remain unresolved for action bindings. The live CLI uses that shared
-envelope and replaces its local rows in host completion before publication.
+timestamps remain unresolved for action bindings. Unenrolled CLI imports replace
+local rows in host completion. Enrolled managed imports preserve local rows and
+record shared replacement and repair through the native capture host.
 
 The internal `stageDbJsonSharedActionImport` bridge now connects prepared dumps to
 verified image staging. It reports shared counts separately from ignored local
@@ -149,7 +150,8 @@ publication failures abort the root, pending SQL settles before rollback and
 final checks preserve exact owner and upload evidence. An explicit inventory
 repair option records import and repair as ordered composition children in the
 same transaction. Failed repair preserves the original rows, history and retained
-staging owner. Live CLI routing remains pending. See
+staging owner. Enrolled live CLI imports now use the same staging and handoff
+primitives through the managed host. See
 [staged import execution](action-execution-scopes.md#run-staged-json-imports-through-capture).
 
 Prepared CLI plans now expose incoming managed image names as `requiredImages`.

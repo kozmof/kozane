@@ -67,67 +67,77 @@ export function bindEnrolledServiceActions(db: DB, workspace: ServiceWorkspaceFi
     )
       throw Error("Enrolled service workspace changed after opening");
   };
-  bindServiceActionHost(db, async ({ id, execute, withoutCapture, beforeLocal, completeLocal }) => {
-    const hasEnrollment = await withReadTx(db, (tx) =>
-      tx.values(
-        sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_workspace_enrollment'`,
-      ),
-    );
-    if (!hasEnrollment.length) return withoutCapture();
-    const enrollment = await readActionWorkspaceEnrollment(db);
-    if (!enrollment) return withoutCapture();
-    await assertFiles();
-    let hooks: Required<CompositionPersistence> | undefined;
-    let completing: ActionGroupResult | undefined;
-    return runWithCapturedActionImages({
-      root,
-      effectSetId: id,
-      beforeEnter: async (tx) => {
+  bindServiceActionHost(
+    db,
+    async ({ id, execute, withoutCapture, prepare, beforeLocal, completeLocal, publishImages }) => {
+      const hasEnrollment = await withReadTx(db, (tx) =>
+        tx.values(
+          sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_workspace_enrollment'`,
+        ),
+      );
+      if (!hasEnrollment.length) return withoutCapture();
+      const enrollment = await readActionWorkspaceEnrollment(db);
+      if (!enrollment) return withoutCapture();
+      await assertFiles();
+      if (prepare) {
+        await prepare();
         await assertFiles();
-        await beforeLocal?.(tx);
-        await assertFiles();
-      },
-      capture: (publish) => ({
-        enter: async (tx, entry) => {
-          if (!hooks) {
-            if (entry.parentId !== null) throw Error("Service capture requires its root entry");
-            const capture = createDiscoveredActionHistoryImageCapture(
-              {
-                workspaceId: enrollment.workspaceId,
-                deviceId: enrollment.deviceId,
-                epochId: enrollment.epochId,
-                id,
-                source: "origin",
-                schemaVersion: migrations.at(-1)!.idx,
-                hlc: await nextClock(tx, enrollment.deviceId, enrollment.epochId),
-              },
-              root,
-            );
-            hooks = await capture(publish);
-          }
-          await hooks.enter(tx, entry);
-        },
-        leave: async (tx, actionId, parentId) => {
-          if (!hooks) throw Error("Service capture has not entered");
-          await hooks.leave(tx, actionId, parentId);
-        },
-        complete: async (tx, group) => {
-          if (!hooks) throw Error("Service capture has not entered");
-          completing = group;
-          await hooks.complete(tx, group);
+      }
+      let hooks: Required<CompositionPersistence> | undefined;
+      let completing: ActionGroupResult | undefined;
+      return runWithCapturedActionImages({
+        root,
+        effectSetId: id,
+        beforeEnter: async (tx) => {
+          await assertFiles();
+          await beforeLocal?.(tx);
           await assertFiles();
         },
-      }),
-      commitImages: async (tx, publication) => {
-        if (!completing) throw Error("Service image publication requires completion");
-        await assertFiles();
-        await completeLocal?.(tx, completing);
-        await assertFiles();
-        const owner = { kind: "effect-set" as const, id: publication.id };
-        await reserveAssetManifestInTx(tx, owner, publication.manifest);
-        return [(await retainImageManifestInTx(tx, root, owner)).record];
-      },
-      execute,
-    });
-  });
+        capture: (publish) => ({
+          enter: async (tx, entry) => {
+            if (!hooks) {
+              if (entry.parentId !== null) throw Error("Service capture requires its root entry");
+              const capture = createDiscoveredActionHistoryImageCapture(
+                {
+                  workspaceId: enrollment.workspaceId,
+                  deviceId: enrollment.deviceId,
+                  epochId: enrollment.epochId,
+                  id,
+                  source: "origin",
+                  schemaVersion: migrations.at(-1)!.idx,
+                  hlc: await nextClock(tx, enrollment.deviceId, enrollment.epochId),
+                },
+                root,
+              );
+              hooks = await capture(publish);
+            }
+            await hooks.enter(tx, entry);
+          },
+          leave: async (tx, actionId, parentId) => {
+            if (!hooks) throw Error("Service capture has not entered");
+            await hooks.leave(tx, actionId, parentId);
+          },
+          complete: async (tx, group) => {
+            if (!hooks) throw Error("Service capture has not entered");
+            completing = group;
+            await hooks.complete(tx, group);
+            await assertFiles();
+          },
+        }),
+        commitImages: async (tx, publication) => {
+          if (!completing) throw Error("Service image publication requires completion");
+          await assertFiles();
+          await completeLocal?.(tx, completing);
+          await assertFiles();
+          const owner = { kind: "effect-set" as const, id: publication.id };
+          await reserveAssetManifestInTx(tx, owner, publication.manifest);
+          const retained = (await retainImageManifestInTx(tx, root, owner)).record;
+          const receipts = (await publishImages?.(tx, publication)) ?? [];
+          await assertFiles();
+          return [retained, ...receipts];
+        },
+        execute,
+      });
+    },
+  );
 }
