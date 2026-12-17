@@ -65,6 +65,42 @@ test("timings reject corrupt inputs and allow a cold cache", () => {
   }
 });
 
+test("source execution requires the exact planned runtime before running expensive checks", () => {
+  const root = mkdtempSync(join(tmpdir(), "kozane-shard-node-plan-"));
+  try {
+    for (const path of ["packages/kozane/src", "packages/client/tests", "tmp"])
+      mkdirSync(join(root, path), { recursive: true });
+    const versionFile = join(root, "tmp/source-node-version.txt");
+    assert.equal(sourceShardIdentity(root, {}).node, process.version);
+    writeFileSync(versionFile, process.versions.node + "\n");
+    assert.equal(sourceShardIdentity(root, {}).node, process.version);
+    for (const planned of ["24.0.0-unplanned", "27.0.0-alpha.0.unplanned", ""]) {
+      writeFileSync(versionFile, planned + "\n");
+      for (const run of [
+        () => sourceShardIdentity(root, {}),
+        () =>
+          checkSourceShard(1, join(root, "output"), {
+            root,
+            env: {},
+            run: () => assert.fail("Wrong runtime must fail before tests"),
+          }),
+        () =>
+          mergeSourceShards(join(root, "output"), {
+            root,
+            env: {},
+            run: () => assert.fail("Wrong runtime must fail before merging"),
+          }),
+      ])
+        assert.throws(run, {
+          message: `Source Node version mismatch: expected ${planned}, received ${process.versions.node}`,
+        });
+      assert.equal(existsSync(join(root, "output")), false);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("shards retain partial evidence and never accept filters, stale outputs or zero-exit failures", () => {
   const directory = mkdtempSync(join(tmpdir(), "kozane-shard-run-"));
   try {
@@ -145,6 +181,20 @@ test("merge requires all source suites and compatible shard evidence before invo
     writeFileSync(path, JSON.stringify(value));
   }
   try {
+    seed();
+    mutate("shard-4/manifest.json", (value) => {
+      value.node = "v27.0.0-alpha.0.different";
+    });
+    assert.throws(
+      () =>
+        mergeSourceShards(directory, {
+          env: {},
+          run: () => assert.fail("Mixed runtimes must never merge"),
+        }),
+      {
+        message: `Source shard shard-4 has mismatched node: expected ${JSON.stringify(process.version)}, received "v27.0.0-alpha.0.different"`,
+      },
+    );
     for (const damage of [
       () => rmSync(join(directory, "shard-6"), { recursive: true }),
       () =>
@@ -257,5 +307,15 @@ test("CI runs six source shards per Node version and requires every parallel che
   assert.match(verify, /pnpm test:coverage:merge tmp\/source-shards/);
   assert.match(verify, /pattern: source-\$\{\{ matrix.node \}\}-\*/);
   assert.match(verify, /source-test-timings.json/);
+  const plan = section("source-plan", "source-tests");
+  assert.match(plan, /node-version: \$\{\{ matrix.node \}\}/);
+  assert.match(plan, /node -p 'process.versions.node' > tmp\/source-node-version.txt/);
+  assert.match(plan, /path: \|\s+tmp\/source-test-timings.json\s+tmp\/source-node-version.txt/);
+  for (const consumer of [source, verify]) {
+    assert.match(consumer, /node-version-file: tmp\/source-node-version.txt/);
+    assert.doesNotMatch(consumer, /node-version: \$\{\{ matrix.node \}\}/);
+    const download = consumer.indexOf("name: source-timing-input-${{ matrix.node }}");
+    assert.ok(download > 0 && download < consumer.indexOf("uses: actions/setup-node@"));
+  }
   assert.ok(!workflow.includes("continue-on-error"));
 });

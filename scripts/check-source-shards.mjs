@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -56,6 +57,14 @@ export function verifySourceInventory(actual, expected) {
 }
 
 export function sourceShardIdentity(root, env) {
+  const versionFile = join(root, "tmp/source-node-version.txt");
+  if (existsSync(versionFile)) {
+    const planned = readFileSync(versionFile, "utf8").trim();
+    if (planned !== process.versions.node)
+      throw new Error(
+        `Source Node version mismatch: expected ${planned}, received ${process.versions.node}`,
+      );
+  }
   const files = sourceTestFiles(root);
   return {
     version: 1,
@@ -137,7 +146,10 @@ export function mergeSourceShards(
       const input = join(directory, shard);
       const manifest = JSON.parse(readFileSync(join(input, "manifest.json"), "utf8"));
       for (const [key, value] of Object.entries({ ...identity, index: offset + 1 }))
-        if (manifest[key] !== value) throw new Error(`Source shard ${shard} has mismatched ${key}`);
+        if (manifest[key] !== value)
+          throw new Error(
+            `Source shard ${shard} has mismatched ${key}: expected ${JSON.stringify(value)}, received ${JSON.stringify(manifest[key])}`,
+          );
       if (
         typeof manifest.timingsDigest !== "string" ||
         (timingsDigest && timingsDigest !== manifest.timingsDigest)
