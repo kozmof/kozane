@@ -178,7 +178,7 @@ it("keeps application shared-row SQL inside core handlers and recorded imports",
           ? node.template.getText(module)
           : node.text;
         if (
-          /\b(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+["`\[]?(?:namespace|partition|layer|scope|taskspace|inventory|card|glue|glue_rel|scope_rel|scope_area|warp)["`\]]?(?=[\s(])/i.test(
+          /\b(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+["`[]?(?:namespace|partition|layer|scope|taskspace|inventory|card|glue|glue_rel|scope_rel|scope_area|warp)["`\]]?(?=[\s(])/i.test(
             text,
           )
         ) {

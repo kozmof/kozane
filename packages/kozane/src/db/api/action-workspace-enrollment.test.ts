@@ -260,6 +260,28 @@ const structuralWrites = [
   recordCase("warp.deleteWarp", records.warp.deleteWarp, { namespaceId: "n", warpId: "w" }),
 ];
 
+const recordModules = {
+  namespace: records.namespace,
+  partition: records.partition,
+  layer: records.layer,
+  scope: records.scope,
+  scopeArea: records.scopeArea,
+  warp: records.warp,
+  glue: records.glue,
+  scopeRel: records.scopeRel,
+  cardCreate: records.cardCreate,
+  cardUpdate: records.cardUpdate,
+  cardStacking: records.cardStacking,
+  inventoryRows: records.inventoryRows,
+  inventorySlots: records.inventorySlots,
+  inventoryStow: records.inventoryStow,
+  inventoryRepair: records.inventoryRepair,
+  compositeCards: records.compositeCards,
+  compositeMove: records.compositeMove,
+  compositeReassign: records.compositeReassign,
+  compositeSquash: records.compositeSquash,
+  taskspace: records.taskspace,
+};
 const otherRecordFamilies = {
   glue: [
     "dissolveOrphanGlueGroupsInTx",
@@ -338,7 +360,7 @@ const otherRecordFamilies = {
 const otherWrites = Object.entries(otherRecordFamilies).flatMap(([key, methods]) => {
   const family = key as keyof typeof otherRecordFamilies;
   return methods.map((method) => {
-    const write = (records[family] as Record<string, unknown>)[method];
+    const write = (recordModules[family] as Record<string, unknown>)[method];
     if (typeof write !== "function") throw Error(`Missing record writer ${family}.${method}`);
     return {
       name: `${family}.${method}`,
@@ -386,7 +408,7 @@ it("accounts for every structural record writer in the admission checks", () => 
   expect(structuralWrites.map(({ name }) => name).sort()).toEqual(
     families
       .flatMap((family) =>
-        Object.keys(records[family])
+        Object.keys(recordModules[family])
           .filter((method) => !method.startsWith("get"))
           .map((method) => `${family}.${method}`),
       )
@@ -402,7 +424,7 @@ it("accounts for remaining record writers and their public barrel aliases", () =
     const local =
       family === "taskspace" ? ["updateTaskspaceLocation", "updateTaskspaceLocationInTx"] : [];
     expect([...methods, ...local].sort()).toEqual(
-      Object.keys(records[family])
+      Object.keys(recordModules[family])
         .filter((method) => mutation.test(method))
         .sort(),
     );
