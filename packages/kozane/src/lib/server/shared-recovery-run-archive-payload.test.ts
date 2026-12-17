@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { constants, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -145,7 +145,7 @@ const catalog = async () => ({
     sql`SELECT descriptor,local_descriptor,CAST(created_at AS TEXT) FROM local_recovery_executions`,
   ),
 });
-beforeEach(async () => {
+async function prepareFixture() {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
   root = await fs.mkdtemp(join(tmpdir(), "kozane-archive-payload-"));
   mainDatabase = await openDb(`file:${join(root, "db.sqlite")}`);
@@ -346,14 +346,54 @@ beforeEach(async () => {
     ...options(),
     input: originalArchive.payload,
   });
-});
-afterEach(async () => {
+  return { root, local, shared, executions, originals, originalArchive, archive };
+}
+
+let fixtureRoot: string | undefined;
+let fixture: ReturnType<typeof prepareFixture> | undefined;
+let setup: Promise<void> | undefined;
+function closeDatabases() {
   for (const opened of validationDatabases.splice(0)) opened.close();
   mainDatabase?.close();
   mainDatabase = undefined;
+}
+beforeAll(async () => {
+  // Publish and validate the five prerequisite payloads once. Closing every connection
+  // checkpoints the WAL before each test receives its own database and payload files.
+  fixture = prepareFixture();
+  try {
+    fixtureRoot = (await fixture).root;
+  } finally {
+    fixtureRoot ??= root;
+    closeDatabases();
+  }
+}, 60_000);
+beforeEach(() => {
+  setup = (async () => {
+    if (!globalThis.crypto?.subtle)
+      vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
+    const prepared = await fixture!;
+    ({ local, shared, executions, originals, originalArchive, archive } = prepared);
+    root = await fs.mkdtemp(join(tmpdir(), "kozane-archive-payload-"));
+    await fs.cp(prepared.root, root, { recursive: true });
+    mainDatabase = await openDb(`file:${join(root, "db.sqlite")}`);
+    db = mainDatabase.db;
+  })();
+  return setup;
+});
+afterEach(async () => {
+  // A timed-out hook is still running. Drain it before closing or removing its files.
+  await setup?.catch(() => {});
+  closeDatabases();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   await fs.rm(root, { recursive: true, force: true });
+});
+afterAll(async () => {
+  // Also wait for initial preparation if its hook timed out before returning the fixture.
+  await fixture?.catch(() => {});
+  closeDatabases();
+  if (fixtureRoot) await fs.rm(fixtureRoot, { recursive: true, force: true });
 });
 
 const clone = (input: unknown) => JSON.parse(JSON.stringify(input));
