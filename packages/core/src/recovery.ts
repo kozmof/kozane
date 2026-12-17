@@ -347,3 +347,7 @@ export {
   readActiveRecoveryMaterialization,
   captureActiveRecoveryCheckpoint,
 } from "./actions/recovery-materialization.js";
+export {
+  readActionWorkspaceMaterialization,
+  captureActionWorkspaceCheckpoint,
+} from "./actions/workspace-materialization.js";

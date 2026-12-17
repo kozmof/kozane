@@ -42,12 +42,19 @@ import {
   createServiceActionRegistryV8,
 } from "../../../../core/src/actions/service-registry.js";
 import { captureHistoryWriterState as state } from "../../test-utils/action-history-writer.js";
+import {
+  readActionWorkspaceMaterialization,
+  captureActionWorkspaceCheckpoint,
+} from "../../../../core/src/actions/workspace-materialization.js";
+import { requireSharedRecoveryCheckpoint } from "../../../../core/src/actions/shared-recovery-checkpoint.js";
+import { requireLocalRecoveryCheckpoint } from "../../../../core/src/actions/local-recovery-checkpoint.js";
 
 const identity: ActionWorkspaceIdentity = {
   workspaceId: "workspace",
   deviceId: "device",
   epochId: "epoch",
 };
+
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
 });
@@ -1031,4 +1038,227 @@ it("publishes the finalized version 8 composition and its ordered captured child
   ]);
   expect(await f.db.values(sql`SELECT 1 FROM action_effect`)).toHaveLength(3);
   await markers(f.db);
+});
+
+it("captures the enrolled empty baseline without manufacturing history or changing rows", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  const before = await state(f.db);
+  const selection = await readActionWorkspaceMaterialization(f.db, identity);
+  expect(selection.baseline.id).toBe(identity.epochId);
+  expect(selection.baseline.projection.tables).toHaveLength(12);
+  expect(selection.baseline.projection.tables.every((table) => table.rows.length === 0)).toBe(true);
+  expect(selection.effectSets).toEqual([]);
+  expect(Object.isFrozen(selection.baseline.projection.tables)).toBe(true);
+  const captured = await captureActionWorkspaceCheckpoint(f.db, identity, "empty-checkpoint");
+  expect(captured.shared.payload.selection).toEqual({
+    baselineId: identity.epochId,
+    effectSets: [],
+  });
+  expect(captured.actions.payload.actions).toEqual([]);
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("captures complete origins in exact SQL sequence order with no-op sets and matching local rows", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.db.run(sql`INSERT INTO sqlite_sequence(name,seq) VALUES('action',9007199254740992)`);
+  await f.run("z-first");
+  await f.run("m-empty", { work: async () => {} });
+  await f.run("a-last", {
+    work: (tx) => tx.run(sql`UPDATE namespace SET name=${"\ufeffexact\0🪁"} WHERE id='z-first'`),
+  });
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('local-only',${"local/🪁\0path"},'workspace_relative',9007199254740993)`,
+  );
+  const before = await state(f.db);
+  const selected = await withReadTx(f.db, (tx) => readActionWorkspaceMaterialization(tx, identity));
+  expect(selected.effectSets).toEqual([
+    { id: "set-z-first", rootId: "root-z-first", effectCount: 1, executionCount: 1 },
+    { id: "set-m-empty", rootId: "root-m-empty", effectCount: 0, executionCount: 1 },
+    { id: "set-a-last", rootId: "root-a-last", effectCount: 1, executionCount: 1 },
+  ]);
+  const captured = await captureActionWorkspaceCheckpoint(f.db, identity, "checkpoint");
+  expect(captured.actions.payload.actions.map((action) => action.seq)).toEqual([
+    "9007199254740993",
+    "9007199254740994",
+    "9007199254740995",
+  ]);
+  expect(captured.executions.payload.effectSets.map((set) => set.id)).toEqual(
+    selected.effectSets.map((set) => set.id),
+  );
+  expect(
+    captured.shared.projection.tables.find((table) => table.name === "namespace")!.rows[0].name,
+  ).toEqual(["text", "\ufeffexact\0🪁"]);
+  expect(
+    captured.local.snapshot.tables.find((table) => table.name === "taskspace_local")!.rows[0]
+      .last_seen_at,
+  ).toEqual(["integer", "9007199254740993"]);
+  expect(captured.local.snapshot.selection.effectSetIds).toEqual(
+    selected.effectSets.map((set) => set.id),
+  );
+  await requireSharedRecoveryCheckpoint(
+    captured.shared.payload,
+    captured.shared.checkpoint,
+    captured.local.snapshot.identity,
+  );
+  await requireLocalRecoveryCheckpoint(captured.local.snapshot, captured.local.checkpoint);
+  expect(await state(f.db)).toEqual(before);
+  await markers(f.db);
+});
+
+it.each(["workspaceId", "deviceId", "epochId"] as const)(
+  "refuses a different trusted %s before capturing enrolled history",
+  async (field) => {
+    const f = await fixture();
+    await enrollEmptyActionWorkspace(f.db, identity);
+    const before = await state(f.db);
+    await expect(
+      captureActionWorkspaceCheckpoint(f.db, { ...identity, [field]: "other" }, "checkpoint"),
+    ).rejects.toThrow("identity mismatch");
+    expect(await state(f.db)).toEqual(before);
+  },
+);
+
+it("requires enrollment and owns checkpoint identity before the first read yields", async () => {
+  const f = await fixture();
+  await expect(readActionWorkspaceMaterialization(f.db, identity)).rejects.toThrow(
+    "identity mismatch",
+  );
+  await enrollEmptyActionWorkspace(f.db, identity);
+  const expected = { ...identity };
+  const pending = captureActionWorkspaceCheckpoint(f.db, expected, "owned");
+  expected.deviceId = "changed";
+  expect((await pending).local.snapshot.identity).toEqual({
+    ...identity,
+    schemaId: migrations.at(-1)!.id,
+    checkpointId: "owned",
+  });
+});
+
+it("refuses an in-progress captured handler without disturbing its eventual publication", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.run("pending", {
+    work: async (tx) => {
+      await expect(readActionWorkspaceMaterialization(tx, identity)).rejects.toThrow(
+        "temporary schema objects",
+      );
+    },
+  });
+  expect((await readActionWorkspaceMaterialization(f.db, identity)).effectSets).toHaveLength(1);
+});
+
+async function corruptWithCanonicalTrigger(
+  db: DB,
+  trigger: string,
+  change: ReturnType<typeof sql>,
+) {
+  await withTx(db, async (tx) => {
+    const definition = (
+      await tx.values(sql`SELECT sql FROM sqlite_schema WHERE name=${trigger}`)
+    )[0][0];
+    await tx.run(sql`DROP TRIGGER ${sql.identifier(trigger)}`);
+    await tx.run(change);
+    await tx.run(sql.raw(String(definition)));
+  });
+}
+
+it("refuses changed live rows after reconstructing the enrolled empty baseline and full history", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.run("row");
+  await corruptWithCanonicalTrigger(
+    f.db,
+    "action_workspace_guard_namespace_update",
+    sql`UPDATE namespace SET name='changed'`,
+  );
+  const before = await state(f.db);
+  await expect(captureActionWorkspaceCheckpoint(f.db, identity, "changed")).rejects.toThrow(
+    "Installed row differs from projection",
+  );
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("refuses a changed full before image even when final rows and counts still match", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.run("row");
+  await f.run("rename", {
+    work: (tx) => tx.run(sql`UPDATE namespace SET name='renamed' WHERE id='row'`),
+  });
+  await corruptWithCanonicalTrigger(
+    f.db,
+    "action_effect_update",
+    sql`UPDATE action_effect SET before_image=json_set(before_image,'$.name',json_array('text','wrong')) WHERE effect_set_id='set-rename'`,
+  );
+  const before = await state(f.db);
+  await expect(captureActionWorkspaceCheckpoint(f.db, identity, "changed-before")).rejects.toThrow(
+    "Before image mismatch",
+  );
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("refuses committed history from another device even when its rows still reconstruct", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.run("row");
+  await corruptWithCanonicalTrigger(
+    f.db,
+    "action_original_update",
+    sql`UPDATE action SET device_id='other'`,
+  );
+  await expect(readActionWorkspaceMaterialization(f.db, identity)).rejects.toThrow(
+    "history mismatch",
+  );
+});
+
+it("does not return checkpoint descriptors after read completion fails", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.run("row");
+  const before = await state(f.db),
+    failure = Error("Read completion rejected");
+  const db = createDatabaseAdapter(new Proxy(f.db, {}) as unknown as DatabaseHandle, {
+    read: (operation) =>
+      withReadTx(f.db, async (tx) => {
+        await operation(tx as unknown as DatabaseHandle);
+        throw failure;
+      }),
+    write: () => {
+      throw Error("Unexpected write");
+    },
+  });
+  await expect(captureActionWorkspaceCheckpoint(db, identity, "failed-read")).rejects.toBe(failure);
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("refuses retained history that no longer belongs to any original root", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.run("one", { work: async () => {} });
+  await f.run("two", { work: async () => {} });
+  await corruptWithCanonicalTrigger(
+    f.db,
+    "action_original_update",
+    sql`UPDATE action SET root_id=CASE id WHEN 'root-one' THEN 'root-two' ELSE 'root-one' END,parent_id=CASE id WHEN 'root-one' THEN 'root-two' ELSE 'root-one' END`,
+  );
+  const before = await state(f.db);
+  await expect(readActionWorkspaceMaterialization(f.db, identity)).rejects.toThrow(
+    "does not cover all retained history",
+  );
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("refuses conflicting recovery authority while preserving its durable write block", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.db.run(
+    sql`INSERT INTO recovery_write_block(id,descriptor,blocked_at) VALUES(1,${JSON.stringify({ version: 1, checkpoint: {}, destinationIdentity: identity, mode: "complete", selection: { baseline: {}, effectSets: [] } })},0)`,
+  );
+  const before = await state(f.db);
+  await expect(captureActionWorkspaceCheckpoint(f.db, identity, "blocked")).rejects.toThrow(
+    "clear capture and recovery authority",
+  );
+  expect(await state(f.db)).toEqual(before);
 });

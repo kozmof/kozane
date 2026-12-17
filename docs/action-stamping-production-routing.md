@@ -4,7 +4,7 @@ Enrolled managed workspaces record shared application writes through captured
 handlers. Device-local file work uses separate journal transactions. This guide
 maps the completed P3 implementation to its production entry points and checks.
 
-Run the required CI checks after the P3 implementation checkpoint. Browser runtime
+Required CI passed for the P3 implementation at `46d79087`. Browser runtime
 verification runs in CI. Populated baseline initialization, normal restoration and
 migration authority remain in phase 4. Mandatory enrollment and shipping guards
 remain in phase 5.
@@ -93,6 +93,6 @@ writers. Native host and CLI checks connect those contracts to the managed
 production boundary. The [fixed capture gate](action-capture-prototype.md#run-the-checks)
 verifies capture, restoration, composition and replay across the declared suites.
 
-Run required CI for this batch before continuing to P4. Preserve the full native,
-Node WASM and Chromium gate inventories. P4 and P5 remain open in the
+Required CI passed for `46d79087`. Preserve the full native, Node WASM and Chromium
+gate inventories for subsequent changes. P4 and P5 remain open in the
 [completion checklist](action-stamping-tasks.md).

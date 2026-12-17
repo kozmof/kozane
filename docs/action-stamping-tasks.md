@@ -133,9 +133,9 @@ on every supported adapter and production enrollment uses that verified path.
       record admission and managed host checks. Failed directory confirmation retains
       pending evidence and explicit recovery captures the change once.
 
-P3 implementation and local verification are complete for enrolled managed
-workspaces. Run required CI for this batch before starting P4. Chromium runtime
-verification remains in CI. Shipping defaults and mandatory guards remain in P5.
+P3 implementation and verification are complete for enrolled managed workspaces.
+Required CI passed for `46d79087`. Chromium runtime verification remains in CI.
+Shipping defaults and mandatory guards remain in P5.
 
 Done when normal application writes use stamped boundaries and the coverage
 matrix has no unexplained writer or replay path.
@@ -145,6 +145,10 @@ matrix has no unexplained writer or replay path.
 - [ ] P4-01 Finish normal workspace and epoch authority with schema and encoding
       versions, baseline hashes and ordered restoration selections. Connect existing
       recovery primitives to production enrollment.
+      [Enrolled checkpoint capture](action-workspace-enrollment.md#capture-an-enrolled-checkpoint)
+      now derives the empty baseline and complete origin selection from one read
+      snapshot, checks reconstruction against live rows and captures matching local
+      data and canonical history. Populated baselines and epoch replacement remain open.
 - [ ] P4-02 Finish restartable initial baseline capture for populated and seeded
       databases. Block application writes across connections and restarts until
       validated activation completes.

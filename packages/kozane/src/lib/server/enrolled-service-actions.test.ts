@@ -45,6 +45,7 @@ import type { DB as SourceDB } from "../../../../core/src/database.js";
 import { withMigration } from "../../db/database.js";
 import { UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL } from "../../test-utils/legacy-migrations.js";
 import { ConflictError } from "@kozane/core";
+import { captureActionWorkspaceCheckpoint } from "@kozane/core/recovery";
 
 const identity = { workspaceId: "workspace", deviceId: "device", epochId: "epoch" };
 const context = createServiceContext();
@@ -98,6 +99,33 @@ function claim(f: Awaited<ReturnType<typeof fixture>>, namespaceId: string, scop
     scoped ? { name: "Exact label", scopeId: "scope" } : undefined,
   );
 }
+
+it("captures managed service history after reopen using the enrolled baseline and persisted root order", async () => {
+  const f = await fixture();
+  const ns = await createNamespace(f.db, context, { name: "Checkpoint workspace" });
+  const partitionId = String(
+    (await f.db.values(sql`SELECT id FROM partition WHERE namespace_id=${ns.id}`))[0][0],
+  );
+  const created = await createCard(f.db, context, ns.id, { partitionId, content: "Before reopen" });
+  const first = await captureActionWorkspaceCheckpoint(f.db, identity, "first");
+  const selection = first.local.snapshot.selection.effectSetIds;
+  expect(selection.length).toBeGreaterThan(0);
+  f.opened.close();
+  connections.delete(f.opened);
+  const reopened = await f.connect();
+  await updateCard(reopened.db, context, ns.id, created.id, { content: "After reopen" });
+  const before = await state(reopened.db);
+  const second = await captureActionWorkspaceCheckpoint(reopened.db, identity, "second");
+  expect(second.local.snapshot.selection.effectSetIds.slice(0, selection.length)).toEqual(
+    selection,
+  );
+  expect(second.local.snapshot.selection.effectSetIds).toHaveLength(selection.length + 1);
+  expect(
+    second.shared.projection.tables.find((table) => table.name === "card")!.rows[0].content,
+  ).toEqual(["text", "After reopen"]);
+  expect(second.actions.payload.actions.map((action) => action.kind)).toContain("cards.update");
+  expect(await state(reopened.db)).toEqual(before);
+});
 
 it.each([false, true])(
   "captures directory creation before confirming only local evidence (scoped=%s)",

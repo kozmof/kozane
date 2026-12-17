@@ -73,6 +73,46 @@ runs in every fixed adapter gate. The
 [native host suite](../packages/kozane/src/lib/server/action-workspace-enrollment.test.ts)
 covers independent connections, reopen and a driver commit rejection.
 
+## Capture an enrolled checkpoint
+
+Import `readActionWorkspaceMaterialization` and `captureActionWorkspaceCheckpoint`
+from `@kozane/core/recovery`. Supply the independently trusted enrollment identity
+and a checkpoint ID.
+
+```ts
+const selected = await readActionWorkspaceMaterialization(db, identity);
+const captured = await captureActionWorkspaceCheckpoint(db, identity, checkpointId);
+```
+
+The reader derives its baseline from the immutable empty enrollment. The epoch ID
+names that baseline. It selects every committed origin in SQLite root sequence
+order, including roots with no row changes. It checks device, epoch and schema
+identity and obtains execution and effect counts from complete canonical history.
+Callers cannot supply a different selection or reorder the roots.
+
+Reconstruction checks each full before image from the empty baseline. Tagged
+read-back must match every live shared row, including storage classes and exact
+REAL values. Active capture, recovery authority, unsupported schema, incomplete
+history and changed rows refuse inspection. The reader also accepts an existing
+read transaction and changes no connection flags or rows.
+
+Checkpoint capture reads the selection, local rows, shared effects, executions and
+original actions in one snapshot. Content hashes start after successful read
+completion. Returned descriptors use the existing recovery formats. Later service
+actions extend subsequent checkpoints, including after the database reopens.
+
+This path currently supports workspaces enrolled while empty. Populated initial
+baselines and epoch replacement remain in P4. Capture does not publish recovery
+files, reserve additional image protection or authorize restoration. Retain the
+required history and images when assembling a complete recovery bundle.
+
+The [portable enrollment checks](../packages/kozane/src/db/api/action-workspace-enrollment.test.ts)
+cover exact sequence values beyond JavaScript's safe integer range, no-op roots,
+local Unicode and NUL values, identity mismatches, damaged before images and failed
+read completion. The
+[managed service checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts)
+capture production service history across database reopen.
+
 ## Guard shared record writers
 
 After enrollment, every exported shared record writer requires the owning
@@ -202,8 +242,8 @@ cover the versioned action and replay contract.
 
 ## Remaining production integration
 
-P3 routing is implemented and locally verified. Required CI for the completed
-batch remains at the [P3 checkpoint](action-stamping-production-routing.md).
+P3 routing passed required CI at `46d79087`. Its production boundaries and checks
+are recorded at the [P3 checkpoint](action-stamping-production-routing.md).
 Application startup does not enroll databases automatically. Seeded and populated
 baseline initialization remains in P4-02. Normal restoration, migration authority,
 baseline image protection and shipping defaults remain in phases 4–5 of the
