@@ -153,6 +153,28 @@ and limit warnings still apply. The
 cover real CLI execution, local preservation, owned inputs, image changes,
 workspace replacement and rollback after repair, publication and commit failures.
 
+## Capture taskspace directory claims
+
+Managed enrolled workspaces record shared taskspace creation before claiming a
+directory. Scope-free and exact-name claims use version 7 `taskspaces.createExact`.
+Claims with a validated name and scope use version 3 `taskspaces.create`. Both
+commit the shared identity, complete history, retained image protection and pending
+local claim intent together before touching the directory.
+
+Directory confirmation updates only the receiving device's attachment and journal.
+It does not add a shared action. If claiming fails, compensation records a separate
+version 3 `taskspaces.remove` root after checking that the shared identity and local
+intent still match. Existing files and the failed pending intent remain available
+for inspection. Later shared edits prevent compensation from removing that identity.
+
+A failed intent, image publication or creation commit rolls back the complete root
+before directory work. Exact-name creation owns its input and completion callback
+before capture admission. Explicit recording hooks continue to own publication.
+The [native host tests](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts)
+cover claims, compensation, image changes, rollback, retry and unenrolled behavior.
+The [portable exact creation checks](../packages/kozane/src/db/api/taskspace-exact-creation-action.test.ts)
+cover the versioned action and replay contract.
+
 ## Remaining production integration
 
 Application startup does not enroll databases automatically. Seeded and populated

@@ -13,6 +13,7 @@ import {
   withTx,
   withReadTx,
   type DatabaseHandle,
+  type Tx,
 } from "../../db/database.js";
 import {
   enrollEmptyActionWorkspace,
@@ -26,6 +27,10 @@ import { create as createNamespace } from "../../services/namespaces.js";
 import { create as createLayer, rename as renameLayer } from "../../services/layers.js";
 import { create as createCard, update as updateCard } from "../../services/cards.js";
 import { prepareServiceAction } from "../../db/service-actions.js";
+import { prepareExactTaskspaceCreationAction } from "../../db/taskspace-exact-creation-action.js";
+import { localFileOperationTable, localAssetManifestTable } from "../../db/schema.js";
+import { claimRecordedTaskspace, TaskspaceClaimError } from "./taskspace-service/claim.js";
+import { TASKSPACE_MARKER_FILE } from "../taskspace-marker.js";
 import { fileDbUrl } from "../db-url.js";
 import { bindEnrolledServiceActions } from "./enrolled-service-actions.js";
 import { storeImage, imageDirectory, collectUnusedImages } from "./image-assets.js";
@@ -65,6 +70,262 @@ async function fixture(enroll = true, managed = true) {
 }
 const rows = async (db: OpenedDb["db"], query: ReturnType<typeof sql>) =>
   (await db.values(query)).map((row) => Array.from(row));
+
+function claim(f: Awaited<ReturnType<typeof fixture>>, namespaceId: string, scoped = false) {
+  return claimRecordedTaskspace(
+    {
+      db: f.db,
+      namespaceId,
+      name: "Exact label",
+      path: "claimed",
+      pathKind: "workspace_relative",
+      ...(scoped && { scopeId: "scope" }),
+    },
+    {
+      workspaceRoot: f.root,
+      targetDir: join(f.root, "claimed"),
+      adoptExisting: false,
+      parentsInside: true,
+      ownIfCreated: true,
+    },
+    scoped ? { name: "Exact label", scopeId: "scope" } : undefined,
+  );
+}
+
+it.each([false, true])(
+  "captures directory creation before confirming only local evidence (scoped=%s)",
+  async (scoped) => {
+    const f = await fixture();
+    const ns = await createNamespace(f.db, context, { name: "Workspace" });
+    if (scoped)
+      await prepareServiceAction({
+        db: f.db,
+        context,
+        kind: "scopes.create",
+        input: { args: { namespaceId: ns.id }, body: { name: "Scope" } },
+        recording: {
+          id: "scope-root",
+          bindings: createActionBindings({
+            mode: "record",
+            allocateId: () => "scope",
+            now: () => 1,
+          }),
+          persistence: createActionHistoryCaptureHooks({
+            ...identity,
+            id: "scope-set",
+            source: "origin",
+            schemaVersion: migrations.at(-1)!.idx,
+            hlc: "opaque-scope",
+          }),
+        },
+      })();
+    const id = await claim(f, ns.id, scoped);
+    const [[actionId, kind, version, input]] = await rows(
+      f.db,
+      sql`SELECT id,kind,contract_ver,input FROM action WHERE kind LIKE 'taskspaces.%'`,
+    );
+    expect([kind, version, JSON.parse(String(input))]).toEqual([
+      scoped ? "taskspaces.create" : "taskspaces.createExact",
+      scoped ? 3 : 7,
+      {
+        args: { namespaceId: ns.id },
+        body: { name: "Exact label", scopeId: scoped ? "scope" : null },
+      },
+    ]);
+    expect(await rows(f.db, sql`SELECT state,error FROM local_file_operation`)).toEqual([
+      ["confirmed", null],
+    ]);
+    expect(await rows(f.db, sql`SELECT taskspace_id,path FROM taskspace_local`)).toEqual([
+      [id, "claimed"],
+    ]);
+    const marker = JSON.parse(
+      await fs.readFile(join(f.root, "claimed", TASKSPACE_MARKER_FILE), "utf8"),
+    );
+    expect(marker).toMatchObject({ taskspaceId: id, namespaceId: ns.id });
+    expect(
+      await rows(
+        f.db,
+        sql`SELECT owner_id,state FROM local_asset_manifest WHERE owner_id=${actionId}`,
+      ),
+    ).toEqual([[actionId, "retained"]]);
+    expect(
+      await rows(f.db, sql`SELECT DISTINCT tbl FROM action_effect WHERE action_id=${actionId}`),
+    ).toEqual([["taskspace"]]);
+    expect(await rows(f.db, sql`SELECT 1 FROM action_capture_scope`)).toEqual([]);
+  },
+);
+
+it("captures exact creation and compensation while retaining failed directory evidence", async () => {
+  const f = await fixture();
+  const ns = await createNamespace(f.db, context, { name: "Workspace" });
+  await fs.mkdir(join(f.root, "claimed"));
+  await fs.writeFile(join(f.root, "claimed", "keep.txt"), "Existing files");
+  await expect(claim(f, ns.id)).rejects.toBeInstanceOf(TaskspaceClaimError);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT kind,contract_ver FROM action WHERE kind LIKE 'taskspaces.%' ORDER BY seq`,
+    ),
+  ).toEqual([
+    ["taskspaces.createExact", 7],
+    ["taskspaces.remove", 3],
+  ]);
+  expect(await rows(f.db, sql`SELECT 1 FROM taskspace`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT 1 FROM taskspace_local`)).toEqual([]);
+  const [[state, error]] = await rows(f.db, sql`SELECT state,error FROM local_file_operation`);
+  expect(state).toBe("pending");
+  expect(String(error)).toContain("exist");
+  expect(await fs.readFile(join(f.root, "claimed", "keep.txt"), "utf8")).toBe("Existing files");
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT 1 FROM local_asset_manifest WHERE owner_kind='effect-set' AND state='retained'`,
+    ),
+  ).toHaveLength(3);
+});
+
+it.each(["intent", "publication", "commit"] as const)(
+  "rolls back exact creation after %s failure before directory work and permits retry",
+  async (phase) => {
+    const f = await fixture();
+    const ns = await createNamespace(f.db, context, { name: "Workspace" });
+    const failure = Error(`Exact creation ${phase} refused`);
+    const db = createDatabaseAdapter(new Proxy(f.db, {}) as unknown as DatabaseHandle, {
+      read: (operation) => withReadTx(f.db, (tx) => operation(tx as unknown as DatabaseHandle)),
+      write: (operation) =>
+        withTx(f.db, async (tx) => {
+          const handle = new Proxy(tx, {
+            get(target, key) {
+              if (key === "insert")
+                return (table: Parameters<typeof target.insert>[0]) => {
+                  if (
+                    (phase === "intent" && table === localFileOperationTable) ||
+                    (phase === "publication" && table === localAssetManifestTable)
+                  )
+                    throw failure;
+                  return target.insert(table);
+                };
+              const value = Reflect.get(target, key, target);
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          });
+          const result = await operation(handle as unknown as DatabaseHandle);
+          if (phase === "commit") throw failure;
+          return result;
+        }),
+    });
+    bindEnrolledServiceActions(db, serviceWorkspaceFile(f.db)!);
+    const before = await state(f.db);
+    await expect(claim({ ...f, db }, ns.id)).rejects.toBe(failure);
+    expect(await state(f.db)).toEqual(before);
+    await expect(fs.lstat(join(f.root, "claimed"))).rejects.toMatchObject({ code: "ENOENT" });
+    await claim(f, ns.id);
+    expect(
+      await rows(f.db, sql`SELECT 1 FROM action WHERE kind='taskspaces.createExact'`),
+    ).toHaveLength(1);
+  },
+);
+
+it("owns exact creation input and completion before automatic capture and preserves explicit recording", async () => {
+  const f = await fixture();
+  const ns = await createNamespace(f.db, context, { name: "Workspace" });
+  const input = { name: " Exact label ", scopeId: null };
+  const complete = vi.fn(async () => {});
+  const options = {
+    db: f.db,
+    context,
+    namespaceId: ns.id,
+    body: input,
+    complete: async () => {
+      await complete();
+    },
+  };
+  const execute = prepareExactTaskspaceCreationAction(options);
+  const pending = execute();
+  input.name = "Changed";
+  options.complete = async () => {
+    throw Error("Changed completion");
+  };
+  const result = await pending;
+  expect(result.result.name).toBe(" Exact label ");
+  expect(complete).toHaveBeenCalledTimes(1);
+  await prepareExactTaskspaceCreationAction({
+    ...options,
+    body: { name: "Explicit", scopeId: null },
+    complete,
+    recording: {
+      id: "exact-explicit",
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => "explicit-taskspace",
+        now: () => 1,
+      }),
+      persistence: createActionHistoryCaptureHooks({
+        ...identity,
+        id: "exact-explicit-set",
+        source: "origin",
+        schemaVersion: migrations.at(-1)!.idx,
+        hlc: "opaque-exact",
+      }),
+    },
+  })();
+  expect(await rows(f.db, sql`SELECT id,hlc FROM action WHERE id='exact-explicit'`)).toEqual([
+    ["exact-explicit", "opaque-exact"],
+  ]);
+  expect(
+    await rows(f.db, sql`SELECT id FROM action_effect_set WHERE root_id='exact-explicit'`),
+  ).toEqual([["exact-explicit-set"]]);
+  expect(
+    await rows(f.db, sql`SELECT 1 FROM local_asset_manifest WHERE owner_id='exact-explicit-set'`),
+  ).toEqual([]);
+});
+
+it("keeps managed unenrolled exact claims unrecorded", async () => {
+  const f = await fixture(false);
+  const ns = await createNamespace(f.db, context, { name: "Ordinary" });
+  await claim(f, ns.id);
+  expect(await rows(f.db, sql`SELECT 1 FROM action`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT 1 FROM local_asset_manifest`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT state FROM local_file_operation`)).toEqual([["confirmed"]]);
+});
+
+it("protects exact-name image references and refuses changed bytes without publishing history", async () => {
+  const f = await fixture();
+  const ns = await createNamespace(f.db, context, { name: "Images" });
+  const url = await storeImage(
+    f.root,
+    f.db,
+    "label.svg",
+    Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>'),
+  );
+  const complete = vi.fn(async (tx: Tx, shared: { readonly id: string }) => {
+    await tx.run(
+      sql`INSERT INTO taskspace_local VALUES(${shared.id},'local/image-label','workspace_relative',NULL)`,
+    );
+  });
+  const execute = (name: string) =>
+    prepareExactTaskspaceCreationAction({
+      db: f.db,
+      context,
+      namespaceId: ns.id,
+      body: { name, scopeId: null },
+      complete,
+    })();
+  const result = await execute(`kozane-image:${url}`);
+  const [[manifest, state]] = await rows(
+    f.db,
+    sql`SELECT manifest,state FROM local_asset_manifest WHERE owner_id=${result.group.invocation.id}`,
+  );
+  const [entry] = JSON.parse(String(manifest)).entries;
+  expect(entry.name).toBe(`.kozane/assets/images/${url.split("/").at(-1)}`);
+  expect(state).toBe("retained");
+  await fs.writeFile(join(f.root, entry.name), "Changed image evidence");
+  const before = await captureHistoryWriterState(f.db as unknown as SourceDB);
+  await expect(execute(`kozane-image:${url}`)).rejects.toThrow("Conflicting asset bytes");
+  expect(await captureHistoryWriterState(f.db as unknown as SourceDB)).toEqual(before);
+  expect(await fs.readFile(join(f.root, entry.name), "utf8")).toBe("Changed image evidence");
+  expect(complete).toHaveBeenCalledTimes(2);
+});
 
 it("automatically captures namespace and layer services and a no-effect root without supplied recording", async () => {
   const f = await fixture();

@@ -11,6 +11,7 @@ import { migrations } from "@kozane/core/migrations";
 import { prepareInput, taskspaces } from "@kozane/core/services";
 import { createServiceContext, type DB, type Tx, type ServiceContext } from "./database.js";
 import type { ServiceActionRecording } from "./service-actions.js";
+import { serviceActionHost } from "./service-action-host.js";
 export type ExactTaskspaceCreationRecording = ServiceActionRecording;
 type Shared = Awaited<ReturnType<typeof taskspaces.createExact>>;
 export function prepareExactTaskspaceCreationAction(options: {
@@ -65,8 +66,28 @@ export function prepareExactTaskspaceCreationAction(options: {
     "taskspaces.renameEntry": { recover },
     "taskspaces.removeEntry": { recover },
   });
-  return async () => {
-    const group = await runActionGroup({
+  const completeLocal = async (tx: Tx, group: ActionGroupResult) => {
+    const shared = group.result as Shared;
+    await finish(
+      tx,
+      Object.freeze({
+        ...shared,
+        createdAt: new Date(shared.createdAt.getTime()),
+        updatedAt: new Date(shared.updatedAt.getTime()),
+      }),
+    );
+  };
+  const persistence: CompositionPersistence = {
+    enter,
+    leave,
+    complete: async (tx, group) => {
+      await completeLocal(tx, group);
+      await publish?.(tx, group);
+    },
+  };
+  const host = recording ? undefined : serviceActionHost(db);
+  const execute = (persistence: CompositionPersistence) =>
+    runActionGroup({
       db,
       registry,
       bindings,
@@ -78,21 +99,14 @@ export function prepareExactTaskspaceCreationAction(options: {
         input: { args: { namespaceId }, body: request },
       },
       createContext: (actions, db) => ({ actions, db, value }),
-      enter,
-      leave,
-      complete: async (tx, group) => {
-        const shared = group.result as Shared;
-        await finish(
-          tx,
-          Object.freeze({
-            ...shared,
-            createdAt: new Date(shared.createdAt.getTime()),
-            updatedAt: new Date(shared.updatedAt.getTime()),
-          }),
-        );
-        await publish?.(tx, group);
-      },
-    }).catch((cause: unknown) => {
+      ...persistence,
+    });
+  return async () => {
+    const group = await (
+      host
+        ? host({ id, completeLocal, execute, withoutCapture: () => execute(persistence) })
+        : execute(persistence)
+    ).catch((cause: unknown) => {
       const seen = new Set<unknown>();
       let current = cause;
       while (!seen.has(current)) {

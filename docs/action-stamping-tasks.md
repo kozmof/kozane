@@ -105,15 +105,20 @@ on every supported adapter and production enrollment uses that verified path.
       [CLI action roots](action-workspace-enrollment.md#capture-cli-action-roots) now use
       the same host for finalized compositions, repair, prune and reattach.
       Managed Node services and CLI roots passed all CI checks through `d2ed3ddc`.
-      Remaining record writers and system callers remain open.
-- [ ] P3-02 Finish production stamped import and CLI repair routing. Join the
+      [Taskspace directory claims](action-workspace-enrollment.md#capture-taskspace-directory-claims)
+      now capture exact-name creation through the managed host and retain separate
+      compensation roots. Native checks cover local intent, image publication and
+      commit rollback. Verify this routing in CI. Remaining record writers and
+      system callers remain open.
+- [x] P3-02 Finish production stamped import and CLI repair routing. Join the
       existing recording, history and image-retention primitives at the persistent
       host boundary and verify rollback of the complete operation.
       CLI inventory repair now captures automatically on enrolled managed workspaces,
       including image verification and failed repair retries. [Managed JSON imports](action-workspace-enrollment.md#capture-json-imports)
       now join staged image protection, shared replacement and CLI repair in one
       captured group while preserving destination-local authority. Native checks cover
-      rollback and retry. Verify the new import routing in CI before closing this task.
+      rollback and retry. All required CI checks passed through `4913da17`, including
+      managed import routing, package checks and browser verification.
 - [ ] P3-03 Migrate composition callers that use direct SQL or need replayed
       control flow to dispatcher calls or named handlers. Follow the
       [composition API](action-composition.md).
