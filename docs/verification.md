@@ -42,15 +42,17 @@ See the [capture prototype guide](action-capture-prototype.md#run-the-checks).
 
 ## Parallel CI verification
 
-CI runs source coverage in six shards for each supported Node version. Package
+CI runs source coverage in eight shards for each supported Node version. Package
 checks and the WASM capture gate run alongside those shards. The final `verify`
 job requires every parallel job to pass, merges coverage and enforces the
 original global thresholds. It also requires every source test file exactly once
 and checks the fixed native capture inventory for skipped or missing tests.
 
 Shards use suite durations from the last successful cached run. A shared timing
-snapshot keeps their assignments consistent. The first run estimates costs from
-test file sizes. Merged results and timings remain available as CI artifacts.
+snapshot keeps their assignments consistent. The planning job resolves each Node
+version once. Its shards and merge job use that exact version. The first run
+estimates costs from test file sizes. Merged results and timings remain available
+as CI artifacts.
 The target is about 30 minutes of elapsed time, subject to runner availability
 and the longest shard. Parallel jobs can use more total CI minutes.
 
@@ -58,16 +60,29 @@ Run `pnpm verify` for complete local verification. CI uses
 `pnpm verify --package-checks-only` for its package job. That flag omits source
 coverage and WASM tests, which CI requires in separate jobs.
 
-To reproduce source shards, use a fresh output directory and run all six before
+Browser verification runs in four capture jobs plus independent application,
+restoration and client test jobs. The capture partitions cover every fixed suite
+exactly once and refuse missing or skipped tests. Each browser worker runs files
+sequentially. Restoration cases are split into three jobs with one browser worker
+per job. One build produces the application and both harnesses for all five test
+jobs. Browser capture runs alongside that build. The required `browser-e2e`
+status requires every capture partition, the build and every browser test job.
+
+To reproduce source shards, use a fresh output directory and run all eight before
 merging. The merge requires the same revision, Node version and timing snapshot
 for every shard.
 
 ```sh
-for shard in 1 2 3 4 5 6; do
+for shard in 1 2 3 4 5 6 7 8; do
   pnpm test:coverage:shard "$shard" tmp/source-shards
 done
 pnpm test:coverage:merge tmp/source-shards
 ```
+
+Run the complete local browser capture gate with `pnpm test:capture:browser`.
+Append a partition number from 1 to 4 to reproduce one CI capture job.
+Restoration CI jobs add `--fully-parallel` and `--shard=1/3` through
+`--shard=3/3` to their Playwright command.
 
 For every driver, retain consumer checks for committed writes, rollback after
 callback failure, reads after rollback and subsequent successful writes. Test

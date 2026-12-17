@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import {
@@ -8,6 +8,7 @@ import {
   captureSuites,
   checkActionCapture,
   verifyCaptureResults,
+  browserCaptureShardCount,
 } from "./check-action-capture.mjs";
 
 test("all adapters retain the complete capture, restoration, asset and epoch gate", () => {
@@ -193,6 +194,79 @@ test("a zero exit cannot substitute for missing, skipped, duplicate or failed br
     assert.throws(() => verifyCaptureResults(report, "browser"), /Capture gate/);
   }
 });
+test("four browser partitions cover the fixed inventory exactly once and enforce each complete report", () => {
+  assert.equal(browserCaptureShardCount, 4);
+  const expected = actionCapturePlan("browser", {}).args.filter((arg) => arg.endsWith(".test.ts"));
+  const actual = [];
+  const combined = [];
+  for (let shard = 1; shard <= browserCaptureShardCount; shard++) {
+    const files = actionCapturePlan("browser", {}, shard).args.filter((arg) =>
+      arg.endsWith(".test.ts"),
+    );
+    assert.ok(files.length > 0 && files.length < expected.length);
+    actual.push(...files);
+    const report = {
+      success: true,
+      numFailedTests: 0,
+      numPassedTests: files.length,
+      numPendingTests: 0,
+      numTodoTests: 0,
+      testResults: files.map((file) => ({
+        name: resolve(file),
+        status: "passed",
+        assertionResults: [{ status: "passed" }],
+      })),
+    };
+    verifyCaptureResults(report, "browser", shard);
+    combined.push(...report.testResults);
+    for (const damage of [
+      (copy) => copy.testResults.pop(),
+      (copy) => {
+        copy.testResults[0].assertionResults[0].status = "pending";
+      },
+      (copy) => {
+        copy.testResults[0].name = resolve(expected.find((file) => !files.includes(file)));
+      },
+    ]) {
+      const copy = structuredClone(report);
+      damage(copy);
+      assert.throws(() => verifyCaptureResults(copy, "browser", shard), /Capture gate/);
+    }
+    let invoked = false;
+    checkActionCapture(["browser", String(shard)], {
+      env: {},
+      run(command, args, options) {
+        invoked = true;
+        assert.equal(command, process.execPath);
+        assert.equal(options.env.KOZANE_DB_BROWSER, "1");
+        assert.deepEqual(
+          args.filter((arg) => arg.endsWith(".test.ts")),
+          files,
+        );
+        writeFileSync(
+          args.find((arg) => arg.startsWith("--outputFile=")).slice(13),
+          JSON.stringify(report),
+        );
+      },
+    });
+    assert.ok(invoked);
+  }
+  assert.deepEqual([...actual].sort(), [...expected].sort());
+  verifyCaptureResults(
+    {
+      success: true,
+      numFailedTests: 0,
+      numPassedTests: actual.length,
+      numPendingTests: 0,
+      numTodoTests: 0,
+      testResults: combined,
+    },
+    "browser",
+  );
+  for (const adapter of ["native", "wasm"])
+    assert.throws(() => actionCapturePlan(adapter, {}, 1), /Usage/);
+});
+
 test("explicit adapter choice overrides ambient browser flags without mutating the host environment", () => {
   const env = {
     KOZANE_DB_BROWSER: "1",
@@ -231,6 +305,11 @@ test("gate commands refuse filters, alternate configs and unsupported adapters b
     [],
     ["unknown"],
     ["browser", "--testNamePattern=absent"],
+    ["browser", "0"],
+    ["browser", "5"],
+    ["browser", "1", "--testNamePattern=absent"],
+    ["native", "1"],
+    ["wasm", "1"],
     ["wasm", "--passWithNoTests"],
     ["native", "--config=other.ts"],
   ]) {
@@ -252,14 +331,64 @@ test("gate commands refuse filters, alternate configs and unsupported adapters b
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Usage/);
 });
-test("CI runs browser capture after Chromium installation and before package preparation", () => {
+test("CI splits browser capture and browser test groups while requiring one shared build", () => {
   const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
-  const browser = workflow.slice(workflow.indexOf("  browser-e2e:"));
-  const install = browser.indexOf("playwright install --with-deps chromium"),
-    capture = browser.indexOf("pnpm test:capture:browser"),
-    build = browser.indexOf("pnpm build:packages");
-  assert.ok(install >= 0 && capture > install && build > capture);
-  assert.ok(!browser.slice(install, build).includes("continue-on-error"));
+  const section = (name, next) =>
+    workflow.slice(
+      workflow.indexOf(`  ${name}:`),
+      next ? workflow.indexOf(`  ${next}:`) : undefined,
+    );
+  const capture = section("browser-capture", "browser-build");
+  assert.match(capture, /shard: \[1, 2, 3, 4\]/);
+  assert.match(capture, /fail-fast: false/);
+  assert.match(capture, /pnpm test:capture:browser \$\{\{ matrix.shard \}\}/);
+  assert.ok(
+    capture.indexOf("pnpm test:capture:browser") >
+      capture.indexOf("playwright install --with-deps chromium"),
+  );
+  const build = section("browser-build", "browser-tests");
+  assert.match(build, /pnpm build:packages --output=tmp\/browser-packages/);
+  assert.match(
+    build,
+    /node scripts\/check-core-package.mjs --client-package --client-browser-harness --restoration-harness --artifacts=tmp\/browser-packages/,
+  );
+  assert.ok(!build.includes("playwright install"));
+  for (const path of [
+    "packages/core/dist",
+    "packages/client/dist",
+    "packages/kozane/build",
+    "packages/kozane/dist",
+    "packages/kozane/drizzle",
+    "tmp/client-package-harness",
+    "tmp/restoration-harness",
+  ])
+    assert.ok(build.includes(path));
+  assert.match(build, /include-hidden-files: true/);
+  assert.match(build, /if-no-files-found: error/);
+  const tests = section("browser-tests", "browser-e2e");
+  assert.match(tests, /needs: browser-build/);
+  assert.match(tests, /suite: application\s+command: pnpm test:e2e/);
+  for (const shard of [1, 2, 3])
+    assert.ok(
+      tests.includes(
+        `suite: restoration-${shard}\n            command: pnpm exec playwright test --config scripts/restoration-harness/playwright.config.ts --fully-parallel --shard=${shard}/3`,
+      ),
+    );
+  assert.equal([...tests.matchAll(/- suite:/g)].length, 5);
+  assert.match(
+    tests,
+    /suite: client\s+command: pnpm exec playwright test --config scripts\/client-package\/playwright.config.ts/,
+  );
+  assert.match(tests, /run: \$\{\{ matrix.command \}\}/);
+  assert.match(tests, /fail-fast: false/);
+  assert.match(tests, /name: browser-build/);
+  assert.ok(!tests.includes("pnpm build"));
+  const gate = section("browser-e2e");
+  assert.match(gate, /needs: \[browser-capture, browser-build, browser-tests\]/);
+  assert.match(gate, /if: \$\{\{ !cancelled\(\) \}\}/);
+  for (const result of ["CAPTURE_RESULT", "BUILD_RESULT", "TEST_RESULT"])
+    assert.ok(gate.includes(`test "$${result}" = success`));
+  assert.ok(!workflow.includes("continue-on-error"));
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
   for (const adapter of ["native", "wasm", "browser"])
     assert.equal(

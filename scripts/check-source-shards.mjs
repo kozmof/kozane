@@ -22,7 +22,7 @@ import {
 } from "./check-source-coverage.mjs";
 import { readSourceTimings } from "./source-test-sequencer.mjs";
 
-export const sourceShardCount = 6;
+export const sourceShardCount = 8;
 const repository = resolve(import.meta.dirname, "..");
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 
@@ -202,10 +202,10 @@ export function mergeSourceShards(
 }
 
 export function checkSourceShards(args, options) {
-  if (args.length === 3 && args[0] === "shard" && /^[1-6]$/.test(args[1]))
+  if (args.length === 3 && args[0] === "shard" && /^[1-8]$/.test(args[1]))
     return checkSourceShard(Number(args[1]), args[2], options);
   if (args.length === 2 && args[0] === "merge") return mergeSourceShards(args[1], options);
-  throw new Error("Usage: check-source-shards.mjs shard <1-6> <directory> | merge <directory>");
+  throw new Error("Usage: check-source-shards.mjs shard <1-8> <directory> | merge <directory>");
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

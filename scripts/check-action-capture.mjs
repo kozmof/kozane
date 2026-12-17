@@ -2,8 +2,9 @@
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { balanceSourceSuites } from "./source-test-sequencer.mjs";
 
 const repository = resolve(fileURLToPath(new URL("..", import.meta.url)));
 export const captureSuites = Object.freeze([
@@ -97,10 +98,32 @@ export const captureSuites = Object.freeze([
   "packages/kozane/src/db/api/asset-manifest.test.ts",
   "packages/kozane/src/db/api/asset-manifest-publication.test.ts",
 ]);
-export function actionCapturePlan(adapter, environment = process.env) {
+export const browserCaptureShardCount = 4;
+export function actionCapturePlan(adapter, environment = process.env, shard) {
   if (!["native", "wasm", "browser"].includes(adapter))
     throw new Error("Usage: check-action-capture.mjs <native | wasm | browser>");
+  if (
+    shard !== undefined &&
+    (adapter !== "browser" ||
+      !Number.isInteger(shard) ||
+      shard < 1 ||
+      shard > browserCaptureShardCount)
+  )
+    throw new Error("Usage: check-action-capture.mjs browser <1-4>");
   const parity = adapter !== "native";
+  const inventory = [
+    ...captureSuites,
+    ...(parity ? ["scripts/database-parity/concurrency.test.ts"] : []),
+  ];
+  const files =
+    shard === undefined
+      ? inventory
+      : balanceSourceSuites(
+          inventory,
+          browserCaptureShardCount,
+          {},
+          (file) => statSync(resolve(repository, file)).size,
+        )[shard - 1];
   return {
     args: [
       resolve(repository, "node_modules/vitest/vitest.mjs"),
@@ -109,16 +132,15 @@ export function actionCapturePlan(adapter, environment = process.env) {
       parity ? "scripts/database-parity/vitest.config.ts" : "vitest.source.config.ts",
       "--maxWorkers=1",
       "--allowOnly=false",
-      ...captureSuites,
-      ...(parity ? ["scripts/database-parity/concurrency.test.ts"] : []),
+      ...files,
     ],
     cwd: repository,
     env: { ...environment, KOZANE_DB_BROWSER: adapter === "browser" ? "1" : "0" },
   };
 }
 /** A successful process must also prove that every required file ran without skipped checks. */
-export function verifyCaptureResults(report, adapter) {
-  const expected = actionCapturePlan(adapter, {})
+export function verifyCaptureResults(report, adapter, shard) {
+  const expected = actionCapturePlan(adapter, {}, shard)
     .args.filter((arg) => arg.endsWith(".test.ts"))
     .map((file) => resolve(repository, file));
   if (
@@ -147,9 +169,12 @@ export function verifyCaptureResults(report, adapter) {
       throw new Error("Capture gate contains failed, skipped or empty suites");
 }
 export function checkActionCapture(args, { run = execFileSync, env = process.env } = {}) {
-  if (args.length !== 1)
-    throw new Error("Usage: check-action-capture.mjs <native | wasm | browser>");
-  const { args: parameters, ...options } = actionCapturePlan(args[0], env);
+  if (args.length !== 1 && !(args.length === 2 && args[0] === "browser" && /^[1-4]$/.test(args[1])))
+    throw new Error(
+      "Usage: check-action-capture.mjs <native | wasm | browser> [browser shard 1-4]",
+    );
+  const shard = args.length === 2 ? Number(args[1]) : undefined;
+  const { args: parameters, ...options } = actionCapturePlan(args[0], env, shard);
   const temporary = mkdtempSync(join(tmpdir(), "kozane-capture-gate-"));
   try {
     const report = join(temporary, "results.json");
@@ -158,7 +183,7 @@ export function checkActionCapture(args, { run = execFileSync, env = process.env
       [...parameters, "--reporter=default", "--reporter=json", "--outputFile=" + report],
       { ...options, stdio: "inherit" },
     );
-    verifyCaptureResults(JSON.parse(readFileSync(report, "utf8")), args[0]);
+    verifyCaptureResults(JSON.parse(readFileSync(report, "utf8")), args[0], shard);
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }

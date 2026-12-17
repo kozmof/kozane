@@ -112,7 +112,7 @@ test("shards retain partial evidence and never accept filters, stale outputs or 
       assert.equal(args[args.indexOf("--config") + 1], "vitest.source-shard.config.ts");
       assert.ok(args.includes("--coverage"));
       assert.ok(args.includes("--allowOnly=false"));
-      assert.ok(args.includes("--shard=1/6"));
+      assert.ok(args.includes("--shard=1/8"));
       assert.ok(args.includes("--reporter=./scripts/source-worker-diagnostics.mjs"));
       assert.equal(
         options.env.KOZANE_SOURCE_DIAGNOSTICS,
@@ -137,7 +137,7 @@ test("shards retain partial evidence and never accept filters, stale outputs or 
     for (const args of [
       [],
       ["shard", "0", directory],
-      ["shard", "7", directory],
+      ["shard", "9", directory],
       ["shard", "1", directory, "--testNamePattern=x"],
       ["merge", directory, "--coverage=false"],
     ])
@@ -196,7 +196,7 @@ test("merge requires all source suites and compatible shard evidence before invo
       },
     );
     for (const damage of [
-      () => rmSync(join(directory, "shard-6"), { recursive: true }),
+      () => rmSync(join(directory, `shard-${sourceShardCount}`), { recursive: true }),
       () =>
         mutate("shard-1/manifest.json", (value) => {
           value.index = 2;
@@ -287,13 +287,14 @@ test("merge requires all source suites and compatible shard evidence before invo
   }
 });
 
-test("CI runs six source shards per Node version and requires every parallel check before merging", () => {
+test("CI runs eight source shards per Node version and requires every parallel check before merging", () => {
   const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
   const section = (name, next) =>
     workflow.slice(workflow.indexOf(`  ${name}:`), workflow.indexOf(`  ${next}:`));
   const source = section("source-tests", "wasm");
   assert.match(source, /node: \[24, node\]/);
-  assert.match(source, /shard: \[1, 2, 3, 4, 5, 6\]/);
+  assert.equal(sourceShardCount, 8);
+  assert.match(source, /shard: \[1, 2, 3, 4, 5, 6, 7, 8\]/);
   assert.match(source, /needs: source-plan/);
   assert.match(source, /pnpm test:coverage:shard \$\{\{ matrix.shard \}\} tmp\/source-shards/);
   assert.match(source, /name: source-timing-input-\$\{\{ matrix.node \}\}/);

@@ -179,3 +179,57 @@ test('worker boundary', () => { ${work}; });`,
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("installed Playwright distributes independent cases across three complete disjoint partitions", () => {
+  mkdirSync(resolve("tmp"), { recursive: true });
+  const directory = mkdtempSync(resolve("tmp/browser-sharding-integration-"));
+  try {
+    const config = join(directory, "config.mjs");
+    writeFileSync(
+      config,
+      `export default { testDir: ${JSON.stringify(directory)}, testMatch: '*.spec.mjs', workers: 1 };`,
+    );
+    for (const name of ["first", "second"])
+      writeFileSync(
+        join(directory, `${name}.spec.mjs`),
+        `import { test } from '@playwright/test';
+for (let i = 0; i < 5; i++) test(${JSON.stringify(name)} + i, () => {});`,
+      );
+    const list = (shard) => {
+      const result = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [
+            resolve("node_modules/@playwright/test/cli.js"),
+            "test",
+            "--config",
+            config,
+            "--list",
+            "--fully-parallel",
+            "--reporter=json",
+            ...(shard ? [`--shard=${shard}/3`] : []),
+          ],
+          { encoding: "utf8", timeout: 30_000 },
+        ),
+      );
+      assert.deepEqual(result.errors, []);
+      const tests = (suites = []) =>
+        suites.flatMap((suite) => [
+          ...(suite.specs ?? []).map((spec) => spec.id),
+          ...tests(suite.suites),
+        ]);
+      return tests(result.suites);
+    };
+    const expected = list();
+    assert.equal(expected.length, 10);
+    const parts = [1, 2, 3].map(list);
+    assert.deepEqual(
+      parts.map((part) => part.length),
+      [4, 3, 3],
+    );
+    assert.deepEqual(parts.flat().sort(), expected.sort());
+    assert.equal(new Set(parts.flat()).size, expected.length);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
