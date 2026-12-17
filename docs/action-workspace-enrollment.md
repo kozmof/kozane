@@ -73,10 +73,11 @@ runs in every fixed adapter gate. The
 [native host suite](../packages/kozane/src/lib/server/action-workspace-enrollment.test.ts)
 covers independent connections, reopen and a driver commit rejection.
 
-## Guard structural record writers
+## Guard shared record writers
 
-After enrollment, namespace, partition, layer, scope, scope-area and warp record
-writes require the owning captured handler. This also applies to operations that
+After enrollment, every exported shared record writer requires the owning
+captured handler. This includes namespace, partition, layer, scope, scope-area,
+warp, card, inventory, membership, glue and compound operations. It also applies to operations that
 return without changing rows, such as removing a missing scope from a namespace.
 Admission runs before the writer validates input or returns early. Caught admission
 and validation failures still roll back the owning action and its earlier writes.
@@ -88,12 +89,12 @@ transaction-bound counterparts inside a captured handler, or use the managed Nod
 resource services below. Unenrolled and historical databases keep ordinary record
 behavior.
 
-Layer and partition creation retain their allocation paths before admission yields.
+Layer, partition and inventory creation retain their allocation paths before admission yields.
 The [enrollment checks](../packages/kozane/src/db/api/action-workspace-enrollment.test.ts)
-account for every writer in these six record families. They cover uncaptured
+account for every shared writer and its public barrel aliases. They cover uncaptured
 transactions, caught failures, no-effect actions, rollback and retry on every
-adapter. Card, inventory, membership and glue record admission remains open in
-P3-01.
+adapter. The [production source audit](../packages/kozane/src/action-production-routing.test.ts)
+also follows indirect record writes and checks application action producers.
 
 ## Capture Node resource services
 
@@ -160,6 +161,8 @@ Enrolled imports preserve destination-local paths, pending file operations,
 recovery records and installation authority. Incoming local rows stay outside
 the recorded action and are reported as ignored. Unenrolled imports keep their
 existing local replacement policy and separate post-import repair.
+The legacy local-replacement helper checks enrollment under the root writer lock.
+It refuses enrolled destinations even when supplied with explicit recording hooks.
 
 Successful capture retains a complete effect-set manifest, including images from
 deleted destination rows, before releasing the import staging owner. Failed
@@ -199,9 +202,10 @@ cover the versioned action and replay contract.
 
 ## Remaining production integration
 
+P3 routing is implemented and locally verified. Required CI for the completed
+batch remains at the [P3 checkpoint](action-stamping-production-routing.md).
 Application startup does not enroll databases automatically. Seeded and populated
-baseline initialization remains in P4-02. Remaining direct record and system writers,
-normal restoration and migration authority,
-and baseline image protection remain in phases 3–5 of the
+baseline initialization remains in P4-02. Normal restoration, migration authority,
+baseline image protection and shipping defaults remain in phases 4–5 of the
 [completion checklist](action-stamping-tasks.md). Existing captured image
 publication still uses the [serialized host boundary](action-history-storage.md#retain-images-with-canonical-capture).

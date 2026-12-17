@@ -1,3 +1,4 @@
+import { withActionService } from "../../actions/service-frame.js";
 /** Slot bookkeeping shared by stowing, refitting, and repair. */
 import { cardTable } from "../../schema.js";
 import { eq, inArray, sql } from "drizzle-orm";
@@ -45,24 +46,26 @@ export async function writePlacements(
   inventoryId: string,
   plan: readonly SlotPlacement[],
 ): Promise<void> {
-  await releaseCardsInTx({ db: tx, cardIds: plan.map(({ cardId }) => cardId) });
-  // One CASE-updated column. `inventoryId` binds once per statement.
-  for (const batch of caseUpdateBatches([...plan], 1)) {
-    const whens = batch.map(({ cardId, slot }) => sql`WHEN ${cardId} THEN ${slot}`);
-    await tx
-      .update(cardTable)
-      .set({
-        inventoryId,
-        // `releaseCardsInTx` just cleared the slot, so ELSE keeps that null rather than a value.
-        inventorySlot: sql`CASE ${cardTable.id} ${sql.join(whens, sql` `)} ELSE ${cardTable.inventorySlot} END`,
-      })
-      .where(
-        inArray(
-          cardTable.id,
-          batch.map(({ cardId }) => cardId),
-        ),
-      );
-  }
+  return withActionService<void>(tx, async () => {
+    await releaseCardsInTx({ db: tx, cardIds: plan.map(({ cardId }) => cardId) });
+    // One CASE-updated column. `inventoryId` binds once per statement.
+    for (const batch of caseUpdateBatches([...plan], 1)) {
+      const whens = batch.map(({ cardId, slot }) => sql`WHEN ${cardId} THEN ${slot}`);
+      await tx
+        .update(cardTable)
+        .set({
+          inventoryId,
+          // `releaseCardsInTx` just cleared the slot, so ELSE keeps that null rather than a value.
+          inventorySlot: sql`CASE ${cardTable.id} ${sql.join(whens, sql` `)} ELSE ${cardTable.inventorySlot} END`,
+        })
+        .where(
+          inArray(
+            cardTable.id,
+            batch.map(({ cardId }) => cardId),
+          ),
+        );
+    }
+  });
 }
 
 /**
@@ -140,6 +143,8 @@ export async function releaseCardsInTx({
   db: tx,
   cardIds,
 }: NeedsTx & { cardIds: string[] }): Promise<void> {
-  for (const batch of chunked(cardIds, { size: BATCH_MAX }))
-    await tx.update(cardTable).set(inventoryColumns(null)).where(inArray(cardTable.id, batch));
+  return withActionService<void>(tx, async () => {
+    for (const batch of chunked(cardIds, { size: BATCH_MAX }))
+      await tx.update(cardTable).set(inventoryColumns(null)).where(inArray(cardTable.id, batch));
+  });
 }

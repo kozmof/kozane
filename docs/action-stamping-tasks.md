@@ -95,44 +95,47 @@ on every supported adapter and production enrollment uses that verified path.
 
 ### 3. Route writes through stamped boundaries
 
-- [ ] P3-01 Route every service and record write through a stamped adapter
+- [x] P3-01 Route every service and record write through a stamped adapter
       transaction, including direct layer creation and rename. Require active action
       groups in transaction-bound methods and account for CLI, HTTP and system callers.
-      [Enrolled service admission](action-workspace-enrollment.md#capture-enrolled-writes)
-      now requires the owning captured handler, including no-effect services, while
-      preserving local taskspace observations. [Managed Node resource services](action-workspace-enrollment.md#capture-node-resource-services)
-      now publish history and image protection automatically after explicit enrollment.
-      [CLI action roots](action-workspace-enrollment.md#capture-cli-action-roots) now use
-      the same host for finalized compositions, repair, prune and reattach.
-      Managed Node services and CLI roots passed all CI checks through `d2ed3ddc`.
-      [Taskspace directory claims](action-workspace-enrollment.md#capture-taskspace-directory-claims)
-      now capture exact-name creation through the managed host and retain separate
-      compensation roots. All required CI checks passed through `116475e2`, including
-      local intent, image publication and commit rollback.
-      [Structural record admission](action-workspace-enrollment.md#guard-structural-record-writers)
-      now covers namespace, partition, layer, scope, scope-area and warp writers,
-      including no-effect calls and caught failures. Verify these guards in CI.
-      Card, inventory, membership and glue record admission and the remaining
-      system caller audit remain open.
+      The [production routing audit](action-stamping-production-routing.md#production-boundaries)
+      covers the managed Node host, CLI roots, label and directory paths, and every
+      exported shared record writer. Portable admission checks include empty batches,
+      missing targets and caught failures. Device-local observations remain separate.
 - [x] P3-02 Finish production stamped import and CLI repair routing. Join the
       existing recording, history and image-retention primitives at the persistent
       host boundary and verify rollback of the complete operation.
-      CLI inventory repair now captures automatically on enrolled managed workspaces,
-      including image verification and failed repair retries. [Managed JSON imports](action-workspace-enrollment.md#capture-json-imports)
-      now join staged image protection, shared replacement and CLI repair in one
-      captured group while preserving destination-local authority. Native checks cover
-      rollback and retry. All required CI checks passed through `4913da17`, including
-      managed import routing, package checks and browser verification.
-- [ ] P3-03 Migrate composition callers that use direct SQL or need replayed
+      [Managed JSON imports](action-workspace-enrollment.md#capture-json-imports)
+      record staged shared replacement and explicit repair together while preserving
+      destination-local authority. Required CI passed through `4913da17`. The legacy
+      local-replacement helper now also refuses enrolled destinations under the root
+      writer lock, including when explicit capture hooks are supplied.
+- [x] P3-03 Migrate composition callers that use direct SQL or need replayed
       control flow to dispatcher calls or named handlers. Follow the
       [composition API](action-composition.md).
-- [ ] P3-04 Separate filesystem handlers from syncable database handlers. Refuse
+      The [composition caller audit](action-stamping-production-routing.md#composition-and-replay)
+      accounts for migrated CLI readers, ordered dispatch, named descendants and
+      callback-free replay. Source checks reject unhosted application action producers
+      and shared-row SQL outside the core handlers and trusted import infrastructure.
+- [x] P3-04 Separate filesystem handlers from syncable database handlers. Refuse
       local-only children in generic compositions and named syncable handlers. Verify
       shared restoration preserves local taskspace metadata and installs no remote
       directory attachments.
-- [ ] P3-05 Verify production write coverage, caught failures, overlapping calls,
+      The [filesystem boundary](action-stamping-production-routing.md#filesystem-separation)
+      covers all contract versions, destination-local preservation and real enrolled
+      file, rename, removal and recovery workflows. Source checks reject filesystem
+      dependencies in portable handlers.
+- [x] P3-05 Verify production write coverage, caught failures, overlapping calls,
       outstanding children, nested execution order and serialized composition replay.
       Reconcile the results with the phase 1 inventory.
+      The [completion evidence](action-stamping-production-routing.md#completion-checkpoint)
+      joins the contract and source inventories with portable capture, composition,
+      record admission and managed host checks. Failed directory confirmation retains
+      pending evidence and explicit recovery captures the change once.
+
+P3 implementation and local verification are complete for enrolled managed
+workspaces. Run required CI for this batch before starting P4. Chromium runtime
+verification remains in CI. Shipping defaults and mandatory guards remain in P5.
 
 Done when normal application writes use stamped boundaries and the coverage
 matrix has no unexplained writer or replay path.

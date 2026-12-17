@@ -1,3 +1,4 @@
+import { withActionService } from "../../actions/service-frame.js";
 /** Moving cards to another namespace, remapping their partitions and layers by name. */
 import { withTx, type DB, type Tx } from "../../database.js";
 import {
@@ -98,7 +99,10 @@ async function remapCardsByName({
  * taskspace only links cards in its own namespace (see `addCardInTx`).
  */
 export async function moveCardsToNamespace(args: MoveCardsToNamespace): Promise<MoveCardsResult> {
-  return withTx(args.db, (tx) => moveCardsToNamespaceInTx({ ...args, db: tx }));
+  args = { ...args };
+  return withActionService<MoveCardsResult>(args.db, async () => {
+    return withTx(args.db, (tx) => moveCardsToNamespaceInTx({ ...args, db: tx }));
+  });
 }
 export async function moveCardsToNamespaceInTx({
   db: tx,
@@ -107,13 +111,14 @@ export async function moveCardsToNamespaceInTx({
   cardIds: requestedIds,
   allocationPolicy,
 }: Omit<MoveCardsToNamespace, "db"> & { db: Tx }): Promise<MoveCardsResult> {
-  if (allocationPolicy !== undefined && allocationPolicy !== "by-name")
-    throw new Error("Unsupported namespace move allocation policy");
-  if (sourceNamespaceId === targetNamespaceId)
-    throw new Error("Target namespace must differ from source");
-  if (requestedIds.length === 0) return { ok: true };
-  const cardIds = [...new Set(requestedIds)];
-  return (async () => {
+  return withActionService<MoveCardsResult>(tx, async () => {
+    if (allocationPolicy !== undefined && allocationPolicy !== "by-name")
+      throw new Error("Unsupported namespace move allocation policy");
+    if (sourceNamespaceId === targetNamespaceId)
+      throw new Error("Target namespace must differ from source");
+    if (requestedIds.length === 0) return { ok: true };
+    const cardIds = [...new Set(requestedIds)];
+
     // Check the target inside the transaction. Otherwise creating its partitions would fail
     // on the foreign key and surface as a server error instead of a refusal.
     const target = await tx
@@ -123,13 +128,20 @@ export async function moveCardsToNamespaceInTx({
       .get();
     if (!target) return { ok: false, reason: "missing-namespace" };
 
-    const owned = await cardsBelongToNamespace({ db: tx, namespaceId: sourceNamespaceId, cardIds });
+    const owned = await cardsBelongToNamespace({
+      db: tx,
+      namespaceId: sourceNamespaceId,
+      cardIds,
+    });
     if (!owned.ok) return owned;
 
     const cardPartitions = await getCardPartitionNames({ db: tx, cardIds });
     await remapCardsByName({
       allocationNamespace: allocationPolicy === "by-name" ? targetNamespaceId : undefined,
-      current: cardPartitions.map(({ cardId, partitionName }) => ({ cardId, name: partitionName })),
+      current: cardPartitions.map(({ cardId, partitionName }) => ({
+        cardId,
+        name: partitionName,
+      })),
       targets: await getAllPartitions({ db: tx, namespaceId: targetNamespaceId }),
       create: (name, allocationPath) =>
         addPartition({ db: tx, namespaceId: targetNamespaceId, name, allocationPath }),
@@ -184,5 +196,5 @@ export async function moveCardsToNamespaceInTx({
     await releaseCardsInTx({ db: tx, cardIds });
 
     return { ok: true };
-  })();
+  });
 }

@@ -1,3 +1,4 @@
+import { withActionService } from "../../actions/service-frame.js";
 /** Card updates: fields, positions, and partition moves. */
 
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -27,17 +28,21 @@ export async function reassignPartitionCards({
   fromPartitionId,
   toPartitionId,
 }: ReassignPartitionCards): Promise<void> {
-  const ids = [...new Set([fromPartitionId, toPartitionId])];
-  const found = await db
-    .select({ id: partitionTable.id })
-    .from(partitionTable)
-    .where(and(inArray(partitionTable.id, ids), eq(partitionTable.namespaceId, namespaceId)));
-  if (found.length !== ids.length)
-    throw new NotFoundError(`Partitions ${ids.join(", ")} in namespace namespaceId=${namespaceId}`);
-  await db
-    .update(cardTable)
-    .set({ partitionId: toPartitionId })
-    .where(eq(cardTable.partitionId, fromPartitionId));
+  return withActionService<void>(db, async () => {
+    const ids = [...new Set([fromPartitionId, toPartitionId])];
+    const found = await db
+      .select({ id: partitionTable.id })
+      .from(partitionTable)
+      .where(and(inArray(partitionTable.id, ids), eq(partitionTable.namespaceId, namespaceId)));
+    if (found.length !== ids.length)
+      throw new NotFoundError(
+        `Partitions ${ids.join(", ")} in namespace namespaceId=${namespaceId}`,
+      );
+    await db
+      .update(cardTable)
+      .set({ partitionId: toPartitionId })
+      .where(eq(cardTable.partitionId, fromPartitionId));
+  });
 }
 
 type UpdateCardFields = {
@@ -132,7 +137,9 @@ async function assertSameNamespace({
  * other writes call {@link updateCardInTx}.
  */
 export async function updateCard({ db, ...fields }: UpdateCard): Promise<void> {
-  return withTx(db, (tx) => updateCardInTx({ db: tx, ...fields }));
+  return withActionService<void>(db, async () => {
+    return withTx(db, (tx) => updateCardInTx({ db: tx, ...fields }));
+  });
 }
 
 /**
@@ -151,29 +158,31 @@ export async function updateCardInTx({
   zIndex,
   width,
 }: UpdateCardInTx): Promise<void> {
-  const fields: CardUpdate = {};
-  // Only text changes update `updatedAt`. Position, width, partition, layer, and stacking
-  // changes preserve it.
-  if (content !== undefined) {
-    fields.content = content;
-    fields.updatedAt = contentUpdatedAt(db, cardId, content);
-  }
-  if (posX !== undefined) fields.posX = posX;
-  if (posY !== undefined) fields.posY = posY;
-  if (zIndex !== undefined) fields.zIndex = zIndex;
-  if (width !== undefined) fields.width = width;
-  if (newPartitionId !== undefined) fields.partitionId = newPartitionId;
-  if (layerId !== undefined) fields.layerId = layerId;
-  if (Object.keys(fields).length === 0) throw new Error("updateCard: no fields to update");
-  if (newPartitionId !== undefined || layerId !== undefined)
-    await assertSameNamespace({ db, partitionId, newPartitionId, layerId });
+  return withActionService<void>(db, async () => {
+    const fields: CardUpdate = {};
+    // Only text changes update `updatedAt`. Position, width, partition, layer, and stacking
+    // changes preserve it.
+    if (content !== undefined) {
+      fields.content = content;
+      fields.updatedAt = contentUpdatedAt(db, cardId, content);
+    }
+    if (posX !== undefined) fields.posX = posX;
+    if (posY !== undefined) fields.posY = posY;
+    if (zIndex !== undefined) fields.zIndex = zIndex;
+    if (width !== undefined) fields.width = width;
+    if (newPartitionId !== undefined) fields.partitionId = newPartitionId;
+    if (layerId !== undefined) fields.layerId = layerId;
+    if (Object.keys(fields).length === 0) throw new Error("updateCard: no fields to update");
+    if (newPartitionId !== undefined || layerId !== undefined)
+      await assertSameNamespace({ db, partitionId, newPartitionId, layerId });
 
-  const updated = await db
-    .update(cardTable)
-    .set(fields)
-    .where(and(eq(cardTable.id, cardId), eq(cardTable.partitionId, partitionId)))
-    .returning({ id: cardTable.id });
-  assertFound(updated, `Card cardId=${cardId}`);
+    const updated = await db
+      .update(cardTable)
+      .set(fields)
+      .where(and(eq(cardTable.id, cardId), eq(cardTable.partitionId, partitionId)))
+      .returning({ id: cardTable.id });
+    assertFound(updated, `Card cardId=${cardId}`);
+  });
 }
 
 export type { CardPositionUpdate } from "../../database-types.js";
@@ -204,21 +213,26 @@ type UpdateNamespaceCardPositions = {
 export async function updateNamespaceCardPositions(
   args: UpdateNamespaceCardPositions,
 ): Promise<CardBatchResult> {
-  return withTx(args.db, (tx) => updateNamespaceCardPositionsInTx({ ...args, db: tx }));
+  args = { ...args };
+  return withActionService<CardBatchResult>(args.db, async () => {
+    return withTx(args.db, (tx) => updateNamespaceCardPositionsInTx({ ...args, db: tx }));
+  });
 }
 export async function updateNamespaceCardPositionsInTx({
   db: tx,
   namespaceId,
   positions,
 }: Omit<UpdateNamespaceCardPositions, "db"> & { db: Tx }): Promise<CardBatchResult> {
-  if (positions.length === 0) return { ok: true };
-  const unique = dedupePositions(positions);
-  const cardIds = unique.map((p) => p.cardId);
-  const owned = await cardsBelongToNamespace({ db: tx, namespaceId, cardIds });
-  if (!owned.ok) return owned;
+  return withActionService<CardBatchResult>(tx, async () => {
+    if (positions.length === 0) return { ok: true };
+    const unique = dedupePositions(positions);
+    const cardIds = unique.map((p) => p.cardId);
+    const owned = await cardsBelongToNamespace({ db: tx, namespaceId, cardIds });
+    if (!owned.ok) return owned;
 
-  await writeCardPositionsInTx({ db: tx, positions: unique });
-  return { ok: true };
+    await writeCardPositionsInTx({ db: tx, positions: unique });
+    return { ok: true };
+  });
 }
 
 /**
@@ -229,23 +243,25 @@ export async function writeCardPositionsInTx({
   db: tx,
   positions,
 }: NeedsTx & { positions: CardPositionUpdate[] }): Promise<void> {
-  // Size batches for two CASE-updated columns. Assert the row count in each disjoint batch.
-  for (const batch of caseUpdateBatches(positions, 2)) {
-    const updated = await tx
-      .update(cardTable)
-      .set(buildPositionCaseWhen(batch))
-      .where(
-        inArray(
-          cardTable.id,
-          batch.map(({ cardId }) => cardId),
-        ),
-      )
-      .returning({ id: cardTable.id });
-    if (updated.length !== batch.length)
-      throw new Error(
-        `writeCardPositionsInTx: expected ${batch.length} updates, got ${updated.length}`,
-      );
-  }
+  return withActionService<void>(tx, async () => {
+    // Size batches for two CASE-updated columns. Assert the row count in each disjoint batch.
+    for (const batch of caseUpdateBatches(positions, 2)) {
+      const updated = await tx
+        .update(cardTable)
+        .set(buildPositionCaseWhen(batch))
+        .where(
+          inArray(
+            cardTable.id,
+            batch.map(({ cardId }) => cardId),
+          ),
+        )
+        .returning({ id: cardTable.id });
+      if (updated.length !== batch.length)
+        throw new Error(
+          `writeCardPositionsInTx: expected ${batch.length} updates, got ${updated.length}`,
+        );
+    }
+  });
 }
 
 type ReassignCardsToPartition = {
@@ -261,7 +277,10 @@ export type ReassignPartitionResult = BatchResult<"foreign-cards" | "foreign-par
 export async function reassignCardsToPartition(
   args: ReassignCardsToPartition,
 ): Promise<ReassignPartitionResult> {
-  return withTx(args.db, (tx) => reassignCardsToPartitionInTx({ ...args, db: tx }));
+  args = { ...args };
+  return withActionService<ReassignPartitionResult>(args.db, async () => {
+    return withTx(args.db, (tx) => reassignCardsToPartitionInTx({ ...args, db: tx }));
+  });
 }
 export async function reassignCardsToPartitionInTx({
   db: tx,
@@ -269,9 +288,9 @@ export async function reassignCardsToPartitionInTx({
   cardIds,
   partitionId,
 }: Omit<ReassignCardsToPartition, "db"> & { db: Tx }): Promise<ReassignPartitionResult> {
-  if (cardIds.length === 0) return { ok: true };
+  return withActionService<ReassignPartitionResult>(tx, async () => {
+    if (cardIds.length === 0) return { ok: true };
 
-  return (async () => {
     // Check the destination first, as in `reassignCardsToLayer`.
     const partition = await tx
       .select({ id: partitionTable.id })
@@ -287,5 +306,5 @@ export async function reassignCardsToPartitionInTx({
       await tx.update(cardTable).set({ partitionId }).where(inArray(cardTable.id, batch));
 
     return { ok: true };
-  })();
+  });
 }

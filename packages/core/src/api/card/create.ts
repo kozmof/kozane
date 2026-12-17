@@ -1,3 +1,4 @@
+import { withActionService } from "../../actions/service-frame.js";
 /** Card inserts, with the namespace checks foreign keys cannot make. */
 
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
@@ -160,7 +161,9 @@ async function assertSlotsFit(
  * other writes call {@link addCardInTx}.
  */
 export async function addCard({ db, ...fields }: AddCard): Promise<string> {
-  return withTx(db, async (tx) => (await addCardInTx({ db: tx, ...fields })).id);
+  return withActionService<string>(db, async () => {
+    return withTx(db, async (tx) => (await addCardInTx({ db: tx, ...fields })).id);
+  });
 }
 
 /** The inserted card's ID and the stacking value it was stored with. */
@@ -185,25 +188,27 @@ export async function addCardInTx({
   posY,
   zIndex,
 }: AddCardInTx): Promise<AddedCard> {
-  if (layerId !== undefined) await assertLayerMatchesPartition({ db, partitionId, layerId });
-  if (taskspaceId !== undefined)
-    await assertTaskspaceMatchesPartition({ db, partitionId, taskspaceId });
-  const resolvedLayerId = layerId ?? (await defaultLayerIdForPartition({ db, partitionId }));
-  const [row] = await db
-    .insert(cardTable)
-    .values({
-      id: boundEntityId(db, "card"),
-      ...newCardStamps(db),
-      partitionId,
-      layerId: resolvedLayerId,
-      content,
-      taskspaceId,
-      ...(posX !== undefined && { posX }),
-      ...(posY !== undefined && { posY }),
-      zIndex: zIndex ?? (await nextLayerZIndexInTx({ db, layerId: resolvedLayerId })),
-    })
-    .returning({ id: cardTable.id, zIndex: cardTable.zIndex });
-  return row;
+  return withActionService<AddedCard>(db, async () => {
+    if (layerId !== undefined) await assertLayerMatchesPartition({ db, partitionId, layerId });
+    if (taskspaceId !== undefined)
+      await assertTaskspaceMatchesPartition({ db, partitionId, taskspaceId });
+    const resolvedLayerId = layerId ?? (await defaultLayerIdForPartition({ db, partitionId }));
+    const [row] = await db
+      .insert(cardTable)
+      .values({
+        id: boundEntityId(db, "card"),
+        ...newCardStamps(db),
+        partitionId,
+        layerId: resolvedLayerId,
+        content,
+        taskspaceId,
+        ...(posX !== undefined && { posX }),
+        ...(posY !== undefined && { posY }),
+        zIndex: zIndex ?? (await nextLayerZIndexInTx({ db, layerId: resolvedLayerId })),
+      })
+      .returning({ id: cardTable.id, zIndex: cardTable.zIndex });
+    return row;
+  });
 }
 
 type AddCardsFields = {
@@ -225,7 +230,9 @@ type AddCardsInTx = NeedsTx & AddCardsFields;
  * call {@link addCardsInTx}.
  */
 export async function addCards({ db, ...fields }: AddCards): Promise<string[]> {
-  return withTx(db, (tx) => addCardsInTx({ db: tx, ...fields }));
+  return withActionService<string[]>(db, async () => {
+    return withTx(db, (tx) => addCardsInTx({ db: tx, ...fields }));
+  });
 }
 
 /**
@@ -243,38 +250,40 @@ export async function addCardsInTx({
   layerId,
   cards,
 }: AddCardsInTx): Promise<string[]> {
-  if (cards.length === 0) return [];
-  await assertLayerMatchesPartition({ db, partitionId, layerId });
-  await assertInventoriesMatchPartition({
-    db,
-    partitionId,
-    inventoryIds: cards.flatMap(({ inventory }) => (inventory ? [inventory.id] : [])),
+  return withActionService<string[]>(db, async () => {
+    if (cards.length === 0) return [];
+    await assertLayerMatchesPartition({ db, partitionId, layerId });
+    await assertInventoriesMatchPartition({
+      db,
+      partitionId,
+      inventoryIds: cards.flatMap(({ inventory }) => (inventory ? [inventory.id] : [])),
+    });
+    await assertSlotsFit(db, cards);
+    // Share one timestamp across all chunks. See {@link newCardStamps}.
+    const stamps = newCardStamps(db, ["batch"]);
+    // These ordinals belong to the original input, before chunking or database reads.
+    const planned = cards.map((card, index) => ({
+      ...card,
+      id: boundEntityId(db, "card", "batch", String(index)),
+    }));
+    let zIndex = await nextLayerZIndexInTx({ db, layerId });
+    const ids: string[] = [];
+    for (const batch of chunked(planned, { columnsPerRow: columnCount(cardTable) })) {
+      const rows = await db
+        .insert(cardTable)
+        .values(
+          batch.map(({ inventory, ...card }) => ({
+            ...stamps,
+            partitionId,
+            layerId,
+            ...card,
+            zIndex: zIndex++,
+            ...inventoryColumns(inventory ?? null),
+          })),
+        )
+        .returning({ id: cardTable.id });
+      ids.push(...rows.map(({ id }) => id));
+    }
+    return ids;
   });
-  await assertSlotsFit(db, cards);
-  // Share one timestamp across all chunks. See {@link newCardStamps}.
-  const stamps = newCardStamps(db, ["batch"]);
-  // These ordinals belong to the original input, before chunking or database reads.
-  const planned = cards.map((card, index) => ({
-    ...card,
-    id: boundEntityId(db, "card", "batch", String(index)),
-  }));
-  let zIndex = await nextLayerZIndexInTx({ db, layerId });
-  const ids: string[] = [];
-  for (const batch of chunked(planned, { columnsPerRow: columnCount(cardTable) })) {
-    const rows = await db
-      .insert(cardTable)
-      .values(
-        batch.map(({ inventory, ...card }) => ({
-          ...stamps,
-          partitionId,
-          layerId,
-          ...card,
-          zIndex: zIndex++,
-          ...inventoryColumns(inventory ?? null),
-        })),
-      )
-      .returning({ id: cardTable.id });
-    ids.push(...rows.map(({ id }) => id));
-  }
-  return ids;
 }

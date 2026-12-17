@@ -49,7 +49,21 @@ export function prepareDbJsonImportAction(options: {
       bindings,
       invocation: { id, kind: "system.import", contractVersion: 3, input: prepared.input },
       createContext: (actions, db) => ({ actions, db, value }),
-      enter,
+      enter: async (tx, entry) => {
+        // Local replacement belongs to the unenrolled compatibility path. Check under
+        // the root writer lock, including when a caller supplies trusted capture hooks.
+        const schema = await tx.values(
+          sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_workspace_enrollment'`,
+        );
+        if (
+          schema.length &&
+          (await tx.values(sql`SELECT 1 FROM action_workspace_enrollment LIMIT 1`)).length
+        )
+          throw Error(
+            "Legacy JSON replacement is unavailable after enrollment. Use the managed import boundary.",
+          );
+        await enter?.(tx, entry);
+      },
       leave,
       complete,
     });

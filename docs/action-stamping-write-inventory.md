@@ -1,9 +1,10 @@
 # Action stamping write inventory
 
-Production stamping remains disabled by default. This inventory records write
-paths and contract gaps for action stamping and restoration. Keep capture guards disabled until the
-adapter prototype and restoration checks pass. Track progress in the
-[task list](action-stamping-tasks.md).
+Shared capture is available after explicit enrollment. This file preserves the
+original write-path inventory and its prototype checkpoint notes. Use the
+[production routing audit](action-stamping-production-routing.md) for current P3
+status and the [task list](action-stamping-tasks.md) for remaining work. Shipping
+defaults and mandatory enrollment remain in phase 5.
 
 Schema 40 adds [durable action history storage](action-history-storage.md). Its
 five bookkeeping tables are excluded from application capture, shared and local

@@ -260,6 +260,127 @@ const structuralWrites = [
   recordCase("warp.deleteWarp", records.warp.deleteWarp, { namespaceId: "n", warpId: "w" }),
 ];
 
+const otherRecordFamilies = {
+  glue: [
+    "dissolveOrphanGlueGroupsInTx",
+    "glueCards",
+    "unglueCards",
+    "unglueCardsInTx",
+    "glueNamespaceCards",
+    "glueNamespaceCardsInTx",
+    "unglueNamespaceCards",
+    "unglueNamespaceCardsInTx",
+  ],
+  scopeRel: [
+    "addScopeRel",
+    "addScopeRelInTx",
+    "removeScopeRel",
+    "addScopeRels",
+    "addScopeRelsInTx",
+    "addScopeMembers",
+    "addScopeMembersInTx",
+    "removeScopeMembers",
+    "removeScopeMembersFromNamespace",
+    "removeScopeMembersFromNamespaceInTx",
+  ],
+  cardCreate: ["addCard", "addCardInTx", "addCards", "addCardsInTx"],
+  cardUpdate: [
+    "reassignPartitionCards",
+    "updateCard",
+    "updateCardInTx",
+    "updateNamespaceCardPositions",
+    "updateNamespaceCardPositionsInTx",
+    "writeCardPositionsInTx",
+    "reassignCardsToPartition",
+    "reassignCardsToPartitionInTx",
+  ],
+  cardStacking: [
+    "reassignCardsToLayer",
+    "reassignCardsToLayerInTx",
+    "reassignCardsStackOrder",
+    "reassignCardsStackOrderInTx",
+  ],
+  inventoryRows: [
+    "addInventory",
+    "addSquashInventoryInTx",
+    "updateInventory",
+    "deleteInventory",
+    "deleteInventoryInTx",
+  ],
+  inventorySlots: ["writePlacements", "releaseCardsInTx"],
+  inventoryStow: [
+    "refitStoredCardInTx",
+    "stowCards",
+    "stowCardsInTx",
+    "takeCards",
+    "takeCardsInTx",
+  ],
+  inventoryRepair: ["repairInventories", "repairInventoriesInTx"],
+  compositeCards: ["deleteNamespaceCards", "deleteNamespaceCardsInTx"],
+  compositeMove: ["moveCardsToNamespace", "moveCardsToNamespaceInTx"],
+  compositeReassign: [
+    "deletePartitionWithReassign",
+    "deletePartitionWithReassignInTx",
+    "deleteLayerWithReassign",
+    "deleteLayerWithReassignInTx",
+  ],
+  compositeSquash: ["squashNamespaceCard", "squashNamespaceCardInTx"],
+  taskspace: [
+    "addTaskspace",
+    "addTaskspaceInTx",
+    "updateTaskspace",
+    "updateTaskspaceName",
+    "updateTaskspaceNameInTx",
+    "deleteTaskspace",
+    "deleteTaskspaceInTx",
+  ],
+} as const;
+const otherWrites = Object.entries(otherRecordFamilies).flatMap(([key, methods]) => {
+  const family = key as keyof typeof otherRecordFamilies;
+  return methods.map((method) => {
+    const write = (records[family] as Record<string, unknown>)[method];
+    if (typeof write !== "function") throw Error(`Missing record writer ${family}.${method}`);
+    return {
+      name: `${family}.${method}`,
+      boundary:
+        method.endsWith("InTx") ||
+        method === "reassignPartitionCards" ||
+        method === "writePlacements"
+          ? "transaction"
+          : "database",
+      run: (db: DB | Tx): Promise<unknown> =>
+        method === "writePlacements"
+          ? records.inventorySlots.writePlacements(db as Tx, "inventory", [])
+          : write({
+              db,
+              namespaceId: "n",
+              sourceNamespaceId: "n",
+              targetNamespaceId: "other",
+              partitionId: "p",
+              layerId: "l",
+              taskspaceId: "t",
+              scopeId: "s",
+              inventoryId: "i",
+              cardId: "c",
+              fromPartitionId: "p",
+              toPartitionId: "other",
+              name: "New",
+              content: "New",
+              posX: 0,
+              posY: 0,
+              canvasWidth: 100,
+              canvasHeight: 100,
+              direction: "front",
+              cardIds: [],
+              cards: [],
+              positions: [],
+              glueIds: [],
+            }),
+    };
+  });
+});
+const recordWrites = [...structuralWrites, ...otherWrites];
+
 it("accounts for every structural record writer in the admission checks", () => {
   const families = ["namespace", "partition", "layer", "scope", "scopeArea", "warp"] as const;
   expect(structuralWrites.map(({ name }) => name).sort()).toEqual(
@@ -273,7 +394,49 @@ it("accounts for every structural record writer in the admission checks", () => 
   );
 });
 
-it.each(structuralWrites)(
+it("accounts for remaining record writers and their public barrel aliases", () => {
+  const mutation =
+    /^(?:add|update|delete|reassign|write|release|stow|take|refit|repair|glue|unglue|dissolve|remove|squash|move)/;
+  for (const [key, methods] of Object.entries(otherRecordFamilies)) {
+    const family = key as keyof typeof otherRecordFamilies;
+    const local =
+      family === "taskspace" ? ["updateTaskspaceLocation", "updateTaskspaceLocationInTx"] : [];
+    expect([...methods, ...local].sort()).toEqual(
+      Object.keys(records[family])
+        .filter((method) => mutation.test(method))
+        .sort(),
+    );
+  }
+  for (const [barrel, leaves] of [
+    [records.card, [records.cardCreate, records.cardUpdate, records.cardStacking]],
+    [
+      records.inventory,
+      [
+        records.inventoryRows,
+        records.inventorySlots,
+        records.inventoryStow,
+        records.inventoryRepair,
+      ],
+    ],
+    [
+      records.composite,
+      [
+        records.compositeCards,
+        records.compositeMove,
+        records.compositeReassign,
+        records.compositeSquash,
+      ],
+    ],
+  ] as const) {
+    for (const [method, write] of Object.entries(barrel).filter(([method]) =>
+      mutation.test(method),
+    )) {
+      expect(leaves.some((leaf) => (leaf as Record<string, unknown>)[method] === write)).toBe(true);
+    }
+  }
+});
+
+it.each(recordWrites)(
   "requires capture before $name can validate, write or return early",
   async ({ run, boundary }) => {
     const f = await fixture();

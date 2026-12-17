@@ -35,6 +35,9 @@ import { seedNamespaceWithActions } from "./lib/namespace-seed-action.js";
 import { createCardWithActions } from "./lib/card-create-action.js";
 import { importDbJson, importDbJsonWithResult } from "./lib/db-json/import.js";
 import { prepareManagedDbJsonImport } from "./lib/db-json/managed-import.js";
+import { prepareDbJsonImportAction } from "./lib/db-json/import-action.js";
+import { createActionBindings, createActionHistoryCaptureHooks } from "@kozane/core/actions";
+import { migrations } from "@kozane/core/migrations";
 import {
   TABLES,
   EXPORT_KIND,
@@ -217,6 +220,35 @@ it("records a standalone import without implicit repair through the existing cou
   expect(counts.card).toBe(2);
   expect((await rootHistory(f.db)).at(-1)![1]).toBe("system.import");
   expect(await rows(f.db, sql`SELECT inventory_slot FROM card WHERE id='second'`)).toEqual([[6]]);
+});
+
+it("refuses legacy local replacement after enrollment even with explicit capture", async () => {
+  const f = await fixture();
+  const before = await state(f.db);
+  let next = 0;
+  await expect(
+    prepareDbJsonImportAction({
+      input: dump(),
+      recording: {
+        id: "legacy-enrolled",
+        bindings: createActionBindings({
+          mode: "record",
+          allocateId: () => `legacy-${++next}`,
+          now: () => 1,
+        }),
+        persistence: createActionHistoryCaptureHooks({
+          workspaceId: "workspace",
+          deviceId: "device",
+          epochId: "epoch",
+          id: "legacy-enrolled-set",
+          schemaVersion: migrations.at(-1)!.idx,
+          source: "origin",
+          hlc: "opaque-legacy",
+        }),
+      },
+    })(f.db),
+  ).rejects.toThrow("Legacy JSON replacement is unavailable after enrollment");
+  expect(await state(f.db)).toEqual(before);
 });
 
 it("owns shared input, local exclusions and repair options before staging yields", async () => {

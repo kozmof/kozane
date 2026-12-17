@@ -1,3 +1,4 @@
+import { withActionService } from "../../actions/service-frame.js";
 /** Deleting a partition or layer after moving its cards to the default one. */
 import { withTx, type DB, type Tx } from "../../database.js";
 import { reassignPartitionCards, reassignCardsToLayerInTx, type CardStacking } from "../card.js";
@@ -17,7 +18,9 @@ export async function deletePartitionWithReassign({
   db,
   ...fields
 }: DeletePartitionWithReassign): Promise<{ defaultPartitionId: string }> {
-  return withTx(db, (tx) => deletePartitionWithReassignInTx({ ...fields, db: tx }));
+  return withActionService<{ defaultPartitionId: string }>(db, async () => {
+    return withTx(db, (tx) => deletePartitionWithReassignInTx({ ...fields, db: tx }));
+  });
 }
 
 export async function deletePartitionWithReassignInTx({
@@ -25,23 +28,25 @@ export async function deletePartitionWithReassignInTx({
   namespaceId,
   partitionId,
 }: Omit<DeletePartitionWithReassign, "db"> & { db: Tx }): Promise<{ defaultPartitionId: string }> {
-  const partition = await getPartition({ db: tx, namespaceId, partitionId });
-  if (!partition)
-    throw new NotFoundError(`Partition namespaceId=${namespaceId} partitionId=${partitionId}`);
-  if (partition.isDefault) throw new DefaultPartitionError();
+  return withActionService<{ defaultPartitionId: string }>(tx, async () => {
+    const partition = await getPartition({ db: tx, namespaceId, partitionId });
+    if (!partition)
+      throw new NotFoundError(`Partition namespaceId=${namespaceId} partitionId=${partitionId}`);
+    if (partition.isDefault) throw new DefaultPartitionError();
 
-  const defaultPartition = await getDefaultPartition({ db: tx, namespaceId });
-  if (!defaultPartition) throw new Error("No default partition found for this namespace");
+    const defaultPartition = await getDefaultPartition({ db: tx, namespaceId });
+    if (!defaultPartition) throw new Error("No default partition found for this namespace");
 
-  await reassignPartitionCards({
-    db: tx,
-    namespaceId,
-    fromPartitionId: partitionId,
-    toPartitionId: defaultPartition.id,
+    await reassignPartitionCards({
+      db: tx,
+      namespaceId,
+      fromPartitionId: partitionId,
+      toPartitionId: defaultPartition.id,
+    });
+    await deletePartitionCascadingInTx({ db: tx, namespaceId, partitionId });
+
+    return { defaultPartitionId: defaultPartition.id };
   });
-  await deletePartitionCascadingInTx({ db: tx, namespaceId, partitionId });
-
-  return { defaultPartitionId: defaultPartition.id };
 }
 
 type DeleteLayerWithReassign = { db: DB; namespaceId: string; layerId: string };
@@ -59,7 +64,9 @@ export async function deleteLayerWithReassign({
   db,
   ...fields
 }: DeleteLayerWithReassign): Promise<{ defaultLayerId: string; stacking: CardStacking[] }> {
-  return withTx(db, (tx) => deleteLayerWithReassignInTx({ ...fields, db: tx }));
+  return withActionService<{ defaultLayerId: string; stacking: CardStacking[] }>(db, async () => {
+    return withTx(db, (tx) => deleteLayerWithReassignInTx({ ...fields, db: tx }));
+  });
 }
 
 export async function deleteLayerWithReassignInTx({
@@ -70,25 +77,30 @@ export async function deleteLayerWithReassignInTx({
   defaultLayerId: string;
   stacking: CardStacking[];
 }> {
-  const layer = await getLayer({ db: tx, namespaceId, layerId });
-  if (!layer) throw new NotFoundError(`Layer namespaceId=${namespaceId} layerId=${layerId}`);
-  if (layer.isDefault) throw new DefaultLayerError();
+  return withActionService<{
+    defaultLayerId: string;
+    stacking: CardStacking[];
+  }>(tx, async () => {
+    const layer = await getLayer({ db: tx, namespaceId, layerId });
+    if (!layer) throw new NotFoundError(`Layer namespaceId=${namespaceId} layerId=${layerId}`);
+    if (layer.isDefault) throw new DefaultLayerError();
 
-  const defaultLayer = await getDefaultLayer({ db: tx, namespaceId });
-  if (!defaultLayer) throw new Error("No default layer found for this namespace");
+    const defaultLayer = await getDefaultLayer({ db: tx, namespaceId });
+    if (!defaultLayer) throw new Error("No default layer found for this namespace");
 
-  const cardIds = (
-    await tx.select({ id: cardTable.id }).from(cardTable).where(eq(cardTable.layerId, layerId))
-  ).map(({ id }) => id);
-  const moved = await reassignCardsToLayerInTx({
-    db: tx,
-    namespaceId,
-    cardIds,
-    layerId: defaultLayer.id,
+    const cardIds = (
+      await tx.select({ id: cardTable.id }).from(cardTable).where(eq(cardTable.layerId, layerId))
+    ).map(({ id }) => id);
+    const moved = await reassignCardsToLayerInTx({
+      db: tx,
+      namespaceId,
+      cardIds,
+      layerId: defaultLayer.id,
+    });
+    // Both layers and every card on them belong to this namespace, so a refusal is a bug.
+    if (!moved.ok) throw new Error(`reassignCardsToLayerInTx refused: ${moved.reason}`);
+    await deleteLayerCascadingInTx({ db: tx, namespaceId, layerId });
+
+    return { defaultLayerId: defaultLayer.id, stacking: moved.stacking };
   });
-  // Both layers and every card on them belong to this namespace, so a refusal is a bug.
-  if (!moved.ok) throw new Error(`reassignCardsToLayerInTx refused: ${moved.reason}`);
-  await deleteLayerCascadingInTx({ db: tx, namespaceId, layerId });
-
-  return { defaultLayerId: defaultLayer.id, stacking: moved.stacking };
 }

@@ -1,3 +1,4 @@
+import { withActionService } from "../actions/service-frame.js";
 import { boundEntityId } from "../actions/allocations.js";
 import { partitionTable, cardTable, glueTable, glueRelTable } from "../schema.js";
 import { and, count, eq, getTableColumns, inArray } from "drizzle-orm";
@@ -46,7 +47,9 @@ export async function dissolveOrphanGlueGroupsInTx({
   db,
   glueIds,
 }: NeedsTx & { glueIds: string[] }): Promise<void> {
-  await dissolveOrphanGroups(db, [...new Set(glueIds)]);
+  return withActionService<void>(db, async () => {
+    await dissolveOrphanGroups(db, [...new Set(glueIds)]);
+  });
 }
 
 async function dissolveOrphanGroups(db: Tx, affectedGlueIds: string[]): Promise<string[]> {
@@ -138,13 +141,17 @@ async function unglueCardsCore(db: Tx, cardIds: string[]): Promise<string[]> {
 
 type GlueCards = { db: DB; cardIds: string[] };
 export async function glueCards({ db, cardIds }: GlueCards): Promise<string> {
-  return withTx(db, async (tx) => (await glueCardsCore(tx, cardIds)).glueId);
+  return withActionService<string>(db, async () => {
+    return withTx(db, async (tx) => (await glueCardsCore(tx, cardIds)).glueId);
+  });
 }
 
 type UnglueCards = { db: DB; cardIds: string[] };
 export async function unglueCards({ db, cardIds }: UnglueCards): Promise<string[]> {
-  if (cardIds.length === 0) return [];
-  return withTx(db, (tx) => unglueCardsCore(tx, cardIds));
+  return withActionService<string[]>(db, async () => {
+    if (cardIds.length === 0) return [];
+    return withTx(db, (tx) => unglueCardsCore(tx, cardIds));
+  });
 }
 
 /**
@@ -156,8 +163,10 @@ export async function unglueCardsInTx({
   db,
   cardIds,
 }: NeedsTx & { cardIds: string[] }): Promise<string[]> {
-  if (cardIds.length === 0) return [];
-  return unglueCardsCore(db, cardIds);
+  return withActionService<string[]>(db, async () => {
+    if (cardIds.length === 0) return [];
+    return unglueCardsCore(db, cardIds);
+  });
 }
 
 type GlueNamespaceCards = { db: DB; namespaceId: string; cardIds: string[] };
@@ -185,17 +194,22 @@ async function anyStored(tx: Tx, cardIds: string[]): Promise<boolean> {
  * Storing a card removes it from its glue group.
  */
 export async function glueNamespaceCards(args: GlueNamespaceCards): Promise<GlueResult> {
-  return withTx(args.db, (tx) => glueNamespaceCardsInTx({ ...args, db: tx }));
+  args = { ...args };
+  return withActionService<GlueResult>(args.db, async () => {
+    return withTx(args.db, (tx) => glueNamespaceCardsInTx({ ...args, db: tx }));
+  });
 }
 export async function glueNamespaceCardsInTx({
   db: tx,
   namespaceId,
   cardIds,
 }: Omit<GlueNamespaceCards, "db"> & { db: Tx }): Promise<GlueResult> {
-  const owned = await cardsBelongToNamespace({ db: tx, namespaceId, cardIds });
-  if (!owned.ok) return owned;
-  if (await anyStored(tx, cardIds)) return { ok: false, reason: "stored-cards" };
-  return { ok: true, ...(await glueCardsCore(tx, cardIds)) };
+  return withActionService<GlueResult>(tx, async () => {
+    const owned = await cardsBelongToNamespace({ db: tx, namespaceId, cardIds });
+    if (!owned.ok) return owned;
+    if (await anyStored(tx, cardIds)) return { ok: false, reason: "stored-cards" };
+    return { ok: true, ...(await glueCardsCore(tx, cardIds)) };
+  });
 }
 
 type UnglueNamespaceCards = { db: DB; namespaceId: string; cardIds: string[] };
@@ -205,15 +219,20 @@ export type UnglueResult = BatchResult<"foreign-cards", { clearedCardIds: string
 
 /** Unglue cards after verifying that all belong to `namespaceId`. */
 export async function unglueNamespaceCards(args: UnglueNamespaceCards): Promise<UnglueResult> {
-  if (args.cardIds.length === 0) return { ok: true, clearedCardIds: [] };
-  return withTx(args.db, (tx) => unglueNamespaceCardsInTx({ ...args, db: tx }));
+  args = { ...args };
+  return withActionService<UnglueResult>(args.db, async () => {
+    if (args.cardIds.length === 0) return { ok: true, clearedCardIds: [] };
+    return withTx(args.db, (tx) => unglueNamespaceCardsInTx({ ...args, db: tx }));
+  });
 }
 export async function unglueNamespaceCardsInTx({
   db: tx,
   namespaceId,
   cardIds,
 }: Omit<UnglueNamespaceCards, "db"> & { db: Tx }): Promise<UnglueResult> {
-  const owned = await cardsBelongToNamespace({ db: tx, namespaceId, cardIds });
-  if (!owned.ok) return owned;
-  return { ok: true, clearedCardIds: await unglueCardsCore(tx, cardIds) };
+  return withActionService<UnglueResult>(tx, async () => {
+    const owned = await cardsBelongToNamespace({ db: tx, namespaceId, cardIds });
+    if (!owned.ok) return owned;
+    return { ok: true, clearedCardIds: await unglueCardsCore(tx, cardIds) };
+  });
 }

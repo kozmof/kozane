@@ -28,8 +28,14 @@ import { create as createLayer, rename as renameLayer } from "../../services/lay
 import { create as createCard, update as updateCard } from "../../services/cards.js";
 import { prepareServiceAction } from "../../db/service-actions.js";
 import { prepareExactTaskspaceCreationAction } from "../../db/taskspace-exact-creation-action.js";
+import { prepareTaskspaceLabelAction } from "../../db/taskspace-label-action.js";
+import { renameTaskspaceLabel } from "./taskspace-service/label.js";
 import { localFileOperationTable, localAssetManifestTable } from "../../db/schema.js";
 import { claimRecordedTaskspace, TaskspaceClaimError } from "./taskspace-service/claim.js";
+import { renameTaskspace, removeTaskspace } from "./taskspace-service/mutate.js";
+import { createDirectory } from "./taskspace-service/files.js";
+import { recoverDirectoryOperation } from "./taskspace-service/recover-directory.js";
+import { _resetWorkspaceRootForTest } from "../../db/internal/config.js";
 import { TASKSPACE_MARKER_FILE } from "../taskspace-marker.js";
 import { fileDbUrl } from "../db-url.js";
 import { bindEnrolledServiceActions } from "./enrolled-service-actions.js";
@@ -49,6 +55,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   resetDb();
   vi.unstubAllEnvs();
+  _resetWorkspaceRootForTest();
   for (const connection of connections) connection.close();
   connections.clear();
   for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true });
@@ -288,6 +295,152 @@ it("keeps managed unenrolled exact claims unrecorded", async () => {
   expect(await rows(f.db, sql`SELECT 1 FROM local_asset_manifest`)).toEqual([]);
   expect(await rows(f.db, sql`SELECT state FROM local_file_operation`)).toEqual([["confirmed"]]);
 });
+
+it("captures the HTTP label-only path, preserves its attachment and rolls back reply-read failure", async () => {
+  const f = await fixture();
+  const ns = await createNamespace(f.db, context, { name: "Workspace" });
+  const id = await claim(f, ns.id);
+  const local = await rows(f.db, sql`SELECT * FROM taskspace_local`);
+  const params = { namespaceId: ns.id, taskspaceId: id };
+  const result = await renameTaskspaceLabel({ db: f.db }, params, { name: " Label only " });
+  expect(result).toEqual({
+    id,
+    name: "Label only",
+    path: "claimed",
+    pathKind: "workspace_relative",
+  });
+  expect(await rows(f.db, sql`SELECT * FROM taskspace_local`)).toEqual(local);
+  expect((await fs.lstat(join(f.root, "claimed", TASKSPACE_MARKER_FILE))).isFile()).toBe(true);
+  expect(await rows(f.db, sql`SELECT 1 FROM action WHERE kind='taskspaces.rename'`)).toHaveLength(
+    1,
+  );
+  const before = await state(f.db),
+    failure = Error("Reply read refused");
+  await expect(
+    prepareTaskspaceLabelAction({
+      db: f.db,
+      namespaceId: ns.id,
+      taskspaceId: id,
+      body: { name: "Failed" },
+      readReply: async () => {
+        throw failure;
+      },
+    })(),
+  ).rejects.toBe(failure);
+  expect(await state(f.db)).toEqual(before);
+  await renameTaskspaceLabel({ db: f.db }, params, { name: "Retried" });
+  expect(await rows(f.db, sql`SELECT name FROM taskspace WHERE id=${id}`)).toEqual([["Retried"]]);
+});
+
+it("separates enrolled file work from captured directory rename and removal roots", async () => {
+  const f = await fixture();
+  await fs.writeFile(
+    join(f.root, ".kozane", "config.json"),
+    JSON.stringify({
+      name: "Workspace",
+      taskspace: { defaultDir: ".", namespaceDirs: false },
+    }),
+  );
+  vi.stubEnv("KOZANE_WORKSPACE_ROOT", f.root);
+  _resetWorkspaceRootForTest();
+  const ns = await createNamespace(f.db, context, { name: "Workspace" });
+  const id = await claim(f, ns.id);
+  const params = { namespaceId: ns.id, taskspaceId: id };
+  const history = await rows(f.db, sql`SELECT * FROM action ORDER BY seq`);
+  await createDirectory({ db: f.db }, params, { path: "notes" });
+  expect(await rows(f.db, sql`SELECT * FROM action ORDER BY seq`)).toEqual(history);
+  expect(await rows(f.db, sql`SELECT kind,state FROM local_file_operation ORDER BY rowid`)).toEqual(
+    [
+      ["taskspace.claim", "confirmed"],
+      ["taskspace.file", "confirmed"],
+    ],
+  );
+  await renameTaskspace({ db: f.db }, params, { name: "Renamed" });
+  expect((await fs.lstat(join(f.root, "Renamed", "notes"))).isDirectory()).toBe(true);
+  expect(await rows(f.db, sql`SELECT name FROM taskspace WHERE id=${id}`)).toEqual([["Renamed"]]);
+  await removeTaskspace({ db: f.db }, params);
+  await expect(fs.lstat(join(f.root, "Renamed"))).rejects.toMatchObject({ code: "ENOENT" });
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT kind,contract_ver FROM action WHERE kind LIKE 'taskspaces.%' ORDER BY seq`,
+    ),
+  ).toEqual([
+    ["taskspaces.createExact", 7],
+    ["taskspaces.rename", 3],
+    ["taskspaces.remove", 3],
+  ]);
+  expect(await rows(f.db, sql`SELECT kind,state FROM local_file_operation ORDER BY rowid`)).toEqual(
+    [
+      ["taskspace.claim", "confirmed"],
+      ["taskspace.file", "confirmed"],
+      ["taskspace.directory", "confirmed"],
+      ["taskspace.directory", "confirmed"],
+    ],
+  );
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT DISTINCT e.tbl FROM action_effect e JOIN action a ON a.id=e.action_id WHERE a.kind='taskspaces.remove' ORDER BY e.tbl`,
+    ),
+  ).toEqual([["taskspace"]]);
+  expect(await rows(f.db, sql`SELECT 1 FROM action_capture_scope`)).toEqual([]);
+});
+
+it("retains moved files and pending local evidence after captured rename commit failure and recovers once", async () => {
+  const f = await fixture();
+  await fs.writeFile(
+    join(f.root, ".kozane", "config.json"),
+    JSON.stringify({
+      name: "Workspace",
+      taskspace: { defaultDir: ".", namespaceDirs: false },
+    }),
+  );
+  vi.stubEnv("KOZANE_WORKSPACE_ROOT", f.root);
+  _resetWorkspaceRootForTest();
+  const ns = await createNamespace(f.db, context, { name: "Workspace" });
+  const id = await claim(f, ns.id);
+  const history = await rows(f.db, sql`SELECT * FROM action ORDER BY seq`);
+  const failure = Error("Directory confirmation commit refused");
+  const proxy = createDatabaseAdapter(new Proxy(f.db, {}) as unknown as DatabaseHandle, {
+    read: (operation) => withReadTx(f.db, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(f.db, async (tx) => {
+        const result = await operation(tx as unknown as DatabaseHandle);
+        if ((await tx.values(sql`SELECT 1 FROM action WHERE kind='taskspaces.rename'`)).length)
+          throw failure;
+        return result;
+      }),
+  });
+  bindEnrolledServiceActions(proxy, serviceWorkspaceFile(f.db)!);
+  await expect(
+    renameTaskspace({ db: proxy }, { namespaceId: ns.id, taskspaceId: id }, { name: "Renamed" }),
+  ).rejects.toThrow("needs recovery");
+  expect(await rows(f.db, sql`SELECT * FROM action ORDER BY seq`)).toEqual(history);
+  expect(await rows(f.db, sql`SELECT name FROM taskspace WHERE id=${id}`)).toEqual([
+    ["Exact label"],
+  ]);
+  expect((await fs.lstat(join(f.root, "Renamed", TASKSPACE_MARKER_FILE))).isFile()).toBe(true);
+  const [[operationId]] = await rows(
+    f.db,
+    sql`SELECT id FROM local_file_operation WHERE state='pending'`,
+  );
+  expect((await recoverDirectoryOperation(f.db, f.root, String(operationId), true)).status).toBe(
+    "confirmed",
+  );
+  const restored = await rows(f.db, sql`SELECT * FROM action ORDER BY seq`);
+  expect((await recoverDirectoryOperation(f.db, f.root, String(operationId), true)).status).toBe(
+    "already-confirmed",
+  );
+  expect(await rows(f.db, sql`SELECT * FROM action ORDER BY seq`)).toEqual(restored);
+  expect(await rows(f.db, sql`SELECT name FROM taskspace WHERE id=${id}`)).toEqual([["Renamed"]]);
+  expect(await rows(f.db, sql`SELECT path FROM taskspace_local WHERE taskspace_id=${id}`)).toEqual([
+    ["Renamed"],
+  ]);
+  expect(await rows(f.db, sql`SELECT 1 FROM action WHERE kind='taskspaces.rename'`)).toHaveLength(
+    1,
+  );
+}, 30_000);
 
 it("protects exact-name image references and refuses changed bytes without publishing history", async () => {
   const f = await fixture();

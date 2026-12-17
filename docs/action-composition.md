@@ -3,8 +3,9 @@
 The composition API records a callback's direct action calls and replays the
 recorded list. CLI workspace commands automatically capture prepared roots after
 [explicit enrollment](action-workspace-enrollment.md#capture-cli-action-roots).
-Programmatic compositions still require supplied capture hooks. Existing
-`composeWrite` callers retain their current transaction API until they are migrated.
+Programmatic compositions still require supplied capture hooks. Remaining `composeWrite` uses maintain local image protection. The
+[production routing audit](action-stamping-production-routing.md) accounts for
+application callers and their captured boundaries.
 
 ## Record a composition
 
@@ -160,8 +161,8 @@ Native and Node WASM tests cover all four operations, shared replay, no-change
 history, exact timestamps, local authorities, owned preparation and failure
 rollback. The portable suite is required in browser CI. Separate endpoint tests
 exercise trusted recording hooks and the existing response and error contracts.
-Request body fields cannot supply recording hooks. Ordinary requests use UUIDv7
-roots and in-memory groups. Production capture and durable history remain pending.
+Request body fields cannot supply recording hooks. Unenrolled requests use UUIDv7
+roots and in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP partition writes
 
@@ -173,7 +174,7 @@ and full route IDs remain in the invocation. Service results remain the HTTP
 replies. Trusted recording requires complete capture hooks supplied separately
 from request bodies.
 
-Creation binds one partition ID. Ordinary calls use UUIDv7 IDs, preserving
+Creation binds one partition ID. Unenrolled calls use UUIDv7 IDs, preserving
 creation-based ordering and palette assignment. Rename retains name trimming,
 limits, duplicate-name wording and namespace checks. Removal refuses the default
 partition and moves its cards to the namespace's current default in the same
@@ -193,8 +194,7 @@ capabilities, getter reads and rollback after SQL, card reassignment, publicatio
 commit or allocation failures. Failures preserve earlier state and permit fresh
 retries. Separate endpoint tests verify captured requests and existing replies and errors. The
 portable suite is required in browser CI. The schema and contracts remain
-unchanged. Ordinary requests use in-memory groups. Production capture and durable
-history remain pending.
+unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP warp writes
 
@@ -205,7 +205,7 @@ and partition actions. The original body and full route IDs remain in the
 invocation. Creation and position updates return the whole stored warp row.
 Removal retains its existing reply and namespace checks.
 
-Creation binds one warp ID. Ordinary calls use UUIDv7 IDs to preserve creation
+Creation binds one warp ID. Unenrolled calls use UUIDv7 IDs to preserve creation
 ordering and marker numbering. These operations allocate no clocks. Position
 validation, configured canvas limits and whole-pixel rounding remain in the
 existing shared service. Preparation snapshots the request's service context
@@ -227,8 +227,7 @@ rollback with fresh attempts. Existing layer and partition suites verify the
 shared preparation change. Separate endpoint tests cover trusted recording,
 configured limits, replies and HTTP errors. The portable suite is required in
 browser CI. Request bodies do not select recording hooks. Schema and contracts
-remain unchanged. Ordinary requests use in-memory groups. Production capture
-and durable history remain pending.
+remain unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP inventory writes
 
@@ -240,7 +239,7 @@ The original body, nested card arrays and full route IDs remain in the invocatio
 Preparation owns those inputs, database routing, context, bindings and capture
 hooks before entry. Service results remain the HTTP replies.
 
-Creation binds one inventory ID. Ordinary calls use UUIDv7 IDs and retain
+Creation binds one inventory ID. Unenrolled calls use UUIDv7 IDs and retain
 creation-based ordering. Names keep their existing trimming and length checks.
 Empty and duplicate inventory names remain valid. Creation and updates return
 the whole stored inventory row. Position changes keep configured canvas limits
@@ -269,8 +268,8 @@ local metadata, no-change history and rollback with fresh attempts. Separate
 endpoint tests verify actual captured requests, replies and HTTP errors. Existing
 resource and storage suites verify the shared preparation change. The portable
 suite is required in browser CI. Request bodies do not select recording hooks.
-Schema and contracts remain unchanged. Ordinary requests use in-memory groups.
-Production capture and durable history remain pending.
+Schema and contracts remain unchanged. Unenrolled requests use in-memory groups.
+Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP glue writes
 
@@ -302,8 +301,7 @@ group removals restore the original memberships. Separate endpoint tests verify
 captured requests, cleared-card replies and HTTP compatibility. Existing resource,
 grouping and storage suites remain required. The portable suite is required in
 browser CI. Request bodies do not select recording hooks. Schema and contracts
-remain unchanged. Ordinary requests use in-memory groups. Production capture
-and durable history remain pending.
+remain unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP scope writes
 
@@ -340,8 +338,7 @@ getter reads, no-op history and SQL, publication, commit and allocation rollback
 with fresh attempts. Separate endpoint tests verify actual captured requests,
 area replies and HTTP compatibility. The portable suite is required in browser
 CI. Request bodies do not select recording hooks. Schema and contracts remain
-unchanged. Ordinary requests use in-memory groups. Production capture and durable
-history remain pending.
+unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## Namespace administration services
 
@@ -365,8 +362,7 @@ The portable namespace suite covers all three outer methods, exact retained
 rows, full-ID replay after reversed reads, owned requests, unchanged values,
 missing targets and SQL, capture-hook, publication and deferred commit rollback
 with fresh attempts on native and Node WASM. It remains required in browser CI.
-Ordinary calls use in-memory groups. Production capture, durable history and
-managed-image history integration remain pending. The CLI namespace deletion
+Unenrolled calls use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md). The CLI namespace deletion
 workflow continues to own its separate image callbacks and post-commit cleanup.
 
 ## HTTP namespace creation
@@ -395,8 +391,7 @@ Native endpoint tests separately verify captured requests, all three IDs,
 complete replies, duplicate names, invalid input and ordinary requests.
 
 The portable suite is required in browser CI. Schema and contracts remain
-unchanged. Ordinary requests use in-memory groups. Production capture and durable
-history remain pending. Other namespace service aliases retain their existing
+unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md). Other namespace service aliases retain their existing
 boundaries, and namespace listing and lookup remain reads.
 
 ## HTTP card positions, assignments and stacking
@@ -432,8 +427,8 @@ cover no-op history, SQL refusal, later-batch rollback, capture publication and
 deferred commit failure with fresh attempts. Separate endpoint tests verify
 captured requests, stored positions, stacking replies and HTTP compatibility.
 The portable suite is required in browser CI. Request bodies do not select
-recording hooks. Schema and contracts remain unchanged. Ordinary requests use
-in-memory groups. Production capture and durable history remain pending.
+recording hooks. Schema and contracts remain unchanged. Unenrolled requests use
+in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP card namespace moves
 
@@ -467,8 +462,7 @@ deferred commit and later-batch failures roll back with fresh attempts. Native
 endpoint tests separately verify actual captured requests, bound IDs, matching
 targets, replies and HTTP compatibility. The portable suite is required in browser
 CI. Request bodies do not select recording hooks. Schema and contracts remain
-unchanged. Ordinary requests use in-memory groups. Production capture and durable
-history remain pending.
+unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP card creation
 
@@ -506,8 +500,7 @@ separately verify captured requests, automatic storage, real pin completion and
 HTTP compatibility. Existing resource, creation and upload completion suites
 remain required. The portable suite is required in browser CI. Request bodies
 do not select recording hooks, local callbacks or clocks. Schema and contracts
-remain unchanged. Ordinary requests use in-memory groups. Production capture,
-durable history and managed-image history integration remain pending.
+remain unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP card deletions
 
@@ -532,9 +525,8 @@ full-ID replay, owned inputs and callbacks, validation and rollback after SQL,
 entry, completion, publication and deferred commit failures. Host tests cover
 shared image references, retained history, cleanup retries and replay without file
 work. Endpoint tests verify both recorded roots and HTTP replies. The portable
-suite is required in browser CI. Ordinary requests use in-memory groups.
-Production capture, durable history and managed-image history integration remain
-pending.
+suite is required in browser CI. Unenrolled requests use in-memory groups.
+Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP card updates
 
@@ -572,9 +564,8 @@ publication and deferred commit failures permit fresh attempts after rollback.
 Native endpoint tests separately verify captured requests, field edits, refit
 replies, real upload-pin completion and HTTP compatibility. The portable suite is
 required in browser CI. Request bodies do not select recording hooks, local
-callbacks or clocks. Schema and contracts remain unchanged. Ordinary requests
-use in-memory groups. Production capture, durable history and managed-image
-history integration remain pending.
+callbacks or clocks. Schema and contracts remain unchanged. Unenrolled requests
+use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP card splitting
 
@@ -612,8 +603,7 @@ publication and deferred commit failures permit fresh attempts after rollback.
 Native endpoint tests separately verify captured requests, IDs, the shared clock,
 complete replies and HTTP compatibility. The portable suite is required in
 browser CI. Request bodies do not select recording hooks or clocks. Schema and
-contracts remain unchanged. Ordinary requests use in-memory groups. Production
-capture and durable history remain pending.
+contracts remain unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## CLI taskspace creation with exact names
 
@@ -650,7 +640,7 @@ compensation and retained command behavior. Native claim tests cover implicit an
 explicit creation options, scoped and scope-free labels, and rollback of creation
 or compensation publication without options. Packed public consumer checks exercise
 types, libsql and WASM execution and replay. The portable suite is required in
-browser CI. Production capture and durable history remain pending.
+browser CI. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP taskspace creation and claim compensation
 
@@ -680,8 +670,8 @@ pending evidence with the existing recovery response.
 Failures during initial SQL, local intent, publication or commit leave no shared
 identity or pending intent and touch no disk. Failed directory work retains any
 partial files. Shared replay performs only the recorded creation or removal and
-leaves destination journals, paths and attachments untouched. Ordinary calls use
-in-memory groups. Production capture and durable history remain pending.
+leaves destination journals, paths and attachments untouched. Unenrolled calls use
+in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 Native and Node WASM tests cover exact rows, local authorities, owned input and
 callbacks, detached result dates, epoch-zero clocks, replay and rollback with fresh
@@ -689,8 +679,7 @@ attempts. Native HTTP tests capture creation and compensation, check disk orderi
 and verify retained evidence after failed compensation. Native claim tests cover
 concurrent edits, linked cards and an already-deleted namespace. The portable suite
 is required in browser CI. CLI scope-free and exact-name creation uses its
-[version 7 boundary](#cli-taskspace-creation-with-exact-names). Production capture
-remains pending.
+[version 7 boundary](#cli-taskspace-creation-with-exact-names). Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## Reviewed taskspace move recovery
 
@@ -723,7 +712,7 @@ native and Node WASM and remain required in browser CI. Layout recovery continue
 to update only local paths and its journal in a local transaction.
 HTTP creation uses its [claim preparation and compensation actions](#http-taskspace-creation-and-claim-compensation).
 CLI creation uses its [version 7 boundary](#cli-taskspace-creation-with-exact-names).
-Production capture attribution remains pending.
+Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP managed taskspace rename
 
@@ -756,7 +745,7 @@ portable suite is required in browser CI. Completed moves also support
 [reviewed recovery](#reviewed-taskspace-move-recovery). HTTP creation uses its
 [claim preparation and compensation actions](#http-taskspace-creation-and-claim-compensation).
 CLI creation uses its [version 7 boundary](#cli-taskspace-creation-with-exact-names).
-Production capture attribution remains pending.
+Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## Reviewed taskspace removal recovery
 
@@ -787,7 +776,7 @@ removal tests cover the shared action and callback boundary on native and Node
 WASM and remain required in browser CI. Completed moves use
 [reviewed move recovery](#reviewed-taskspace-move-recovery), while layout recovery
 remains local-only. CLI creation uses its [version 7 boundary](#cli-taskspace-creation-with-exact-names).
-Production capture attribution remains pending.
+Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP managed taskspace deletion
 
@@ -821,7 +810,7 @@ Existing journal, directory, recovery and layout suites cover retained host
 behavior. The portable suite is required in browser CI. Removal confirmation also supports [reviewed recovery](#reviewed-taskspace-removal-recovery).
 Managed renames use their [journaled confirmation action](#http-managed-taskspace-rename).
 CLI creation uses its [version 7 boundary](#cli-taskspace-creation-with-exact-names).
-Production capture attribution remains pending.
+Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP taskspace labels with retained directories
 
@@ -875,7 +864,7 @@ SQL, publication and deferred commit failures roll back the complete attempt and
 permit a fresh retry. Native endpoint tests record both directory outcomes and
 verify retained files. The portable suite is required in browser CI. Managed
 directory deletion uses its [journaled confirmation action](#http-managed-taskspace-deletion).
-Production capture and durable history remain pending.
+Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## Database-only taskspace services
 
@@ -897,11 +886,10 @@ authorities. A recorded epoch-zero taskspace clock remains valid.
 Native and Node WASM tests cover exact rows and replies, bindings, shared replay,
 owned requests, validation, local authorities and rollback after SQL, capture-hook,
 publication and deferred commit failures with fresh attempts. The portable suite
-is required in browser CI. Ordinary calls use in-memory groups. The separate HTTP
+is required in browser CI. Unenrolled calls use in-memory groups. The separate HTTP
 label workflow retains its atomic local reply reader. Directory creation,
 confirmation, compensation and recovery retain their existing host journals and
-still need production action attribution. Production capture and durable history
-remain pending.
+still need production action attribution. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP taskspace labels
 
@@ -930,9 +918,8 @@ clock binding, no-op labels, exact local metadata and unrelated historical rows,
 owned preparation and rollback with fresh attempts. Native endpoint tests also
 cover queued recording ownership, unchanged marker and file bytes, concurrent
 editor writes and failed reply reads with captured history. The portable suite
-is required in browser CI. Ordinary requests use a UUIDv7 root and an in-memory
-group. Trusted hosts can supply complete recording hooks. Production capture
-and durable history remain pending.
+is required in browser CI. Unenrolled requests use a UUIDv7 root and an in-memory
+group. Trusted hosts can supply complete recording hooks. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## CLI taskspace scan cleanup
 
@@ -953,7 +940,7 @@ namespaces. The shared service removes the selected record and clears linked
 cards through foreign keys without reading historical timestamps. Local
 attachments, observations, files, scopes and other shared rows remain. An
 already-absent taskspace succeeds and still records one execution. Pruning binds
-no entity IDs, child IDs or clocks. Ordinary calls use a UUIDv7 root and an
+no entity IDs, child IDs or clocks. Unenrolled calls use a UUIDv7 root and an
 in-memory group.
 
 Each prune commits separately, preserving the scan's existing partial-progress
@@ -967,8 +954,7 @@ no-op history, replay, nested composition, contract compatibility, owned inputs
 and hooks, and SQL, capture and deferred commit rollback with fresh attempts.
 The portable suite is required in browser CI. CLI subprocess tests verify
 unplaced cleanup without namespaces, retained directories and observations,
-card-link cleanup, partial progress and reattachment. Production capture remains
-pending.
+card-link cleanup, partial progress and reattachment. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## CLI taskspace scan reattachment
 
@@ -998,8 +984,8 @@ commit, and a failed rewrite reports a warning while retaining the saved record.
 Version 6 initially supports schema 39 and inherits the earlier intents.
 Contracts 1–5 retain their existing meanings and reject reattachment. The public
 action entry exposes version 6 service and composition factories and their types.
-The schema and dump format remain unchanged. Ordinary CLI calls use UUIDv7 roots
-and in-memory groups. Production capture remains pending.
+The schema and dump format remain unchanged. Unenrolled CLI calls use UUIDv7 roots
+and in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 Native and Node WASM tests cover exact identity, shared clocks, owned inputs and
 callbacks, local authorities, replay, nested composition, contract compatibility
@@ -1031,8 +1017,9 @@ server launch. They verify temporary cleanup after setup interruption or seed
 failure and unchanged bytes in the persistent database. Existing CLI
 output and temporary-database routing remain intact.
 
-Ordinary startup uses in-memory groups. Restartable workspace initialization,
-production capture and baseline activation remain separate work.
+Unenrolled startup uses in-memory groups. Restartable workspace initialization
+and baseline activation remain in phase 4. Enrolled managed workspaces use the
+production capture host.
 
 ## CLI namespace creation and defaults
 
@@ -1057,7 +1044,7 @@ partition or layer insertion leaves no partial namespace. Fresh retries use
 fresh bindings. The fixed capture gate requires the portable suite in browser
 CI.
 
-Ordinary workspaces use in-memory groups. Trusted capture adapters can supply
+Unenrolled workspaces use in-memory groups. Trusted capture adapters can supply
 fresh bindings and all persistence hooks. Production capture routing and
 managed-image history integration remain pending.
 
@@ -1091,8 +1078,7 @@ SQL, local work, capture, allocation and deferred commit failures roll back with
 fresh retries. Native filesystem tests cover images across partitions, foreign
 references, archived images, retained protection, queue failures, memory mode and
 shared replay with unchanged image bytes and requests. The portable suite is
-required in browser CI. Ordinary calls use in-memory groups. Production capture
-and managed-image history integration remain pending.
+required in browser CI. Unenrolled calls use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## CLI layer movement
 
@@ -1108,12 +1094,11 @@ the layer or changing the default namespace cannot redirect the recorded move.
 Reader refusals allocate no child IDs. Failed SQL, capture completion or commit
 rolls back the reorder and its history together.
 
-Ordinary workspaces use a fresh in-memory action group. The command preserves its
+Unenrolled workspaces use a fresh in-memory action group. The command preserves its
 existing output and leaves production capture enrollment separate. Existing
 capture adapters can pass a recording ID, fresh bindings and all three persistence
-hooks to the helper. Workspaces with persistent guards require those hooks.
-Production CLI capture routing and the remaining `composeWrite` caller migration
-are still pending.
+hooks to the helper. The managed host supplies capture after explicit enrollment.
+Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 Native and Node WASM tests cover reference resolution, rollback, immutable request
 and hook ownership, and replay after names and defaults change. The fixed adapter
@@ -1142,9 +1127,8 @@ WASM tests cover exact card timestamps, local attachments, storage, glue,
 immutable requests and hooks, replay and SQL, capture and deferred commit
 rollback. The fixed capture gate requires the portable suite in browser CI.
 
-Ordinary workspaces use in-memory groups. Trusted recording adapters can supply
-fresh bindings and all persistence hooks. Production capture routing remains
-pending.
+Unenrolled workspaces use in-memory groups. Trusted recording adapters can supply
+fresh bindings and all persistence hooks. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## CLI scope changes
 
@@ -1178,9 +1162,8 @@ and deferred commit failures roll back shared rows and captured history together
 Successful no-op membership changes still record their child execution.
 
 Scope and layer helpers share recording setup in `cli/lib/reference-action.ts`.
-Ordinary workspaces execute in-memory groups. Supplying a recording ID, fresh
-bindings and all three persistence hooks enables prototype capture. Production
-capture routing remains pending. Native and Node WASM tests cover these paths,
+Unenrolled workspaces execute in-memory groups. Supplying a recording ID, fresh
+bindings and all three persistence hooks enables prototype capture. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md). Native and Node WASM tests cover these paths,
 and the fixed capture gate requires the portable scope suite in browser CI.
 
 ## CLI warp and inventory creation
@@ -1206,8 +1189,7 @@ still supply their own recording bindings and all three persistence hooks.
 Native and Node WASM tests cover creation, replay, rollback, owned request fields,
 context and hooks, and ordering alongside legacy record writes under a fixed
 clock. The fixed capture gate requires this portable suite in browser CI.
-Ordinary workspaces use in-memory groups. Production capture routing remains
-pending.
+Unenrolled workspaces use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## CLI warp and inventory changes
 
@@ -1230,7 +1212,7 @@ cover these paths, and the fixed capture gate requires the portable suite in
 browser CI.
 
 The helpers share `cli/lib/reference-action.ts` setup with layer and scope
-commands. Ordinary workspaces use in-memory groups. Prototype capture requires
+commands. Unenrolled workspaces use in-memory groups. Prototype capture requires
 a recording ID, fresh bindings and all three persistence hooks. Production
 capture routing remains separate work.
 
@@ -1259,8 +1241,8 @@ metadata and captured history unchanged.
 
 Native and Node WASM tests cover these paths, no-op storage, ambiguous replay
 references, glue cleanup and placement results. The fixed capture gate includes
-this portable suite in browser CI. Ordinary workspaces use in-memory groups.
-Production capture routing remains pending.
+this portable suite in browser CI. Unenrolled workspaces use in-memory groups.
+Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## CLI JSON import
 
@@ -1304,7 +1286,7 @@ and uses the existing repair service. It clears legacy half placements, moves
 overlapping cards and removes stored cards from glue groups while preserving
 card timestamps and local metadata.
 
-The root allocates no entity IDs, child IDs or clock bindings. Ordinary calls
+The root allocates no entity IDs, child IDs or clock bindings. Unenrolled calls
 use a UUIDv7 root and return an in-memory group. A no-op still executes the root
 with the same request and an empty generated map. Trusted adapters can supply
 fresh bindings and all capture hooks. Replay runs the explicit repair against
@@ -1356,10 +1338,9 @@ entry and stays outside the serialized child and replay. SQL, local completion,
 publication and commit failures roll back card changes and upload completion
 together. Other local timestamps and unrelated upload pins remain unchanged.
 
-Ordinary workspaces use in-memory groups. Image commands retain their existing
+Unenrolled workspaces use in-memory groups. Image commands retain their existing
 upload and cleanup workflows around this database step, including upload
-completion before later deletion can remove image bytes. Production capture
-and managed-image history integration remain pending.
+completion before later deletion can remove image bytes. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## CLI batch card creation
 
@@ -1390,8 +1371,7 @@ reads, changed defaults and layer names, exact existing timestamps, retained
 local metadata, owned inputs and hooks, and nested composition. Invalid fragments,
 inventory overflow, failed allocations, SQL, scope membership, capture and deferred
 commit failures roll back the whole batch. Browser execution of the portable
-suite is required in CI. Ordinary CLI calls use in-memory groups. Production
-capture routing remains pending.
+suite is required in CI. Unenrolled CLI calls use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## CLI card deletion
 
@@ -1423,8 +1403,8 @@ changed defaults, reversed reads, exact retained timestamps, local metadata,
 owned inputs and callbacks, and rollback with fresh attempts. Native host tests
 also cover last-reference deletion, archived images, retained manifests, memory
 mode, queue failures and replay with unchanged local image bytes and requests.
-The portable suite is required in browser CI. Ordinary CLI calls use in-memory
-groups. Production capture and managed-image history integration remain pending.
+The portable suite is required in browser CI. Unenrolled CLI calls use in-memory
+groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## CLI card layer and partition assignment
 
@@ -1449,8 +1429,8 @@ invoking getters. SQL, capture completion and deferred commit failures roll back
 rows and history together. Service failures retain the existing CLI messages.
 
 Native and Node WASM tests cover these paths and no-op capture. The fixed capture
-gate requires the portable assignment suite in browser CI. Ordinary workspaces
-use in-memory groups. Production capture routing remains pending.
+gate requires the portable assignment suite in browser CI. Unenrolled workspaces
+use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## CLI card position and text changes
 
@@ -1476,9 +1456,8 @@ errors retain their own messages. Inventory refit refusals keep the existing CLI
 message and roll back the text change.
 
 Native and Node WASM tests cover these paths and no-op capture. The fixed capture
-gate requires the portable suite in browser CI. Ordinary workspaces use
-in-memory groups. Production capture and managed-image retention routing remain
-separate integration work.
+gate requires the portable suite in browser CI. Unenrolled workspaces use
+in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 Text edits use the same host-local upload completion boundary as
 [card creation](#cli-card-creation). Upload completion commits with the shared
@@ -1511,8 +1490,7 @@ behavior. Capture-hook errors keep their own messages.
 Native and Node WASM tests cover legacy bindings, multiple-name creation,
 reference-independent replay, owned inputs and hooks, and SQL, allocation,
 capture and deferred commit rollback with fresh retries. The portable suite is
-required in browser CI. Ordinary workspaces use in-memory groups. Production
-capture routing remains pending.
+required in browser CI. Unenrolled workspaces use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## CLI glue and list alignment
 
@@ -1543,8 +1521,8 @@ updates preserve exact card timestamps and local attachments. The existing
 refuse atomically, while aligned writes at the limit use bounded statements.
 
 Native and Node WASM tests cover these paths. The fixed capture gate includes
-the portable glue suite in browser CI. Ordinary workspaces use in-memory groups.
-Production capture routing remains pending.
+the portable glue suite in browser CI. Unenrolled workspaces use in-memory groups.
+Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## Verify composition
 
@@ -1556,5 +1534,6 @@ pnpm exec vitest run --config vitest.source.config.ts packages/kozane/src/db/api
 pnpm exec vitest run --config scripts/database-parity/vitest.config.ts packages/kozane/src/db/api/action-composition.test.ts
 ```
 
-Production log tables, application routing, caller migration, durable action
-attribution and browser capture/restoration verification remain pending.
+Production routing and durable attribution use the managed host. Run required
+CI, including Chromium, at the [P3 checkpoint](action-stamping-production-routing.md).
+Normal restoration activation remains in phase 4.

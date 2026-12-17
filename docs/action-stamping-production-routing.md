@@ -1,0 +1,98 @@
+# Phase 3 write routing
+
+Enrolled managed workspaces record shared application writes through captured
+handlers. Device-local file work uses separate journal transactions. This guide
+maps the completed P3 implementation to its production entry points and checks.
+
+Run the required CI checks after the P3 implementation checkpoint. Browser runtime
+verification runs in CI. Populated baseline initialization, normal restoration and
+migration authority remain in phase 4. Mandatory enrollment and shipping guards
+remain in phase 5.
+
+## Production boundaries
+
+| Caller                                                          | Write boundary                                                                                                                                                                                                     | Evidence                                                                                                                                                                                                                                                                   |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| HTTP resource writes                                            | `hooks.server.ts` obtains `getServiceDb`. Node service adapters prepare named roots through `service-actions.ts`. The native host publishes history and retained images in the same transaction.                   | [Managed service checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts)                                                                                                                                                                               |
+| CLI resource and system writes                                  | Workspace commands obtain `openServiceDb`. `runCliAction` routes prepared roots and compositions through the same host. Registered readers resolve references before named child dispatch.                         | [Managed CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts)                                                                                                                                                                                              |
+| JSON imports and repair                                         | Managed imports stage incoming images before a composition records shared replacement and explicit repair. Destination-local rows and authority remain local.                                                      | [Managed import checks](../packages/kozane/src/cli/enrolled-import.e2e.test.ts)                                                                                                                                                                                            |
+| Taskspace creation, label changes, removal, prune and reattach  | Shared changes use versioned action helpers. Claim, directory and attachment journals keep their own pending and confirmed evidence. Recovery records a shared root only when shared rows must change.             | [Managed lifecycle checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts), [directory recovery checks](../packages/kozane/src/lib/server/taskspace-service/recover-directory.test.ts)                                                                 |
+| File contents, directory entries, layout paths and observations | Local journal or observation transactions remain outside shared replay. Layout changes update the attachment without changing the shared taskspace label or timestamp.                                             | [File journal checks](../packages/kozane/src/lib/server/taskspace-service/file-operation.test.ts), [layout checks](../packages/kozane/src/cli/lib/taskspace-layout.test.ts), [local observation checks](../packages/kozane/src/db/api/action-workspace-enrollment.test.ts) |
+| Low-level shared records                                        | Every exported shared record writer requires its owning captured handler after enrollment. This includes compound operations, empty batches, missing targets and helpers exported through multiple public barrels. | [Record admission checks](../packages/kozane/src/db/api/action-workspace-enrollment.test.ts), [source routing audit](../packages/kozane/src/action-production-routing.test.ts)                                                                                             |
+
+The source audit follows direct and indirect record writes across leaf modules and
+barrel exports. It rejects exported writers without admission, explicit shared-row
+SQL in application modules and filesystem dependencies in portable handlers.
+Runtime admission remains necessary for arbitrary raw SQL and dynamic imports.
+Persistent guards reject unstamped shared row changes across connections.
+
+Database convenience methods do not invent a root invocation. Use the corresponding
+transaction-bound record method inside a captured handler, or use the managed
+resource services. Historical and unenrolled databases retain their ordinary
+behavior until phase 5 enables the shipping policy.
+
+The legacy JSON helper refuses local replacement after enrollment, including
+requests with explicit capture hooks. It checks under the root writer lock so
+enrollment cannot change between admission and the replacement transaction.
+Enrolled imports use the managed staging boundary instead.
+
+Image uploads, cleanup, manifests, local journals and recovery catalogs also write
+SQL. Those writes maintain local evidence rather than shared application rows.
+Their transactions retain their existing locks and commit checks. Trusted import,
+restoration and migration infrastructure has separate validation and authority
+requirements. It is not a generic composition callback.
+
+## Composition and replay
+
+Application compositions use registered readers and dispatcher calls. The callback
+can resolve references, expand a glue selection, plan positions or choose a batch.
+The root records the finalized ordered direct children with full IDs and inputs.
+Replay interprets that list without rerunning the callback or reference resolution.
+Named handlers retain their own nested execution order and generated bindings.
+
+The [composition checks](../packages/kozane/src/db/api/action-composition.test.ts)
+cover nested handlers, caught failures, reentrant input preparation, overlapping
+calls and outstanding children. The
+[execution checks](../packages/kozane/src/db/api/action-execution.test.ts) verify
+ownership, pending SQL, failure latching and rollback. The fixed adapter gate also
+runs the migrated CLI composition suites and their callback-free replay checks.
+
+The remaining `composeWrite` uses in image maintenance update local protection or
+read shared image references. Its legacy deletion callback has no application
+callers. Shared deletion commands use the recorded deletion helper and its owned
+local completion callbacks.
+
+## Filesystem separation
+
+Versions 2–8 replay taskspace lifecycle intents through shared database services.
+Those handlers refuse local paths and observation fields and do not import host
+filesystem code. Version 1 retains its historical local-only lifecycle declarations.
+All versions keep file operations local-only. Generic roots, compositions and named
+child dispatch refuse those declarations before invoking their recovery handlers.
+
+The [contract compatibility checks](../packages/kozane/src/db/api/action-contract-compatibility.test.ts)
+exercise every version. The
+[taskspace separation checks](../packages/kozane/src/db/api/action-taskspace-v2.test.ts)
+verify shared lifecycle execution without local metadata tables and restoration
+that preserves destination-local evidence. The
+[shared-only installation checks](../packages/kozane/src/db/api/shared-only-recovery-installation.test.ts)
+verify that another device receives no source directory attachments, uploads,
+pending operations or local authority.
+
+Native production checks also cover file work between shared roots and recovery
+after a directory move succeeds but captured confirmation cannot commit. The moved
+files and pending journal survive. Explicit recovery captures the shared change
+once and acknowledges later retries without adding another root.
+
+## Completion checkpoint
+
+P3-01 through P3-05 have production paths and local verification. The
+[contract inventory](action-contract-inventory.md) accounts for every registered
+kind. The source audit and portable record matrix account for shared record
+writers. Native host and CLI checks connect those contracts to the managed
+production boundary. The [fixed capture gate](action-capture-prototype.md#run-the-checks)
+verifies capture, restoration, composition and replay across the declared suites.
+
+Run required CI for this batch before continuing to P4. Preserve the full native,
+Node WASM and Chromium gate inventories. P4 and P5 remain open in the
+[completion checklist](action-stamping-tasks.md).
