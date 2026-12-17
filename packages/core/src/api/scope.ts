@@ -1,3 +1,4 @@
+import { withActionService } from "../actions/service-frame.js";
 import { boundEntityId } from "../actions/allocations.js";
 import {
   scopeTable,
@@ -163,32 +164,38 @@ export async function getScope({ db, scopeId }: GetScope): Promise<Scope | undef
 
 type AddScope = NeedsDB & { name: string };
 export async function addScope({ db, name }: AddScope): Promise<string> {
-  assertNameWithinLimit(name, "Scope name");
-  const [row] = await db
-    .insert(scopeTable)
-    .values({ id: boundEntityId(db, "scope"), name })
-    .returning({ id: scopeTable.id });
-  return row.id;
+  return withActionService<string>(db, async () => {
+    assertNameWithinLimit(name, "Scope name");
+    const [row] = await db
+      .insert(scopeTable)
+      .values({ id: boundEntityId(db, "scope"), name })
+      .returning({ id: scopeTable.id });
+    return row.id;
+  });
 }
 
 type UpdateScopeName = NeedsScope & { name: string };
 export async function updateScopeName({ db, scopeId, name }: UpdateScopeName): Promise<void> {
-  assertNameWithinLimit(name, "Scope name");
-  const updated = await db
-    .update(scopeTable)
-    .set({ name })
-    .where(eq(scopeTable.id, scopeId))
-    .returning({ id: scopeTable.id });
-  assertFound(updated, `Scope scopeId=${scopeId}`);
+  return withActionService<void>(db, async () => {
+    assertNameWithinLimit(name, "Scope name");
+    const updated = await db
+      .update(scopeTable)
+      .set({ name })
+      .where(eq(scopeTable.id, scopeId))
+      .returning({ id: scopeTable.id });
+    assertFound(updated, `Scope scopeId=${scopeId}`);
+  });
 }
 
 type DeleteScope = NeedsDB & { scopeId: string };
 export async function deleteScope({ db, scopeId }: DeleteScope): Promise<void> {
-  const deleted = await db
-    .delete(scopeTable)
-    .where(eq(scopeTable.id, scopeId))
-    .returning({ id: scopeTable.id });
-  assertFound(deleted, `Scope scopeId=${scopeId}`);
+  return withActionService<void>(db, async () => {
+    const deleted = await db
+      .delete(scopeTable)
+      .where(eq(scopeTable.id, scopeId))
+      .returning({ id: scopeTable.id });
+    assertFound(deleted, `Scope scopeId=${scopeId}`);
+  });
 }
 
 /**
@@ -204,7 +211,9 @@ export async function deleteScopeFromNamespace({
   namespaceId: string;
   scopeId: string;
 }): Promise<boolean> {
-  return withTx(db, (tx) => deleteScopeFromNamespaceInTx({ ...fields, db: tx }));
+  return withActionService<boolean>(db, async () => {
+    return withTx(db, (tx) => deleteScopeFromNamespaceInTx({ ...fields, db: tx }));
+  });
 }
 
 export async function deleteScopeFromNamespaceInTx({
@@ -216,62 +225,64 @@ export async function deleteScopeFromNamespaceInTx({
   namespaceId: string;
   scopeId: string;
 }): Promise<boolean> {
-  const scope = await tx
-    .select({ id: scopeTable.id })
-    .from(scopeTable)
-    .where(eq(scopeTable.id, scopeId))
-    .get();
-  if (!scope) return false;
+  return withActionService<boolean>(tx, async () => {
+    const scope = await tx
+      .select({ id: scopeTable.id })
+      .from(scopeTable)
+      .where(eq(scopeTable.id, scopeId))
+      .get();
+    if (!scope) return false;
 
-  const namespaceCardSubq = tx
-    .select({ id: cardTable.id })
-    .from(cardTable)
-    .innerJoin(
-      partitionTable,
-      and(
-        eq(cardTable.partitionId, partitionTable.id),
-        eq(partitionTable.namespaceId, namespaceId),
-      ),
-    );
-  await tx
-    .delete(scopeRelTable)
-    .where(
-      and(eq(scopeRelTable.scopeId, scopeId), inArray(scopeRelTable.cardId, namespaceCardSubq)),
-    );
+    const namespaceCardSubq = tx
+      .select({ id: cardTable.id })
+      .from(cardTable)
+      .innerJoin(
+        partitionTable,
+        and(
+          eq(cardTable.partitionId, partitionTable.id),
+          eq(partitionTable.namespaceId, namespaceId),
+        ),
+      );
+    await tx
+      .delete(scopeRelTable)
+      .where(
+        and(eq(scopeRelTable.scopeId, scopeId), inArray(scopeRelTable.cardId, namespaceCardSubq)),
+      );
 
-  // Remove this board's frames with its memberships so polling does not return the scope
-  // again.
-  await tx
-    .delete(scopeAreaTable)
-    .where(and(eq(scopeAreaTable.scopeId, scopeId), eq(scopeAreaTable.namespaceId, namespaceId)));
+    // Remove this board's frames with its memberships so polling does not return the scope
+    // again.
+    await tx
+      .delete(scopeAreaTable)
+      .where(and(eq(scopeAreaTable.scopeId, scopeId), eq(scopeAreaTable.namespaceId, namespaceId)));
 
-  const stillHasCards = await tx
-    .select({ cardId: scopeRelTable.cardId })
-    .from(scopeRelTable)
-    .where(eq(scopeRelTable.scopeId, scopeId))
-    .get();
+    const stillHasCards = await tx
+      .select({ cardId: scopeRelTable.cardId })
+      .from(scopeRelTable)
+      .where(eq(scopeRelTable.scopeId, scopeId))
+      .get();
 
-  const stillHasTaskspaces = stillHasCards
-    ? undefined
-    : await tx
-        .select({ id: taskspaceTable.id })
-        .from(taskspaceTable)
-        .where(eq(taskspaceTable.scopeId, scopeId))
-        .get();
-
-  // Frames on other boards keep the scope alive.
-  const stillHasAreas =
-    stillHasCards || stillHasTaskspaces
+    const stillHasTaskspaces = stillHasCards
       ? undefined
       : await tx
-          .select({ id: scopeAreaTable.id })
-          .from(scopeAreaTable)
-          .where(eq(scopeAreaTable.scopeId, scopeId))
+          .select({ id: taskspaceTable.id })
+          .from(taskspaceTable)
+          .where(eq(taskspaceTable.scopeId, scopeId))
           .get();
 
-  if (!stillHasCards && !stillHasTaskspaces && !stillHasAreas) {
-    await tx.delete(scopeTable).where(eq(scopeTable.id, scopeId));
-  }
+    // Frames on other boards keep the scope alive.
+    const stillHasAreas =
+      stillHasCards || stillHasTaskspaces
+        ? undefined
+        : await tx
+            .select({ id: scopeAreaTable.id })
+            .from(scopeAreaTable)
+            .where(eq(scopeAreaTable.scopeId, scopeId))
+            .get();
 
-  return true;
+    if (!stillHasCards && !stillHasTaskspaces && !stillHasAreas) {
+      await tx.delete(scopeTable).where(eq(scopeTable.id, scopeId));
+    }
+
+    return true;
+  });
 }

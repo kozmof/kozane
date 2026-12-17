@@ -1,3 +1,4 @@
+import { withActionService } from "../actions/service-frame.js";
 import { boundEntityId } from "../actions/allocations.js";
 import { warpTable } from "../schema.js";
 import { and, asc, eq } from "drizzle-orm";
@@ -30,11 +31,13 @@ export async function getAllWorkspaceWarps({ db }: NeedsReader): Promise<Warp[]>
 type AddWarp = NeedsNamespace & { posX: number; posY: number };
 
 export async function addWarp({ db, namespaceId, posX, posY }: AddWarp): Promise<Warp> {
-  const [row] = await db
-    .insert(warpTable)
-    .values({ id: boundEntityId(db, "warp"), namespaceId, posX, posY })
-    .returning();
-  return row;
+  return withActionService<Warp>(db, async () => {
+    const [row] = await db
+      .insert(warpTable)
+      .values({ id: boundEntityId(db, "warp"), namespaceId, posX, posY })
+      .returning();
+    return row;
+  });
 }
 
 type MoveWarp = NeedsNamespaceWarp & { posX: number; posY: number };
@@ -43,23 +46,27 @@ type MoveWarp = NeedsNamespaceWarp & { posX: number; posY: number };
  * Move a warp and return the stored row so the caller can display its saved position.
  */
 export async function moveWarp({ db, namespaceId, warpId, posX, posY }: MoveWarp): Promise<Warp> {
-  // Check namespace ownership even though the ID is unique.
-  const updated = await db
-    .update(warpTable)
-    .set({ posX, posY })
-    .where(and(eq(warpTable.namespaceId, namespaceId), eq(warpTable.id, warpId)))
-    .returning();
-  assertFound(updated, `Warp namespaceId=${namespaceId} warpId=${warpId}`);
-  return updated[0];
+  return withActionService<Warp>(db, async () => {
+    // Check namespace ownership even though the ID is unique.
+    const updated = await db
+      .update(warpTable)
+      .set({ posX, posY })
+      .where(and(eq(warpTable.namespaceId, namespaceId), eq(warpTable.id, warpId)))
+      .returning();
+    assertFound(updated, `Warp namespaceId=${namespaceId} warpId=${warpId}`);
+    return updated[0];
+  });
 }
 
 type DeleteWarp = NeedsNamespaceWarp;
 
 export async function deleteWarp({ db, namespaceId, warpId }: DeleteWarp): Promise<void> {
-  // Check namespace ownership even though the warp ID is unique.
-  const deleted = await db
-    .delete(warpTable)
-    .where(and(eq(warpTable.namespaceId, namespaceId), eq(warpTable.id, warpId)))
-    .returning({ id: warpTable.id });
-  assertFound(deleted, `Warp namespaceId=${namespaceId} warpId=${warpId}`);
+  return withActionService<void>(db, async () => {
+    // Check namespace ownership even though the warp ID is unique.
+    const deleted = await db
+      .delete(warpTable)
+      .where(and(eq(warpTable.namespaceId, namespaceId), eq(warpTable.id, warpId)))
+      .returning({ id: warpTable.id });
+    assertFound(deleted, `Warp namespaceId=${namespaceId} warpId=${warpId}`);
+  });
 }

@@ -9,6 +9,7 @@ import {
   type DB,
   type Tx,
   type DatabaseHandle,
+  records,
 } from "../../../../core/src/database.js";
 import {
   enrollEmptyActionWorkspace,
@@ -138,6 +139,232 @@ function failedCommit(db: DB, failure: Error) {
       }),
   });
 }
+
+function recordCase<A extends { db: DB | Tx }>(
+  name: string,
+  write: (args: A) => Promise<unknown>,
+  input: Omit<A, "db">,
+  boundary: "database" | "transaction" = "transaction",
+) {
+  return { name, boundary, run: (db: DB | Tx) => write({ ...input, db } as A) };
+}
+const structuralWrites = [
+  recordCase("namespace.addNamespace", records.namespace.addNamespace, { name: "New" }),
+  recordCase(
+    "namespace.createNamespace",
+    records.namespace.createNamespace,
+    { name: "New" },
+    "database",
+  ),
+  recordCase("namespace.createNamespaceInTx", records.namespace.createNamespaceInTx, {
+    name: "New",
+  }),
+  recordCase(
+    "namespace.setDefaultNamespace",
+    records.namespace.setDefaultNamespace,
+    { namespaceId: "n" },
+    "database",
+  ),
+  recordCase("namespace.setDefaultNamespaceInTx", records.namespace.setDefaultNamespaceInTx, {
+    namespaceId: "n",
+  }),
+  recordCase(
+    "namespace.deleteNamespace",
+    records.namespace.deleteNamespace,
+    { namespaceId: "n" },
+    "database",
+  ),
+  recordCase("namespace.deleteNamespaceInTx", records.namespace.deleteNamespaceInTx, {
+    namespaceId: "n",
+  }),
+  recordCase("namespace.updateNamespaceName", records.namespace.updateNamespaceName, {
+    namespaceId: "n",
+    name: "New",
+  }),
+  recordCase("partition.addPartition", records.partition.addPartition, {
+    namespaceId: "n",
+    name: "New",
+  }),
+  recordCase(
+    "partition.deletePartitionCascadingInTx",
+    records.partition.deletePartitionCascadingInTx,
+    { namespaceId: "n", partitionId: "p" },
+  ),
+  recordCase("partition.updatePartitionName", records.partition.updatePartitionName, {
+    namespaceId: "n",
+    partitionId: "p",
+    name: "New",
+  }),
+  recordCase("layer.addLayer", records.layer.addLayer, { namespaceId: "n", name: "New" }),
+  recordCase("layer.deleteLayerCascadingInTx", records.layer.deleteLayerCascadingInTx, {
+    namespaceId: "n",
+    layerId: "l",
+  }),
+  recordCase(
+    "layer.reorderLayers",
+    records.layer.reorderLayers,
+    { namespaceId: "n", layerIds: [] },
+    "database",
+  ),
+  recordCase("layer.reorderLayersInTx", records.layer.reorderLayersInTx, {
+    namespaceId: "n",
+    layerIds: [],
+  }),
+  recordCase("layer.updateLayerName", records.layer.updateLayerName, {
+    namespaceId: "n",
+    layerId: "l",
+    name: "New",
+  }),
+  recordCase("scope.addScope", records.scope.addScope, { name: "New" }),
+  recordCase("scope.updateScopeName", records.scope.updateScopeName, { scopeId: "s", name: "New" }),
+  recordCase("scope.deleteScope", records.scope.deleteScope, { scopeId: "s" }),
+  recordCase(
+    "scope.deleteScopeFromNamespace",
+    records.scope.deleteScopeFromNamespace,
+    { namespaceId: "n", scopeId: "s" },
+    "database",
+  ),
+  recordCase("scope.deleteScopeFromNamespaceInTx", records.scope.deleteScopeFromNamespaceInTx, {
+    namespaceId: "n",
+    scopeId: "s",
+  }),
+  recordCase("scopeArea.addScopeArea", records.scopeArea.addScopeArea, {
+    namespaceId: "n",
+    scopeId: "s",
+    posX: 0,
+    posY: 0,
+    width: 100,
+    height: 100,
+  }),
+  recordCase("scopeArea.moveScopeArea", records.scopeArea.moveScopeArea, {
+    namespaceId: "n",
+    scopeId: "s",
+    areaId: "a",
+    posX: 0,
+    posY: 0,
+    width: 100,
+    height: 100,
+  }),
+  recordCase("scopeArea.deleteScopeArea", records.scopeArea.deleteScopeArea, {
+    namespaceId: "n",
+    scopeId: "s",
+    areaId: "a",
+  }),
+  recordCase("warp.addWarp", records.warp.addWarp, { namespaceId: "n", posX: 0, posY: 0 }),
+  recordCase("warp.moveWarp", records.warp.moveWarp, {
+    namespaceId: "n",
+    warpId: "w",
+    posX: 0,
+    posY: 0,
+  }),
+  recordCase("warp.deleteWarp", records.warp.deleteWarp, { namespaceId: "n", warpId: "w" }),
+];
+
+it("accounts for every structural record writer in the admission checks", () => {
+  const families = ["namespace", "partition", "layer", "scope", "scopeArea", "warp"] as const;
+  expect(structuralWrites.map(({ name }) => name).sort()).toEqual(
+    families
+      .flatMap((family) =>
+        Object.keys(records[family])
+          .filter((method) => !method.startsWith("get"))
+          .map((method) => `${family}.${method}`),
+      )
+      .sort(),
+  );
+});
+
+it.each(structuralWrites)(
+  "requires capture before $name can validate, write or return early",
+  async ({ run, boundary }) => {
+    const f = await fixture();
+    await enrollEmptyActionWorkspace(f.db, identity);
+    const before = await state(f.db);
+    const pending = boundary === "database" ? run(f.db) : withTx(f.db, run);
+    await expect(pending).rejects.toMatchObject({ code: "action-scope-required" });
+    expect(await state(f.db)).toEqual(before);
+    await markers(f.db);
+  },
+);
+
+it("refuses caught no-effect record calls inside an uncaptured group", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  const before = await state(f.db);
+  const options = f.options("uncaptured-record", {
+    work: async (db) => {
+      await expect(
+        records.scope.deleteScopeFromNamespaceInTx({ db, namespaceId: "n", scopeId: "missing" }),
+      ).rejects.toMatchObject({ code: "action-scope-required" });
+    },
+  });
+  const { enter: _enter, leave: _leave, complete: _complete, ...uncaptured } = options;
+  await expect(runActionGroup({ db: f.db, ...uncaptured })).rejects.toMatchObject({
+    code: "action-scope-required",
+  });
+  expect(await state(f.db)).toEqual(before);
+  await markers(f.db);
+});
+
+it("rolls back earlier record writes when validation failure is caught in a captured handler", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  const before = await state(f.db);
+  await expect(
+    f.run("invalid-record", {
+      work: async (db) => {
+        await records.namespace.addNamespace({ db, name: "Earlier" });
+        await expect(
+          records.layer.addLayer({ db, namespaceId: "n", name: "x".repeat(1001) }),
+        ).rejects.toThrow("Layer name");
+      },
+    }),
+  ).rejects.toThrow("Layer name");
+  expect(await state(f.db)).toEqual(before);
+  await markers(f.db);
+  const result = await f.run("retry-record", {
+    work: (db) => records.namespace.createNamespaceInTx({ db, name: "Retry" }),
+  });
+  expect(
+    (await f.db.values(sql`SELECT name FROM namespace WHERE id=${String(result.result)}`)).map(
+      (row) => Array.from(row),
+    ),
+  ).toEqual([["Retry"]]);
+});
+
+it("admits no-effect record calls in captured handlers and ordinary unenrolled transactions", async () => {
+  const f = await fixture();
+  const run = (db: Tx) =>
+    records.scope.deleteScopeFromNamespaceInTx({ db, namespaceId: "n", scopeId: "missing" });
+  expect(await withTx(f.db, run)).toBe(false);
+  await enrollEmptyActionWorkspace(f.db, identity);
+  expect((await f.run("empty-record", { work: run })).result).toBe(false);
+  expect(await f.db.values(sql`SELECT 1 FROM action_effect`)).toEqual([]);
+  await markers(f.db);
+});
+
+it("owns structural allocation paths before enrollment admission yields", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  const group = await f.run("owned-record-paths", {
+    work: async (db) => {
+      const namespaceId = await records.namespace.addNamespace({ db, name: "Workspace" });
+      for (const [family, write] of [
+        ["layer", records.layer.addLayer],
+        ["partition", records.partition.addPartition],
+      ] as const) {
+        const allocationPath = [`original-${family}`];
+        const pending = write({ db, namespaceId, name: family, allocationPath });
+        allocationPath[0] = `changed-${family}`;
+        await pending;
+      }
+    },
+  });
+  const generated = JSON.stringify(group.generated);
+  expect(generated).toContain("original-layer");
+  expect(generated).toContain("original-partition");
+  expect(generated).not.toContain("changed-");
+  await markers(f.db);
+});
 async function refused(pending: Promise<unknown>, message: string) {
   let failure: unknown;
   try {

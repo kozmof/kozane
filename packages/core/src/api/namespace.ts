@@ -1,3 +1,4 @@
+import { withActionService } from "../actions/service-frame.js";
 import { boundEntityId } from "../actions/allocations.js";
 import { partitionTable, cardTable, glueRelTable, namespaceTable } from "../schema.js";
 import { and, asc, eq } from "drizzle-orm";
@@ -24,18 +25,22 @@ export async function getNamespace({
 
 type AddNamespace = NeedsDB & { name: string; isDefault?: boolean };
 export async function addNamespace({ db, name, isDefault = false }: AddNamespace): Promise<string> {
-  assertNameWithinLimit(name, "Namespace name");
-  const [row] = await db
-    .insert(namespaceTable)
-    .values({ id: boundEntityId(db, "namespace"), name, isDefault })
-    .returning({ id: namespaceTable.id });
-  return row.id;
+  return withActionService<string>(db, async () => {
+    assertNameWithinLimit(name, "Namespace name");
+    const [row] = await db
+      .insert(namespaceTable)
+      .values({ id: boundEntityId(db, "namespace"), name, isDefault })
+      .returning({ id: namespaceTable.id });
+    return row.id;
+  });
 }
 
 type CreateNamespace = { db: DB; name: string; isDefault?: boolean };
 /** Create the namespace, default partition, and default layer in one transaction. */
 export async function createNamespace({ db, ...fields }: CreateNamespace): Promise<string> {
-  return withTx(db, (tx) => createNamespaceInTx({ ...fields, db: tx }));
+  return withActionService<string>(db, async () => {
+    return withTx(db, (tx) => createNamespaceInTx({ ...fields, db: tx }));
+  });
 }
 
 export async function createNamespaceInTx({
@@ -43,10 +48,12 @@ export async function createNamespaceInTx({
   name,
   isDefault = false,
 }: Omit<CreateNamespace, "db"> & { db: Tx }): Promise<string> {
-  const namespaceId = await addNamespace({ db: tx, name, isDefault });
-  await addPartition({ db: tx, namespaceId, name: DEFAULT_PARTITION_NAME, isDefault: true });
-  await addLayer({ db: tx, namespaceId, name: DEFAULT_LAYER_NAME, isDefault: true });
-  return namespaceId;
+  return withActionService<string>(tx, async () => {
+    const namespaceId = await addNamespace({ db: tx, name, isDefault });
+    await addPartition({ db: tx, namespaceId, name: DEFAULT_PARTITION_NAME, isDefault: true });
+    await addLayer({ db: tx, namespaceId, name: DEFAULT_LAYER_NAME, isDefault: true });
+    return namespaceId;
+  });
 }
 
 export async function setDefaultNamespace({
@@ -56,7 +63,9 @@ export async function setDefaultNamespace({
   db: DB;
   namespaceId: string;
 }): Promise<void> {
-  return withTx(db, (tx) => setDefaultNamespaceInTx({ db: tx, namespaceId }));
+  return withActionService<void>(db, async () => {
+    return withTx(db, (tx) => setDefaultNamespaceInTx({ db: tx, namespaceId }));
+  });
 }
 
 export async function setDefaultNamespaceInTx({
@@ -66,16 +75,18 @@ export async function setDefaultNamespaceInTx({
   db: Tx;
   namespaceId: string;
 }): Promise<void> {
-  await tx
-    .update(namespaceTable)
-    .set({ isDefault: false })
-    .where(eq(namespaceTable.isDefault, true));
-  const updated = await tx
-    .update(namespaceTable)
-    .set({ isDefault: true })
-    .where(eq(namespaceTable.id, namespaceId))
-    .returning({ id: namespaceTable.id });
-  assertFound(updated, `Namespace namespaceId=${namespaceId}`);
+  return withActionService<void>(tx, async () => {
+    await tx
+      .update(namespaceTable)
+      .set({ isDefault: false })
+      .where(eq(namespaceTable.isDefault, true));
+    const updated = await tx
+      .update(namespaceTable)
+      .set({ isDefault: true })
+      .where(eq(namespaceTable.id, namespaceId))
+      .returning({ id: namespaceTable.id });
+    assertFound(updated, `Namespace namespaceId=${namespaceId}`);
+  });
 }
 
 /** The glue groups this namespace's cards belong to, read before the cascade removes them. */
@@ -96,7 +107,9 @@ async function namespaceGlueIds(tx: Tx, namespaceId: string): Promise<string[]> 
 
 type DeleteNamespace = { db: DB; namespaceId: string };
 export async function deleteNamespace({ db, namespaceId }: DeleteNamespace): Promise<void> {
-  await withTx(db, (tx) => deleteNamespaceInTx({ db: tx, namespaceId }));
+  return withActionService<void>(db, async () => {
+    await withTx(db, (tx) => deleteNamespaceInTx({ db: tx, namespaceId }));
+  });
 }
 
 export async function deleteNamespaceInTx({
@@ -106,34 +119,36 @@ export async function deleteNamespaceInTx({
   db: Tx;
   namespaceId: string;
 }): Promise<void> {
-  const namespace = await tx
-    .select()
-    .from(namespaceTable)
-    .where(eq(namespaceTable.id, namespaceId))
-    .get();
-  assertFound(namespace ? [namespace] : [], `Namespace namespaceId=${namespaceId}`);
-
-  // Collect glue IDs before namespace deletion cascades to their members.
-  const glueIds = await namespaceGlueIds(tx, namespaceId);
-  await tx.delete(namespaceTable).where(eq(namespaceTable.id, namespaceId));
-  // Preserve surviving members of groups that span namespaces.
-  await dissolveOrphanGlueGroupsInTx({ db: tx, glueIds });
-
-  if (namespace?.isDefault) {
-    // Choose the oldest surviving namespace consistently using UUIDv7 creation order.
-    const replacement = await tx
-      .select({ id: namespaceTable.id })
+  return withActionService<void>(tx, async () => {
+    const namespace = await tx
+      .select()
       .from(namespaceTable)
-      .orderBy(asc(namespaceTable.id))
-      .limit(1)
+      .where(eq(namespaceTable.id, namespaceId))
       .get();
-    if (replacement) {
-      await tx
-        .update(namespaceTable)
-        .set({ isDefault: true })
-        .where(eq(namespaceTable.id, replacement.id));
+    assertFound(namespace ? [namespace] : [], `Namespace namespaceId=${namespaceId}`);
+
+    // Collect glue IDs before namespace deletion cascades to their members.
+    const glueIds = await namespaceGlueIds(tx, namespaceId);
+    await tx.delete(namespaceTable).where(eq(namespaceTable.id, namespaceId));
+    // Preserve surviving members of groups that span namespaces.
+    await dissolveOrphanGlueGroupsInTx({ db: tx, glueIds });
+
+    if (namespace?.isDefault) {
+      // Choose the oldest surviving namespace consistently using UUIDv7 creation order.
+      const replacement = await tx
+        .select({ id: namespaceTable.id })
+        .from(namespaceTable)
+        .orderBy(asc(namespaceTable.id))
+        .limit(1)
+        .get();
+      if (replacement) {
+        await tx
+          .update(namespaceTable)
+          .set({ isDefault: true })
+          .where(eq(namespaceTable.id, replacement.id));
+      }
     }
-  }
+  });
 }
 
 type UpdateNamespaceName = NeedsDB & { namespaceId: string; name: string };
@@ -142,11 +157,13 @@ export async function updateNamespaceName({
   namespaceId,
   name,
 }: UpdateNamespaceName): Promise<void> {
-  assertNameWithinLimit(name, "Namespace name");
-  const updated = await db
-    .update(namespaceTable)
-    .set({ name })
-    .where(eq(namespaceTable.id, namespaceId))
-    .returning({ id: namespaceTable.id });
-  assertFound(updated, `Namespace namespaceId=${namespaceId}`);
+  return withActionService<void>(db, async () => {
+    assertNameWithinLimit(name, "Namespace name");
+    const updated = await db
+      .update(namespaceTable)
+      .set({ name })
+      .where(eq(namespaceTable.id, namespaceId))
+      .returning({ id: namespaceTable.id });
+    assertFound(updated, `Namespace namespaceId=${namespaceId}`);
+  });
 }

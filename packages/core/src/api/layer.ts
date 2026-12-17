@@ -1,3 +1,4 @@
+import { withActionService } from "../actions/service-frame.js";
 import { boundEntityId } from "../actions/allocations.js";
 import { layerTable } from "../schema.js";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
@@ -55,20 +56,23 @@ export async function addLayer({
   isDefault = false,
   allocationPath = [],
 }: AddLayer): Promise<{ id: string; position: number }> {
-  assertNameWithinLimit(name, "Layer name");
-  // Compute the next position inside INSERT so concurrent creates cannot claim the same
-  // position. `addLayer` can already run inside a transaction.
-  const [row] = await db
-    .insert(layerTable)
-    .values({
-      id: boundEntityId(db, "layer", ...allocationPath),
-      namespaceId,
-      name,
-      isDefault,
-      position: sql`(SELECT COALESCE(MAX(${layerTable.position}), -1) + 1 FROM ${layerTable} WHERE ${layerTable.namespaceId} = ${namespaceId})`,
-    })
-    .returning({ id: layerTable.id, position: layerTable.position });
-  return { id: row.id, position: row.position };
+  const path = [...allocationPath];
+  return withActionService<{ id: string; position: number }>(db, async () => {
+    assertNameWithinLimit(name, "Layer name");
+    // Compute the next position inside INSERT so concurrent creates cannot claim the same
+    // position. `addLayer` can already run inside a transaction.
+    const [row] = await db
+      .insert(layerTable)
+      .values({
+        id: boundEntityId(db, "layer", ...path),
+        namespaceId,
+        name,
+        isDefault,
+        position: sql`(SELECT COALESCE(MAX(${layerTable.position}), -1) + 1 FROM ${layerTable} WHERE ${layerTable.namespaceId} = ${namespaceId})`,
+      })
+      .returning({ id: layerTable.id, position: layerTable.position });
+    return { id: row.id, position: row.position };
+  });
 }
 
 type DeleteLayerCascading = NeedsTx & { namespaceId: string; layerId: string };
@@ -83,11 +87,13 @@ export async function deleteLayerCascadingInTx({
   namespaceId,
   layerId,
 }: DeleteLayerCascading): Promise<void> {
-  const deleted = await db
-    .delete(layerTable)
-    .where(and(eq(layerTable.namespaceId, namespaceId), eq(layerTable.id, layerId)))
-    .returning({ id: layerTable.id });
-  assertFound(deleted, `Layer namespaceId=${namespaceId} layerId=${layerId}`);
+  return withActionService<void>(db, async () => {
+    const deleted = await db
+      .delete(layerTable)
+      .where(and(eq(layerTable.namespaceId, namespaceId), eq(layerTable.id, layerId)))
+      .returning({ id: layerTable.id });
+    assertFound(deleted, `Layer namespaceId=${namespaceId} layerId=${layerId}`);
+  });
 }
 
 type ReorderLayers = { db: DB; namespaceId: string; layerIds: string[] };
@@ -104,14 +110,18 @@ export type ReorderResult = { ok: true } | { ok: false; reason: ReorderRejection
  * `layerIds`. Reject mismatched lists with a reason and leave the order unchanged.
  */
 export async function reorderLayers(args: ReorderLayers): Promise<ReorderResult> {
-  return withTx(args.db, (tx) => reorderLayersInTx({ ...args, db: tx }));
+  const { db, namespaceId } = args;
+  const layerIds = [...args.layerIds];
+  return withActionService<ReorderResult>(db, async () => {
+    return withTx(db, (tx) => reorderLayersInTx({ db: tx, namespaceId, layerIds }));
+  });
 }
 export async function reorderLayersInTx({
   db: tx,
   namespaceId,
   layerIds,
 }: Omit<ReorderLayers, "db"> & { db: Tx }): Promise<ReorderResult> {
-  return (async () => {
+  return withActionService<ReorderResult>(tx, async () => {
     const existing = await getAllLayers({ db: tx, namespaceId });
     const requested = new Set(layerIds);
     if (requested.size !== layerIds.length) return { ok: false, reason: "duplicate" };
@@ -128,7 +138,7 @@ export async function reorderLayersInTx({
       })
       .where(and(eq(layerTable.namespaceId, namespaceId), inArray(layerTable.id, layerIds)));
     return { ok: true };
-  })();
+  });
 }
 
 type UpdateLayerName = NeedsNamespaceLayer & { name: string };
@@ -138,11 +148,13 @@ export async function updateLayerName({
   layerId,
   name,
 }: UpdateLayerName): Promise<void> {
-  assertNameWithinLimit(name, "Layer name");
-  const updated = await db
-    .update(layerTable)
-    .set({ name })
-    .where(and(eq(layerTable.namespaceId, namespaceId), eq(layerTable.id, layerId)))
-    .returning({ id: layerTable.id });
-  assertFound(updated, `Layer namespaceId=${namespaceId} layerId=${layerId}`);
+  return withActionService<void>(db, async () => {
+    assertNameWithinLimit(name, "Layer name");
+    const updated = await db
+      .update(layerTable)
+      .set({ name })
+      .where(and(eq(layerTable.namespaceId, namespaceId), eq(layerTable.id, layerId)))
+      .returning({ id: layerTable.id });
+    assertFound(updated, `Layer namespaceId=${namespaceId} layerId=${layerId}`);
+  });
 }

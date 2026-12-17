@@ -1,3 +1,4 @@
+import { withActionService } from "../actions/service-frame.js";
 import { boundEntityId } from "../actions/allocations.js";
 import { partitionTable, cardTable } from "../schema.js";
 import { and, asc, count, eq } from "drizzle-orm";
@@ -80,12 +81,20 @@ export async function addPartition({
   isDefault = false,
   allocationPath = [],
 }: AddPartition): Promise<string> {
-  assertNameWithinLimit(name, "Partition name");
-  const [row] = await db
-    .insert(partitionTable)
-    .values({ id: boundEntityId(db, "partition", ...allocationPath), namespaceId, name, isDefault })
-    .returning({ id: partitionTable.id });
-  return row.id;
+  const path = [...allocationPath];
+  return withActionService<string>(db, async () => {
+    assertNameWithinLimit(name, "Partition name");
+    const [row] = await db
+      .insert(partitionTable)
+      .values({
+        id: boundEntityId(db, "partition", ...path),
+        namespaceId,
+        name,
+        isDefault,
+      })
+      .returning({ id: partitionTable.id });
+    return row.id;
+  });
 }
 
 export async function getDefaultPartition({
@@ -112,11 +121,13 @@ export async function deletePartitionCascadingInTx({
   namespaceId,
   partitionId,
 }: DeletePartitionCascading): Promise<void> {
-  const deleted = await db
-    .delete(partitionTable)
-    .where(and(eq(partitionTable.namespaceId, namespaceId), eq(partitionTable.id, partitionId)))
-    .returning({ id: partitionTable.id });
-  assertFound(deleted, `Partition namespaceId=${namespaceId} partitionId=${partitionId}`);
+  return withActionService<void>(db, async () => {
+    const deleted = await db
+      .delete(partitionTable)
+      .where(and(eq(partitionTable.namespaceId, namespaceId), eq(partitionTable.id, partitionId)))
+      .returning({ id: partitionTable.id });
+    assertFound(deleted, `Partition namespaceId=${namespaceId} partitionId=${partitionId}`);
+  });
 }
 
 type UpdatePartitionName = NeedsNamespacePartition & { name: string };
@@ -126,11 +137,13 @@ export async function updatePartitionName({
   partitionId,
   name,
 }: UpdatePartitionName): Promise<void> {
-  assertNameWithinLimit(name, "Partition name");
-  const updated = await db
-    .update(partitionTable)
-    .set({ name })
-    .where(and(eq(partitionTable.namespaceId, namespaceId), eq(partitionTable.id, partitionId)))
-    .returning({ id: partitionTable.id });
-  assertFound(updated, `Partition namespaceId=${namespaceId} partitionId=${partitionId}`);
+  return withActionService<void>(db, async () => {
+    assertNameWithinLimit(name, "Partition name");
+    const updated = await db
+      .update(partitionTable)
+      .set({ name })
+      .where(and(eq(partitionTable.namespaceId, namespaceId), eq(partitionTable.id, partitionId)))
+      .returning({ id: partitionTable.id });
+    assertFound(updated, `Partition namespaceId=${namespaceId} partitionId=${partitionId}`);
+  });
 }

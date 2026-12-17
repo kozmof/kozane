@@ -107,9 +107,13 @@ on every supported adapter and production enrollment uses that verified path.
       Managed Node services and CLI roots passed all CI checks through `d2ed3ddc`.
       [Taskspace directory claims](action-workspace-enrollment.md#capture-taskspace-directory-claims)
       now capture exact-name creation through the managed host and retain separate
-      compensation roots. Native checks cover local intent, image publication and
-      commit rollback. Verify this routing in CI. Remaining record writers and
-      system callers remain open.
+      compensation roots. All required CI checks passed through `116475e2`, including
+      local intent, image publication and commit rollback.
+      [Structural record admission](action-workspace-enrollment.md#guard-structural-record-writers)
+      now covers namespace, partition, layer, scope, scope-area and warp writers,
+      including no-effect calls and caught failures. Verify these guards in CI.
+      Card, inventory, membership and glue record admission and the remaining
+      system caller audit remain open.
 - [x] P3-02 Finish production stamped import and CLI repair routing. Join the
       existing recording, history and image-retention primitives at the persistent
       host boundary and verify rollback of the complete operation.

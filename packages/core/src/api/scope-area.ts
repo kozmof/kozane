@@ -1,3 +1,4 @@
+import { withActionService } from "../actions/service-frame.js";
 import { boundEntityId } from "../actions/allocations.js";
 import { scopeAreaTable } from "../schema.js";
 import { and, asc, eq } from "drizzle-orm";
@@ -36,19 +37,21 @@ export async function addScopeArea({
   width,
   height,
 }: AddScopeArea): Promise<ScopeArea> {
-  const [row] = await db
-    .insert(scopeAreaTable)
-    .values({
-      id: boundEntityId(db, "scope_area"),
-      namespaceId,
-      scopeId,
-      posX,
-      posY,
-      width,
-      height,
-    })
-    .returning();
-  return row;
+  return withActionService<ScopeArea>(db, async () => {
+    const [row] = await db
+      .insert(scopeAreaTable)
+      .values({
+        id: boundEntityId(db, "scope_area"),
+        namespaceId,
+        scopeId,
+        posX,
+        posY,
+        width,
+        height,
+      })
+      .returning();
+    return row;
+  });
 }
 
 type MoveScopeArea = NeedsNamespaceArea & Rect;
@@ -64,19 +67,21 @@ export async function moveScopeArea({
   width,
   height,
 }: MoveScopeArea): Promise<ScopeArea> {
-  const updated = await db
-    .update(scopeAreaTable)
-    .set({ posX, posY, width, height })
-    .where(
-      and(
-        eq(scopeAreaTable.id, areaId),
-        eq(scopeAreaTable.namespaceId, namespaceId),
-        eq(scopeAreaTable.scopeId, scopeId),
-      ),
-    )
-    .returning();
-  assertFound(updated, `ScopeArea namespaceId=${namespaceId} areaId=${areaId}`);
-  return updated[0];
+  return withActionService<ScopeArea>(db, async () => {
+    const updated = await db
+      .update(scopeAreaTable)
+      .set({ posX, posY, width, height })
+      .where(
+        and(
+          eq(scopeAreaTable.id, areaId),
+          eq(scopeAreaTable.namespaceId, namespaceId),
+          eq(scopeAreaTable.scopeId, scopeId),
+        ),
+      )
+      .returning();
+    assertFound(updated, `ScopeArea namespaceId=${namespaceId} areaId=${areaId}`);
+    return updated[0];
+  });
 }
 
 /** Removing a frame preserves scope membership and other frames. */
@@ -86,15 +91,17 @@ export async function deleteScopeArea({
   scopeId,
   areaId,
 }: NeedsNamespaceArea): Promise<void> {
-  const deleted = await db
-    .delete(scopeAreaTable)
-    .where(
-      and(
-        eq(scopeAreaTable.id, areaId),
-        eq(scopeAreaTable.namespaceId, namespaceId),
-        eq(scopeAreaTable.scopeId, scopeId),
-      ),
-    )
-    .returning({ id: scopeAreaTable.id });
-  assertFound(deleted, `ScopeArea namespaceId=${namespaceId} areaId=${areaId}`);
+  return withActionService<void>(db, async () => {
+    const deleted = await db
+      .delete(scopeAreaTable)
+      .where(
+        and(
+          eq(scopeAreaTable.id, areaId),
+          eq(scopeAreaTable.namespaceId, namespaceId),
+          eq(scopeAreaTable.scopeId, scopeId),
+        ),
+      )
+      .returning({ id: scopeAreaTable.id });
+    assertFound(deleted, `ScopeArea namespaceId=${namespaceId} areaId=${areaId}`);
+  });
 }
