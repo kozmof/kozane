@@ -19,6 +19,7 @@ import { contentHash } from "./local-file-operations.js";
 import { resolveTaskspaceEntry, TaskspaceFilesError } from "./taskspace-files.js";
 import { resolveTaskspacePath, storedLocation } from "./taskspace-path.js";
 import { errorCode, pathRemainsAbsent, sameFileState } from "./fs-paths.js";
+import { TASKSPACE_MARKER_FILE } from "../taskspace-marker.js";
 
 import type { LocalFileOperationEvidence } from "../local-file-operation-evidence.js";
 
@@ -33,6 +34,7 @@ export type TaskspaceFileIntent = { requestedPath: string } & (
   | { operation: "create-directory" }
   | { operation: "remove-entry" }
   | { operation: "rename-entry"; name: string; targetPath: string }
+  | { operation: "rewrite-marker"; contentHash: string; beforeHash: string }
 );
 
 export function prepareTaskspaceFileChange(
@@ -104,6 +106,17 @@ export function parseTaskspaceFileIntent(
           typeof intent.contentHash !== "string" ||
           !/^[a-f0-9]{64}$/.test(intent.contentHash) ||
           (intent.signature !== null && typeof intent.signature !== "string")
+        )
+          return null;
+        break;
+      case "rewrite-marker":
+        fields.push("contentHash", "beforeHash");
+        if (
+          intent.requestedPath !== TASKSPACE_MARKER_FILE ||
+          typeof intent.contentHash !== "string" ||
+          !/^[a-f0-9]{64}$/.test(intent.contentHash) ||
+          typeof intent.beforeHash !== "string" ||
+          !/^[a-f0-9]{64}$/.test(intent.beforeHash)
         )
           return null;
         break;
@@ -244,7 +257,12 @@ export function inspectTaskspaceFileRecovery(
   try {
     const base = entry(baseDir);
     if (!base || base === "unsafe-path" || !base.isDirectory()) return "unsafe-path" as const;
-    const location = resolveTaskspaceEntry(baseDir, intent.requestedPath);
+    // Only the trusted marker journal can write this hidden file. Explicit recovery
+    // observes its exact hash without opening hidden paths through the editor API.
+    const location =
+      intent.operation === "rewrite-marker"
+        ? { real: join(resolve(baseDir), TASKSPACE_MARKER_FILE) }
+        : resolveTaskspaceEntry(baseDir, intent.requestedPath);
     const stored = storedLocation(root, location.real);
     if (stored.storedPath !== operation.path || stored.pathKind !== operation.pathKind)
       return "attachment-mismatch" as const;

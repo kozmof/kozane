@@ -185,18 +185,23 @@ matrix has no unexplained writer or replay path.
 
 The [verification evidence](action-workspace-recovery.md#verification) covers
 portable reconstruction, native file recovery, process interruption and the
-retained schema 48 compatibility cohort. Required CI for the completed P4 batch
-is the next checkpoint. Chromium runtime verification stays in CI. Keep P5 open
-until that checkpoint passes.
+retained schema 48 compatibility cohort. Required CI passed through `1c8c1979`
+for the completed P4 batch. Chromium runtime verification stays in CI.
 
 Done when normal enrollment, exact restoration and migration recovery use the
 validated production path and survive interruption without losing local evidence.
 
 ### 5. Record filesystem operations and protect assets
 
-- [ ] P5-01 Complete the filesystem coverage audit against
+- [x] P5-01 Complete the filesystem coverage audit against
       [local file-operation records](local-file-operations.md). Require pending and
       confirmed records with affected paths and intended hashes where applicable.
+      The [filesystem inventory](action-filesystem-coverage.md) and source audit
+      account for mutation capabilities and taskspace helper consumers. The audit
+      found an unjournaled CLI marker correction, which now records both hashes
+      and supports explicit confirmation without disk replay. Source, journal,
+      recovery and CLI reattachment checks pass locally, including failed commits
+      and preservation of newer marker bytes.
 - [ ] P5-02 Integrate [asset manifests](action-asset-manifests.md) with production
       baselines and effect sets. Cover invocations and full before and after images.
       Protect assets needed by live rows, uploads, staged transfers, pending work,

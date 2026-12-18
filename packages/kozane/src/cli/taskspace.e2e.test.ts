@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { MIN_SHORT_ID_LENGTH } from "./lib/short-id.js";
 import { idMatches } from "../lib/short-id-key.js";
 import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 
 const cliEntry = resolve("packages/kozane/src/cli/index.ts");
 const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
@@ -538,6 +539,7 @@ describe("taskspace CLI flow", () => {
     it("joins the default namespace and updates the marker", () => {
       const { root, dir, marker } = orphanedByDelete();
       const before = marker();
+      const beforeBytes = readFileSync(join(dir, ".taskspace.json"));
 
       const output = cli(root, "taskspace", "scan", "--apply", "--reattach");
       expect(output).toMatch(
@@ -553,6 +555,57 @@ describe("taskspace CLI flow", () => {
       expect(marker().namespaceId).not.toBe(before.namespaceId);
       expect(cli(root, "taskspace", "scan")).toContain("Nothing to apply");
       expect(readFileSync(join(dir, ".taskspace.json"), "utf-8")).toContain(marker().namespaceId);
+      const database = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+      try {
+        const receipt = database
+          .prepare(
+            "SELECT state,path,intent FROM local_file_operation WHERE taskspace_id=? AND json_extract(intent,'$.operation')='rewrite-marker'",
+          )
+          .get(before.taskspaceId)!;
+        expect(receipt.state).toBe("confirmed");
+        expect(resolve(root, String(receipt.path))).toBe(join(dir, ".taskspace.json"));
+        expect(JSON.parse(String(receipt.intent))).toMatchObject({
+          beforeHash: createHash("sha256").update(beforeBytes).digest("hex"),
+          contentHash: createHash("sha256")
+            .update(readFileSync(join(dir, ".taskspace.json")))
+            .digest("hex"),
+        });
+      } finally {
+        database.close();
+      }
+    }, 60_000);
+
+    it("retains the reattachment and pending marker evidence after confirmation fails", () => {
+      const { root, dir, marker } = orphanedByDelete();
+      const database = new DatabaseSync(join(root, ".kozane", "kozane.db"));
+      try {
+        database.exec(
+          "CREATE TRIGGER reject_marker_confirmation BEFORE UPDATE ON local_file_operation WHEN json_extract(NEW.intent,'$.operation')='rewrite-marker' BEGIN SELECT RAISE(ABORT,'confirmation refused'); END",
+        );
+        const output = cli(root, "taskspace", "scan", "--apply", "--reattach");
+        expect(output).toContain("1 updated");
+        expect(output).toContain("could not update .taskspace.json");
+        const current = marker();
+        expect(
+          database
+            .prepare("SELECT namespace_id FROM taskspace WHERE id=?")
+            .get(current.taskspaceId),
+        ).toMatchObject({ namespace_id: current.namespaceId });
+        const pending = database
+          .prepare(
+            "SELECT id,state,intent FROM local_file_operation WHERE taskspace_id=? AND json_extract(intent,'$.operation')='rewrite-marker'",
+          )
+          .get(current.taskspaceId)!;
+        expect(pending.state).toBe("pending");
+        expect(output).toContain(`kozane taskspace recover ${pending.id}`);
+        expect(JSON.parse(String(pending.intent)).contentHash).toBe(
+          createHash("sha256")
+            .update(readFileSync(join(dir, ".taskspace.json")))
+            .digest("hex"),
+        );
+      } finally {
+        database.close();
+      }
     }, 60_000);
 
     it("joins the namespace chosen with --namespace", () => {

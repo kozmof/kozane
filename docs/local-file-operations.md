@@ -9,6 +9,13 @@ combined rename endpoint. Migration `0024_local_operation_abandonment` adds dura
 abandonment metadata. CLI layout moves now use directory intents that include
 all planned paths.
 
+The [filesystem coverage inventory](action-filesystem-coverage.md) accounts for
+application writers and their durable boundaries. Namespace correction after
+CLI reattachment now uses a `taskspace.file` intent named `rewrite-marker`. It
+records the marker path, old hash and intended hash before writing. Confirmation
+and explicit recovery verify current bytes without replaying the write. Other
+marker fields remain intact, and hidden files stay unavailable through the editor.
+
 After a complete local recovery snapshot has been staged, use
 [staged inspection](recovery-file-operation-inspection.md) to read exact current
 pending evidence and bounded disk observations. This path requires the matching

@@ -44,6 +44,7 @@ export async function taskspaceFileOutcomeIssue(
   const expected = {
     "create-file": "matching-content",
     "save-file": "matching-content",
+    "rewrite-marker": "matching-content",
     "create-directory": "directory-present",
     "rename-entry": "target-only",
     "remove-entry": "entry-absent",

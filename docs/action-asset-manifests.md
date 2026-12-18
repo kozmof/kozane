@@ -115,7 +115,8 @@ Opaque receipt checks preserve existing owners and uploads across observation.
 The JSON staging bridge uses this same optional-catalog behavior. Native tests
 cover descriptor races, cleanup contention before reservation, archived bytes,
 failed commits, exact historical protection and capture execution without a
-supplied catalog. Live CLI routing remains pending.
+supplied catalog. Managed CLI imports use this bridge through the
+[stamped import boundary](action-workspace-enrollment.md#capture-json-imports).
 
 ## Publish staged import images
 
@@ -139,8 +140,8 @@ later publication callback or commit rolls back the handoff with the import and
 history, preserving earlier staging protection and newer disk contents.
 
 Node tests exercise real version 3 imports, database reopen, cleanup and history
-restoration with actual files. Live CLI routing and production action publication
-remain pending.
+restoration with actual files. Enrolled managed CLI imports publish these owners
+inside their captured root transaction.
 
 The opt-in [staged JSON runner](action-execution-scopes.md#run-staged-json-imports-through-capture)
 requires this handoff during its capture completion hook. It binds publication
@@ -155,6 +156,37 @@ retained protection, exact local metadata and the committed history boundary.
 Queued deletion and cleanup preserve both incoming and replaced image files.
 
 ## Current integration
+
+Enrolled managed workspaces retain manifests for production baselines and effect
+sets. [Workspace initialization](action-workspace-recovery.md) reserves baseline
+protection before physical verification and retains it through activation. Failed
+preparation or activation keeps the earlier protection. Removing the last live
+reference does not release the baseline owner.
+
+The native service host discovers metadata under the image writer lock.
+`createActionHistoryImageCapture` collects required images from the root and
+descendant invocations and every full before and after row image. Capture then
+publishes the exact manifest with its effect-set owner. This includes empty
+manifests and requirements found only in an invocation or intermediate row image.
+Names keep their recorded length and hash across retries and later owners.
+
+`runWithCapturedActionImages` joins shared rows, canonical history, manifest
+retention and upload completion in one transaction. Staged imports transfer their
+earlier protection in that same transaction. Failed publication or commit rolls
+back completion and handoff while preserving previously committed staging pins.
+Retained owners continue to protect unselected history. Recovery publication
+registers separate owners for required checkpoint and archive images.
+
+The [managed service checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts)
+exercise baseline retention, real image writes, upload completion and refusal of
+changed bytes. The [portable capture checks](../packages/kozane/src/lib/server/action-history-image-capture.portable.test.ts)
+cover invocation-only, intermediate and empty requirements. The
+[staged publication checks](../packages/kozane/src/lib/server/shared-import-image-publication.test.ts)
+exercise protection handoff, rollback, cleanup contention and newer file evidence.
+Shipping defaults and mandatory enrollment remain gated by P5 in the
+[completion checklist](action-stamping-tasks.md).
+
+## Prototype checks
 
 The capture prototype stores tagged baseline rows, their encoding version and
 their manifest together in `capture_baseline`. Action completion attaches a
@@ -204,7 +236,7 @@ reservations and cleanup protection. The public core entry exports manifest
 parsing and merging for host bookkeeping. Local upload reservation also uses
 [staging pins](image-upload-staging.md).
 
-Production baseline and effect-set attachment, transfer staging and recovery-bundle
-publication still need to register their owners. Hosts must protect files across
-collection, reading and publication. Verification alone does not provide that
-protection. The prototype does not enable production action logging.
+Production hosts use the separate enrollment and history boundaries described
+above. The prototype remains an adapter verification fixture. Hosts must protect
+files across collection, reading and publication. Verification alone does not
+provide that protection.

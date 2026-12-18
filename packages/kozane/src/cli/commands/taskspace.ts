@@ -2,10 +2,10 @@ import {
   claimRecordedTaskspace,
   TaskspaceClaimError,
 } from "../../lib/server/taskspace-service/claim.js";
-import { existsSync, readFileSync } from "node:fs";
-import { writeFileAtomic } from "../../lib/server/atomic-write.js";
+import { existsSync } from "node:fs";
+import { rewriteTaskspaceMarkerNamespace } from "../../lib/server/taskspace-service/marker.js";
+import { LocalOperationError } from "../../lib/server/taskspace-service/journal-operation.js";
 import { errorMessage } from "../../lib/error-message.js";
-import { isPlainObject } from "../../lib/plain-object.js";
 import { basename, dirname, join, resolve, isAbsolute } from "node:path";
 import {
   enclosingRecordedTaskspace,
@@ -21,7 +21,6 @@ import {
   diffTaskspaces,
   resolveTaskspacePath,
   TASKSPACE_MARKER_FILE,
-  TASKSPACE_MARKER_KIND,
 } from "../lib/taskspace-scan.js";
 import { taskspaceTable, scopeTable } from "../../db/schema.js";
 import { resolveShortId, shortId } from "../lib/short-id.js";
@@ -190,9 +189,21 @@ async function scanWithin(
           // Match the marker to the saved record so a later reattach uses the same namespace.
           // Report marker write failures as warnings because the record is already saved.
           try {
-            rewriteMarkerNamespace(taskspace.path, taskspace.taskspaceId, placement.namespaceId);
+            await rewriteTaskspaceMarkerNamespace(
+              db,
+              root,
+              taskspace.path,
+              taskspace.taskspaceId,
+              placement.namespaceId,
+            );
           } catch (e) {
-            console.log(`    ! could not update ${TASKSPACE_MARKER_FILE}: ${errorMessage(e)}`);
+            const recovery =
+              e instanceof LocalOperationError
+                ? ` Inspect with kozane taskspace recover ${e.operationId}.`
+                : "";
+            console.log(
+              `    ! could not update ${TASKSPACE_MARKER_FILE}: ${errorMessage(e)}${recovery}`,
+            );
           }
         }
         updated++;
@@ -290,23 +301,6 @@ function reattachNamespace(
       { cause: e },
     );
   }
-}
-
-/**
- * Point a taskspace's `.taskspace.json` at another namespace, keeping its other fields. A file
- * that is not this taskspace's marker, such as one replaced since the scan, is left alone.
- */
-function rewriteMarkerNamespace(dir: string, taskspaceId: string, namespaceId: string): void {
-  const markerPath = join(dir, TASKSPACE_MARKER_FILE);
-  const marker: unknown = JSON.parse(readFileSync(markerPath, "utf-8"));
-  if (
-    !isPlainObject(marker) ||
-    marker.kind !== TASKSPACE_MARKER_KIND ||
-    marker.taskspaceId !== taskspaceId
-  )
-    throw new Error("it is not this taskspace's marker");
-  marker.namespaceId = namespaceId;
-  writeFileAtomic(markerPath, JSON.stringify(marker, null, 2) + "\n");
 }
 
 // ─── taskspace create ──────────────────────────────────────────────────────────────
