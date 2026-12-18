@@ -1,3 +1,4 @@
+import { recoveryTestTimeouts } from "../../test-utils/recovery-test-timeouts.js";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { actionHistoryBundleFixture } from "../../test-utils/action-history-bundle.js";
@@ -40,6 +41,7 @@ import {
   captureActiveRecoveryCheckpoint,
 } from "../../../../core/src/actions/recovery-materialization.js";
 
+vi.setConfig(recoveryTestTimeouts);
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
 });

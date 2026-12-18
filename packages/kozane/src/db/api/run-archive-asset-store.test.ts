@@ -1,3 +1,4 @@
+import { recoveryTestTimeouts } from "../../test-utils/recovery-test-timeouts.js";
 import { UNDO_ACTION_HISTORY_SQL } from "../../test-utils/legacy-migrations.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
@@ -46,6 +47,7 @@ const tables = {
   shared: "local_recovery_shared_history",
   local: "local_recovery_checkpoint",
 } as const;
+vi.setConfig(recoveryTestTimeouts);
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
 });

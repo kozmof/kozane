@@ -1,3 +1,4 @@
+import { recoveryTestTimeouts } from "../../test-utils/recovery-test-timeouts.js";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import {
@@ -11,6 +12,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { identity } from "../../test-utils/retained-recovery-assets.js";
 import { runArchiveAssetFixture } from "../../test-utils/run-archive-assets.js";
 import { unloggedSharedWrite } from "../../test-utils/unlogged-shared-write.js";
+vi.setConfig(recoveryTestTimeouts);
 beforeEach(async () => {
   if (!crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
 });

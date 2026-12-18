@@ -1,3 +1,4 @@
+import { recoveryTestTimeouts } from "../../test-utils/recovery-test-timeouts.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { migrations } from "@kozane/core/migrations";
@@ -13,6 +14,7 @@ import {
 } from "@kozane/core/recovery";
 import { runArchiveAssetFixture } from "../../test-utils/run-archive-assets.js";
 import { identity, clone, manifest, reference } from "../../test-utils/retained-recovery-assets.js";
+vi.setConfig(recoveryTestTimeouts);
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
 });

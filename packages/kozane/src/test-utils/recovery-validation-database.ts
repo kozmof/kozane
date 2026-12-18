@@ -7,9 +7,7 @@ import { afterAll } from "vitest";
 import { openDb, type OpenedDb } from "../db/client.js";
 import { fileDbUrl } from "../lib/db-url.js";
 
-// Durable recovery fixtures publish and verify several files under V8 coverage.
-// Setup needs more headroom than an individual assertion; passing tests do not wait.
-export const recoveryTestTimeouts = Object.freeze({ testTimeout: 30_000, hookTimeout: 60_000 });
+export { recoveryTestTimeouts } from "./recovery-test-timeouts.js";
 
 export function createRecoveryValidationFactory() {
   let root: string | undefined;

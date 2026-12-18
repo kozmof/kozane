@@ -1,3 +1,4 @@
+import { recoveryTestTimeouts } from "../../test-utils/recovery-test-timeouts.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { withTx, type Tx } from "@kozane/core/database";
@@ -63,6 +64,7 @@ const catalogs = {
 } satisfies Record<string, { table: string; register: Register; sources: readonly string[] }>;
 type Kind = keyof typeof catalogs;
 const kinds = Object.keys(catalogs) as Kind[];
+vi.setConfig(recoveryTestTimeouts);
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
 });

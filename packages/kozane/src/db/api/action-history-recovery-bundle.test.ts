@@ -1,3 +1,4 @@
+import { recoveryTestTimeouts } from "../../test-utils/recovery-test-timeouts.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   parseRecoveryBundleSources,
@@ -5,6 +6,7 @@ import {
 } from "../../../../core/src/actions/recovery-bundle-index.js";
 import { actionHistoryBundleFixture as fixture } from "../../test-utils/action-history-bundle.js";
 
+vi.setConfig(recoveryTestTimeouts);
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
 });

@@ -1,3 +1,4 @@
+import { recoveryTestTimeouts } from "../../test-utils/recovery-test-timeouts.js";
 import { unloggedSharedWrite } from "../../test-utils/unlogged-shared-write.js";
 import { UNDO_ACTION_HISTORY_SQL } from "../../test-utils/legacy-migrations.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -19,6 +20,7 @@ import {
   recoveryDestinationEvidence,
 } from "../../test-utils/recovery-destination-evidence.js";
 
+vi.setConfig(recoveryTestTimeouts);
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
 });
