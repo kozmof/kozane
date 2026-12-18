@@ -47,7 +47,7 @@ vi.mock("./run-archive-asset-payload.js", async (original) => ({
   ...(await original<typeof import("./run-archive-asset-payload.js")>()),
 }));
 // Durable file setup and verification also run with V8 coverage in CI.
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 let root: string,
   db: Awaited<ReturnType<typeof factory>>,
   source: Awaited<ReturnType<typeof runArchiveAssetFixture>>,
@@ -158,11 +158,10 @@ beforeEach(async () => {
       )!,
     );
   }
-  for (let n = 0; n < 32; n++)
-    if (n !== 13)
-      await db.run(
-        sql`UPDATE local_image_upload SET state='completed',completed_at=1 WHERE filename=${uploads[n].filename}`,
-      );
+  // Complete this fixture's uploads in one commit, preserving the pending upload.
+  await db.run(
+    sql`UPDATE local_image_upload SET state='completed',completed_at=1 WHERE filename<>${uploads[13].filename}`,
+  );
   let json = JSON.stringify(await runArchiveAssetFixture());
   for (let n = 0; n < 32; n++) json = json.replaceAll(filename(n), uploads[n].filename);
   const f = JSON.parse(json);

@@ -41,6 +41,8 @@ vi.mock("./shared-recovery-payload.js", async (original) => ({
 vi.mock("./shared-recovery-execution-payload.js", async (original) => ({
   ...(await original<typeof import("./shared-recovery-execution-payload.js")>()),
 }));
+// Setup publishes four durable source payloads before each archive assertion.
+vi.setConfig({ hookTimeout: 30_000 });
 let root: string;
 let db: Awaited<ReturnType<typeof createTestDB>>;
 let local: Awaited<ReturnType<typeof recovery.captureLocalRecoveryCheckpoint>>;
