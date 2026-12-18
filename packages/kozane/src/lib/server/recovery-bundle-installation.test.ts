@@ -1,3 +1,4 @@
+import { unloggedSharedWrite } from "../../test-utils/unlogged-shared-write.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { constants } from "node:fs";
@@ -512,7 +513,7 @@ it("requires matching local staging before reopening source files for shared ins
 it("acknowledges shared retries without files or validation and preserves later edits", async () => {
   await install();
   await installShared();
-  await destination.run(sql`INSERT INTO namespace VALUES('later','Keep',0)`);
+  await unloggedSharedWrite(destination, sql`INSERT INTO namespace VALUES('later','Keep',0)`);
   await destination.run(sql`UPDATE taskspace_local SET path='Keep local'`);
   await fs.unlink(published());
   const open = vi.spyOn(fs, "open"),
@@ -568,7 +569,7 @@ it("refuses conflicting or populated shared staging before reopening source file
       checkpoint: { ...bundle.checkpoint, sha256: "b".repeat(64) },
     }),
   ).rejects.toThrow("matching local installation");
-  await destination.run(sql`INSERT INTO namespace VALUES('populated','Keep',0)`);
+  await unloggedSharedWrite(destination, sql`INSERT INTO namespace VALUES('populated','Keep',0)`);
   await expect(installShared()).rejects.toThrow("empty shared tables");
   expect(open).not.toHaveBeenCalled();
 });
@@ -612,7 +613,7 @@ it("stages shared-only recovery on another device without source paths or pendin
 it("acknowledges shared-only retries without source files and preserves receiving-device edits", async () => {
   await installSharedOnly();
   await fs.unlink(published());
-  await destination.run(sql`INSERT INTO namespace VALUES('later','Keep',0)`);
+  await unloggedSharedWrite(destination, sql`INSERT INTO namespace VALUES('later','Keep',0)`);
   await destination.run(
     sql`INSERT INTO taskspace_local VALUES('own','receiving/only','workspace_relative',1)`,
   );

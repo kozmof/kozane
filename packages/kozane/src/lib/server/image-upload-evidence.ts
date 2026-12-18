@@ -135,3 +135,7 @@ export async function inspectRetainedImage(
 ): Promise<ImageUploadEvidence> {
   return (await readEvidence(root, record, true)).published;
 }
+/** Baseline activation also refuses outstanding upload evidence beside retained bytes. */
+export function inspectRetainedImageEvidence(root: string, record: Intent) {
+  return readEvidence(root, record, true);
+}

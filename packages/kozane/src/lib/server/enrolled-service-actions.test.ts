@@ -45,13 +45,31 @@ import type { DB as SourceDB } from "../../../../core/src/database.js";
 import { withMigration } from "../../db/database.js";
 import { UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL } from "../../test-utils/legacy-migrations.js";
 import { ConflictError } from "@kozane/core";
+import { fork } from "node:child_process";
 import { captureActionWorkspaceCheckpoint } from "@kozane/core/recovery";
+import {
+  stageActionWorkspaceInitialization,
+  prepareActionWorkspaceBaseline,
+  activateActionWorkspaceBaseline,
+  inspectActionWorkspaceTransition,
+  beginActionWorkspaceEpochTransition,
+  runActionWorkspaceMigrationBatch,
+} from "@kozane/core/recovery";
+import { createTestDB } from "../../test-utils/db.js";
+import {
+  initializeManagedActionWorkspace,
+  prepareManagedWorkspaceRecoveryBundle,
+  publishManagedWorkspaceRecoveryBundle,
+} from "./workspace-recovery.js";
 
 const identity = { workspaceId: "workspace", deviceId: "device", epochId: "epoch" };
 const context = createServiceContext();
 const state = (db: OpenedDb["db"]) => captureHistoryWriterState(db as unknown as SourceDB);
 const roots: string[] = [];
 const connections = new Set<OpenedDb>();
+const crashBoundaries = (["stage", "batch", "reservation", "prepare", "activate"] as const).flatMap(
+  (phase) => (["before", "after"] as const).map((side) => ({ phase, side })),
+);
 afterEach(async () => {
   vi.restoreAllMocks();
   resetDb();
@@ -100,6 +118,134 @@ function claim(f: Awaited<ReturnType<typeof fixture>>, namespaceId: string, scop
   );
 }
 
+it.each(crashBoundaries)(
+  "recovers a killed production workspace $phase $side commit without repeating progress",
+  async ({ phase, side }) => {
+    const f = await fixture(false);
+    await f.db.run(sql`INSERT INTO namespace VALUES('seeded','Source baseline',0)`);
+    const initialization = { id: "initialize", identity };
+    let request;
+    if (phase !== "stage") {
+      const initial = await stageActionWorkspaceInitialization(f.db, initialization);
+      await prepareActionWorkspaceBaseline(f.db, initial.request, createTestDB);
+      await activateActionWorkspaceBaseline(f.db, initial.request);
+      const staged = await beginActionWorkspaceEpochTransition(f.db, {
+        id: "transition",
+        source: identity,
+        epochId: "next",
+        batches: ["rename"],
+      });
+      request = staged.request;
+      if (phase !== "batch")
+        await runActionWorkspaceMigrationBatch(f.db, request, 0, async (tx) => {
+          await tx.run(sql`UPDATE namespace SET name='Candidate baseline'`);
+        });
+      if (phase === "activate") await prepareActionWorkspaceBaseline(f.db, request, createTestDB);
+    }
+    const plan = join(f.root, "crash-plan.json");
+    await fs.writeFile(
+      plan,
+      JSON.stringify({ root: f.root, phase, side, initialization, request }),
+    );
+    const child = fork(
+      resolve("packages/kozane/src/test-utils/workspace-maintenance-crash-worker.ts"),
+      [plan],
+      {
+        execArgv: ["--import", "tsx"],
+        silent: true,
+        env: {
+          ...process.env,
+          UV_THREADPOOL_SIZE: "1",
+          TOKIO_WORKER_THREADS: "1",
+          RAYON_NUM_THREADS: "1",
+        },
+      },
+    );
+    let stderr = "";
+    child.stderr?.on("data", (chunk) => {
+      stderr = (stderr + String(chunk)).slice(-8000);
+    });
+    const exit = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(
+          () => reject(Error(`Workspace crash probe did not acknowledge its boundary: ${stderr}`)),
+          20000,
+        );
+        child.once("error", (error) => {
+          clearTimeout(timeout);
+          reject(error);
+        });
+        child.once("exit", (code, signal) => {
+          clearTimeout(timeout);
+          reject(Error(`Workspace crash probe exited early (${code}/${signal}): ${stderr}`));
+        });
+        child.on("message", (message) => {
+          if (message && typeof message === "object" && "paused" in message && message.paused) {
+            clearTimeout(timeout);
+            resolve();
+          }
+        });
+      });
+      child.kill("SIGKILL");
+      await exit;
+      const reopened = await f.connect();
+      expect(await rows(reopened.db, sql`PRAGMA integrity_check`)).toEqual([["ok"]]);
+      expect(await rows(reopened.db, sql`PRAGMA foreign_key_check`)).toEqual([]);
+      expect(await rows(reopened.db, sql`SELECT 1 FROM action_workspace_boundary`)).toEqual([]);
+      expect(
+        await rows(
+          reopened.db,
+          sql`SELECT root_id,action_id,effect_set_id,mode FROM action_context`,
+        ),
+      ).toEqual([[null, null, null, "record"]]);
+      if (phase === "stage") {
+        expect(await rows(reopened.db, sql`SELECT state FROM action_workspace_transition`)).toEqual(
+          side === "after" ? [["pending"]] : [],
+        );
+        const staged = await stageActionWorkspaceInitialization(reopened.db, initialization);
+        request = staged.request;
+      } else {
+        const expected = phase === "batch" && side === "before" ? 0 : 1;
+        expect(
+          (
+            await rows(
+              reopened.db,
+              sql`SELECT next_batch FROM action_workspace_transition WHERE id='transition'`,
+            )
+          )[0][0],
+        ).toBe(expected);
+        if (phase === "batch") {
+          expect((await rows(reopened.db, sql`SELECT name FROM namespace`))[0][0]).toBe(
+            side === "before" ? "Source baseline" : "Candidate baseline",
+          );
+          const callback = vi.fn(async (tx: Tx) => {
+            await tx.run(sql`UPDATE namespace SET name='Candidate baseline'`);
+          });
+          await runActionWorkspaceMigrationBatch(reopened.db, request!, 0, callback);
+          expect(callback).toHaveBeenCalledTimes(side === "before" ? 1 : 0);
+        }
+      }
+      if (!(phase === "activate" && side === "after")) {
+        await expect(
+          createNamespace(reopened.db, context, { name: "Blocked during recovery" }),
+        ).rejects.toThrow("blocked by a transition");
+        await prepareActionWorkspaceBaseline(reopened.db, request!, createTestDB);
+      }
+      await activateActionWorkspaceBaseline(reopened.db, request!);
+      await createNamespace(reopened.db, context, { name: "Recorded after recovery" });
+      expect(await rows(reopened.db, sql`SELECT count(*) FROM action`)).toEqual([[1]]);
+      expect((await rows(reopened.db, sql`SELECT epoch_id FROM action`))[0][0]).toBe(
+        phase === "stage" ? "epoch" : "next",
+      );
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await exit;
+    }
+  },
+  45000,
+);
+
 it("captures managed service history after reopen using the enrolled baseline and persisted root order", async () => {
   const f = await fixture();
   const ns = await createNamespace(f.db, context, { name: "Checkpoint workspace" });
@@ -126,6 +272,103 @@ it("captures managed service history after reopen using the enrolled baseline an
   expect(second.actions.payload.actions.map((action) => action.kind)).toContain("cards.update");
   expect(await state(reopened.db)).toEqual(before);
 });
+
+it("resumes populated initialization after reopen while another connection and no-op services remain blocked", async () => {
+  const f = await fixture(false);
+  await f.db.run(sql`INSERT INTO namespace VALUES('seeded','Seeded workspace',0)`);
+  const staged = await stageActionWorkspaceInitialization(f.db, { id: "initialize", identity });
+  const other = await f.connect();
+  await expect(createNamespace(other.db, context, { name: "Blocked" })).rejects.toThrow(
+    "blocked by a transition",
+  );
+  f.opened.close();
+  connections.delete(f.opened);
+  const reopened = await f.connect();
+  expect((await inspectActionWorkspaceTransition(reopened.db, staged.request)).phase).toBe(
+    "validation-pending",
+  );
+  await prepareActionWorkspaceBaseline(reopened.db, staged.request, createTestDB);
+  reopened.close();
+  connections.delete(reopened);
+  const activation = await f.connect();
+  await activateActionWorkspaceBaseline(activation.db, staged.request);
+  await createNamespace(activation.db, context, { name: "Captured after activation" });
+  expect((await rows(activation.db, sql`SELECT count(*) FROM action`))[0][0]).toBe(1);
+  expect(
+    (
+      await captureActionWorkspaceCheckpoint(activation.db, identity, "restart")
+    ).shared.projection.tables.find((table) => table.name === "namespace")!.rows,
+  ).toHaveLength(2);
+});
+
+it("initializes managed image baselines, preserves retention through cleanup and refuses changed bytes", async () => {
+  const f = await fixture(false),
+    image = await storeImage(f.root, f.db, "baseline.svg", Buffer.from("<svg/>"));
+  await f.db.run(sql`INSERT INTO namespace VALUES('seeded',${"kozane-image:" + image},0)`);
+  const manifests = await rows(
+    f.db,
+    sql`SELECT filename,byte_length,sha256 FROM local_image_upload`,
+  );
+  const catalog = {
+    version: 1 as const,
+    entries: manifests.map((row) => ({
+      name: ".kozane/assets/images/" + String(row[0]),
+      byteLength: Number(row[1]),
+      sha256: String(row[2]),
+    })),
+  };
+  const options = {
+    db: f.db,
+    initialization: { id: "managed", identity },
+    catalog,
+    createValidationDatabase: createTestDB,
+  };
+  await stageActionWorkspaceInitialization(f.db, options.initialization, catalog);
+  const imageFile = join(imageDirectory(f.root), image.split("/").at(-1)!);
+  await fs.writeFile(imageFile, "changed image bytes");
+  await expect(initializeManagedActionWorkspace(options)).rejects.toThrow("needs review");
+  expect(await rows(f.db, sql`SELECT 1 FROM action_workspace_enrollment`)).toEqual([]);
+  expect(await fs.readFile(imageFile, "utf8")).toBe("changed image bytes");
+  await fs.writeFile(imageFile, "<svg/>");
+  await initializeManagedActionWorkspace(options);
+  await prepareServiceAction({
+    db: f.db,
+    context,
+    kind: "namespaces.rename",
+    input: { args: { namespaceId: "seeded" }, body: { name: "No longer live" } },
+  })();
+  await collectUnusedImages(f.root, f.db, Date.now() + 1000 * 60 * 60 * 24 * 100);
+  expect(
+    await fs
+      .readFile(join(imageDirectory(f.root), image.split("/").at(-1)!), "utf8")
+      .catch(() =>
+        fs.readFile(join(imageDirectory(f.root), ".retained", image.split("/").at(-1)!), "utf8"),
+      ),
+  ).toBe("<svg/>");
+  const before = await state(f.db);
+  expect((await initializeManagedActionWorkspace(options)).changed).toBe(false);
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("publishes a complete managed recovery bundle from one captured plan and reuses it after local publication writes", async () => {
+  const f = await fixture();
+  await createNamespace(f.db, context, { name: "Captured bundle source" });
+  const plan = await prepareManagedWorkspaceRecoveryBundle({
+    db: f.db,
+    identity,
+    checkpointId: "bundle",
+    catalog: { version: 1, entries: [] },
+  });
+  const saved = await publishManagedWorkspaceRecoveryBundle(f.db, plan, createTestDB);
+  expect(saved.contents).toEqual(plan.contents.contents);
+  expect(saved.publication.changed).toBe(true);
+  expect(
+    (await publishManagedWorkspaceRecoveryBundle(f.db, plan, createTestDB)).publication.changed,
+  ).toBe(false);
+  expect(await fs.readFile(saved.publication.path, "utf8")).toBe(
+    JSON.stringify(plan.contents.bundle.index),
+  );
+}, 90000);
 
 it.each([false, true])(
   "captures directory creation before confirming only local evidence (scoped=%s)",
@@ -551,9 +794,10 @@ it("automatically captures namespace and layer services and a no-effect root wit
       f.db,
       sql`SELECT owner_kind,state,manifest FROM local_asset_manifest ORDER BY rowid`,
     ),
-  ).toEqual(
-    Array.from({ length: 6 }, () => ["effect-set", "retained", '{"version":1,"entries":[]}']),
-  );
+  ).toEqual([
+    ["baseline", "retained", '{"version":1,"entries":[]}'],
+    ...Array.from({ length: 6 }, () => ["effect-set", "retained", '{"version":1,"entries":[]}']),
+  ]);
   expect(await rows(f.db, sql`SELECT 1 FROM action_capture_scope`)).toEqual([]);
   expect(await rows(f.db, sql`SELECT root_id,action_id,effect_set_id FROM action_context`)).toEqual(
     [[null, null, null]],
@@ -722,7 +966,9 @@ it("keeps explicitly supplied capture hooks authoritative without automatic doub
   );
   expect(await rows(f.db, sql`SELECT id,hlc FROM action`)).toEqual([[id, "opaque-host-clock"]]);
   expect(await rows(f.db, sql`SELECT id FROM action_effect_set`)).toEqual([["explicit-set"]]);
-  expect(await rows(f.db, sql`SELECT 1 FROM local_asset_manifest`)).toEqual([]);
+  expect(
+    await rows(f.db, sql`SELECT 1 FROM local_asset_manifest WHERE owner_kind='effect-set'`),
+  ).toEqual([]);
 });
 
 it("preserves installed upload pins and changed image evidence after capture refuses bytes", async () => {

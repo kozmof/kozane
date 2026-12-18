@@ -337,6 +337,13 @@
       "when": 1797127517284,
       "tag": "0047_action_workspace_enrollment",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1797127517285,
+      "tag": "0048_action_workspace_baselines",
+      "breakpoints": true
     }
   ]
 }

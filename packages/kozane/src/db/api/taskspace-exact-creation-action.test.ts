@@ -447,7 +447,8 @@ it.each([{ taskspaceId: "n" }, { namespaceId: "n", path: "local" }])(
     expect(r.supportsSchema(40)).toBe(true);
     for (let schemaVersion = 41; schemaVersion <= 47; schemaVersion++)
       expect(r.supportsSchema(schemaVersion)).toBe(true);
-    expect(r.supportsSchema(48)).toBe(false);
+    expect(r.supportsSchema(migrations.at(-1)!.idx)).toBe(true);
+    expect(r.supportsSchema(migrations.at(-1)!.idx + 1)).toBe(false);
     await expect(
       runActionGroup({
         db: f.db,
@@ -469,3 +470,4 @@ it.each([{ taskspaceId: "n" }, { namespaceId: "n", path: "local" }])(
     expect(f.now).not.toHaveBeenCalled();
   },
 );
+import { migrations } from "../../../../core/src/generated/migrations.js";

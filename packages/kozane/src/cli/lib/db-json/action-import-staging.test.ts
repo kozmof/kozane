@@ -236,7 +236,7 @@ it("preserves a failed staging reservation across reopen and retries the exact s
 
 // Historical local records are intentionally opaque. Their SQL constraints hold,
 // while current import preparation must never decode or replace their payloads.
-async function seedLocalState() {
+async function seedLocalState(includeStaging = false) {
   const identity = {
     workspaceId: "w",
     deviceId: "d",
@@ -290,6 +290,7 @@ async function seedLocalState() {
     byteLength: 1,
     sha256: "a".repeat(64),
   });
+  if (!includeStaging) return;
   await db.run(
     sql`INSERT INTO local_recovery_installation VALUES(1,${authority},9223372036854775807)`,
   );
@@ -316,6 +317,16 @@ async function localState() {
   return result;
 }
 
+it("refuses application import into incomplete recovery authority while retaining all staging evidence", async () => {
+  const f = await executionFixture();
+  await seedLocalState(true);
+  const before = await localState(),
+    shared = await captureApplicationRows(db as unknown as CoreDB);
+  await expect(f.run()).rejects.toMatchObject({ code: "action-scope-required" });
+  expect(await localState()).toEqual(before);
+  expect(await captureApplicationRows(db as unknown as CoreDB)).toEqual(shared);
+});
+
 it.each([false, true])(
   "executes the staged shared action while preserving all local tables and destination authority (rollback=%s)",
   async (rollback) => {
@@ -324,6 +335,14 @@ it.each([false, true])(
     // Live execution and activation authority must start empty for an application import.
     const emptyAuthority = new Set([
       "action_workspace_enrollment",
+      "action_workspace_baseline",
+      "action_workspace_transition",
+      "action_workspace_boundary",
+      "action_workspace_selection",
+      "action_workspace_run_context",
+      "local_recovery_installation",
+      "shared_recovery_installation",
+      "shared_only_recovery_installation",
       "recovery_materialization_installation",
       "recovery_write_block",
       "action_capture_scope",

@@ -11,6 +11,12 @@ import { ROW_ENCODING_VERSION } from "./row-codec.js";
 import { requireCaptureTriggerPolicy } from "./trigger-policy.js";
 import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
 import { actionHistoryTableNames } from "./history-tables.js";
+import {
+  readWorkspaceBaseline,
+  describeWorkspaceBaseline,
+  reserveWorkspaceAssets,
+  retainWorkspaceAssets,
+} from "./workspace-baseline.js";
 
 export interface ActionWorkspaceIdentity {
   readonly workspaceId: string;
@@ -72,11 +78,20 @@ export async function actionWorkspaceEnrollmentInTx(
     "rowEncodingVersion",
     "baselineSha256",
   ]);
-  const expected = descriptor({
+  const base = descriptor({
     workspaceId: id(data.workspaceId),
     deviceId: id(data.deviceId),
     epochId: id(data.epochId),
   });
+  const baseline = await readWorkspaceBaseline(tx, base.epochId);
+  if (
+    baseline &&
+    (baseline.identity.workspaceId !== base.workspaceId ||
+      baseline.identity.deviceId !== base.deviceId ||
+      baseline.projection.schemaId !== base.schemaId)
+  )
+    throw new ActionWorkspaceEnrollmentError("Workspace baseline differs from enrollment");
+  const expected = baseline ? Object.freeze({ ...base, baselineSha256: baseline.sha256 }) : base;
   if (row.descriptor[1] !== JSON.stringify(expected))
     throw new ActionWorkspaceEnrollmentError("Workspace enrollment descriptor mismatch");
   return expected;
@@ -123,6 +138,25 @@ export function enrollEmptyActionWorkspace(
     await tx.run(
       sql`INSERT INTO action_workspace_enrollment(singleton,descriptor,schema_ver) VALUES(1,${JSON.stringify(requested)},${migrations.at(-1)!.idx})`,
     );
+    const baseline = await describeWorkspaceBaseline(
+      {
+        workspaceId: requested.workspaceId,
+        deviceId: requested.deviceId,
+        epochId: requested.epochId,
+      },
+      {
+        version: 1,
+        rowEncodingVersion: ROW_ENCODING_VERSION,
+        schemaId: requested.schemaId,
+        tables: sharedRecoveryPlan.loadOrder.map(({ name }) => ({ name, rows: [] })),
+      },
+      { version: 1, entries: [] },
+    );
+    await reserveWorkspaceAssets(tx, baseline);
+    await retainWorkspaceAssets(tx, baseline);
+    await tx.run(
+      sql`INSERT INTO action_workspace_baseline(epoch_id,descriptor) VALUES(${requested.epochId},${JSON.stringify(baseline)})`,
+    );
     const actual = await actionWorkspaceEnrollmentInTx(tx);
     if (JSON.stringify(actual) !== JSON.stringify(requested))
       throw new ActionWorkspaceEnrollmentError("Workspace enrollment changed during publication");
@@ -134,6 +168,14 @@ export async function requireActionWorkspaceCaptureAdmission(
   metadata: { workspaceId?: string; deviceId: string; epochId: string; schemaVersion: number },
   source: string,
 ) {
+  if (
+    (
+      await tx.values(
+        sql`SELECT 1 FROM action_workspace_transition WHERE state<>'completed' LIMIT 1`,
+      )
+    ).length
+  )
+    throw new ActionWorkspaceEnrollmentError("Workspace writes are blocked by a transition");
   const enrolled = await actionWorkspaceEnrollmentInTx(tx);
   if (!enrolled) return null;
   if (
@@ -146,15 +188,50 @@ export async function requireActionWorkspaceCaptureAdmission(
     throw new ActionWorkspaceEnrollmentError(
       "Capture identity differs from the enrolled workspace",
     );
-  if (
-    (
+  await requireWorkspaceRecoveryArchive(tx, enrolled);
+  return enrolled;
+}
+
+/** Snapshot immutable recovery authority when a recovered workspace moves to a normal epoch. */
+export async function workspaceRecoveryArchiveReceipt(tx: Tx | ReadTx) {
+  const result: Record<string, readonly string[]> = {};
+  let present = false;
+  for (const table of recoveryDestinationTableNames.filter(
+    (name) => !name.startsWith("action_workspace_") && name !== "action_capture_scope",
+  )) {
+    const definition = canonicalSchemaManifest.find(
+      (entry) => entry.type === "table" && entry.name === table,
+    )!;
+    const rows = (
       await tx.values(
-        sql`SELECT 1 FROM recovery_write_block UNION ALL SELECT 1 FROM recovery_epoch_activation LIMIT 1`,
+        sql`SELECT ${sql.raw(captureRowSql(definition.columns!.map((column) => String(column[1]))))} FROM ${sql.identifier(table)}`,
       )
-    ).length
+    )
+      .map((row) => String(row[0]))
+      .sort();
+    if (rows.length) present = true;
+    result[table] = rows;
+  }
+  return { present, receipt: JSON.stringify(result) };
+}
+export async function requireWorkspaceRecoveryArchive(
+  tx: Tx | ReadTx,
+  enrolled: ActionWorkspaceEnrollment,
+) {
+  const archive = await workspaceRecoveryArchiveReceipt(tx);
+  if (!archive.present) return false;
+  const rows = await tx.values(
+    sql`SELECT source,candidate FROM action_workspace_transition WHERE state='completed' AND json_extract(request,'$.kind')='migrate' AND json_extract(request,'$.identity.workspaceId')=${enrolled.workspaceId} AND json_extract(request,'$.identity.deviceId')=${enrolled.deviceId} AND json_extract(request,'$.identity.epochId')=${enrolled.epochId}`,
+  );
+  if (
+    rows.length !== 1 ||
+    typeof rows[0][0] !== "string" ||
+    typeof rows[0][1] !== "string" ||
+    JSON.parse(rows[0][0]).archive !== archive.receipt ||
+    JSON.parse(rows[0][1]).sha256 !== enrolled.baselineSha256
   )
     throw new ActionWorkspaceEnrollmentError(
       "Workspace enrollment conflicts with recovery authority",
     );
-  return enrolled;
+  return true;
 }

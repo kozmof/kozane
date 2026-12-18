@@ -9,6 +9,7 @@ import { sharedOnlyRecoveryInstallationTable as receipt } from "../schema.js";
 import {
   requireRecoveryDestinationSchema,
   captureRecoveryDestinationRows,
+  withRecoveryInstallationScope,
 } from "./recovery-destination.js";
 import { configureActionConnection, verifyActionConnection } from "./connection.js";
 import { parseLocalRecoveryIdentity, type LocalRecoveryIdentity } from "./local-recovery.js";
@@ -143,7 +144,9 @@ export async function installSharedOnlyRecoverySnapshot(
     const execute = (query: string) => tx.values(sql.raw(query));
     await configureActionConnection(execute);
     const before = await captureRecoveryDestinationRows(tx, mutableTables);
-    await writeSharedRecoveryProjection(tx, snapshot);
+    await withRecoveryInstallationScope(tx, request.destinationIdentity, () =>
+      writeSharedRecoveryProjection(tx, snapshot),
+    );
     await tx.insert(receipt).values({
       id: 1,
       descriptor: JSON.stringify(request.checkpoint),

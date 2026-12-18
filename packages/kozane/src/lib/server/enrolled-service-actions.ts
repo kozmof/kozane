@@ -7,6 +7,7 @@ import {
   type ActionGroupResult,
 } from "@kozane/core/actions";
 import { migrations } from "@kozane/core/migrations";
+import { readRecoveryEpochActivation } from "@kozane/core/recovery";
 import { withReadTx, type DB, type Tx } from "../../db/database.js";
 import {
   bindServiceActionHost,
@@ -76,8 +77,39 @@ export function bindEnrolledServiceActions(db: DB, workspace: ServiceWorkspaceFi
         ),
       );
       if (!hasEnrollment.length) return withoutCapture();
-      const enrollment = await readActionWorkspaceEnrollment(db);
-      if (!enrollment) return withoutCapture();
+      const blocked = await withReadTx(db, async (tx) => {
+        if (
+          !(
+            await tx.values(
+              sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_workspace_transition'`,
+            )
+          ).length
+        )
+          return false;
+        return (
+          (
+            await tx.values(
+              sql`SELECT 1 FROM action_workspace_transition WHERE state<>'completed' LIMIT 1`,
+            )
+          ).length !== 0
+        );
+      });
+      if (blocked) throw Error("Workspace writes are blocked by a transition");
+      const normal = await readActionWorkspaceEnrollment(db);
+      const enrollment = normal ?? (await readRecoveryEpochActivation(db))?.destinationIdentity;
+      if (!enrollment) {
+        if (
+          (
+            await withReadTx(db, (tx) =>
+              tx.values(
+                sql`SELECT 1 FROM recovery_write_block UNION ALL SELECT 1 FROM local_recovery_installation UNION ALL SELECT 1 FROM shared_recovery_installation UNION ALL SELECT 1 FROM shared_only_recovery_installation LIMIT 1`,
+              ),
+            )
+          ).length
+        )
+          throw Error("Recovery writes are blocked");
+        return withoutCapture();
+      }
       await assertFiles();
       if (prepare) {
         await prepare();

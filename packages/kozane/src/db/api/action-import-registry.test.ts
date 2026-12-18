@@ -1,3 +1,4 @@
+import { migrations } from "../../../../core/src/generated/migrations.js";
 import { afterEach, beforeEach, expect, expectTypeOf, it, vi } from "vitest";
 import { prepareSharedImportInput } from "@kozane/core";
 import * as publicActions from "@kozane/core/actions";
@@ -375,10 +376,10 @@ it("pins shared import to version 3 and preserves earlier declarations and schem
     Extract<SyncableActionKindV3, "system.import" | "taskspaces.createFile">
   >().toEqualTypeOf<"system.import">();
   const catalog = createActionRegistryCatalog([f.v1, f.v2, f.registry]);
-  for (let schemaVersion = 20; schemaVersion <= 47; schemaVersion++)
+  for (let schemaVersion = 20; schemaVersion <= migrations.at(-1)!.idx; schemaVersion++)
     expect(catalog.select(3, schemaVersion)).toBe(f.registry);
   expect(() => catalog.select(3, 19)).toThrow();
-  expect(() => catalog.select(3, 48)).toThrow();
+  expect(() => catalog.select(3, migrations.at(-1)!.idx + 1)).toThrow();
   for (const old of [f.v1, f.v2])
     await expect(
       runActionGroup({

@@ -81,7 +81,7 @@ async function complete(db: DB) {
 
 it("creates empty history and a clear context without activating capture or changing application coverage", async () => {
   const db = await createTestDB();
-  expect(migrations.at(-1)!.idx).toBe(47);
+  expect(migrations.at(-1)!.idx).toBe(48);
   expect(capturedTables).toHaveLength(12);
   expect(sharedRecoveryPlan.loadOrder).toHaveLength(12);
   for (const table of sharedRecoveryPlan.loadOrder)

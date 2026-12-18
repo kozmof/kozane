@@ -299,9 +299,9 @@ it("preserves local changes committed while restoration image bytes are being re
   ).toEqual(["latest/attachment", "9007199254740993"]);
 });
 
-it("preserves existing image protection, pending journals and all destination authorities", async () => {
+it("preserves existing image protection, pending journals and empty destination authority", async () => {
   const f = await fixture();
-  await localEvidence(f.db, true);
+  await localEvidence(f.db);
   const before = await exactState(f.db);
   await f.capture.restore(createDatabase, ["inventory"]);
   const after = await exactState(f.db);
@@ -309,6 +309,14 @@ it("preserves existing image protection, pending journals and all destination au
     expect(after.rows[name]).toEqual(before.rows[name]);
   expect(after.schema).toEqual(before.schema);
   expect(await captureApplicationRows(f.db)).toEqual(f.afterInventory);
+});
+
+it("refuses prototype restoration over staged recovery authority without changing evidence", async () => {
+  const f = await fixture();
+  await localEvidence(f.db, true);
+  const before = await exactState(f.db);
+  await expect(f.capture.restore(createDatabase, ["inventory"])).rejects.toThrow();
+  expect(await exactState(f.db)).toEqual(before);
 });
 
 it("refuses unselected history changes while restoration images are staged", async () => {

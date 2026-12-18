@@ -1,3 +1,4 @@
+import { migrations } from "../../../../core/src/generated/migrations.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { ValidationError } from "@kozane/core";
@@ -558,15 +559,22 @@ it("keeps contracts 1–5 unchanged and pins version 6 to schema 39", () => {
   expect(catalog.select(6, 39)).toBe(current);
   expect(() => catalog.select(6, 38)).toThrow();
 });
-it.each([20, 38, 48])("rejects unsupported schema %s before clocks", async (schema) => {
-  const f = await fixture(),
-    before = await f.state();
-  await expect(
-    f.root({ args: { taskspaceId: "target" }, body: { namespaceId: null, name: "A" } }, 6, schema),
-  ).rejects.toThrow("not supported");
-  expect(await f.state()).toEqual(before);
-  expect(f.now).not.toHaveBeenCalled();
-});
+it.each([20, 38, migrations.at(-1)!.idx + 1])(
+  "rejects unsupported schema %s before clocks",
+  async (schema) => {
+    const f = await fixture(),
+      before = await f.state();
+    await expect(
+      f.root(
+        { args: { taskspaceId: "target" }, body: { namespaceId: null, name: "A" } },
+        6,
+        schema,
+      ),
+    ).rejects.toThrow("not supported");
+    expect(await f.state()).toEqual(before);
+    expect(f.now).not.toHaveBeenCalled();
+  },
+);
 it("refuses version 5 roots and composition children before allocation", async () => {
   const f = await fixture(),
     before = await f.state(),

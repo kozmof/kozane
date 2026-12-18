@@ -1,3 +1,4 @@
+import { unloggedSharedWrite } from "../../test-utils/unlogged-shared-write.js";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -506,7 +507,10 @@ it.each(["complete", "shared-only"] as const)(
 it("revalidates completed artifacts without source access and preserves later receiving edits", async () => {
   const f = await fixture("shared-only");
   await stage(f.options);
-  await f.destination.run(sql`UPDATE card SET content='Later receiving edit' WHERE id='retained'`);
+  await unloggedSharedWrite(
+    f.destination,
+    sql`UPDATE card SET content='Later receiving edit' WHERE id='retained'`,
+  );
   await f.destination.run(
     sql`INSERT INTO taskspace_local VALUES('later','receiving/path','workspace_relative',9007199254740995)`,
   );
@@ -629,7 +633,10 @@ it("refuses matching-byte source replacement between durable row stages", async 
   await expect(stage(f.options)).rejects.toThrow("identity changed");
   expect(existsSync(f.destinationIndex)).toBe(false);
   expect(await count(f.destination, "local_recovery_installation")).toBe(1);
-  await f.destination.run(sql`UPDATE card SET content='Later edit' WHERE id='retained'`);
+  await unloggedSharedWrite(
+    f.destination,
+    sql`UPDATE card SET content='Later edit' WHERE id='retained'`,
+  );
   const result = await stage(f.options);
   expect(result.localChanged).toBe(false);
   expect(result.sharedChanged).toBe(false);
@@ -2484,7 +2491,10 @@ it("restores canonical history from completed destination artifacts after the so
   expect(
     (await verifyStagedRecoveryActivation(options)).selection.effectSets.map((set) => set.id),
   ).toEqual(["later"]);
-  await f.destination.run(sql`UPDATE card SET content='Later receiving edit' WHERE id='retained'`);
+  await unloggedSharedWrite(
+    f.destination,
+    sql`UPDATE card SET content='Later receiving edit' WHERE id='retained'`,
+  );
   await expect(verifyStagedRecoveryActivation(options)).rejects.toThrow();
   expect((await installStagedRecoveryMaterialization(options)).changed).toBe(false);
   expect((await stage(f.options)).changed).toBe(false);

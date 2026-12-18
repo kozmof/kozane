@@ -26,6 +26,9 @@ import { createActionBindings } from "../../../../core/src/actions/bindings.js";
 import { withActionRecordingTransaction } from "../../../../core/src/actions/replay.js";
 import { sharedRecoveryPlan } from "../../../../core/src/actions/shared-recovery.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
+import { applyMigrations } from "../../../../core/src/migrations/apply.js";
+import { INVENTORY_COLUMNS } from "../../../../core/src/constants/inventory.js";
+import { findInventoryConflicts } from "../../../../core/src/api/inventory.js";
 import { createServiceContext } from "../../../../core/src/services/context.js";
 import { repairInTx } from "../../../../core/src/services/inventories.js";
 import { createInTx as createLayerInTx } from "../../../../core/src/services/layers.js";
@@ -48,6 +51,21 @@ import {
 } from "../../../../core/src/actions/workspace-materialization.js";
 import { requireSharedRecoveryCheckpoint } from "../../../../core/src/actions/shared-recovery-checkpoint.js";
 import { requireLocalRecoveryCheckpoint } from "../../../../core/src/actions/local-recovery-checkpoint.js";
+import {
+  stageActionWorkspaceInitialization,
+  prepareActionWorkspaceBaseline,
+  activateActionWorkspaceBaseline,
+  inspectActionWorkspaceTransition,
+  beginActionWorkspaceEpochTransition,
+  runActionWorkspaceMigrationBatch,
+  repairActionWorkspaceInitialization,
+  stageActionWorkspaceRestoration,
+  installActionWorkspaceRestorationInTx,
+} from "../../../../core/src/actions/workspace-maintenance.js";
+import {
+  captureActionWorkspaceArchives,
+  describeActionWorkspaceRecoveryBundle,
+} from "../../../../core/src/actions/workspace-archives.js";
 
 const identity: ActionWorkspaceIdentity = {
   workspaceId: "workspace",
@@ -1258,7 +1276,509 @@ it("refuses conflicting recovery authority while preserving its durable write bl
   );
   const before = await state(f.db);
   await expect(captureActionWorkspaceCheckpoint(f.db, identity, "blocked")).rejects.toThrow(
-    "clear capture and recovery authority",
+    "Workspace enrollment conflicts with recovery authority",
   );
   expect(await state(f.db)).toEqual(before);
+});
+
+it("stages a populated production baseline and blocks all shared boundaries until validated activation", async () => {
+  const f = await fixture();
+  await f.db.run(sql`INSERT INTO namespace VALUES('seeded','Seeded before enrollment',0)`);
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('local','untouched','workspace_relative',9007199254740993)`,
+  );
+  const local = await f.db.values(sql`SELECT CAST(last_seen_at AS TEXT),path FROM taskspace_local`);
+  const staged = await stageActionWorkspaceInitialization(f.db, { id: "initialize", identity });
+  expect(staged.phase).toBe("pending");
+  await refused(f.db.run(sql`UPDATE namespace SET name='blocked'`), "stamped capture");
+  await expect(f.run("blocked", { work: async () => {} })).rejects.toThrow(
+    "blocked by a transition",
+  );
+  await expect(repairInTx(f.db as unknown as Tx, createServiceContext())).rejects.toMatchObject({
+    code: "action-scope-required",
+  });
+  expect((await inspectActionWorkspaceTransition(f.db, staged.request)).phase).toBe(
+    "validation-pending",
+  );
+  expect(
+    (
+      await prepareActionWorkspaceBaseline(
+        f.db,
+        staged.request,
+        async () => createTestDB() as unknown as DB,
+      )
+    ).phase,
+  ).toBe("prepared");
+  const activated = await activateActionWorkspaceBaseline(f.db, staged.request);
+  expect(activated.changed).toBe(true);
+  expect((await readActionWorkspaceEnrollment(f.db))!.baselineSha256).toBe(
+    activated.baseline.sha256,
+  );
+  expect(
+    (await readActionWorkspaceMaterialization(f.db, identity)).baseline.projection.tables.find(
+      (table) => table.name === "namespace",
+    )!.rows,
+  ).toHaveLength(1);
+  await f.run("after-initialization");
+  expect(
+    (await captureActionWorkspaceCheckpoint(f.db, identity, "populated")).local.snapshot.selection
+      .effectSetIds,
+  ).toEqual(["set-after-initialization"]);
+  expect(
+    (await f.db.values(sql`SELECT CAST(last_seen_at AS TEXT),path FROM taskspace_local`)).map(
+      (row) => Array.from(row),
+    ),
+  ).toEqual(local.map((row) => Array.from(row)));
+  const after = await state(f.db);
+  expect((await activateActionWorkspaceBaseline(f.db, staged.request)).changed).toBe(false);
+  expect(
+    (await stageActionWorkspaceInitialization(f.db, { id: "initialize", identity })).changed,
+  ).toBe(false);
+  expect(await state(f.db)).toEqual(after);
+  await markers(f.db);
+});
+
+it("rolls back failed staging and activation commits and resumes the prepared populated baseline", async () => {
+  const f = await fixture(),
+    failure = Error("Initialization commit rejected");
+  await f.db.run(sql`INSERT INTO namespace VALUES('seeded','Unchanged',0)`);
+  const before = await state(f.db);
+  await expect(
+    stageActionWorkspaceInitialization(failedCommit(f.db, failure), { id: "initialize", identity }),
+  ).rejects.toBe(failure);
+  expect(await state(f.db)).toEqual(before);
+  const staged = await stageActionWorkspaceInitialization(f.db, { id: "initialize", identity });
+  await prepareActionWorkspaceBaseline(
+    f.db,
+    staged.request,
+    async () => createTestDB() as unknown as DB,
+  );
+  const prepared = await state(f.db);
+  await expect(
+    activateActionWorkspaceBaseline(failedCommit(f.db, failure), staged.request),
+  ).rejects.toBe(failure);
+  expect(await state(f.db)).toEqual(prepared);
+  expect((await inspectActionWorkspaceTransition(f.db, staged.request)).phase).toBe(
+    "activation-pending",
+  );
+  await activateActionWorkspaceBaseline(f.db, staged.request);
+});
+
+it("requires every explicit repair batch and never repeats its committed callback", async () => {
+  const f = await fixture();
+  await f.db.run(sql`INSERT INTO namespace VALUES('seeded','Unchanged',0)`);
+  const staged = await stageActionWorkspaceInitialization(f.db, {
+    id: "repair",
+    identity,
+    repair: "inventories",
+  });
+  const allocate = vi.fn(async () => createTestDB() as unknown as DB);
+  await expect(prepareActionWorkspaceBaseline(f.db, staged.request, allocate)).rejects.toThrow(
+    "batches are incomplete",
+  );
+  expect(allocate).not.toHaveBeenCalled();
+  await repairActionWorkspaceInitialization(f.db, staged.request);
+  expect((await repairActionWorkspaceInitialization(f.db, staged.request)).changed).toBe(false);
+  await prepareActionWorkspaceBaseline(f.db, staged.request, allocate);
+  await activateActionWorkspaceBaseline(f.db, staged.request);
+  await f.run("after-repair");
+  const after = await state(f.db);
+  expect((await repairActionWorkspaceInitialization(f.db, staged.request)).changed).toBe(false);
+  expect(await state(f.db)).toEqual(after);
+});
+
+it("preserves failed validation evidence and refuses a live validation database", async () => {
+  const f = await fixture();
+  await f.db.run(sql`INSERT INTO namespace VALUES('seeded','Unchanged',0)`);
+  const staged = await stageActionWorkspaceInitialization(f.db, { id: "validate", identity });
+  await expect(
+    prepareActionWorkspaceBaseline(f.db, staged.request, async () => f.db),
+  ).rejects.toThrow("separate database");
+  expect((await inspectActionWorkspaceTransition(f.db, staged.request)).phase).toBe(
+    "validation-pending",
+  );
+  await refused(f.db.run(sql`DELETE FROM namespace`), "stamped capture");
+  await prepareActionWorkspaceBaseline(
+    f.db,
+    staged.request,
+    async () => createTestDB() as unknown as DB,
+  );
+  await activateActionWorkspaceBaseline(f.db, staged.request);
+});
+
+it("archives the source baseline and ordered history while epoch batches commit exactly once", async () => {
+  const f = await fixture();
+  const first = await stageActionWorkspaceInitialization(f.db, { id: "initialize", identity });
+  await prepareActionWorkspaceBaseline(
+    f.db,
+    first.request,
+    async () => createTestDB() as unknown as DB,
+  );
+  await activateActionWorkspaceBaseline(f.db, first.request);
+  await f.run("original");
+  const archived = (await state(f.db)).action;
+  const transition = await beginActionWorkspaceEpochTransition(f.db, {
+    id: "migrate",
+    source: identity,
+    epochId: "next-epoch",
+    batches: ["rename", "noop"],
+  });
+  const rename = vi.fn(async (tx: Tx) => {
+    await tx.run(sql`UPDATE namespace SET name='Repaired baseline'`);
+  });
+  const noop = vi.fn(async () => {});
+  await expect(runActionWorkspaceMigrationBatch(f.db, transition.request, 1, noop)).rejects.toThrow(
+    "in order",
+  );
+  await runActionWorkspaceMigrationBatch(f.db, transition.request, 0, rename);
+  expect(
+    (await runActionWorkspaceMigrationBatch(f.db, transition.request, 0, rename)).changed,
+  ).toBe(false);
+  expect(rename).toHaveBeenCalledTimes(1);
+  await runActionWorkspaceMigrationBatch(f.db, transition.request, 1, noop);
+  await prepareActionWorkspaceBaseline(
+    f.db,
+    transition.request,
+    async () => createTestDB() as unknown as DB,
+  );
+  await activateActionWorkspaceBaseline(f.db, transition.request);
+  expect((await state(f.db)).action).toEqual(archived);
+  expect(await f.db.values(sql`SELECT 1 FROM action_workspace_baseline`)).toHaveLength(2);
+  const next = { ...identity, epochId: "next-epoch" };
+  expect((await readActionWorkspaceMaterialization(f.db, next)).effectSets).toEqual([]);
+  await f.run("later", { metadata: { epochId: next.epochId } });
+  expect(
+    (await readActionWorkspaceMaterialization(f.db, next)).effectSets.map((set) => set.id),
+  ).toEqual(["set-later"]);
+  await expect(f.run("old-epoch")).rejects.toThrow("differs from the enrolled workspace");
+  const after = await state(f.db);
+  expect((await runActionWorkspaceMigrationBatch(f.db, transition.request, 1, noop)).changed).toBe(
+    false,
+  );
+  expect(noop).toHaveBeenCalledTimes(1);
+  expect(await state(f.db)).toEqual(after);
+});
+
+it("rolls back migration data, schema and progress when guards or a commit fail", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.run("original");
+  const staged = await beginActionWorkspaceEpochTransition(f.db, {
+    id: "migrate",
+    source: identity,
+    epochId: "next",
+    batches: ["batch"],
+  });
+  const before = await state(f.db);
+  await expect(
+    runActionWorkspaceMigrationBatch(f.db, staged.request, 0, async (tx) => {
+      await tx.run(sql`UPDATE namespace SET name='not committed'`);
+      await tx.run(sql`DROP TRIGGER action_workspace_guard_scope_insert`);
+    }),
+  ).rejects.toThrow("canonical");
+  expect(await state(f.db)).toEqual(before);
+  const failure = Error("Batch commit rejected");
+  const repair = vi.fn(async (tx: Tx) => {
+    await tx.run(sql`UPDATE namespace SET name='committed once'`);
+  });
+  await expect(
+    runActionWorkspaceMigrationBatch(failedCommit(f.db, failure), staged.request, 0, repair),
+  ).rejects.toBe(failure);
+  expect(await state(f.db)).toEqual(before);
+  await runActionWorkspaceMigrationBatch(f.db, staged.request, 0, repair);
+  expect(repair).toHaveBeenCalledTimes(2);
+});
+
+it("restores an exact selected prefix while retaining unselected canonical history and local metadata", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.run("one");
+  const selected = await readActionWorkspaceMaterialization(f.db, identity);
+  await f.run("two");
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('local-only','same path','workspace_relative',9007199254740993)`,
+  );
+  const retained = (await state(f.db)).action;
+  const staged = await stageActionWorkspaceRestoration(f.db, {
+    id: "restore",
+    identity,
+    selection: selected,
+  });
+  await prepareActionWorkspaceBaseline(
+    f.db,
+    staged.request,
+    async () => createTestDB() as unknown as DB,
+  );
+  await activateActionWorkspaceBaseline(f.db, staged.request);
+  expect((await f.db.values(sql`SELECT id FROM namespace`)).map((row) => row[0])).toEqual(["one"]);
+  expect((await state(f.db)).action).toEqual(retained);
+  expect(await readActionWorkspaceMaterialization(f.db, identity)).toEqual(selected);
+  expect(
+    (await f.db.values(sql`SELECT CAST(last_seen_at AS TEXT) FROM taskspace_local`))[0][0],
+  ).toBe("9007199254740993");
+  await f.run("three");
+  expect(
+    (await readActionWorkspaceMaterialization(f.db, identity)).effectSets.map((set) => set.id),
+  ).toEqual(["set-one", "set-three"]);
+  const after = await state(f.db);
+  expect((await activateActionWorkspaceBaseline(f.db, staged.request)).changed).toBe(false);
+  expect(await state(f.db)).toEqual(after);
+});
+
+it("rolls back selected replacement with its caller-owned transaction and after a failed commit", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  const selected = await readActionWorkspaceMaterialization(f.db, identity);
+  await f.run("later");
+  const staged = await stageActionWorkspaceRestoration(f.db, {
+    id: "restore",
+    identity,
+    selection: selected,
+  });
+  await prepareActionWorkspaceBaseline(
+    f.db,
+    staged.request,
+    async () => createTestDB() as unknown as DB,
+  );
+  const before = await state(f.db),
+    failure = Error("Parent commit rejected");
+  await expect(
+    withTx(f.db, async (tx) => {
+      await tx.run(
+        sql`INSERT INTO taskspace_local VALUES('caller-local','owned','workspace_relative',1)`,
+      );
+      await installActionWorkspaceRestorationInTx(tx, staged.request);
+      expect(await tx.values(sql`SELECT 1 FROM namespace`)).toHaveLength(0);
+      throw failure;
+    }),
+  ).rejects.toBe(failure);
+  expect(await state(f.db)).toEqual(before);
+  await expect(
+    activateActionWorkspaceBaseline(failedCommit(f.db, failure), staged.request),
+  ).rejects.toBe(failure);
+  expect(await state(f.db)).toEqual(before);
+  await withTx(f.db, async (tx) => {
+    await tx.run(
+      sql`INSERT INTO taskspace_local VALUES('caller-local','owned','workspace_relative',1)`,
+    );
+    await installActionWorkspaceRestorationInTx(tx, staged.request);
+  });
+  expect(await f.db.values(sql`SELECT 1 FROM namespace`)).toHaveLength(0);
+  expect(await f.db.values(sql`SELECT 1 FROM taskspace_local`)).toHaveLength(1);
+});
+
+it("refuses incomplete or mismatched restoration selections before staging any changes", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.run("one");
+  const selected = await readActionWorkspaceMaterialization(f.db, identity),
+    before = await state(f.db);
+  await expect(
+    stageActionWorkspaceRestoration(f.db, {
+      id: "bad-count",
+      identity,
+      selection: {
+        ...selected,
+        effectSets: selected.effectSets.map((set) => ({ ...set, effectCount: 0 })),
+      },
+    }),
+  ).rejects.toThrow("complete selected execution");
+  await expect(
+    stageActionWorkspaceRestoration(f.db, {
+      id: "bad-baseline",
+      identity,
+      selection: { ...selected, baseline: { ...selected.baseline, id: "other" } },
+    }),
+  ).rejects.toThrow("baseline or identity mismatch");
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("captures every original run with its own before-state after restoration creates a branch", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.run("one");
+  const selected = await readActionWorkspaceMaterialization(f.db, identity);
+  await f.run("two");
+  const restore = await stageActionWorkspaceRestoration(f.db, {
+    id: "branch",
+    identity,
+    selection: selected,
+  });
+  await prepareActionWorkspaceBaseline(
+    f.db,
+    restore.request,
+    async () => createTestDB() as unknown as DB,
+  );
+  await activateActionWorkspaceBaseline(f.db, restore.request);
+  await f.run("three");
+  const before = await state(f.db),
+    captured = await captureActionWorkspaceArchives(f.db, identity, "archives");
+  expect(captured.actions.payload.actions.map((action) => action.id)).toEqual([
+    "root-one",
+    "root-three",
+  ]);
+  expect(captured.actionArchive.payload.actions.map((action) => action.id)).toEqual([
+    "root-one",
+    "root-two",
+    "root-three",
+  ]);
+  const runs = captured.runArchive.payload.effectSets;
+  expect(runs.map((run) => run.id)).toEqual(["set-one", "set-two", "set-three"]);
+  expect(
+    runs.map((run) =>
+      run.history.history.baseline.projection.tables
+        .find((table) => table.name === "namespace")!
+        .rows.map((row) => row.id[1]),
+    ),
+  ).toEqual([[], ["one"], ["one"]]);
+  const prepared = await describeActionWorkspaceRecoveryBundle(f.db, identity, "bundle", {
+    version: 1,
+    entries: [],
+  });
+  expect(prepared.contents.runArchive.effectSets).toHaveLength(3);
+  expect(prepared.contents.localSnapshot.selection.effectSetIds).toEqual(["set-one", "set-three"]);
+  expect(prepared.bundle.checkpoint.byteLength).toBeGreaterThan(0);
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("refuses changed durable run context bytes before describing a complete recovery bundle", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.run("one");
+  await corruptWithCanonicalTrigger(
+    f.db,
+    "action_workspace_run_context_update",
+    sql`UPDATE action_workspace_run_context SET descriptor=json_set(descriptor,'$.sha256',${"0".repeat(64)})`,
+  );
+  const before = await state(f.db);
+  await expect(
+    describeActionWorkspaceRecoveryBundle(f.db, identity, "corrupt", { version: 1, entries: [] }),
+  ).rejects.toThrow("run context content mismatch");
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("upgrades an enrolled schema 47 workspace through a blocked new epoch while retaining its old ledger", async () => {
+  const f = await fixture(),
+    legacy = migrations.find((migration) => migration.idx === 47)!;
+  await withMigration(f.db, async () => [
+    ...UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL.map((sql) => ({ sql, args: [] })),
+    { sql: "DELETE FROM __drizzle_migrations WHERE created_at>=?", args: [legacy.when] },
+    ...legacy.statements.map((sql) => ({ sql, args: [] })),
+    {
+      sql: "INSERT INTO __drizzle_migrations(hash,created_at) VALUES(?,?)",
+      args: [legacy.hash, legacy.when],
+    },
+  ]);
+  const descriptor = {
+    version: 1,
+    ...identity,
+    schemaId: legacy.id,
+    rowEncodingVersion: 1,
+    baselineSha256: "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  };
+  await f.db.run(
+    sql`INSERT INTO action_workspace_enrollment VALUES(1,${JSON.stringify(descriptor)},47)`,
+  );
+  await withTx(f.db, async (tx) => {
+    await tx.run(
+      sql`INSERT INTO action_capture_scope VALUES(1,'legacy-root','legacy-root','legacy-set','device','epoch',47,'handler')`,
+    );
+    await tx.run(sql`INSERT INTO namespace VALUES('legacy','Legacy workspace',0)`);
+    await tx.run(
+      sql`INSERT INTO action(id,root_id,parent_id,kind,contract_ver,input,generated,hlc,device_id,epoch_id,schema_ver) VALUES('legacy-root','legacy-root',NULL,'legacy',1,'{}','{}','1','device','epoch',47)`,
+    );
+    await tx.run(sql`INSERT INTO action_effect_set VALUES('legacy-set','legacy-root','origin',0)`);
+    await tx.run(
+      sql`INSERT INTO action_execution VALUES('legacy-set','legacy-root',NULL,'legacy',1,0,'{}','{}')`,
+    );
+    await tx.run(
+      sql`INSERT INTO action_effect VALUES('legacy-set','legacy-root','legacy-root',0,'namespace','I','{"id":["text","legacy"]}',NULL,'{"id":["text","legacy"],"name":["text","Legacy workspace"],"is_default":["integer","0"]}')`,
+    );
+    await tx.run(sql`UPDATE action_effect_set SET complete=1 WHERE id='legacy-set'`);
+    await tx.run(sql`DELETE FROM action_capture_scope`);
+  });
+  const legacyRows = async () =>
+    (
+      await f.db.values(
+        sql`SELECT CAST(seq AS TEXT),id,root_id,parent_id,kind,contract_ver,input,generated,hlc,device_id,epoch_id,schema_ver FROM action ORDER BY seq`,
+      )
+    ).map((row) => Array.from(row));
+  const before = await legacyRows();
+  await applyMigrations(f.db);
+  await expect(readActionWorkspaceEnrollment(f.db)).rejects.toThrow("schema or storage mismatch");
+  await refused(f.db.run(sql`UPDATE namespace SET name='Unstamped'`), "stamped capture");
+  const staged = await beginActionWorkspaceEpochTransition(f.db, {
+    id: "upgrade48",
+    source: identity,
+    epochId: "epoch48",
+    batches: [],
+  });
+  await prepareActionWorkspaceBaseline(
+    f.db,
+    staged.request,
+    async () => createTestDB() as unknown as DB,
+  );
+  await activateActionWorkspaceBaseline(f.db, staged.request);
+  expect(await legacyRows()).toEqual(before);
+  await f.run("new-schema", { metadata: { epochId: "epoch48" } });
+  expect(
+    (
+      await readActionWorkspaceMaterialization(f.db, { ...identity, epochId: "epoch48" })
+    ).effectSets.map((set) => set.id),
+  ).toEqual(["set-new-schema"]);
+});
+
+it("runs requested populated inventory repair once without stamping it or normalizing historical timestamps", async () => {
+  const f = await fixture();
+  await f.db.run(sql`INSERT INTO namespace(id,name) VALUES('n','Main')`);
+  await f.db.run(sql`INSERT INTO layer(id,namespace_id,name) VALUES('l','n','Base')`);
+  await f.db.run(sql`INSERT INTO partition(id,namespace_id,name) VALUES('p','n','Inbox')`);
+  await f.db.run(sql`INSERT INTO inventory(id,namespace_id,name) VALUES('i','n','Box')`);
+  for (const [id, content, slot] of [
+    ["a", "word ".repeat(40), 0],
+    ["b", "Below", INVENTORY_COLUMNS],
+    ["c", "Glued", 1],
+    ["d", "Partner", null],
+    ["half", "Half placed", null],
+  ] as const)
+    await f.db.run(
+      sql`INSERT INTO card(id,partition_id,layer_id,content,inventory_id,inventory_slot,created_at,updated_at) VALUES(${id},'p','l',${content},${slot === null ? null : "i"},${slot},1600000000,1600000000)`,
+    );
+  await f.db.run(sql`INSERT INTO glue VALUES('g')`);
+  await f.db.run(sql`INSERT INTO glue_rel VALUES('g','c'),('g','d')`);
+  await corruptWithCanonicalTrigger(
+    f.db,
+    "card_inventory_pair_update",
+    sql`UPDATE card SET inventory_id='i',created_at=9007199254740993,updated_at=9007199254740993 WHERE id='half'`,
+  );
+  await f.db.run(sql`UPDATE card SET created_at=0,updated_at=-1 WHERE id='d'`);
+  const timestamps = async () =>
+    (
+      await f.db.values(
+        sql`SELECT id,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+      )
+    ).map((row) => Array.from(row));
+  const before = await timestamps(),
+    staged = await stageActionWorkspaceInitialization(f.db, {
+      id: "repair-populated",
+      identity,
+      repair: "inventories",
+    });
+  await repairActionWorkspaceInitialization(f.db, staged.request);
+  expect(await findInventoryConflicts({ db: f.db })).toEqual({
+    overlapping: [],
+    glued: [],
+    halfPlaced: [],
+  });
+  expect(await timestamps()).toEqual(before);
+  expect(await f.db.values(sql`SELECT 1 FROM action`)).toHaveLength(0);
+  await prepareActionWorkspaceBaseline(
+    f.db,
+    staged.request,
+    async () => createTestDB() as unknown as DB,
+  );
+  await activateActionWorkspaceBaseline(f.db, staged.request);
+  const after = await state(f.db);
+  expect((await repairActionWorkspaceInitialization(f.db, staged.request)).changed).toBe(false);
+  expect(await state(f.db)).toEqual(after);
 });

@@ -1,3 +1,4 @@
+import { migrations } from "../../../../core/src/generated/migrations.js";
 import { expect, it, vi } from "vitest";
 import { getTableName, sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
@@ -531,12 +532,12 @@ it("limits compatibility to the audited schema and rejects complete routing erro
   expect(f.registry.supportsSchema(36)).toBe(true);
   expect(f.registry.supportsSchema(39)).toBe(true);
   expect(f.registry.supportsSchema(40)).toBe(true);
-  for (let schemaVersion = 41; schemaVersion <= 47; schemaVersion++)
+  for (let schemaVersion = 41; schemaVersion <= migrations.at(-1)!.idx; schemaVersion++)
     expect(f.registry.supportsSchema(schemaVersion)).toBe(true);
-  expect(f.registry.supportsSchema(48)).toBe(false);
+  expect(f.registry.supportsSchema(migrations.at(-1)!.idx + 1)).toBe(false);
   const before = await snapshot(f.db);
   await expect(
-    f.run("cards.create", requests["cards.create"], undefined, value, 48),
+    f.run("cards.create", requests["cards.create"], undefined, value, migrations.at(-1)!.idx + 1),
   ).rejects.toMatchObject({ code: "action-contract-required" });
   await expect(
     f.run("cards.update", { args: namespace, body: { content: "Changed" } }),

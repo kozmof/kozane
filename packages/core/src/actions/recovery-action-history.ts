@@ -25,7 +25,11 @@ import {
 } from "./recovery-staging-destination.js";
 import { validateSharedRecoveryRunArchive } from "./shared-recovery-run-archive.js";
 import { configureActionConnection, verifyActionConnection } from "./connection.js";
-import { captureRecoveryDestinationRows } from "./recovery-destination.js";
+import {
+  captureRecoveryDestinationRows,
+  withRecoveryInstallationScope,
+} from "./recovery-destination.js";
+import { workspaceDigest } from "./workspace-baseline.js";
 import { readActionHistoryRoot, requireActionHistoryReadState } from "./history-reader.js";
 import { readActionHistoryReceipt } from "./history-writer.js";
 import { hasEmptyActionHistory } from "./history-storage.js";
@@ -829,6 +833,24 @@ export async function installRecoveryActionHistory(
       throw new RecoveryActionHistoryError("History validation requires a separate database");
     return db;
   };
+  const runContexts = await Promise.all(
+    request.contents.runArchive.effectSets.map(async (run) => {
+      const context = {
+        version: 2,
+        identity: {
+          workspaceId: request.destinationExpected.workspaceId,
+          deviceId: request.destinationExpected.deviceId,
+          epochId: request.destinationExpected.epochId,
+        },
+        baseline: run.history.history.baseline,
+      };
+      return {
+        id: run.id,
+        rootId: run.rootId,
+        descriptor: JSON.stringify({ ...context, sha256: await workspaceDigest(context) }),
+      };
+    }),
+  );
   if (!already) {
     await validateSharedRecoveryRunArchive(
       factory,
@@ -853,11 +875,40 @@ export async function installRecoveryActionHistory(
       throw new RecoveryActionHistoryError("History destination changed during verification");
     const protectedRows = await captureRecoveryDestinationRows(
         tx,
-        new Set(actionHistoryTableNames),
+        new Set([...actionHistoryTableNames, "action_workspace_run_context"]),
       ),
       before = await readActionHistoryReceipt(tx),
       sequenceBefore = await sequences(tx);
     if (!matched) await write(tx, wanted);
+    for (const context of runContexts) {
+      const rows = await tx.values(
+        sql`SELECT descriptor FROM action_workspace_run_context WHERE effect_set_id=${context.id}`,
+      );
+      if (rows.length) {
+        if (rows.length !== 1 || rows[0][0] !== context.descriptor)
+          throw new RecoveryActionHistoryError("Restored run context differs from its bundle");
+      } else {
+        if (matched) throw new RecoveryActionHistoryError("Restored run context is missing");
+        await withRecoveryInstallationScope(
+          tx,
+          request.destinationExpected,
+          async () => {
+            await tx.run(
+              sql`INSERT INTO action_workspace_run_context(effect_set_id,descriptor) VALUES(${context.id},${context.descriptor})`,
+            );
+          },
+          context.rootId,
+          context.id,
+        );
+      }
+    }
+    const contextReceipt = JSON.stringify(
+      (
+        await tx.values(
+          sql`SELECT effect_set_id,descriptor FROM action_workspace_run_context ORDER BY effect_set_id`,
+        )
+      ).map((row) => [row[0], row[1]]),
+    );
     const installed = await readActionHistoryReceipt(tx),
       sequenceAfter = await sequences(tx);
     if (
@@ -874,7 +925,10 @@ export async function installRecoveryActionHistory(
       !same(await readActionHistoryReceipt(tx), matched ? before : installed) ||
       !same(await sequences(tx), sequenceAfter) ||
       !same(
-        await captureRecoveryDestinationRows(tx, new Set(actionHistoryTableNames)),
+        await captureRecoveryDestinationRows(
+          tx,
+          new Set([...actionHistoryTableNames, "action_workspace_run_context"]),
+        ),
         protectedRows,
       )
     )
@@ -882,6 +936,16 @@ export async function installRecoveryActionHistory(
         "History restoration changed protected rows or its final receipt",
       );
     await staged(tx, request, owner);
+    if (
+      JSON.stringify(
+        (
+          await tx.values(
+            sql`SELECT effect_set_id,descriptor FROM action_workspace_run_context ORDER BY effect_set_id`,
+          )
+        ).map((row) => [row[0], row[1]]),
+      ) !== contextReceipt
+    )
+      throw new RecoveryActionHistoryError("Restored run context changed during publication");
     await verifyActionConnection(execute);
     return Object.freeze({
       ...staging,

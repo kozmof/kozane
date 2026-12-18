@@ -10,6 +10,11 @@ import {
   requireActionWorkspaceCaptureAdmission,
 } from "./workspace-enrollment.js";
 import { normalizeSchemaSql } from "../migrations/schema-reader.js";
+import {
+  readActionWorkspaceMaterialization,
+  workspaceCaptureAuthorityReceipt,
+  appendWorkspaceMaterialization,
+} from "./workspace-materialization.js";
 import { array, fields, id, integer, invocation } from "./recovery-action-data.js";
 import { actionBindingPath, type ActionBindingMap } from "./bindings.js";
 import { configureActionConnection, verifyActionConnection } from "./connection.js";
@@ -28,6 +33,7 @@ import { parseRecoveryExecutionSet } from "./shared-recovery-executions.js";
 import { captureRowSql, decodeCapturedRow } from "./sql-codec.js";
 import type { ProjectionRow } from "./projection.js";
 import type { ActionExecutionRecord, ActionGroupResult } from "./execution.js";
+import type { ActionHistoryCheckpointSelection } from "./action-history-checkpoint.js";
 import {
   publishOriginActionHistory,
   publishLaterActionHistory,
@@ -283,9 +289,11 @@ export function createActionHistoryCaptureHooks(
     epochReceipt = "",
     materializationReceipt = "",
     enrollmentReceipt = "",
+    workspaceReceipt = "",
     activated = false,
     rootId = "";
   let baseline: readonly ProjectionRow[] = [];
+  let workspaceSelection: ActionHistoryCheckpointSelection | undefined;
   const scope = async (
     tx: Tx,
     phase: "between" | "handler" | "publication",
@@ -322,6 +330,10 @@ export function createActionHistoryCaptureHooks(
       throw new ActionHistoryCaptureError("Capture changed recovery epoch authority");
     if (JSON.stringify(await actionWorkspaceEnrollmentInTx(tx)) !== enrollmentReceipt)
       throw new ActionHistoryCaptureError("Capture changed workspace enrollment authority");
+    if ((await workspaceCaptureAuthorityReceipt(tx)) !== workspaceReceipt)
+      throw new ActionHistoryCaptureError(
+        "Capture changed workspace baseline or selection authority",
+      );
     if (JSON.stringify(await recoveryMaterializationReceipt(tx)) !== materializationReceipt)
       throw new ActionHistoryCaptureError("Capture changed current materialization");
   };
@@ -371,11 +383,22 @@ export function createActionHistoryCaptureHooks(
           canonicalSchemaManifest,
           sharedRecoveryPlan.loadOrder.map((table) => table.name),
         );
-        enrollmentReceipt = JSON.stringify(
-          await requireActionWorkspaceCaptureAdmission(tx, { ...metadata, workspaceId }, source),
+        const enrolled = await requireActionWorkspaceCaptureAdmission(
+          tx,
+          { ...metadata, workspaceId },
+          source,
         );
+        enrollmentReceipt = JSON.stringify(enrolled);
+        if (enrolled)
+          workspaceSelection = await readActionWorkspaceMaterialization(tx, {
+            workspaceId: enrolled.workspaceId,
+            deviceId: enrolled.deviceId,
+            epochId: enrolled.epochId,
+          });
+        workspaceReceipt = await workspaceCaptureAuthorityReceipt(tx);
         try {
-          activated = (await requireRecoveryCaptureAdmission(tx, metadata, source)) === true;
+          activated =
+            !enrolled && (await requireRecoveryCaptureAdmission(tx, metadata, source)) === true;
         } catch (error) {
           throw new ActionHistoryCaptureError(
             error instanceof Error ? error.message : "Recovery capture admission failed",
@@ -391,7 +414,7 @@ export function createActionHistoryCaptureHooks(
         stable = await stableReceipt(tx);
         protectedRows = await protectedReceipt(tx);
         epochReceipt = await recoveryEpochReceipt(tx);
-        if (activated) await verifiedRecoveryMaterialization(tx);
+        if (activated) workspaceSelection = await verifiedRecoveryMaterialization(tx);
         materializationReceipt = JSON.stringify(await recoveryMaterializationReceipt(tx));
         baseline = await baselineRows(tx);
         for (const item of definitions) await tx.run(sql.raw(item.statement));
@@ -525,6 +548,8 @@ export function createActionHistoryCaptureHooks(
         if ((await recoveryEpochReceipt(tx)) !== epochReceipt)
           throw new ActionHistoryCaptureError("Local publication changed recovery epoch authority");
         await publishLocal?.(tx, publication);
+        if ((await workspaceCaptureAuthorityReceipt(tx)) !== workspaceReceipt)
+          throw new ActionHistoryCaptureError("Local publication changed workspace authority");
         if (JSON.stringify(await recoveryMaterializationReceipt(tx)) !== materializationReceipt)
           throw new ActionHistoryCaptureError("Local publication changed current materialization");
         await scope(tx, "publication", null);
@@ -535,6 +560,8 @@ export function createActionHistoryCaptureHooks(
       };
       if (source === "origin") await publishOriginActionHistory(tx, publication, publish);
       else await publishLaterActionHistory(tx, Object.freeze({ ...publication, source }), publish);
+      await appendWorkspaceMaterialization(tx, rootId, metadata.id, workspaceSelection);
+      workspaceReceipt = await workspaceCaptureAuthorityReceipt(tx);
       if (activated) {
         await appendRecoveryMaterialization(tx, rootId, metadata.id);
         materializationReceipt = JSON.stringify(await recoveryMaterializationReceipt(tx));
@@ -545,6 +572,13 @@ export function createActionHistoryCaptureHooks(
       await tx.run(sql`DELETE FROM action_capture_scope WHERE singleton=1`);
       if ((await tx.values(sql`SELECT 1 FROM action_capture_scope LIMIT 1`)).length)
         throw new ActionHistoryCaptureError("Capture did not clear its durable scope");
+      const enrolled = await actionWorkspaceEnrollmentInTx(tx);
+      if (enrolled)
+        await readActionWorkspaceMaterialization(tx, {
+          workspaceId: enrolled.workspaceId,
+          deviceId: enrolled.deviceId,
+          epochId: enrolled.epochId,
+        });
     },
   });
 }

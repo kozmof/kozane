@@ -5,9 +5,9 @@ handlers. Device-local file work uses separate journal transactions. This guide
 maps the completed P3 implementation to its production entry points and checks.
 
 Required CI passed for the P3 implementation at `46d79087`. Browser runtime
-verification runs in CI. Populated baseline initialization, normal restoration and
-migration authority remain in phase 4. Mandatory enrollment and shipping guards
-remain in phase 5.
+verification runs in CI. [Workspace recovery](action-workspace-recovery.md)
+describes the P4 baseline, restoration and migration boundaries. Mandatory
+enrollment and shipping guards remain in phase 5.
 
 ## Production boundaries
 
@@ -94,5 +94,5 @@ production boundary. The [fixed capture gate](action-capture-prototype.md#run-th
 verifies capture, restoration, composition and replay across the declared suites.
 
 Required CI passed for `46d79087`. Preserve the full native, Node WASM and Chromium
-gate inventories for subsequent changes. P4 and P5 remain open in the
-[completion checklist](action-stamping-tasks.md).
+gate inventories for subsequent changes. The
+[completion checklist](action-stamping-tasks.md) tracks later phases.

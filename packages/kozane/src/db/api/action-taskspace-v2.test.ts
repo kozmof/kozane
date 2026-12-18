@@ -1,3 +1,4 @@
+import { migrations } from "../../../../core/src/generated/migrations.js";
 import { expect, expectTypeOf, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
@@ -154,11 +155,11 @@ it("pins changed taskspace lifecycle semantics to version 2 and schema 20", asyn
   expect(catalog.select(2, 35)).toBe(f.registry);
   expect(catalog.select(1, 39)).toBe(f.v1);
   expect(catalog.select(2, 39)).toBe(f.registry);
-  for (let schemaVersion = 40; schemaVersion <= 47; schemaVersion++) {
+  for (let schemaVersion = 40; schemaVersion <= migrations.at(-1)!.idx; schemaVersion++) {
     expect(catalog.select(1, schemaVersion)).toBe(f.v1);
     expect(catalog.select(2, schemaVersion)).toBe(f.registry);
   }
-  expect(() => catalog.select(2, 48)).toThrow();
+  expect(() => catalog.select(2, migrations.at(-1)!.idx + 1)).toThrow();
   expect(() => catalog.select(2, 19)).toThrow();
   for (const kind of ["taskspaces.create", "taskspaces.rename", "taskspaces.remove"] as const) {
     expect(actionContractsV1[kind]).toBe("local-only");

@@ -138,6 +138,10 @@ async function unchanged(db: DB, before: Awaited<ReturnType<typeof state>>, fail
   const after = await state(db);
   for (const [name, value] of Object.entries(before)) {
     if (name === "local_asset_manifest") continue;
+    if (!failed && ["action_workspace_selection", "action_workspace_run_context"].includes(name)) {
+      expect(after[name], name).toEqual(expect.arrayContaining(value as unknown[]));
+      continue;
+    }
     if (failed || [...localTableNames, ...recoveryDestinationTableNames].includes(name))
       expect(after[name], name).toEqual(value);
   }

@@ -246,6 +246,10 @@ if (!process.execArgv.includes(flag)) {
   const enrollmentSchemaRead =
     "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_workspace_enrollment'";
   const enrollmentRead = "SELECT 1 FROM action_workspace_enrollment LIMIT 1";
+  const maintenanceSchemaRead =
+    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_workspace_transition'";
+  const recoverySchemaRead =
+    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='recovery_epoch_activation'";
   function createCardProbe(state) {
     const reads = [];
     const cardProbeHandle = {
@@ -266,10 +270,16 @@ if (!process.execArgv.includes(flag)) {
         const statement = cardProbeDialect.sqlToQuery(query.getSQL());
         assert.deepEqual(statement.params, []);
         assert.ok(
-          [enrollmentSchemaRead, enrollmentRead].includes(statement.sql),
+          [
+            enrollmentSchemaRead,
+            enrollmentRead,
+            maintenanceSchemaRead,
+            recoverySchemaRead,
+          ].includes(statement.sql),
           `Unexpected card probe SQL: ${statement.sql}`,
         );
         reads.push(statement.sql);
+        if ([maintenanceSchemaRead, recoverySchemaRead].includes(statement.sql)) return [];
         if (statement.sql === enrollmentSchemaRead) return state === "historical" ? [] : [[1]];
         assert.notEqual(state, "historical");
         return state === "enrolled" ? [[1]] : [];
@@ -319,7 +329,9 @@ if (!process.execArgv.includes(flag)) {
         method.endsWith("InTx")
           ? state === "historical"
             ? [enrollmentSchemaRead]
-            : [enrollmentSchemaRead, enrollmentRead]
+            : state === "enrolled"
+              ? [enrollmentSchemaRead, maintenanceSchemaRead, enrollmentRead]
+              : [enrollmentSchemaRead, maintenanceSchemaRead, enrollmentRead, recoverySchemaRead]
           : [],
         `Node card adapter must inspect only enrollment before refusing input: ${method} (${state})`,
       );

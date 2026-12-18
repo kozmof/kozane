@@ -1,3 +1,4 @@
+import { migrations } from "../../../../core/src/generated/migrations.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { ValidationError, INVENTORY_SLOT_MAX } from "@kozane/core";
@@ -624,7 +625,7 @@ it("keeps contracts 1–3 pinned and selects version 4 explicitly on schema 39",
   for (const [kind, eligibility] of Object.entries(actionContractsV3))
     expect(actionContractsV4[kind as keyof typeof actionContractsV4]).toBe(eligibility);
 });
-it.each([20, 38, 48])(
+it.each([20, 38, migrations.at(-1)!.idx + 1])(
   "rejects unsupported version 4 schema %s before allocation",
   async (schema) => {
     const f = await fixture(),

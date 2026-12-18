@@ -5,6 +5,7 @@ import { sharedRecoveryInstallationTable as receipt } from "../schema.js";
 import {
   requireRecoveryDestinationSchema,
   captureRecoveryDestinationRows,
+  withRecoveryInstallationScope,
 } from "./recovery-destination.js";
 import { configureActionConnection, verifyActionConnection } from "./connection.js";
 import {
@@ -102,7 +103,9 @@ export async function installSharedRecoverySnapshot(
     const execute = (query: string) => tx.values(sql.raw(query));
     await configureActionConnection(execute);
     const before = await captureRecoveryDestinationRows(tx, mutableTables);
-    await writeSharedRecoveryProjection(tx, snapshot);
+    await withRecoveryInstallationScope(tx, request.identity, () =>
+      writeSharedRecoveryProjection(tx, snapshot),
+    );
     await tx.insert(receipt).values({
       id: 1,
       descriptor: JSON.stringify(request.checkpoint),

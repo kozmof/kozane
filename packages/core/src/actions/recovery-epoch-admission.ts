@@ -30,7 +30,19 @@ export async function requireRecoveryCaptureAdmission(
     active = await tx.values(
       sql`SELECT descriptor,typeof(schema_ver),CAST(schema_ver AS TEXT) FROM recovery_epoch_activation`,
     );
-  if (!blocks.length && !active.length) return;
+  if (!blocks.length && !active.length) {
+    if (
+      (
+        await tx.values(
+          sql`SELECT 1 FROM local_recovery_installation UNION ALL SELECT 1 FROM shared_recovery_installation UNION ALL SELECT 1 FROM shared_only_recovery_installation LIMIT 1`,
+        )
+      ).length
+    )
+      throw Error("Recovery writes are blocked until activation");
+    return;
+  }
+  if ((await tx.values(sql`SELECT 1 FROM action_workspace_enrollment LIMIT 1`)).length)
+    throw Error("Recovery epoch has been superseded by a normal workspace epoch");
   if (blocks.length !== 1 || active.length !== 1) throw Error("Recovery writes are blocked");
   const book = await tx.values(sql`SELECT descriptor FROM recovery_materialization_installation`);
   if (

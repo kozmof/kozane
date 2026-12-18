@@ -5,8 +5,9 @@ incomplete. It persists progress and a candidate baseline so restart recovery
 can resume without rerunning a committed repair.
 
 These helpers live in `packages/kozane/src/test-utils/action-epochs.ts`.
-The tables and guards exist only in test databases. Production epoch tables,
-migration hooks and activation remain pending.
+The tables and guards below exist only in test databases. Production epoch tables,
+migration hooks and activation use the separate
+[workspace recovery protocol](action-workspace-recovery.md).
 
 [Initial capture staging](prototype-capture-initialization.md) reuses this
 protocol with a provisional source epoch and no batches by default. An explicitly
@@ -140,6 +141,6 @@ manifest ownership. It covers cleanup after live references disappear, pending
 pin visibility, readable archived bytes, restart after failed candidate and
 activation commits, and competing cleanup or release during publication.
 
-Browser verification remains pending. Production migration authorization,
-schema-version policy, integration of epoch asset ownership and workspace
-activation remain subject to the existing adapter gate.
+The production protocol uses schema 48, canonical history and retained baseline
+ownership. Its [workspace recovery checks](action-workspace-recovery.md#verification)
+extend the adapter gate. Browser runtime verification of that P4 batch runs in CI.

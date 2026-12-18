@@ -9,6 +9,27 @@ const legacyTimestampTrigger = migrations
 /** Remove schema 47 authority and its cross-table guards before downgrading a fixture. */
 export const UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL = [
   ...canonicalSchemaManifest
+    .filter(
+      (entry) =>
+        entry.type === "trigger" &&
+        entry.name.startsWith("recovery_write_block_") &&
+        entry.table !== "recovery_write_block",
+    )
+    .map((entry) => `DROP TRIGGER "${entry.name}"`),
+  ...migrations
+    .find((migration) => migration.idx === 44)!
+    .statements.filter((statement) => statement.includes("CREATE TRIGGER recovery_write_block_")),
+  "DROP TABLE action_workspace_run_context",
+  ...canonicalSchemaManifest
+    .filter(
+      (entry) => entry.type === "trigger" && entry.name.startsWith("action_workspace_selection_"),
+    )
+    .map((entry) => `DROP TRIGGER "${entry.name}"`),
+  "DROP TABLE action_workspace_selection",
+  "DROP TABLE action_workspace_boundary",
+  "DROP TABLE action_workspace_transition",
+  "DROP TABLE action_workspace_baseline",
+  ...canonicalSchemaManifest
     .filter((entry) => entry.type === "trigger" && entry.name.startsWith("action_workspace_guard_"))
     .map((entry) => `DROP TRIGGER "${entry.name}"`),
   "DROP TABLE action_workspace_enrollment",

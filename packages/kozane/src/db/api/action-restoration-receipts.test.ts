@@ -23,7 +23,7 @@ const boundaries = [
 for (const [boundary, event, condition] of boundaries) {
   it.each(protectedChanges)(
     `rolls back ${boundary} changes to %s and permits a clean retry`,
-    async (_name, mutation) => {
+    async (name, mutation) => {
       const f = await fixture();
       await f.capture.restore(createDatabase, ["inventory"]);
       await localEvidence(f.db);
@@ -33,8 +33,22 @@ for (const [boundary, event, condition] of boundaries) {
         ),
       );
       const before = await exactState(f.db);
-      await expect(f.capture.restore(createDatabase, ["inventory"])).rejects.toThrow(
-        "Restoration changed protected history or local metadata",
+      const earlyGuard =
+        (boundary === "deletion" || boundary === "loading") &&
+        ["local authority", "shared authority", "shared-only authority"].includes(name);
+      await expect(f.capture.restore(createDatabase, ["inventory"])).rejects.toSatisfy(
+        (error: unknown) => {
+          const messages: string[] = [];
+          for (let cause = error; cause instanceof Error; cause = cause.cause)
+            messages.push(cause.message);
+          return messages.some((message) =>
+            message.includes(
+              earlyGuard
+                ? "Enrolled workspace requires stamped capture or its owning maintenance boundary"
+                : "Restoration changed protected history or local metadata",
+            ),
+          );
+        },
       );
       expect(await exactState(f.db)).toEqual(before);
       await f.db.run(sql`DROP TRIGGER restore_receipt_change`);

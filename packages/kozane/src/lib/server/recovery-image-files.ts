@@ -34,6 +34,7 @@ async function sourceBytes(root: string, value: AssetManifestEntry) {
     throw new Error(`Required source image is ${observed.evidence}: ${value.name}`);
   return observed.content;
 }
+export const readRecoveryImageBytes = sourceBytes;
 /** Caller holds the destination image writer lock and rechecks the exact pending/retained owner. */
 export async function publishRecoveryImage(
   sourceRoot: string,

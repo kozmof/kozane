@@ -24,6 +24,34 @@ export const actionWorkspaceEnrollmentTable = sqliteTable("action_workspace_enro
   schemaVersion: integer("schema_ver").notNull(),
 });
 
+export const actionWorkspaceBaselineTable = sqliteTable("action_workspace_baseline", {
+  epochId: text("epoch_id").primaryKey().notNull(),
+  descriptor: text("descriptor").notNull(),
+});
+export const actionWorkspaceTransitionTable = sqliteTable("action_workspace_transition", {
+  id: text("id").primaryKey().notNull(),
+  request: text("request").notNull(),
+  source: text("source").notNull(),
+  state: text("state").notNull(),
+  nextBatch: integer("next_batch").notNull(),
+  candidate: text("candidate"),
+});
+export const actionWorkspaceBoundaryTable = sqliteTable("action_workspace_boundary", {
+  singleton: integer("singleton").primaryKey().notNull(),
+  transitionId: text("transition_id").notNull(),
+  mode: text("mode").notNull(),
+  batch: integer("batch"),
+});
+export const actionWorkspaceSelectionTable = sqliteTable("action_workspace_selection", {
+  position: integer("position").primaryKey().notNull(),
+  rootId: text("root_id").notNull(),
+  effectSetId: text("effect_set_id").notNull(),
+});
+export const actionWorkspaceRunContextTable = sqliteTable("action_workspace_run_context", {
+  effectSetId: text("effect_set_id").primaryKey().notNull(),
+  descriptor: text("descriptor").notNull(),
+});
+
 /** Ordered applied sets in an activated recovery epoch. Capture appends under publication ownership. */
 export const recoveryMaterializationTable = sqliteTable(
   "recovery_materialization",

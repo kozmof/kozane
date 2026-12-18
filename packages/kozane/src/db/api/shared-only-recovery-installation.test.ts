@@ -1,3 +1,4 @@
+import { unloggedSharedWrite } from "../../test-utils/unlogged-shared-write.js";
 import { UNDO_ACTION_HISTORY_SQL } from "../../test-utils/legacy-migrations.js";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
@@ -180,7 +181,8 @@ it("stages exact shared rows for another device with no source local paths, uplo
       sql`INSERT INTO card(id,partition_id,layer_id,content) VALUES('ordinary','p','l','New')`,
     ),
   ).rejects.toThrow();
-  await f.destination.run(
+  await unloggedSharedWrite(
+    f.destination,
     sql`INSERT INTO card(id,partition_id,layer_id,content,created_at,updated_at) VALUES('ordinary','p','l','New',123,123)`,
   );
   expect(
@@ -200,8 +202,8 @@ it("supports explicit shared-only staging on the originating device without atta
 it("acknowledges retries without validation and preserves later shared edits and new destination-local attachments", async () => {
   const f = await fixture();
   await f.install();
-  await f.destination.run(sql`UPDATE namespace SET name='Later'`);
-  await f.destination.run(sql`DELETE FROM card`);
+  await unloggedSharedWrite(f.destination, sql`UPDATE namespace SET name='Later'`);
+  await unloggedSharedWrite(f.destination, sql`DELETE FROM card`);
   await f.destination.run(
     sql`INSERT INTO taskspace_local VALUES('later','receiving/only','workspace_relative',9223372036854775807)`,
   );
@@ -267,7 +269,7 @@ it.each(["shared", "path", "operation", "local-record", "shared-record"])(
     const f = await fixture({ rich: false }),
       create = vi.fn(factory);
     if (kind === "shared")
-      await f.destination.run(sql`INSERT INTO namespace VALUES('keep','Keep',0)`);
+      await unloggedSharedWrite(f.destination, sql`INSERT INTO namespace VALUES('keep','Keep',0)`);
     if (kind === "path")
       await f.destination.run(
         sql`INSERT INTO taskspace_local VALUES('keep','Keep','workspace_relative',0)`,
@@ -490,7 +492,7 @@ it("records an empty shared-only projection once and refuses later source-local 
       identity,
     ),
   ).rejects.toThrow("matching local installation");
-  await f.destination.run(sql`INSERT INTO namespace VALUES('later','Keep',0)`);
+  await unloggedSharedWrite(f.destination, sql`INSERT INTO namespace VALUES('later','Keep',0)`);
   expect((await f.install()).changed).toBe(false);
   expect(await values(f.destination, sql`SELECT name FROM namespace`)).toEqual([["Keep"]]);
 });

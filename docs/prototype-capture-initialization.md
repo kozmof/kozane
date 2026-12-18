@@ -5,8 +5,9 @@ until validation and activation finish. It preserves pending image protection an
 initialization state across restarts.
 
 These helpers live in `packages/kozane/src/test-utils/action-initialization.ts`.
-They use test-only capture tables and guards. Production enrollment and
-application routing remain pending.
+They use test-only capture tables and guards. Production initialization and
+application routing use the separate
+[workspace recovery boundaries](action-workspace-recovery.md).
 
 ## Stage a canonical source
 
@@ -224,7 +225,7 @@ atomic staging-pin release, exact timestamps beyond JavaScript's safe integer
 range and unchanged local metadata. Cleanup and restarts preserve image bytes,
 file identity and queued deletion evidence.
 
-Browser runtime verification and production initialization integration remain
-pending. The existing fixture installer remains an immediate setup helper for
-other tests. The staged initialization functions establish the restartable
-protocol for these tests without changing production migrations or payloads.
+Browser runtime verification of the production P4 batch runs in CI. The existing
+fixture installer remains an immediate setup helper for other tests. These staged
+functions preserve the prototype protocol. Production initialization uses schema
+48 and the separate workspace recovery API.

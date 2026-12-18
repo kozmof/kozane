@@ -48,6 +48,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const database = async () => (await createTestDB()) as unknown as DB;
+/** Deliberately corrupt data behind both guard families to exercise later exact validation. */
+async function unloggedSharedWrite(db: DB, statement: ReturnType<typeof sql>) {
+  await withTx(db, async (tx) => {
+    const guards = await tx.values(
+      sql`SELECT name,sql FROM sqlite_schema WHERE name IN ('recovery_write_block_card_update','action_workspace_guard_card_update') ORDER BY name`,
+    );
+    for (const row of guards) await tx.run(sql`DROP TRIGGER ${sql.identifier(String(row[0]))}`);
+    await tx.run(statement);
+    for (const row of guards) await tx.run(sql.raw(String(row[1])));
+  });
+}
 async function fixture(
   mode: "complete" | "shared-only" = "complete",
   options: { noOrigins?: boolean; unprepared?: boolean; baselineOnly?: boolean } = {},
@@ -368,7 +379,10 @@ it.each(["authority", "protection", "scope", "sequence", "rows", "partial-histor
         sql`UPDATE sqlite_sequence SET seq=9007199254740997 WHERE name='action'`,
       );
     else if (change === "rows")
-      await f.destination.run(sql`UPDATE card SET content='Unlogged edit' WHERE id='retained'`);
+      await unloggedSharedWrite(
+        f.destination,
+        sql`UPDATE card SET content='Unlogged edit' WHERE id='retained'`,
+      );
     else
       await f.destination.run(
         sql`INSERT INTO action(seq,id,root_id,parent_id,kind,contract_ver,input,generated,hlc,device_id,epoch_id,schema_ver) VALUES(1,'foreign','foreign',NULL,'noop',1,'{}','{}','clock','device','epoch',${migrations.at(-1)!.idx})`,
@@ -384,16 +398,10 @@ it("refuses unlogged active rows during activation progress inspection", async (
   await installRecoveryMaterialization(f.destination, f.request);
   await blockRecoveryWrites(f.destination, f.request);
   await activateRecoveryEpoch(f.destination, f.request);
-  await withTx(f.destination, async (tx) => {
-    const trigger = (
-      await tx.values(
-        sql`SELECT sql FROM sqlite_schema WHERE name='recovery_write_block_card_update'`,
-      )
-    )[0][0];
-    await tx.run(sql`DROP TRIGGER recovery_write_block_card_update`);
-    await tx.run(sql`UPDATE card SET content='Unlogged' WHERE id='retained'`);
-    await tx.run(sql.raw(String(trigger)));
-  });
+  await unloggedSharedWrite(
+    f.destination,
+    sql`UPDATE card SET content='Unlogged' WHERE id='retained'`,
+  );
   const before = await snapshot(f.destination);
   await expect(inspectRecoveryActivationProgress(f.destination, f.request)).rejects.toThrow();
   expect(await snapshot(f.destination)).toEqual(before);
@@ -591,16 +599,10 @@ it("refuses unlogged shared edits before admitting a captured handler", async ()
   await installRecoveryMaterialization(f.destination, f.request);
   await blockRecoveryWrites(f.destination, f.request);
   await activateRecoveryEpoch(f.destination, f.request);
-  await withTx(f.destination, async (tx) => {
-    const trigger = (
-      await tx.values(
-        sql`SELECT sql FROM sqlite_schema WHERE name='recovery_write_block_card_update'`,
-      )
-    )[0][0];
-    await tx.run(sql`DROP TRIGGER recovery_write_block_card_update`);
-    await tx.run(sql`UPDATE card SET content='Unlogged' WHERE id='retained'`);
-    await tx.run(sql.raw(String(trigger)));
-  });
+  await unloggedSharedWrite(
+    f.destination,
+    sql`UPDATE card SET content='Unlogged' WHERE id='retained'`,
+  );
   const before = await snapshot(f.destination),
     inside = vi.fn(async () => {});
   await expect(
@@ -714,7 +716,10 @@ it("rolls captured writes back when publication changes activated authority", as
 const protectedState = (value: Record<string, unknown>) =>
   Object.fromEntries(
     Object.entries(value).filter(
-      ([name]) => !actionHistoryTableNames.includes(name) && name !== "sequence",
+      ([name]) =>
+        !actionHistoryTableNames.includes(name) &&
+        name !== "sequence" &&
+        name !== "action_workspace_run_context",
     ),
   );
 it.each(["complete", "shared-only"] as const)(
@@ -909,7 +914,10 @@ it("requires initial bookkeeping and refuses later shared edits during activatio
     "matching installed materialization",
   );
   await installRecoveryMaterialization(f.destination, f.request);
-  await f.destination.run(sql`UPDATE card SET content='Later receiving edit' WHERE id='retained'`);
+  await unloggedSharedWrite(
+    f.destination,
+    sql`UPDATE card SET content='Later receiving edit' WHERE id='retained'`,
+  );
   const before = await snapshot(f.destination);
   expect((await installRecoveryMaterialization(f.destination, f.request)).changed).toBe(false);
   await expect(verifyRecoveryActivation(f.destination, f.request)).rejects.toThrow();
@@ -1023,7 +1031,10 @@ it.each(["complete", "shared-only"] as const)(
       "INSERT OR REPLACE INTO recovery_materialization_installation SELECT * FROM recovery_materialization_installation",
     ])
       await expect(f.destination.run(sql.raw(statement))).rejects.toThrow();
-    await f.destination.run(sql`UPDATE card SET content='Later shared edit' WHERE id='retained'`);
+    await unloggedSharedWrite(
+      f.destination,
+      sql`UPDATE card SET content='Later shared edit' WHERE id='retained'`,
+    );
     await f.destination.run(
       sql`INSERT INTO taskspace_local VALUES('later-device','later/path','workspace_relative',9007199254740995)`,
     );
@@ -1090,7 +1101,10 @@ it("refuses bookkeeping before restored history and after unrecorded shared chan
     "restored canonical history",
   );
   await installRecoveryActionHistory(f.destination, f.factory, f.request);
-  await f.destination.run(sql`UPDATE card SET content='Later edit' WHERE id='retained'`);
+  await unloggedSharedWrite(
+    f.destination,
+    sql`UPDATE card SET content='Later edit' WHERE id='retained'`,
+  );
   const before = await snapshot(f.destination);
   await expect(installRecoveryMaterialization(f.destination, f.request)).rejects.toThrow();
   expect(await snapshot(f.destination)).toEqual(before);
@@ -1150,7 +1164,10 @@ it("keeps a baseline-only materialization empty while retaining archived history
 it("refuses changed shared rows instead of assigning the bundle selection to later edits", async () => {
   const f = await fixture();
   await installRecoveryActionHistory(f.destination, f.factory, f.request);
-  await f.destination.run(sql`UPDATE card SET content='Later edit' WHERE id='retained'`);
+  await unloggedSharedWrite(
+    f.destination,
+    sql`UPDATE card SET content='Later edit' WHERE id='retained'`,
+  );
   const before = await snapshot(f.destination);
   await expect(inspectRecoveryMaterialization(f.destination, f.request)).rejects.toThrow();
   expect(await snapshot(f.destination)).toEqual(before);
@@ -1211,11 +1228,14 @@ it.each(["complete", "shared-only"] as const)(
     expect(Object.isFrozen(installed.effectSetIds)).toBe(true);
   },
 );
-it("acknowledges exact rows without validation allocation and preserves later capture and local edits", async () => {
+it("acknowledges exact rows without validation allocation and preserves local edits while staged capture stays blocked", async () => {
   const f = await fixture("shared-only");
   await installRecoveryActionHistory(f.destination, f.factory, f.request);
   await installRecoveryMaterialization(f.destination, f.request);
-  await f.destination.run(sql`UPDATE card SET content='Later shared edit' WHERE id='retained'`);
+  await unloggedSharedWrite(
+    f.destination,
+    sql`UPDATE card SET content='Later shared edit' WHERE id='retained'`,
+  );
   await f.destination.run(
     sql`INSERT INTO taskspace_local VALUES('receiving','local/later','workspace_relative',9007199254740995)`,
   );
@@ -1227,32 +1247,34 @@ it("acknowledges exact rows without validation allocation and preserves later ca
         noop: { eligibility: "syncable", prepare: (input) => input, replay: async () => null },
       },
     });
-  await runActionGroup({
-    db: f.destination,
-    registry,
-    schemaVersion,
-    invocation: { id: "after-recovery", kind: "noop", contractVersion: 1, input: {} },
-    bindings: createActionBindings({
-      mode: "record",
-      allocateId: () => {
-        throw Error("Unexpected ID");
-      },
-      now: () => {
-        throw Error("Unexpected clock");
-      },
-    }),
-    createContext: () => ({}),
-    ...createActionHistoryCaptureHooks({
-      id: "after-recovery-set",
-      source: "origin",
-      deviceId: "receiving",
-      epochId: f.request.expected.epochId,
-      hlc: "after",
+  await expect(
+    runActionGroup({
+      db: f.destination,
+      registry,
       schemaVersion,
+      invocation: { id: "after-recovery", kind: "noop", contractVersion: 1, input: {} },
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => {
+          throw Error("Unexpected ID");
+        },
+        now: () => {
+          throw Error("Unexpected clock");
+        },
+      }),
+      createContext: () => ({}),
+      ...createActionHistoryCaptureHooks({
+        id: "after-recovery-set",
+        source: "origin",
+        deviceId: "receiving",
+        epochId: f.request.expected.epochId,
+        hlc: "after",
+        schemaVersion,
+      }),
     }),
-  });
+  ).rejects.toThrow("Recovery writes are blocked");
   await expect(verifyRecoveryActivation(f.destination, f.request)).rejects.toThrow(
-    "exact SQL receipt",
+    "Installed row differs from projection: card",
   );
   const before = await snapshot(f.destination),
     factory = vi.fn(async () => {
@@ -1267,9 +1289,7 @@ it("acknowledges exact rows without validation allocation and preserves later ca
   expect(factory).not.toHaveBeenCalled();
   expect(verify).toHaveBeenCalledOnce();
   expect(await snapshot(f.destination)).toEqual(before);
-  expect((await readActionHistoryRoot(f.destination, "after-recovery"))!.root.seq).toBe(
-    "9007199254740997",
-  );
+  expect(await readActionHistoryRoot(f.destination, "after-recovery")).toBeNull();
 });
 it("rolls back history and sequence changes when the host verification refuses commit", async () => {
   const f = await fixture(),

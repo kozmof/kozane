@@ -1,3 +1,4 @@
+import { unloggedSharedWrite } from "../../test-utils/unlogged-shared-write.js";
 import { UNDO_ACTION_HISTORY_SQL } from "../../test-utils/legacy-migrations.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
@@ -150,7 +151,7 @@ it("acknowledges matching retries without replaying later local or shared edits"
     sql`SELECT descriptor,CAST(installed_at AS TEXT) FROM local_recovery_installation`,
   );
   await f.destination.run(sql`UPDATE taskspace_local SET path='later edit',last_seen_at=3`);
-  await f.destination.run(sql`INSERT INTO namespace VALUES('later','Later',0)`);
+  await unloggedSharedWrite(f.destination, sql`INSERT INTO namespace VALUES('later','Later',0)`);
   const before = await rows(f.destination),
     create = vi.fn(factory);
   expect(await f.install(f.destination, create)).toEqual({
@@ -205,7 +206,8 @@ it.each(["local", "shared", "catalog", "action-history", "context-mode"])(
       await f.destination.run(
         sql`INSERT INTO taskspace_local VALUES('existing','keep','workspace_relative',0)`,
       );
-    if (kind === "shared") await f.destination.run(sql`INSERT INTO namespace VALUES('n','Keep',0)`);
+    if (kind === "shared")
+      await unloggedSharedWrite(f.destination, sql`INSERT INTO namespace VALUES('n','Keep',0)`);
     if (kind === "catalog")
       await recovery.rememberLocalRecoveryCheckpoint(f.destination, f.local.checkpoint);
     if (kind === "action-history")

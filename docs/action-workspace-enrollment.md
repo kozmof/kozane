@@ -2,7 +2,8 @@
 
 Empty workspaces can opt into durable action capture. Enrollment binds a workspace,
 device and epoch to the current schema, row encoding and empty shared baseline.
-Schema 47 installs guards but leaves workspaces unenrolled until explicitly requested.
+Schema 47 introduced the guards. Schema 48 adds stored baselines, maintenance
+authority and ordered selections. Workspaces remain unenrolled until explicitly requested.
 
 ## Enroll before shared rows exist
 
@@ -18,8 +19,10 @@ const current = await readActionWorkspaceEnrollment(db);
 
 Enrollment owns identity values before asynchronous work. One transaction checks
 the canonical schema, migration history, trigger policy and connection flags, then
-commits the immutable enrollment record. Its baseline hash binds canonical UTF-8
-`[]` bytes. The schema and encoding versions identify the empty shared row format.
+commits enrollment, its immutable empty baseline and retained image owner. The
+baseline hash binds canonical UTF-8 `[]` bytes. The schema and encoding versions
+identify the shared row format. Later epoch activation can replace enrollment
+authority through the [workspace recovery protocol](action-workspace-recovery.md).
 
 Matching retries acknowledge the original enrollment, including after later
 captured actions. Different identities refuse enrollment. Populated databases
@@ -84,13 +87,14 @@ const selected = await readActionWorkspaceMaterialization(db, identity);
 const captured = await captureActionWorkspaceCheckpoint(db, identity, checkpointId);
 ```
 
-The reader derives its baseline from the immutable empty enrollment. The epoch ID
-names that baseline. It selects every committed origin in SQLite root sequence
-order, including roots with no row changes. It checks device, epoch and schema
+The reader derives its baseline and ordered applied selection from durable epoch
+authority, including roots with no row changes. It checks device, epoch and schema
 identity and obtains execution and effect counts from complete canonical history.
-Callers cannot supply a different selection or reorder the roots.
+The epoch ID names a normal workspace baseline. Recovered workspaces retain their
+verified recovery baseline identity. Callers cannot supply a different selection
+or reorder the roots through this reader.
 
-Reconstruction checks each full before image from the empty baseline. Tagged
+Reconstruction checks each full before image from the selected baseline. Tagged
 read-back must match every live shared row, including storage classes and exact
 REAL values. Active capture, recovery authority, unsupported schema, incomplete
 history and changed rows refuse inspection. The reader also accepts an existing
@@ -101,10 +105,11 @@ original actions in one snapshot. Content hashes start after successful read
 completion. Returned descriptors use the existing recovery formats. Later service
 actions extend subsequent checkpoints, including after the database reopens.
 
-This path currently supports workspaces enrolled while empty. Populated initial
-baselines and epoch replacement remain in P4. Capture does not publish recovery
-files, reserve additional image protection or authorize restoration. Retain the
-required history and images when assembling a complete recovery bundle.
+Populated initialization, selected restoration and epoch replacement use the
+[workspace recovery protocol](action-workspace-recovery.md). Checkpoint capture
+does not publish recovery files, reserve additional image protection or authorize
+restoration. Retain the required history and images when assembling a complete
+recovery bundle.
 
 The [portable enrollment checks](../packages/kozane/src/db/api/action-workspace-enrollment.test.ts)
 cover exact sequence values beyond JavaScript's safe integer range, no-op roots,
@@ -245,7 +250,8 @@ cover the versioned action and replay contract.
 P3 routing passed required CI at `46d79087`. Its production boundaries and checks
 are recorded at the [P3 checkpoint](action-stamping-production-routing.md).
 Application startup does not enroll databases automatically. Seeded and populated
-baseline initialization remains in P4-02. Normal restoration, migration authority,
-baseline image protection and shipping defaults remain in phases 4–5 of the
+initialization, restoration, migration authority and baseline image protection
+use the explicit [workspace recovery boundaries](action-workspace-recovery.md).
+Shipping defaults remain in phase 5 of the
 [completion checklist](action-stamping-tasks.md). Existing captured image
 publication still uses the [serialized host boundary](action-history-storage.md#retain-images-with-canonical-capture).

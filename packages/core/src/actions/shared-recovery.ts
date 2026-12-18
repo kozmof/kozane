@@ -336,6 +336,29 @@ export async function verifySharedRecoveryProjection(
 
 /** Caller owns the canonical transaction and rolls back any failed load. */
 export async function writeSharedRecoveryProjection(tx: Tx, snapshot: SharedRecoveryProjection) {
+  return loadSharedRecoveryProjection(tx, snapshot, false);
+}
+
+/** Trusted caller owns restore admission and rolls back the complete replacement on failure. */
+export async function replaceSharedRecoveryProjectionInTx(tx: Tx, input: unknown) {
+  const snapshot = parseSharedRecoveryProjection(input);
+  if (
+    !(
+      await tx.values(
+        sql`SELECT 1 FROM action_context c JOIN action_workspace_boundary b ON b.singleton=c.singleton JOIN action_workspace_transition t ON t.id=b.transition_id WHERE c.mode='restore' AND c.root_id IS NULL AND c.action_id IS NULL AND c.effect_set_id IS NULL AND b.mode='restore' AND t.state='prepared' AND json_extract(t.request,'$.kind')='restore'`,
+      )
+    ).length
+  )
+    throw new SharedRecoveryError(
+      "Shared replacement requires its owning prepared workspace restoration",
+    );
+  return loadSharedRecoveryProjection(tx, snapshot, true);
+}
+async function loadSharedRecoveryProjection(
+  tx: Tx,
+  snapshot: SharedRecoveryProjection,
+  replace: boolean,
+) {
   const target = createRowProjection(
     plan.loadOrder,
     snapshot.tables.flatMap((table) => table.rows.map((row) => ({ table: table.name, row }))),
@@ -350,6 +373,8 @@ export async function writeSharedRecoveryProjection(tx: Tx, snapshot: SharedReco
     triggers.push(rows[0][0]);
     await tx.run(sql.raw(`DROP TRIGGER ${quote(name)}`));
   }
+  if (replace)
+    for (const name of plan.deleteOrder) await tx.run(sql`DELETE FROM ${sql.identifier(name)}`);
   for (const table of plan.loadOrder)
     for (const row of target.rows(table.name))
       await tx.run(statement(installationInsert(table.name, row)));

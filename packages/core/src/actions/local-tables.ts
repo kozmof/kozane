@@ -19,6 +19,11 @@ export const localTableNames: readonly string[] = Object.freeze([
 /** Runtime execution, workspace and destination authority never belong to transport or shared rows. */
 export const recoveryDestinationTableNames: readonly string[] = Object.freeze([
   "action_workspace_enrollment",
+  "action_workspace_baseline",
+  "action_workspace_transition",
+  "action_workspace_boundary",
+  "action_workspace_selection",
+  "action_workspace_run_context",
   "local_recovery_installation",
   "shared_recovery_installation",
   "shared_only_recovery_installation",

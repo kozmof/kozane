@@ -1,3 +1,4 @@
+import { unloggedSharedWrite } from "../../test-utils/unlogged-shared-write.js";
 import { UNDO_ACTION_HISTORY_SQL } from "../../test-utils/legacy-migrations.js";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
@@ -176,7 +177,8 @@ it("stages all twelve shared tables exactly while preserving local rows and cano
       sql`INSERT INTO card(id,partition_id,layer_id,content) VALUES('ordinary','p','l','New')`,
     ),
   ).rejects.toThrow();
-  await f.destination.run(
+  await unloggedSharedWrite(
+    f.destination,
     sql`INSERT INTO card(id,partition_id,layer_id,content,created_at,updated_at) VALUES('ordinary','p','l','New',123,123)`,
   );
   expect(
@@ -188,8 +190,8 @@ it("stages all twelve shared tables exactly while preserving local rows and cano
 it("acknowledges matching retries without validation or replaying later local and shared edits", async () => {
   const f = await fixture();
   await f.install();
-  await f.destination.run(sql`UPDATE namespace SET name='Later'`);
-  await f.destination.run(sql`DELETE FROM card`);
+  await unloggedSharedWrite(f.destination, sql`UPDATE namespace SET name='Later'`);
+  await unloggedSharedWrite(f.destination, sql`DELETE FROM card`);
   await f.destination.run(sql`UPDATE taskspace_local SET path='Later local'`);
   const before = await captureRows(f.destination),
     metadata = await local(f.destination),
@@ -227,7 +229,7 @@ it.each(["missing", "different"])("requires a matching local installation (%s)",
 it("refuses a populated shared destination before SQL validation", async () => {
   const f = await fixture(),
     create = vi.fn(factory);
-  await f.destination.run(sql`INSERT INTO namespace VALUES('existing','Keep',0)`);
+  await unloggedSharedWrite(f.destination, sql`INSERT INTO namespace VALUES('existing','Keep',0)`);
   await expect(f.install(f.destination, create)).rejects.toThrow("empty shared tables");
   expect(create).not.toHaveBeenCalled();
   expect(await values(f.destination, sql`SELECT name FROM namespace`)).toEqual([["Keep"]]);
@@ -291,7 +293,7 @@ it("rechecks empty shared tables after isolated validation yields", async () => 
   const f = await fixture();
   await expect(
     f.install(f.destination, async () => {
-      await f.destination.run(sql`INSERT INTO namespace VALUES('race','Keep',0)`);
+      await unloggedSharedWrite(f.destination, sql`INSERT INTO namespace VALUES('race','Keep',0)`);
       return factory();
     }),
   ).rejects.toThrow("empty shared tables");
@@ -407,7 +409,7 @@ it("records empty shared staging once and preserves later rows on retry", async 
   const f = await fixture({ rich: false });
   expect((await f.install()).changed).toBe(true);
   expect(await captureRows(f.destination)).toEqual([]);
-  await f.destination.run(sql`INSERT INTO namespace VALUES('later','Keep',0)`);
+  await unloggedSharedWrite(f.destination, sql`INSERT INTO namespace VALUES('later','Keep',0)`);
   expect((await f.install()).changed).toBe(false);
   expect(await values(f.destination, sql`SELECT name FROM namespace`)).toEqual([["Keep"]]);
 });

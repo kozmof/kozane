@@ -33,6 +33,10 @@ const keys = {
 const selected = { baselineId: "baseline", effectSetIds: ["origin-a", "origin-b"] };
 // Independently hashed canonical vectors. Retain older records when the bundled schema changes.
 const vectors: Record<string, { byteLength: number; sha256: string }> = {
+  "0048_action_workspace_baselines": {
+    byteLength: 1081,
+    sha256: "fe0a01a03e19241cd4dc0ec39a4e365e7735504b9e837fa4d0ed16a826145941",
+  },
   "0047_action_workspace_enrollment": {
     byteLength: 1082,
     sha256: "cc6ab7cc8dc1e68c3b57a97e3f6c1dc69a8a113138c6c4af6c53e53d75e32d67",

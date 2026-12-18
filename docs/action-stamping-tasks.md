@@ -142,44 +142,52 @@ matrix has no unexplained writer or replay path.
 
 ### 4. Implement baselines, restoration and migration recovery
 
-- [ ] P4-01 Finish normal workspace and epoch authority with schema and encoding
+- [x] P4-01 Finish normal workspace and epoch authority with schema and encoding
       versions, baseline hashes and ordered restoration selections. Connect existing
       recovery primitives to production enrollment.
-      [Enrolled checkpoint capture](action-workspace-enrollment.md#capture-an-enrolled-checkpoint)
-      now derives the empty baseline and complete origin selection from one read
-      snapshot, checks reconstruction against live rows and captures matching local
-      data and canonical history. Populated baselines and epoch replacement remain open.
-- [ ] P4-02 Finish restartable initial baseline capture for populated and seeded
+      Schema 48 persists validated baselines, ordered selections and immutable run
+      contexts. [Production workspace recovery](action-workspace-recovery.md)
+      connects populated enrollment, checkpoints and epoch replacement.
+- [x] P4-02 Finish restartable initial baseline capture for populated and seeded
       databases. Block application writes across connections and restarts until
       validated activation completes.
-- [ ] P4-03 Integrate baseline reconstruction and selected complete effect sets
+- [x] P4-03 Integrate baseline reconstruction and selected complete effect sets
       in materialization order. Check every full before image. Validate in an isolated
       database with epoch constraints, foreign keys and trigger invariants. Read back
       with the tagged codec and compare storage classes and exact REAL bits. Refuse
       unsupported or cyclic load schemas before changing live rows.
-- [ ] P4-04 Finish trusted restore mode with guards active and capture, mutating
+- [x] P4-04 Finish trusted restore mode with guards active and capture, mutating
       business triggers and timestamp normalization suppressed. Stage standalone
       restoration and atomically activate only after validation and installation of
       required history and bookkeeping. Provide atomic shared-row replacement inside
       a caller-owned reconciliation transaction while preserving local metadata and
       log tables. Connect the sync protocol to this boundary in phase 9.
-- [ ] P4-05 Rebuild derived data after installation. Keep explicitly requested
+- [x] P4-05 Rebuild derived data after installation. Keep explicitly requested
       repair separate from exact restoration.
-- [ ] P4-06 Integrate full local recovery snapshots and shared checkpoint
+      SQLite maintains indexes and foreign-key structures during installation.
+      Exact shared rows remain authoritative. Inventory repair runs only in an
+      explicit action or requested epoch batch.
+- [x] P4-06 Integrate full local recovery snapshots and shared checkpoint
       selections from one consistent database read transaction. Retain required
       history and assets throughout bundle assembly and publish only complete bundles.
       Use the [recovery bundle contract](action-history-recovery-bundles.md).
-- [ ] P4-07 Finish durable epoch transitions and trusted migrate mode. Block
+- [x] P4-07 Finish durable epoch transitions and trusted migrate mode. Block
       application writes across connections and restarts. Commit schema, data,
       migration history, progress and mode cleanup in atomic batches. Resume without
       rerunning committed repair, then validate guards and rows before atomically
       activating the new baseline. Follow the
-      [epoch transition prototype](prototype-epoch-transitions.md).
-- [ ] P4-08 Verify baseline replay against the compatibility corpus, populated
+      [production epoch transition workflow](action-workspace-recovery.md#change-epochs-with-restartable-batches).
+- [x] P4-08 Verify baseline replay against the compatibility corpus, populated
       upgrades, restoration constraints, corrupt images and interrupted activation.
       Reject storage-class or REAL-bit mismatches even when constraints pass and
       preserve the destination on failure. Verify consistent local snapshots and
       interruption before and after every durable migration boundary.
+
+The [verification evidence](action-workspace-recovery.md#verification) covers
+portable reconstruction, native file recovery, process interruption and the
+retained schema 48 compatibility cohort. Required CI for the completed P4 batch
+is the next checkpoint. Chromium runtime verification stays in CI. Keep P5 open
+until that checkpoint passes.
 
 Done when normal enrollment, exact restoration and migration recovery use the
 validated production path and survive interruption without losing local evidence.

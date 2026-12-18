@@ -351,3 +351,21 @@ export {
   readActionWorkspaceMaterialization,
   captureActionWorkspaceCheckpoint,
 } from "./actions/workspace-materialization.js";
+export {
+  stageActionWorkspaceInitialization,
+  beginActionWorkspaceEpochTransition,
+  runActionWorkspaceMigrationBatch,
+  repairActionWorkspaceInitialization,
+  prepareActionWorkspaceBaseline,
+  activateActionWorkspaceBaseline,
+  inspectActionWorkspaceTransition,
+  stageActionWorkspaceRestoration,
+  installActionWorkspaceRestorationInTx,
+  type ActionWorkspaceTransition,
+  type ActionWorkspaceInitialization,
+} from "./actions/workspace-maintenance.js";
+export { type ActionWorkspaceBaseline } from "./actions/workspace-baseline.js";
+export {
+  captureActionWorkspaceArchives,
+  describeActionWorkspaceRecoveryBundle,
+} from "./actions/workspace-archives.js";

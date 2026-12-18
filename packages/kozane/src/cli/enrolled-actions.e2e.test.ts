@@ -274,7 +274,9 @@ it("keeps unenrolled CLI behavior and respects explicitly supplied capture witho
   expect(result.group.invocation.id).toBe("explicit-cli");
   expect(await rows(f.db, sql`SELECT DISTINCT hlc FROM action`)).toEqual([["explicit-clock"]]);
   expect(await rows(f.db, sql`SELECT id FROM action_effect_set`)).toEqual([["explicit-set"]]);
-  expect(await rows(f.db, sql`SELECT 1 FROM local_asset_manifest`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT owner_kind,state FROM local_asset_manifest`)).toEqual([
+    ["baseline", "retained"],
+  ]);
 });
 
 it("rolls back a repair after missing image bytes and retains exact evidence for a successful retry", async () => {
@@ -356,9 +358,12 @@ it("captures real CLI commands from fresh processes on an enrolled managed works
   expect(await rows(f.db, sql`SELECT name FROM layer WHERE name='Process layer'`)).toEqual([
     ["Process layer"],
   ]);
-  expect(await rows(f.db, sql`SELECT state FROM local_asset_manifest`)).toEqual([
-    ["retained"],
-    ["retained"],
-    ["retained"],
+  expect(
+    await rows(f.db, sql`SELECT owner_kind,state FROM local_asset_manifest ORDER BY rowid`),
+  ).toEqual([
+    ["baseline", "retained"],
+    ["effect-set", "retained"],
+    ["effect-set", "retained"],
+    ["effect-set", "retained"],
   ]);
 });
