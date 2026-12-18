@@ -15,7 +15,10 @@ import {
 import { migrations } from "@kozane/core/migrations";
 import * as recovery from "@kozane/core/recovery";
 import { createTestDB } from "../../test-utils/db.js";
-import { createRecoveryValidationFactory } from "../../test-utils/recovery-validation-database.js";
+import {
+  createRecoveryValidationFactory,
+  recoveryTestTimeouts,
+} from "../../test-utils/recovery-validation-database.js";
 import { openDb } from "../../db/client.js";
 import { saveRegisteredLocalRecoveryPayload } from "./local-recovery-payload.js";
 import * as sharedLoader from "./shared-recovery-payload.js";
@@ -42,7 +45,7 @@ vi.mock("./shared-recovery-execution-payload.js", async (original) => ({
   ...(await original<typeof import("./shared-recovery-execution-payload.js")>()),
 }));
 // Setup publishes four durable source payloads before each archive assertion.
-vi.setConfig({ hookTimeout: 30_000 });
+vi.setConfig(recoveryTestTimeouts);
 let root: string;
 let db: Awaited<ReturnType<typeof createTestDB>>;
 let local: Awaited<ReturnType<typeof recovery.captureLocalRecoveryCheckpoint>>;

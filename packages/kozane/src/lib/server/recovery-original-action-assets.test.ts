@@ -14,7 +14,10 @@ import {
 } from "@kozane/core/database";
 import * as recovery from "@kozane/core/recovery";
 import { createTestDB } from "../../test-utils/db.js";
-import { createRecoveryValidationFactory } from "../../test-utils/recovery-validation-database.js";
+import {
+  createRecoveryValidationFactory,
+  recoveryTestTimeouts,
+} from "../../test-utils/recovery-validation-database.js";
 import { openDb } from "../../db/client.js";
 import { localImageUploadTable } from "../../db/schema.js";
 import {
@@ -57,7 +60,7 @@ vi.mock("./recovery-asset-payload.js", async (original) => ({
 vi.mock("./shared-recovery-action-payload.js", async (original) => ({
   ...(await original<typeof import("./shared-recovery-action-payload.js")>()),
 }));
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+vi.setConfig(recoveryTestTimeouts);
 const openValidationDatabase = createRecoveryValidationFactory();
 const validationDatabases: Awaited<ReturnType<typeof openValidationDatabase>>[] = [];
 let originals: Awaited<ReturnType<typeof recovery.describeSharedRecoveryActions>>;

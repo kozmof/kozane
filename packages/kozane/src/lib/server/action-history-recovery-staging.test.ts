@@ -40,7 +40,10 @@ import {
   loadRegisteredActionHistoryCheckpointPayloads,
 } from "./action-history-checkpoint-payloads.js";
 import { createTestDB } from "../../test-utils/db.js";
-import { createRecoveryValidationFactory } from "../../test-utils/recovery-validation-database.js";
+import {
+  createRecoveryValidationFactory,
+  recoveryTestTimeouts,
+} from "../../test-utils/recovery-validation-database.js";
 import { actionHistoryBundleFixture } from "../../test-utils/action-history-bundle.js";
 import { archiveImageNames } from "../../test-utils/action-history-archive-images.js";
 import { reserveAssetManifest, inspectAssetManifest } from "../../db/api/asset-manifest.js";
@@ -69,7 +72,7 @@ vi.mock("./staged-recovery-bundle.js", async (original) => ({
 vi.mock("./recovery-payload-files.js", async (original) => ({
   ...(await original<typeof import("./recovery-payload-files.js")>()),
 }));
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig(recoveryTestTimeouts);
 let root: string;
 const openValidationDatabase = createRecoveryValidationFactory();
 const validationDatabases: Awaited<ReturnType<typeof openValidationDatabase>>[] = [];

@@ -1,5 +1,8 @@
 import { beforeEach, afterEach, expect, it, vi, onTestFinished } from "vitest";
-import { createRecoveryValidationFactory } from "../../test-utils/recovery-validation-database.js";
+import {
+  createRecoveryValidationFactory,
+  recoveryTestTimeouts,
+} from "../../test-utils/recovery-validation-database.js";
 import * as fs from "node:fs/promises";
 import { existsSync, type BigIntStats } from "node:fs";
 import { createHash } from "node:crypto";
@@ -45,7 +48,7 @@ import {
 import { collectUnusedImages } from "./image-assets.js";
 
 // Multi-file retention and validation also run with V8 coverage in CI.
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+vi.setConfig(recoveryTestTimeouts);
 let root: string;
 const openValidationDb = createRecoveryValidationFactory();
 const createValidationDatabase = async () => {

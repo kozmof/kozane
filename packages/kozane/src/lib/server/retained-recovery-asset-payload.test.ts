@@ -16,7 +16,10 @@ import {
 import { migrations } from "@kozane/core/migrations";
 import * as recovery from "@kozane/core/recovery";
 import { createTestDB } from "../../test-utils/db.js";
-import { createRecoveryValidationFactory } from "../../test-utils/recovery-validation-database.js";
+import {
+  createRecoveryValidationFactory,
+  recoveryTestTimeouts,
+} from "../../test-utils/recovery-validation-database.js";
 import { openDb } from "../../db/client.js";
 import {
   retainedRecoveryAssetFixture,
@@ -42,7 +45,7 @@ vi.mock("@kozane/core/recovery", async (original) => ({
   ...(await original<typeof import("@kozane/core/recovery")>()),
 }));
 // Durable file setup and verification also run with V8 coverage in CI.
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+vi.setConfig(recoveryTestTimeouts);
 let root: string;
 let db: Awaited<ReturnType<typeof createTestDB>>;
 let source: Awaited<ReturnType<typeof retainedRecoveryAssetFixture>>;

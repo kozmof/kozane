@@ -14,7 +14,10 @@ import * as recovery from "@kozane/core/recovery";
 import { migrateNodeDatabase } from "../../db/tx.js";
 import { runArchiveAssetFixture } from "../../test-utils/run-archive-assets.js";
 import { openDb } from "../../db/client.js";
-import { createRecoveryValidationFactory } from "../../test-utils/recovery-validation-database.js";
+import {
+  createRecoveryValidationFactory,
+  recoveryTestTimeouts,
+} from "../../test-utils/recovery-validation-database.js";
 import { localImageUploadTable } from "../../db/schema.js";
 import { identity, filename } from "../../test-utils/retained-recovery-assets.js";
 import {
@@ -47,7 +50,7 @@ vi.mock("./run-archive-asset-payload.js", async (original) => ({
   ...(await original<typeof import("./run-archive-asset-payload.js")>()),
 }));
 // Durable file setup and verification also run with V8 coverage in CI.
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
+vi.setConfig(recoveryTestTimeouts);
 let root: string,
   db: Awaited<ReturnType<typeof factory>>,
   source: Awaited<ReturnType<typeof runArchiveAssetFixture>>,
