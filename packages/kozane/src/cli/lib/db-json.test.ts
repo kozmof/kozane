@@ -2393,7 +2393,7 @@ it("advances the shared Node revision once after importing every table", async (
   }
 });
 
-it("excludes destination authority from JSON and preserves it through imports into the same database", async () => {
+it("excludes destination authority from JSON, refuses staged imports and never transports authority", async () => {
   const recovery = await import("@kozane/core/recovery");
   const { runArchiveAssetFixture } = await import("../../test-utils/run-archive-assets.js");
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
@@ -2490,7 +2490,10 @@ it("excludes destination authority from JSON and preserves it through imports in
         ],
       },
     };
-    await importDbJson(targetUrl, transported);
+    await expect(importDbJson(targetUrl, transported)).rejects.toMatchObject({
+      code: "action-scope-required",
+    });
+    expect((await exportDbJson(targetUrl)).tables).toEqual(dump.tables);
     expect(
       (
         await client.execute(

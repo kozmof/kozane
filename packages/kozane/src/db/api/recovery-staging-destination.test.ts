@@ -10,6 +10,7 @@ import * as recovery from "@kozane/core/recovery";
 import { createTestDB } from "../../test-utils/db.js";
 import { identity } from "../../test-utils/retained-recovery-assets.js";
 import { runArchiveAssetFixture } from "../../test-utils/run-archive-assets.js";
+import { unloggedSharedWrite } from "../../test-utils/unlogged-shared-write.js";
 beforeEach(async () => {
   if (!crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
 });
@@ -98,7 +99,10 @@ it.each(["complete", "shared-only"] as const)(
 );
 it("does not claim current rows or activation and preserves later edits", async () => {
   const f = await fixture("shared-only");
-  await f.destination.run(sql`INSERT INTO namespace VALUES('later','Keep',0)`);
+  await expect(
+    f.destination.run(sql`INSERT INTO namespace VALUES('later','Keep',0)`),
+  ).rejects.toThrow();
+  await unloggedSharedWrite(f.destination, sql`INSERT INTO namespace VALUES('later','Keep',0)`);
   await f.destination.run(
     sql`INSERT INTO taskspace_local VALUES('own','receiving/path','workspace_relative',9223372036854775807)`,
   );

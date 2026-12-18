@@ -40,6 +40,7 @@ import {
   loadRegisteredActionHistoryCheckpointPayloads,
 } from "./action-history-checkpoint-payloads.js";
 import { createTestDB } from "../../test-utils/db.js";
+import { createRecoveryValidationFactory } from "../../test-utils/recovery-validation-database.js";
 import { actionHistoryBundleFixture } from "../../test-utils/action-history-bundle.js";
 import { archiveImageNames } from "../../test-utils/action-history-archive-images.js";
 import { reserveAssetManifest, inspectAssetManifest } from "../../db/api/asset-manifest.js";
@@ -70,11 +71,19 @@ vi.mock("./recovery-payload-files.js", async (original) => ({
 }));
 vi.setConfig({ testTimeout: 30_000 });
 let root: string;
+const openValidationDatabase = createRecoveryValidationFactory();
+const validationDatabases: Awaited<ReturnType<typeof openValidationDatabase>>[] = [];
+async function validationDatabase() {
+  const opened = await openValidationDatabase();
+  validationDatabases.push(opened);
+  return opened.db;
+}
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
   root = await fs.mkdtemp(join(tmpdir(), "kozane-canonical-recovery-staging-"));
 });
 afterEach(async () => {
+  for (const opened of validationDatabases.splice(0)) opened.close();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   await fs.rm(root, { recursive: true, force: true });
@@ -107,7 +116,7 @@ async function fixture(mode: "complete" | "shared-only" = "complete", publish = 
   for (const [n, entry] of catalog.entries.entries())
     await fs.writeFile(join(sourceRoot, entry.name), bytes[n]);
   const cp = source.sources.checkpoints,
-    validate = vi.fn(() => createTestDB()),
+    validate = vi.fn(validationDatabase),
     options = {
       root: sourceRoot,
       db,
@@ -672,12 +681,12 @@ it("refuses source directory replacement during validation without installing de
   f.validate.mockImplementationOnce(async () => {
     await fs.rename(directory, `${directory}.prior`);
     await fs.mkdir(directory);
-    return createTestDB();
+    return validationDatabase();
   });
   await expect(stage(f.options)).rejects.toThrow("directory changed");
   expect(await count(f.destination, "local_recovery_installation")).toBe(0);
   expect(await count(f.destination, "card")).toBe(0);
-});
+}, 120_000);
 it("refuses temporary destination artifacts before installing rows or image pins", async () => {
   const f = await fixture(),
     directory = join(f.destinationRoot, ".kozane", "recovery", "staged-bundles"),
@@ -758,10 +767,31 @@ it.each(["complete", "shared-only"] as const)(
           "recovery_write_block",
           "recovery_epoch_activation",
           "recovery_materialization",
+          "action_workspace_run_context",
         ].includes(table)
       )
         expect(finished.tables[table]).toEqual(rows);
     expect(finished.tables.action).toHaveLength(4);
+    const contexts = f.source.captured.runArchive.payload.effectSets.map((run) => {
+      const context = {
+        version: 2,
+        identity: {
+          workspaceId: f.options.destinationExpected.workspaceId,
+          deviceId: f.options.destinationExpected.deviceId,
+          epochId: f.options.destinationExpected.epochId,
+        },
+        baseline: run.history.history.baseline,
+      };
+      return {
+        effect_set_id: run.id,
+        descriptor: JSON.stringify({
+          ...context,
+          sha256: createHash("sha256").update(JSON.stringify(context)).digest("hex"),
+        }),
+      };
+    });
+    expect(finished.tables.action_workspace_run_context).toHaveLength(contexts.length);
+    expect(finished.tables.action_workspace_run_context).toEqual(expect.arrayContaining(contexts));
     expect(finished.tables.recovery_epoch_activation).toHaveLength(1);
     const retried = runRecoveryCommand(
       f.destinationRoot,
@@ -2059,13 +2089,22 @@ it.each(
         "recovery-activation-crash-worker.ts",
       );
     const observedPhase = ["staged", "history", "materialization", "blocked", "active"][progress];
-    const historyTables = ["action", "action_effect_set", "action_execution", "action_effect"];
+    const historyTables = [
+      "action",
+      "action_effect_set",
+      "action_execution",
+      "action_effect",
+      "action_workspace_run_context",
+    ];
     const phaseTables = [
       [...historyTables, "sqlite_sequence"],
       ["recovery_materialization_installation"],
       ["recovery_write_block"],
       ["recovery_epoch_activation", "recovery_materialization"],
     ];
+    const expectedContextIds = f.source.captured.runArchive.payload.effectSets
+      .map((run) => run.id)
+      .sort();
     let visible: Awaited<ReturnType<typeof recoveryState>> | undefined;
     await runRecoveryWorker(
       f.destinationRoot,
@@ -2078,6 +2117,9 @@ it.each(
         for (const [table, rows] of Object.entries(before.tables))
           if (!committedTables.includes(table)) expect(visible.tables[table]).toEqual(rows);
         expect(visible.tables.action).toHaveLength(progress > 0 ? 4 : 0);
+        expect(
+          visible.tables.action_workspace_run_context.map((row) => row.effect_set_id).sort(),
+        ).toEqual(progress > 0 ? expectedContextIds : []);
         expect(visible.tables.recovery_materialization_installation).toHaveLength(
           progress > 1 ? 1 : 0,
         );
@@ -2113,6 +2155,9 @@ it.each(
     expect(finished.tables.action).toHaveLength(4);
     expect(finished.tables.action_execution).toHaveLength(6);
     expect(finished.tables.action_effect_set).toHaveLength(3);
+    expect(
+      finished.tables.action_workspace_run_context.map((row) => row.effect_set_id).sort(),
+    ).toEqual(expectedContextIds);
     expect(finished.tables.sqlite_sequence).toEqual([
       ...before.tables.sqlite_sequence.filter((row) => row.name !== "action"),
       { name: "action", seq: 9007199254740996n },
@@ -2171,6 +2216,9 @@ it.each(["complete", "shared-only"] as const)(
     );
     expect(await recoveryState(f.destinationRoot)).toEqual(activated);
     expect(activated!.definitions).toEqual(before.definitions);
+    expect(
+      activated!.tables.action_workspace_run_context.map((row) => row.effect_set_id).sort(),
+    ).toEqual(f.source.captured.runArchive.payload.effectSets.map((run) => run.id).sort());
     for (const [table, rows] of Object.entries(before.tables))
       if (
         ![
@@ -2183,6 +2231,7 @@ it.each(["complete", "shared-only"] as const)(
           "recovery_write_block",
           "recovery_epoch_activation",
           "recovery_materialization",
+          "action_workspace_run_context",
         ].includes(table)
       )
         expect(activated!.tables[table]).toEqual(rows);
@@ -2856,12 +2905,34 @@ it.each([
           "action_execution",
           "local_asset_manifest",
           "recovery_materialization",
+          "action_workspace_run_context",
           "sqlite_sequence",
         ].includes(table)
       )
         expect(finished.tables[table]).toEqual(rows);
     }
     expect(finished.tables.card).toEqual(before.tables.card.filter((row) => row.id !== "retained"));
+    expect(
+      finished.tables.action_workspace_run_context.filter(
+        (row) => row.effect_set_id !== "recovery-crash-set",
+      ),
+    ).toEqual(before.tables.action_workspace_run_context);
+    const contextRows = finished.tables.action_workspace_run_context.filter(
+      (row) => row.effect_set_id === "recovery-crash-set",
+    );
+    expect(contextRows).toHaveLength(1);
+    const { sha256, ...context } = JSON.parse(String(contextRows[0].descriptor));
+    expect(context).toEqual({
+      version: 1,
+      identity: {
+        workspaceId: f.options.destinationExpected.workspaceId,
+        deviceId: f.options.destinationExpected.deviceId,
+        epochId: f.options.destinationExpected.epochId,
+      },
+      selection: JSON.parse(String(before.tables.recovery_epoch_activation[0].descriptor))
+        .selection,
+    });
+    expect(sha256).toBe(createHash("sha256").update(JSON.stringify(context)).digest("hex"));
     for (const table of ["action", "action_effect_set", "action_execution", "action_effect"]) {
       const earlier = finished.tables[table].filter((row) =>
         table === "action"

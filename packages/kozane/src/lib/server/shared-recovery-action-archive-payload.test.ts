@@ -15,6 +15,7 @@ import {
 import { migrations } from "@kozane/core/migrations";
 import * as recovery from "@kozane/core/recovery";
 import { createTestDB } from "../../test-utils/db.js";
+import { createRecoveryValidationFactory } from "../../test-utils/recovery-validation-database.js";
 import { openDb } from "../../db/client.js";
 import { saveRegisteredLocalRecoveryPayload } from "./local-recovery-payload.js";
 import * as sharedLoader from "./shared-recovery-payload.js";
@@ -55,8 +56,9 @@ const key = {
 };
 const identity = { ...key, schemaId: migrations.at(-1)!.id };
 const validationDatabases: Awaited<ReturnType<typeof openDb>>[] = [];
+const openValidationDatabase = createRecoveryValidationFactory();
 const factory = async () => {
-  const opened = await openDb(":memory:");
+  const opened = await openValidationDatabase();
   validationDatabases.push(opened);
   return opened.db;
 };
@@ -1214,71 +1216,53 @@ it.each(["save", "load"] as const)("%s keeps an archive without selected actions
   expect(await db.values(sql`SELECT 1 FROM namespace`)).toEqual([]);
 });
 
-it.each(["save", "load"] as const)(
-  "%s rechecks every original catalog after archive content verification",
-  async (mode) => {
-    if (mode === "load") await save();
-    const verify = recovery.requireSharedRecoveryActionArchiveCheckpoint;
-    const tables = [
-      "local_recovery_action_archives",
-      "local_recovery_actions",
-      "local_recovery_executions",
-      "local_recovery_shared_history",
-      "local_recovery_checkpoint",
-    ];
-    const before = await Promise.all(
-      tables.map((table) =>
-        db.get<{ descriptor: string; local_descriptor?: string; created_at: number }>(
-          sql.raw(
-            `SELECT descriptor, created_at${table === "local_recovery_checkpoint" ? "" : ", local_descriptor"} FROM ${table}`,
-          ),
-        ),
-      ),
-    );
-    for (const table of tables) {
-      vi.spyOn(recovery, "requireSharedRecoveryActionArchiveCheckpoint").mockImplementationOnce(
-        async (...args) => {
-          const result = await verify(...args);
-          await db.run(sql.raw(`DELETE FROM ${table}`));
-          return result;
-        },
-      );
-      await expect(mode === "save" ? save() : load()).rejects.toThrow();
-      if (mode === "save") expect(existsSync(directory())).toBe(false);
-      else expect(await fs.readFile(published())).toEqual(bytes());
-      const original = before[tables.indexOf(table)];
-      await db.run(
-        table === "local_recovery_checkpoint"
-          ? sql`INSERT INTO local_recovery_checkpoint VALUES(${key.workspaceId},${key.deviceId},${key.epochId},${key.checkpointId},${original.descriptor},${original.created_at})`
-          : sql`INSERT INTO ${sql.raw(table)} VALUES(${key.workspaceId},${key.deviceId},${key.epochId},${key.checkpointId},${original.descriptor},${original.local_descriptor},${original.created_at})`,
-      );
-    }
-  },
-);
+const originalCatalogs = [
+  "local_recovery_action_archives",
+  "local_recovery_actions",
+  "local_recovery_executions",
+  "local_recovery_shared_history",
+  "local_recovery_checkpoint",
+] as const;
+it.each(
+  (["save", "load"] as const).flatMap((mode) => originalCatalogs.map((table) => ({ mode, table }))),
+)("$mode rechecks $table after archive content verification", async ({ mode, table }) => {
+  if (mode === "load") await save();
+  const verify = recovery.requireSharedRecoveryActionArchiveCheckpoint;
+  vi.spyOn(recovery, "requireSharedRecoveryActionArchiveCheckpoint").mockImplementationOnce(
+    async (...args) => {
+      const result = await verify(...args);
+      await db.run(sql.raw(`DELETE FROM ${table}`));
+      return result;
+    },
+  );
+  await expect(mode === "save" ? save() : load()).rejects.toThrow();
+  expect(await db.values(sql`SELECT 1 FROM ${sql.identifier(table)}`)).toEqual([]);
+  if (mode === "save") expect(existsSync(directory())).toBe(false);
+  else expect(await fs.readFile(published())).toEqual(bytes());
+});
 
-it.each(["save", "load"] as const)(
-  "%s rechecks every source file and temporary path after archive verification",
-  async (mode) => {
+it.each(
+  (["save", "load"] as const).flatMap((mode) =>
+    sourceNames.flatMap((source) =>
+      (["changed", "temporary"] as const).map((state) => ({ mode, source, state })),
+    ),
+  ),
+)(
+  "$mode rechecks $source $state evidence after archive verification",
+  async ({ mode, source, state }) => {
     if (mode === "load") await save();
     const verify = recovery.requireSharedRecoveryActionArchiveCheckpoint;
-    for (const source of sourceNames)
-      for (const state of ["changed", "temporary"]) {
-        const content = await fs.readFile(sourcePath(source));
-        vi.spyOn(recovery, "requireSharedRecoveryActionArchiveCheckpoint").mockImplementationOnce(
-          async (...args) => {
-            const result = await verify(...args);
-            await fs.writeFile(
-              state === "changed" ? sourcePath(source) : sourceTemporary(source),
-              "changed",
-            );
-            return result;
-          },
-        );
-        await expect(mode === "save" ? save() : load()).rejects.toThrow();
-        if (mode === "save") expect(existsSync(directory())).toBe(false);
-        else expect(await fs.readFile(published())).toEqual(bytes());
-        if (state === "changed") await fs.writeFile(sourcePath(source), content);
-        else await fs.unlink(sourceTemporary(source));
-      }
+    const changedPath = state === "changed" ? sourcePath(source) : sourceTemporary(source);
+    vi.spyOn(recovery, "requireSharedRecoveryActionArchiveCheckpoint").mockImplementationOnce(
+      async (...args) => {
+        const result = await verify(...args);
+        await fs.writeFile(changedPath, "changed");
+        return result;
+      },
+    );
+    await expect(mode === "save" ? save() : load()).rejects.toThrow();
+    expect(await fs.readFile(changedPath, "utf8")).toBe("changed");
+    if (mode === "save") expect(existsSync(directory())).toBe(false);
+    else expect(await fs.readFile(published())).toEqual(bytes());
   },
 );
