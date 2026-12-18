@@ -11,6 +11,48 @@ function memoryEvents() {
   }
 }
 
+function resourceSnapshot(pid) {
+  const result = {};
+  for (const [name, file] of Object.entries({
+    current: "/sys/fs/cgroup/memory.current",
+    peak: "/sys/fs/cgroup/memory.peak",
+    limit: "/sys/fs/cgroup/memory.max",
+    events: "/sys/fs/cgroup/memory.events",
+    legacyUsage: "/sys/fs/cgroup/memory/memory.usage_in_bytes",
+    legacyLimit: "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+    legacyFailures: "/sys/fs/cgroup/memory/memory.failcnt",
+    legacyOom: "/sys/fs/cgroup/memory/memory.oom_control",
+  })) {
+    try {
+      result[name] = readFileSync(file, "utf8").trim();
+    } catch {
+      // Runner and local sandbox layouts differ. Diagnostics must stay optional.
+    }
+  }
+  if (pid) {
+    try {
+      result.worker = readFileSync(`/proc/${pid}/status`, "utf8")
+        .split("\n")
+        .filter((line) => /^(VmRSS|VmHWM|VmSize):/.test(line))
+        .join("\n");
+    } catch {
+      // An exited worker may already have lost its proc entry.
+    }
+  }
+  try {
+    result.hostOom = readFileSync("/proc/vmstat", "utf8")
+      .split("\n")
+      .find((line) => line.startsWith("oom_kill "));
+    result.hostMemory = readFileSync("/proc/meminfo", "utf8")
+      .split("\n")
+      .filter((line) => /^(MemTotal|MemAvailable|SwapFree):/.test(line))
+      .join("\n");
+  } catch {
+    // Host counters supplement cgroup evidence where the runner exposes them.
+  }
+  return result;
+}
+
 function record(file, event) {
   if (file)
     appendFileSync(file, JSON.stringify({ time: new Date().toISOString(), ...event }) + "\n");
@@ -25,15 +67,31 @@ class DiagnosticForksPoolWorker extends ForksPoolWorker {
     this.finished = false;
     this.files = [];
     this.memoryBefore = memoryEvents();
+    this.resourcesBefore = resourceSnapshot();
+    this.lastResources = this.resourcesBefore;
   }
 
   async start() {
     await super.start();
+    this.pid = this.fork.pid;
+    if (this.output) {
+      this.memoryTimer = setInterval(() => {
+        this.lastResources = resourceSnapshot(this.pid);
+        record(this.output, {
+          event: "worker-memory",
+          pid: this.pid,
+          files: this.files,
+          resources: this.lastResources,
+        });
+      }, 5000);
+      this.memoryTimer.unref();
+    }
     super.on("message", (message) => {
       if (message?.__vitest_worker_response__ && message.type === "testfileFinished")
         this.finished = true;
     });
     super.on("exit", (code, signal) => {
+      clearInterval(this.memoryTimer);
       const expected = this.stopping && this.finished && (code === null || code === 0);
       const event = {
         event: "worker-exit",
@@ -44,6 +102,10 @@ class DiagnosticForksPoolWorker extends ForksPoolWorker {
         signal,
         memoryBefore: this.memoryBefore,
         memoryAfter: memoryEvents(),
+        pid: this.pid,
+        resourcesBefore: this.resourcesBefore,
+        resourcesLastSample: this.lastResources,
+        resourcesAfter: resourceSnapshot(this.pid),
       };
       record(this.output, event);
       if (!expected) console.error(`[source-worker] Unexpected exit: ${JSON.stringify(event)}`);
@@ -53,14 +115,23 @@ class DiagnosticForksPoolWorker extends ForksPoolWorker {
   send(message) {
     if (message.type === "run" || message.type === "collect") {
       this.finished = false;
+      this.stopping = false;
       this.files = message.context.files.map((file) => relative(this.root, file.filepath));
-      record(this.output, { event: "worker-run", files: this.files });
+      this.lastResources = resourceSnapshot(this.pid);
+      record(this.output, {
+        event: "worker-run",
+        files: this.files,
+        pid: this.pid,
+        execArgv: this.execArgv,
+        resources: this.lastResources,
+      });
     }
     return super.send(message);
   }
 
   async stop() {
     this.stopping = true;
+    clearInterval(this.memoryTimer);
     return super.stop();
   }
 }

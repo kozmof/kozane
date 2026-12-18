@@ -98,6 +98,14 @@ export default { ...base, test: { ...base.test,
 
 test("source worker diagnostics retain the interrupted suite and exit reason without accepting a crash", () => {
   const root = resolve(".");
+  // V8's total heap also includes young-generation space, which varies by runtime.
+  const heapLimit = Number(
+    execFileSync(
+      process.execPath,
+      ["--max-old-space-size=768", "-p", "require('node:v8').getHeapStatistics().heap_size_limit"],
+      { encoding: "utf8" },
+    ),
+  );
   const directory = mkdtempSync(join(root, "tmp/source-worker-integration-"));
   const output = join(directory, "worker-events.jsonl");
   const fixture = join(directory, "worker.test.mjs");
@@ -112,17 +120,26 @@ export default { ...base, test: { ...base.test,
   );
   try {
     for (const [work, exit, signal] of [
-      ["expect(1).toBe(1)", 0, null],
+      [
+        `expect(process.execArgv).toContain('--max-old-space-size=768'); expect(getHeapStatistics().heap_size_limit).toBe(${heapLimit})`,
+        0,
+        null,
+      ],
       ["expect(1).toBe(2)", 1, null],
       // Vitest intercepts process.exit and turns it into a test assertion error.
       ["process.reallyExit(86)", 86, null],
-      ['process.kill(process.pid, "SIGKILL")', null, "SIGKILL"],
+      [
+        'await new Promise(resolve => setTimeout(resolve, 5200)); process.kill(process.pid, "SIGKILL")',
+        null,
+        "SIGKILL",
+      ],
     ]) {
       writeFileSync(output, "");
       writeFileSync(
         fixture,
         `import { test, expect } from 'vitest';
-test('worker boundary', () => { ${work}; });`,
+import { getHeapStatistics } from 'node:v8';
+test('worker boundary', async () => { ${work}; });`,
       );
       const result = spawnSync(
         process.execPath,
@@ -151,6 +168,13 @@ test('worker boundary', () => { ${work}; });`,
         .map((line) => JSON.parse(line));
       const workerExit = events.find((event) => event.event === "worker-exit");
       assert.ok(workerExit, result.stderr);
+      const workerRun = events.find((event) => event.event === "worker-run");
+      assert.ok(workerRun.execArgv.includes("--max-old-space-size=768"));
+      assert.equal(typeof workerRun.pid, "number");
+      assert.equal(typeof workerRun.resources, "object");
+      assert.equal(workerExit.pid, workerRun.pid);
+      assert.equal(typeof workerExit.resourcesAfter, "object");
+      assert.equal(typeof workerExit.resourcesLastSample, "object");
       assert.deepEqual(workerExit.files, [fixture.slice(root.length + 1)]);
       assert.equal(
         workerExit.expected,
@@ -162,6 +186,12 @@ test('worker boundary', () => { ${work}; });`,
       if (exit === 86 || signal) {
         assert.equal(workerExit.signal, signal);
         assert.equal(workerExit.code, exit);
+        if (signal) {
+          const sample = events.findLast((event) => event.event === "worker-memory");
+          assert.ok(sample, result.stderr);
+          assert.equal(sample.pid, workerExit.pid);
+          assert.deepEqual(workerExit.resourcesLastSample, sample.resources);
+        }
         assert.match(result.stderr, /Unexpected exit/);
         assert.match(result.stderr, /Unfinished suite/);
         assert.equal(finished.pending[0].file, fixture.slice(root.length + 1));
