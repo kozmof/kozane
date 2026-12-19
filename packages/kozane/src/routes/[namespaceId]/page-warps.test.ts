@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import NamespacePage from "./+page.svelte";
 import { goto, replaceState } from "$app/navigation";
 import { page } from "$app/state";
-import { data } from "./page.fixtures.js";
+import { data, staticPage } from "./page.fixtures.js";
 
 // Stub router behavior for namespace navigation, URL cleanup, and unsaved-file guards.
 vi.mock("$app/navigation", () => ({
@@ -49,7 +49,9 @@ describe("Warps", () => {
   function renderPage(overrides: Partial<typeof data> = {}) {
     return render(NamespacePage, {
       props: {
-        data: { ...data, ...overrides },
+        data: overrides.readonly
+          ? staticPage({ ...data, ...overrides })
+          : { ...data, ...overrides },
         params: { namespaceId: "namespace-1" },
         form: null,
       },
@@ -737,20 +739,23 @@ describe("Warps", () => {
      * cannot be handed to `renderPage`. Built as a whole object instead, which is what the
      * scoped-file suite below does for the same reason.
      */
-    const withTaskspace = (overrides: Record<string, unknown> = {}) => ({
-      ...data,
-      ...withTarget,
-      taskspaces: [
-        {
-          id: "taskspace-1",
-          name: "notes",
-          scopeId: "scope-1",
-          path: "notes",
-          pathKind: "workspace_relative" as const,
-        },
-      ],
-      ...overrides,
-    });
+    const withTaskspace = (overrides: Record<string, unknown> = {}) => {
+      const snapshot = {
+        ...data,
+        ...withTarget,
+        taskspaces: [
+          {
+            id: "taskspace-1",
+            name: "notes",
+            scopeId: "scope-1",
+            path: "notes",
+            pathKind: "workspace_relative" as const,
+          },
+        ],
+        ...overrides,
+      };
+      return overrides.readonly ? staticPage(snapshot) : snapshot;
+    };
 
     it("centres on a card and opens a file when the url names both", async () => {
       visit(

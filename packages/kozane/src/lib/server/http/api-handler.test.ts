@@ -135,16 +135,13 @@ it.each([
     expect(setHeaders).toHaveBeenCalledWith({ "X-Kozane-Error-Code": code });
   },
 );
-it("preserves duplicate-name 400 compatibility with a conflict code", async () => {
+it("returns 409 and a conflict code for duplicate names", async () => {
   const setHeaders = vi.fn();
-  const handler = apiHandler(
-    async (_event: { setHeaders: typeof setHeaders }) => {
-      throw new ConflictError('A layer named "x" already exists');
-    },
-    { conflictStatus: 400 },
-  );
+  const handler = apiHandler(async (_event: { setHeaders: typeof setHeaders }) => {
+    throw new ConflictError('A layer named "x" already exists');
+  });
   await expect(handler({ setHeaders })).rejects.toMatchObject({
-    status: 400,
+    status: 409,
     body: { message: 'A layer named "x" already exists' },
   });
   expect(setHeaders).toHaveBeenCalledWith({ "X-Kozane-Error-Code": "conflict" });
@@ -161,7 +158,7 @@ it("leaves authentication and throttling errors authoritative", async () => {
 });
 
 import { normalizeDatabaseFailure } from "../../../db/failures.js";
-it("preserves foreign-key compatibility wording after domain normalization", () => {
+it("preserves route-specific foreign-key wording after domain normalization", () => {
   const cause = sqliteError("FOREIGN KEY constraint failed");
   const normalized = normalizeDatabaseFailure(cause, {
     kind: "unknown",

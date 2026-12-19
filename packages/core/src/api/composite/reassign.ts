@@ -1,5 +1,6 @@
+import { withActionService } from "../../actions/service-frame.js";
 /** Deleting a partition or layer after moving its cards to the default one. */
-import { withTx, type DB } from "../../database.js";
+import { withTx, type DB, type Tx } from "../../database.js";
 import { reassignPartitionCards, reassignCardsToLayerInTx, type CardStacking } from "../card.js";
 import { deletePartitionCascadingInTx, getPartition, getDefaultPartition } from "../partition.js";
 import { deleteLayerCascadingInTx, getLayer, getDefaultLayer } from "../layer.js";
@@ -15,10 +16,19 @@ type DeletePartitionWithReassign = { db: DB; namespaceId: string; partitionId: s
  */
 export async function deletePartitionWithReassign({
   db,
+  ...fields
+}: DeletePartitionWithReassign): Promise<{ defaultPartitionId: string }> {
+  return withActionService<{ defaultPartitionId: string }>(db, async () => {
+    return withTx(db, (tx) => deletePartitionWithReassignInTx({ ...fields, db: tx }));
+  });
+}
+
+export async function deletePartitionWithReassignInTx({
+  db: tx,
   namespaceId,
   partitionId,
-}: DeletePartitionWithReassign): Promise<{ defaultPartitionId: string }> {
-  return withTx(db, async (tx) => {
+}: Omit<DeletePartitionWithReassign, "db"> & { db: Tx }): Promise<{ defaultPartitionId: string }> {
+  return withActionService<{ defaultPartitionId: string }>(tx, async () => {
     const partition = await getPartition({ db: tx, namespaceId, partitionId });
     if (!partition)
       throw new NotFoundError(`Partition namespaceId=${namespaceId} partitionId=${partitionId}`);
@@ -52,10 +62,25 @@ type DeleteLayerWithReassign = { db: DB; namespaceId: string; layerId: string };
  */
 export async function deleteLayerWithReassign({
   db,
+  ...fields
+}: DeleteLayerWithReassign): Promise<{ defaultLayerId: string; stacking: CardStacking[] }> {
+  return withActionService<{ defaultLayerId: string; stacking: CardStacking[] }>(db, async () => {
+    return withTx(db, (tx) => deleteLayerWithReassignInTx({ ...fields, db: tx }));
+  });
+}
+
+export async function deleteLayerWithReassignInTx({
+  db: tx,
   namespaceId,
   layerId,
-}: DeleteLayerWithReassign): Promise<{ defaultLayerId: string; stacking: CardStacking[] }> {
-  return withTx(db, async (tx) => {
+}: Omit<DeleteLayerWithReassign, "db"> & { db: Tx }): Promise<{
+  defaultLayerId: string;
+  stacking: CardStacking[];
+}> {
+  return withActionService<{
+    defaultLayerId: string;
+    stacking: CardStacking[];
+  }>(tx, async () => {
     const layer = await getLayer({ db: tx, namespaceId, layerId });
     if (!layer) throw new NotFoundError(`Layer namespaceId=${namespaceId} layerId=${layerId}`);
     if (layer.isDefault) throw new DefaultLayerError();

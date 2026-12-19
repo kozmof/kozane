@@ -1,7 +1,5 @@
-import { eq, inArray } from "drizzle-orm";
-import { partitionTable, cardTable, scopeTable } from "../../db/schema.js";
-import { getDefaultPartition } from "../../db/api/partition.js";
-import { getAllLayers } from "../../db/api/layer.js";
+import { and, asc, eq, inArray } from "drizzle-orm";
+import { partitionTable, layerTable, cardTable, scopeTable } from "../../db/schema.js";
 import { chunked, STATEMENT_PARAMS_MAX } from "../../lib/constants.js";
 import type { AnyDB } from "../../db/tx.js";
 import { findById, resolveShortId } from "./short-id.js";
@@ -35,7 +33,7 @@ export function movedCoordinate(value: number | string, current: number): number
  * after a card moves between namespaces. Read only the ID and namespace here. {@link
  * loadCards} fetches other columns for the selected cards.
  */
-export async function resolveCardGroup(db: AnyDB, requestedIds: string[]) {
+export async function resolveCardGroup(db: Pick<AnyDB, "select">, requestedIds: string[]) {
   const index = await db
     .select({ id: cardTable.id, namespaceId: partitionTable.namespaceId })
     .from(cardTable)
@@ -59,7 +57,10 @@ export type LoadedCard = {
  * Load full rows for resolved IDs in bounded batches. Glue expansion can produce a selection
  * larger than one statement's parameter budget.
  */
-export async function loadCards(db: AnyDB, cardIds: string[]): Promise<LoadedCard[]> {
+export async function loadCards(
+  db: Pick<AnyDB, "select">,
+  cardIds: string[],
+): Promise<LoadedCard[]> {
   const rows: LoadedCard[] = [];
   for (const batch of chunked(cardIds, { size: STATEMENT_PARAMS_MAX })) {
     const found = await db
@@ -78,7 +79,7 @@ export async function loadCards(db: AnyDB, cardIds: string[]): Promise<LoadedCar
 }
 
 export async function resolvePartitionId(
-  db: AnyDB,
+  db: Pick<AnyDB, "select">,
   namespaceId: string,
   requestedId?: string,
 ): Promise<string> {
@@ -93,18 +94,26 @@ export async function resolvePartitionId(
       "Partition",
     );
   }
-  const partition = await getDefaultPartition({ db, namespaceId });
+  const partition = await db
+    .select({ id: partitionTable.id })
+    .from(partitionTable)
+    .where(and(eq(partitionTable.namespaceId, namespaceId), eq(partitionTable.isDefault, true)))
+    .get();
   if (!partition) throw new Error(`Namespace has no default partition: ${namespaceId}`);
   return partition.id;
 }
 
 /** Resolve the requested layer, falling back to the namespace's default. */
 export async function resolveLayerId(
-  db: AnyDB,
+  db: Pick<AnyDB, "select">,
   namespaceId: string,
   requested?: string,
 ): Promise<string> {
-  const layers = await getAllLayers({ db, namespaceId });
+  const layers = await db
+    .select({ id: layerTable.id, name: layerTable.name, isDefault: layerTable.isDefault })
+    .from(layerTable)
+    .where(eq(layerTable.namespaceId, namespaceId))
+    .orderBy(asc(layerTable.position), asc(layerTable.id));
   if (!requested) {
     const defaultLayer = layers.find(({ isDefault }) => isDefault);
     if (!defaultLayer) throw new Error(`Namespace has no default layer: ${namespaceId}`);
@@ -113,7 +122,10 @@ export async function resolveLayerId(
   return resolveLayerRef(layers, requested);
 }
 
-export async function resolveScopeId(db: AnyDB, requestedId: string): Promise<string> {
+export async function resolveScopeId(
+  db: Pick<AnyDB, "select">,
+  requestedId: string,
+): Promise<string> {
   const scopes = await db.select({ id: scopeTable.id }).from(scopeTable);
   return resolveShortId(
     requestedId,

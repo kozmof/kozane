@@ -1,4 +1,4 @@
-import { writeFileSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { writeFileSync, readFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -6,6 +6,10 @@ import { createRequire } from "node:module";
 import { createClient } from "@libsql/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { DROP_CARD_GUARDS_SQL } from "../test-utils/db.js";
+import { contentHash, localClaimIntent } from "../lib/server/local-file-operations.js";
+import { directoryEvidence } from "../lib/server/taskspace-directory-operations.js";
+import { TASKSPACE_MARKER_FILE, taskspaceMarkerText } from "../lib/taskspace-marker.js";
+import { unloggedFixtureSql } from "../test-utils/unlogged-sql-fixture.js";
 
 /**
  * Test `kozane doctor` through the CLI, including SQLite integrity checks and reports of rows
@@ -53,10 +57,12 @@ function dbUrlOf(root: string): string {
 async function withRawDb(
   root: string,
   write: (client: ReturnType<typeof createClient>) => Promise<void>,
+  corruptShared = false,
 ) {
   const client = createClient({ url: dbUrlOf(root) });
   try {
-    await write(client);
+    if (corruptShared) await unloggedFixtureSql(client, () => write(client));
+    else await write(client);
   } finally {
     client.close();
   }
@@ -85,6 +91,95 @@ afterEach(() => {
 });
 
 describe("kozane doctor — integrity and limits", () => {
+  it("reports interrupted directory work without retrying it with --fix", async () => {
+    const root = initWorkspace();
+    mkdirSync(join(root, "pending-directory"));
+    const marker = join(root, "pending-directory", TASKSPACE_MARKER_FILE);
+    const contents = taskspaceMarkerText("missing", "missing", true);
+    writeFileSync(marker, contents);
+    const evidence = directoryEvidence(root, "pending-directory", "missing");
+    expect(evidence.state).toBe("owned");
+    if (evidence.state !== "owned") throw new Error("Expected an owned fixture directory");
+    await withRawDb(root, async (client) => {
+      await client.execute({
+        sql: "INSERT INTO local_file_operation(id,kind,version,taskspace_id,namespace_id,path,path_kind,state,intent,created_at) VALUES('pending-directory','taskspace.directory',1,'missing','missing','pending-directory','workspace_relative','pending',?,1)",
+        args: [JSON.stringify({ operation: "remove", before: {}, directory: evidence.identity })],
+      });
+    });
+    for (const args of [[], ["--fix"]]) {
+      const result = runCli(root, "doctor", ...args);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain("Taskspace directory operations complete");
+      expect(result.stdout).toContain("pending-directory (source-present)");
+      expect(result.stdout).toContain("inspect with kozane taskspace recover <operationId>");
+      expect(result.stdout).toContain("--fix does not retry directory operations");
+      expect(readFileSync(marker, "utf8")).toBe(contents);
+    }
+    await withRawDb(root, async (client) => {
+      expect((await client.execute("SELECT state FROM local_file_operation")).rows[0].state).toBe(
+        "pending",
+      );
+    });
+  });
+  it("reports pending file work without confirming or repeating it with --fix", async () => {
+    const root = initWorkspace();
+    const file = join(root, "pending-file.txt");
+    writeFileSync(file, "");
+    await withRawDb(root, async (client) => {
+      await client.execute({
+        sql: "INSERT INTO local_file_operation(id,kind,version,taskspace_id,namespace_id,path,path_kind,state,intent,created_at) VALUES('pending-file','taskspace.file',1,'absent','absent','pending-file.txt','workspace_relative','pending',?,1)",
+        args: [
+          JSON.stringify({
+            operation: "create-file",
+            requestedPath: "pending-file.txt",
+            contentHash: contentHash(""),
+          }),
+        ],
+      });
+    });
+    for (const args of [[], ["--fix"]]) {
+      const result = runCli(root, "doctor", ...args);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain("Taskspace file operations complete");
+      expect(result.stdout).toContain("pending-file (matching-content)");
+      expect(result.stdout).toContain("--fix does not retry file operations");
+      expect(readFileSync(file, "utf8")).toBe("");
+    }
+    await withRawDb(root, async (client) => {
+      expect((await client.execute("SELECT state FROM local_file_operation")).rows[0].state).toBe(
+        "pending",
+      );
+    });
+  });
+  it("reports interrupted directory claims without retrying them with --fix", async () => {
+    const root = initWorkspace();
+    await withRawDb(root, (client) =>
+      client
+        .execute({
+          sql: "INSERT INTO local_file_operation(id,kind,version,taskspace_id,namespace_id,path,path_kind,state,intent,created_at) VALUES('interrupted','taskspace.claim',1,'absent','absent','pending-directory','workspace_relative','pending',?,1)",
+          args: [
+            localClaimIntent("absent", "absent", {
+              adoptExisting: false,
+              parentsInside: true,
+              ownIfCreated: true,
+            }),
+          ],
+        })
+        .then(() => undefined),
+    );
+    for (const args of [[], ["--fix"]]) {
+      const result = runCli(root, "doctor", ...args);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain("Local directory claims complete");
+      expect(result.stdout).toContain("interrupted (absent)");
+      expect(result.stdout).toContain("--fix does not retry claims");
+    }
+    await withRawDb(root, async (client) => {
+      expect((await client.execute("SELECT state FROM local_file_operation")).rows[0].state).toBe(
+        "pending",
+      );
+    });
+  });
   it("passes both checks on a workspace kozane itself wrote", () => {
     const root = initWorkspace();
     expect(runCli(root, "card", "add", "ordinary").status).toBe(0);
@@ -103,15 +198,19 @@ describe("kozane doctor — integrity and limits", () => {
     const root = initWorkspace();
     const { layerId } = await defaults(root);
 
-    await withRawDb(root, async (client) => {
-      // Disable foreign-key enforcement explicitly so this connection can insert a dangling
-      // reference.
-      await client.execute("PRAGMA foreign_keys = OFF");
-      await client.execute({
-        sql: INSERT_CARD,
-        args: ["orphan-card", "no-such-partition", layerId, "stranded", 0],
-      });
-    });
+    await withRawDb(
+      root,
+      async (client) => {
+        // Disable foreign-key enforcement explicitly so this connection can insert a dangling
+        // reference.
+        await client.execute("PRAGMA foreign_keys = OFF");
+        await client.execute({
+          sql: INSERT_CARD,
+          args: ["orphan-card", "no-such-partition", layerId, "stranded", 0],
+        });
+      },
+      true,
+    );
 
     const result = runCli(root, "doctor");
     expect(result.stdout).toContain("✗  Database integrity");
@@ -128,21 +227,25 @@ describe("kozane doctor — integrity and limits", () => {
     const root = initWorkspace();
     const { partitionId, layerId } = await defaults(root);
 
-    await withRawDb(root, async (client) => {
-      await client.execute("PRAGMA foreign_keys = ON");
-      await client.execute({
-        sql: INSERT_CARD,
-        args: ["over-long", partitionId, layerId, "x".repeat(200_001), 0],
-      });
-      await client.execute({
-        sql: INSERT_CARD,
-        args: ["off-board", partitionId, layerId, "somewhere else", 999_999],
-      });
-      await client.execute({
-        sql: "INSERT INTO scope (id, name) VALUES (?, ?)",
-        args: ["wide-scope", "n".repeat(300)],
-      });
-    });
+    await withRawDb(
+      root,
+      async (client) => {
+        await client.execute("PRAGMA foreign_keys = ON");
+        await client.execute({
+          sql: INSERT_CARD,
+          args: ["over-long", partitionId, layerId, "x".repeat(200_001), 0],
+        });
+        await client.execute({
+          sql: INSERT_CARD,
+          args: ["off-board", partitionId, layerId, "somewhere else", 999_999],
+        });
+        await client.execute({
+          sql: "INSERT INTO scope (id, name) VALUES (?, ?)",
+          args: ["wide-scope", "n".repeat(300)],
+        });
+      },
+      true,
+    );
 
     const result = runCli(root, "doctor");
     expect(result.stdout).toContain("✗  Rows within workspace limits");
@@ -161,9 +264,13 @@ describe("kozane doctor — integrity and limits", () => {
     const root = initWorkspace();
     expect(runCli(root, "doctor").stdout).toContain("✓  Namespace defaults present");
 
-    await withRawDb(root, async (client) => {
-      await client.execute("UPDATE layer SET is_default = 0");
-    });
+    await withRawDb(
+      root,
+      async (client) => {
+        await client.execute("UPDATE layer SET is_default = 0");
+      },
+      true,
+    );
 
     const result = runCli(root, "doctor");
     expect(result.stdout).toContain("✗  Namespace defaults present");
@@ -172,19 +279,23 @@ describe("kozane doctor — integrity and limits", () => {
     expect(result.status).toBe(1);
   });
 
-  it("reports a card with only one inventory column set, and repair clears it", async () => {
+  it("reports legacy half-placement and refuses repair under a noncanonical schema", async () => {
     const root = initWorkspace();
     const { partitionId, layerId } = await defaults(root);
 
-    await withRawDb(root, async (client) => {
-      await client.execute({
-        sql: INSERT_CARD,
-        args: ["half-placed", partitionId, layerId, "halfway", 0],
-      });
-      // Migration 0019 refuses such a row. A database from before it can still hold one.
-      for (const statement of DROP_CARD_GUARDS_SQL) await client.execute(statement);
-      await client.execute("UPDATE card SET inventory_slot = 4 WHERE id = 'half-placed'");
-    });
+    await withRawDb(
+      root,
+      async (client) => {
+        await client.execute({
+          sql: INSERT_CARD,
+          args: ["half-placed", partitionId, layerId, "halfway", 0],
+        });
+        // Migration 0019 refuses such a row. A database from before it can still hold one.
+        for (const statement of DROP_CARD_GUARDS_SQL) await client.execute(statement);
+        await client.execute("UPDATE card SET inventory_slot = 4 WHERE id = 'half-placed'");
+      },
+      true,
+    );
 
     const before = runCli(root, "doctor");
     expect(before.stdout).toContain("✗  Inventories consistent");
@@ -192,9 +303,11 @@ describe("kozane doctor — integrity and limits", () => {
     expect(before.status).toBe(1);
 
     const repair = runCli(root, "inventory", "repair");
-    expect(repair.status).toBe(0);
-    expect(repair.stdout).toContain("put back on the canvas");
+    expect(repair.status).toBe(1);
+    expect(repair.stderr).toContain("canonical destination schema");
 
-    expect(runCli(root, "doctor").stdout).toContain("✓  Inventories consistent");
+    expect(runCli(root, "doctor").stdout).toContain(
+      "1 card with only one of inventory_id and inventory_slot set",
+    );
   });
 });

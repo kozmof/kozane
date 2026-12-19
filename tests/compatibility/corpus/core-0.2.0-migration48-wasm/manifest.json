@@ -1,0 +1,59 @@
+{
+  "format": 1,
+  "migrationId": "0048_action_workspace_baselines",
+  "producer": {
+    "scenarios": "boundaries",
+    "package": "@kozane/core",
+    "version": "0.2.0",
+    "status": "unpublished-candidate",
+    "artifactSha256": "e1805689b9430a2241b1cf3865bdefab23fabb2d0ff37b172a9b8b2ebb413536",
+    "artifactBytes": 337266,
+    "drizzleVersion": "0.45.4",
+    "sourceRevision": "edc8d153078c1627be17f477644623367780d7cb",
+    "driver": {
+      "package": "@sqlite.org/sqlite-wasm",
+      "version": "3.54.1-build1",
+      "engine": "3.54.1",
+      "adapter": "drizzle/sqlite-proxy",
+      "runtime": "v26.13.1"
+    }
+  },
+  "fixtures": [
+    {
+      "id": "normalized-schema",
+      "file": "normalized-schema.sqlite3",
+      "sha256": "8d052c7b78fa5023aef28f972096f3a3551cc3a1dfe7a201593dce9899448f88",
+      "size": 1204224,
+      "expected": [
+        {
+          "view": {
+            "version": 1,
+            "kind": "selected",
+            "namespaceId": "01a28874-e237-7349-960d-d7c331c1f894",
+            "namespaceName": "Schema normalization 日本語",
+            "cardCount": 1,
+            "dataHash": "2c9e79d976eaa6fe18daf74393420ca378bd0f58a1b163efafa283770f5e8c9e"
+          }
+        }
+      ]
+    },
+    {
+      "id": "recovery-limit",
+      "file": "recovery-limit.sqlite3",
+      "sha256": "2bce0b93ed62031893f11feb7459a6f714c2bb7105b1109e6f0bebb8e84ef109",
+      "size": 2097152,
+      "expected": [
+        {
+          "view": {
+            "version": 1,
+            "kind": "selected",
+            "namespaceId": "01a28874-e2b8-7798-82ed-098470ea118b",
+            "namespaceName": "Exact recovery boundary",
+            "cardCount": 286,
+            "dataHash": "ba9bf155fcc3c58892af9e532095eab661089ca679539b1d39d1237a2be33efb"
+          }
+        }
+      ]
+    }
+  ]
+}

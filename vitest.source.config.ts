@@ -26,10 +26,12 @@ export default defineConfig({
         find: "@kozane/client/base.css",
         replacement: path.resolve("./packages/client/src/styles/base.css"),
       },
-      ...["index", "database", "schema", "services", "migrations"].map((name) => ({
-        find: new RegExp("^@kozane/core" + (name === "index" ? "" : "/" + name) + "$"),
-        replacement: path.resolve("./packages/core/src/" + name + ".ts"),
-      })),
+      ...["index", "database", "schema", "services", "migrations", "recovery", "actions"].map(
+        (name) => ({
+          find: new RegExp("^@kozane/core" + (name === "index" ? "" : "/" + name) + "$"),
+          replacement: path.resolve("./packages/core/src/" + name + ".ts"),
+        }),
+      ),
       ...Object.entries({
         $lib: path.resolve("./packages/kozane/src/lib"),
         // Mirror the route aliases from `svelte.config.js`.
@@ -50,6 +52,9 @@ export default defineConfig({
     setupFiles: ["packages/kozane/src/test-utils/setup.ts"],
     environment: "jsdom",
     maxWorkers: 4,
+    // Bound each fork independently so CI's two coverage workers leave room for
+    // Vite, native SQLite buffers and CLI subprocesses on the runner.
+    execArgv: ["--max-old-space-size=768", "--expose-gc"],
     // Limit each test's runtime. This does not bound the whole run. Redirect output to a file
     // before filtering it so a consumer that exits early cannot leave the runner running
     // unattended.

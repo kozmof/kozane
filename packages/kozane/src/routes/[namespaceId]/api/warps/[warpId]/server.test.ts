@@ -1,10 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createActionBindings } from "@kozane/core/actions";
+import * as warpService from "../../../../../services/warps.js";
+import type { WarpActionRecording } from "../../../../../db/warp-actions.js";
+import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../../core/src/database.js";
+import { installCapturePrototype } from "../../../../../test-utils/action-capture.js";
 import { addWarp, getAllWarps } from "$db/api/warp.js";
 import { addNamespace } from "$db/api/namespace.js";
 import type { DB } from "$db/tx.js";
 import { createTestDB } from "../../../../../test-utils/db.js";
 import { CANVAS_W, CANVAS_H } from "../../../../../lib/constants.js";
 import { DELETE, PATCH } from "./+server.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 function event(db: DB, namespaceId: string, warpId: string) {
   return { locals: { db }, params: { namespaceId, warpId } } as never;
@@ -28,6 +35,54 @@ async function setup() {
   const namespaceId = await addNamespace({ db, name: "Namespace" });
   return { db, namespaceId };
 }
+
+it.each(["update", "remove"] as const)(
+  "records the actual HTTP %s request through trusted service hooks",
+  async (operation) => {
+    const { db, namespaceId } = await setup(),
+      warp = await addWarp({ db, namespaceId, posX: 10, posY: 20 });
+    const history = await installCapturePrototype(db as unknown as SourceDB),
+      hooks = history.hooks("http-warp");
+    const recording: WarpActionRecording = {
+      id: "http-warp-root",
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => {
+          throw Error("Unexpected allocation");
+        },
+        now: () => {
+          throw Error("Unexpected clock");
+        },
+      }),
+      persistence: {
+        enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
+        leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
+        complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
+      },
+    };
+    if (operation === "update") {
+      const original = warpService.update;
+      vi.spyOn(warpService, "update").mockImplementation((db, context, namespaceId, warpId, body) =>
+        original(db, context, namespaceId, warpId, body, recording),
+      );
+    } else {
+      const original = warpService.remove;
+      vi.spyOn(warpService, "remove").mockImplementation((db, context, namespaceId, warpId) =>
+        original(db, context, namespaceId, warpId, recording),
+      );
+    }
+    const response =
+      operation === "update"
+        ? await PATCH(patchEvent(db, namespaceId, warp.id, { posX: 120.6, posY: 230.4 }))
+        : await DELETE(event(db, namespaceId, warp.id));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(
+      operation === "update" ? { id: warp.id, namespaceId, posX: 121, posY: 230 } : { ok: true },
+    );
+    expect(await history.runs()).toHaveLength(1);
+    await history.verify();
+  },
+);
 
 describe("PATCH /[namespaceId]/api/warps/[warpId]", () => {
   it("moves the warp and returns the whole stored row", async () => {

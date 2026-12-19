@@ -69,7 +69,7 @@ describe.each(entries)("%s mutation contract", (_name, operation) => {
     const fetcher = vi.fn(
       async () =>
         new Response('{"message":"Operation refused"}', {
-          status: 400,
+          status: 409,
           headers: { "X-Kozane-Error-Code": "conflict", "content-type": "application/json" },
         }),
     );

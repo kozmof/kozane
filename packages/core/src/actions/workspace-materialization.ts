@@ -1,0 +1,289 @@
+/** Normal enrolled history supplies its own baseline and committed materialization order. */
+import { sql } from "drizzle-orm";
+import { withReadTx, type DB, type Tx, type ReadTx } from "../database.js";
+import { isDatabaseHandle } from "../database-handles.js";
+import { migrations } from "../generated/migrations.js";
+import { fields, id } from "./recovery-action-data.js";
+import { recoveryDestinationTableNames } from "./local-tables.js";
+import {
+  actionWorkspaceEnrollmentInTx,
+  ActionWorkspaceEnrollmentError,
+  type ActionWorkspaceIdentity,
+  requireWorkspaceRecoveryArchive,
+} from "./workspace-enrollment.js";
+import { readActionHistoryRoot, requireActionHistoryReadState } from "./history-reader.js";
+import {
+  parseSharedRecoveryProjection,
+  reconstructSharedRecoveryProjection,
+  sharedRecoveryPlan,
+  verifySharedRecoveryProjection,
+} from "./shared-recovery.js";
+import {
+  captureActionHistoryCheckpoint,
+  parseActionHistoryCheckpointSelection,
+  type ActionHistoryCheckpointSelection,
+} from "./action-history-checkpoint.js";
+import { ROW_ENCODING_VERSION } from "./row-codec.js";
+import {
+  readWorkspaceBaseline,
+  workspaceAssetReceipt,
+  workspaceDigest,
+} from "./workspace-baseline.js";
+import { captureRowSql } from "./sql-codec.js";
+import { readRecoveryEpochActivation } from "./recovery-action-history.js";
+import { readActiveRecoveryMaterialization } from "./recovery-materialization.js";
+
+function own(input: ActionWorkspaceIdentity): ActionWorkspaceIdentity {
+  const value = fields(input, ["workspaceId", "deviceId", "epochId"]);
+  return Object.freeze({
+    workspaceId: id(value.workspaceId),
+    deviceId: id(value.deviceId),
+    epochId: id(value.epochId),
+  });
+}
+async function read(tx: Tx | ReadTx, expected: ActionWorkspaceIdentity) {
+  await requireActionHistoryReadState(tx);
+  const enrolled = await actionWorkspaceEnrollmentInTx(tx);
+  if (!enrolled) {
+    const restored = await readRecoveryEpochActivation(tx);
+    if (
+      restored &&
+      restored.destinationIdentity.workspaceId === expected.workspaceId &&
+      restored.destinationIdentity.deviceId === expected.deviceId &&
+      restored.destinationIdentity.epochId === expected.epochId
+    )
+      return readActiveRecoveryMaterialization(tx, restored.destinationIdentity);
+  }
+  if (
+    !enrolled ||
+    enrolled.workspaceId !== expected.workspaceId ||
+    enrolled.deviceId !== expected.deviceId ||
+    enrolled.epochId !== expected.epochId
+  )
+    throw new ActionWorkspaceEnrollmentError("Workspace materialization identity mismatch");
+  const archivedRecovery = await requireWorkspaceRecoveryArchive(tx, enrolled);
+  for (const table of recoveryDestinationTableNames)
+    if (
+      ![
+        "action_workspace_enrollment",
+        "action_workspace_baseline",
+        "action_workspace_selection",
+        "action_workspace_transition",
+        "action_workspace_run_context",
+      ].includes(table) &&
+      !(archivedRecovery && table !== "action_capture_scope") &&
+      (await tx.values(sql`SELECT 1 FROM ${sql.identifier(table)} LIMIT 1`)).length
+    )
+      throw new ActionWorkspaceEnrollmentError(
+        "Workspace materialization requires clear capture and recovery authority",
+      );
+  if (
+    (
+      await tx.values(
+        sql`SELECT 1 FROM action_workspace_transition WHERE state<>'completed' LIMIT 1`,
+      )
+    ).length
+  )
+    throw new ActionWorkspaceEnrollmentError(
+      "Workspace materialization is blocked by a transition",
+    );
+  // Schema 47 enrollment used an implicit empty baseline. New epochs persist exact rows.
+  const stored = await readWorkspaceBaseline(tx, enrolled.epochId);
+  if (
+    (
+      await tx.values(
+        sql`SELECT 1 FROM action a LEFT JOIN action r ON r.id=a.root_id WHERE r.id IS NULL OR r.id<>r.root_id OR r.parent_id IS NOT NULL LIMIT 1`,
+      )
+    ).length
+  )
+    throw new ActionWorkspaceEnrollmentError(
+      "Workspace materialization does not cover all retained history",
+    );
+  if (
+    (
+      await tx.values(
+        sql`SELECT 1 FROM action r WHERE r.id=r.root_id AND (SELECT count(*) FROM action_effect_set s WHERE s.root_id=r.id AND s.source='origin' AND s.complete=1)<>1 UNION ALL SELECT 1 FROM action_effect_set WHERE complete<>1 LIMIT 1`,
+      )
+    ).length
+  )
+    throw new ActionWorkspaceEnrollmentError(
+      "Workspace materialization requires complete retained origins",
+    );
+  if (stored && (await workspaceAssetReceipt(tx, stored)).state !== "retained")
+    throw new ActionWorkspaceEnrollmentError("Workspace baseline image protection is not retained");
+  const baseline = Object.freeze({
+    id: enrolled.epochId,
+    projection:
+      stored?.projection ??
+      parseSharedRecoveryProjection({
+        version: 1,
+        rowEncodingVersion: ROW_ENCODING_VERSION,
+        schemaId: enrolled.schemaId,
+        tables: sharedRecoveryPlan.loadOrder.map(({ name }) => ({ name, rows: [] })),
+      }),
+  });
+  const selected = [],
+    effects = [];
+  let actionCount = 0n,
+    executionCount = 0n,
+    effectCount = 0n;
+  // SQLite owns INTEGER sequence ordering, including values beyond Number's safe range.
+  const roots = stored
+    ? await tx.values(
+        sql`SELECT root_id,effect_set_id,typeof(position),CAST(position AS TEXT) FROM action_workspace_selection ORDER BY position`,
+      )
+    : await tx.values(sql`SELECT id FROM action WHERE id=root_id ORDER BY seq`);
+  for (const [position, row] of roots.entries()) {
+    const rootId = row[0];
+    if (typeof rootId !== "string")
+      throw new ActionWorkspaceEnrollmentError("Workspace materialization root is invalid");
+    const history = await readActionHistoryRoot(tx, rootId);
+    if (
+      !history ||
+      history.root.deviceId !== enrolled.deviceId ||
+      history.root.epochId !== enrolled.epochId ||
+      history.root.schemaId !== enrolled.schemaId ||
+      (!stored && (history.effectSets.length !== 1 || history.effectSets[0].source !== "origin")) ||
+      (stored && (row[2] !== "integer" || row[3] !== String(position)))
+    )
+      throw new ActionWorkspaceEnrollmentError("Workspace materialization history mismatch");
+    const set = stored
+      ? history.effectSets.find((set) => set.id === row[1])
+      : history.effectSets[0];
+    if (!set) throw new ActionWorkspaceEnrollmentError("Workspace selected effect set is missing");
+    actionCount += BigInt(history.actions.length);
+    executionCount += BigInt(set.execution.executions.length);
+    effectCount += BigInt(set.effects.length);
+    selected.push({
+      id: set.id,
+      rootId,
+      effectCount: set.effects.length,
+      executionCount: set.execution.executions.length,
+    });
+    effects.push({
+      id: set.id,
+      effects: set.effects.map(({ ord, table, key, op, before, after }) => ({
+        ord,
+        table,
+        key,
+        op,
+        before,
+        after,
+      })),
+    });
+  }
+  const counts = (
+    await tx.values(sql`SELECT
+    CAST((SELECT count(*) FROM action) AS TEXT),
+    CAST((SELECT count(*) FROM action_effect_set) AS TEXT),
+    CAST((SELECT count(*) FROM action_execution) AS TEXT),
+    CAST((SELECT count(*) FROM action_effect) AS TEXT)`)
+  )[0];
+  if (
+    !stored &&
+    [actionCount, BigInt(selected.length), executionCount, effectCount].some(
+      (count, index) => counts[index] !== String(count),
+    )
+  )
+    throw new ActionWorkspaceEnrollmentError(
+      "Workspace materialization does not cover all retained history",
+    );
+  const selection = parseActionHistoryCheckpointSelection({ baseline, effectSets: selected });
+  const projection = reconstructSharedRecoveryProjection(
+    { baseline, effectSets: effects },
+    {
+      baselineId: baseline.id,
+      effectSets: selected.map(({ id, effectCount }) => ({ id, effectCount })),
+    },
+  );
+  await verifySharedRecoveryProjection(tx, projection);
+  return selection;
+}
+
+/** Exact ownership receipt checked around local publication callbacks. */
+export async function workspaceCaptureAuthorityReceipt(tx: Tx | ReadTx) {
+  const result = [];
+  for (const table of [
+    "action_workspace_baseline",
+    "action_workspace_transition",
+    "action_workspace_boundary",
+    "action_workspace_selection",
+    "action_workspace_run_context",
+  ]) {
+    const columns = (await tx.values(sql.raw(`PRAGMA table_info(${table})`))).map((row) =>
+      String(row[1]),
+    );
+    const rows = await tx.values(
+      sql`SELECT ${sql.raw(captureRowSql(columns))} FROM ${sql.identifier(table)}`,
+    );
+    result.push(rows.map((row) => String(row[0])).sort());
+  }
+  const owners = await tx.values(
+    sql`SELECT ${sql.raw(captureRowSql(["owner_kind", "owner_id", "manifest", "state", "created_at", "verified_at", "released_at", "release_reason"]))} FROM local_asset_manifest WHERE owner_kind='baseline'`,
+  );
+  result.push(owners.map((row) => String(row[0])).sort());
+  return JSON.stringify(result);
+}
+export async function appendWorkspaceMaterialization(
+  tx: Tx,
+  rootId: string,
+  effectSetId: string,
+  previous?: ActionHistoryCheckpointSelection,
+) {
+  const enrolled = await actionWorkspaceEnrollmentInTx(tx);
+  const restored = enrolled ? null : await readRecoveryEpochActivation(tx),
+    identity = enrolled
+      ? {
+          workspaceId: enrolled.workspaceId,
+          deviceId: enrolled.deviceId,
+          epochId: enrolled.epochId,
+        }
+      : restored
+        ? {
+            workspaceId: restored.destinationIdentity.workspaceId,
+            deviceId: restored.destinationIdentity.deviceId,
+            epochId: restored.destinationIdentity.epochId,
+          }
+        : null;
+  if (!identity) return;
+  if (!previous) throw Error("Workspace publication requires its original materialization context");
+  const context = {
+    version: 1,
+    identity,
+    selection: previous,
+  };
+  await tx.run(
+    sql`INSERT INTO action_workspace_run_context(effect_set_id,descriptor) VALUES(${effectSetId},${JSON.stringify({ ...context, sha256: await workspaceDigest(context) })})`,
+  );
+  if (!enrolled) return;
+  const rows = await tx.values(sql`SELECT count(*) FROM action_workspace_selection`);
+  await tx.run(
+    sql`INSERT INTO action_workspace_selection(position,root_id,effect_set_id) VALUES(${Number(rows[0][0])},${rootId},${effectSetId})`,
+  );
+}
+
+/** Read and verify the enrolled baseline and all committed origin sets in one snapshot. */
+export function readActionWorkspaceMaterialization(
+  db: DB | Tx | ReadTx,
+  expected: ActionWorkspaceIdentity,
+): Promise<ActionHistoryCheckpointSelection> {
+  const identity = own(expected);
+  return isDatabaseHandle(db as DB)
+    ? withReadTx(db as DB, (tx) => read(tx, identity))
+    : read(db as Tx | ReadTx, identity);
+}
+
+/** Capture local rows, exact shared history and original executions without caller selection arrays. */
+export function captureActionWorkspaceCheckpoint(
+  db: DB,
+  expected: ActionWorkspaceIdentity,
+  checkpointId: string,
+) {
+  const identity = own(expected);
+  const checkpoint = id(checkpointId);
+  return captureActionHistoryCheckpoint(
+    db,
+    { ...identity, schemaId: migrations.at(-1)!.id, checkpointId: checkpoint },
+    (tx) => read(tx, identity),
+  );
+}

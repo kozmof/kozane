@@ -16,16 +16,18 @@ import {
   dumpLimitWarnings,
   exportDbJson,
   hasDbJsonRows,
-  importDbJson,
+  importDbJsonWithResult,
   stringifyDbJson,
 } from "../lib/db-json.js";
 import { canvasBoundsForRoot } from "../../lib/server/canvas.js";
 import { contentMaxForRoot } from "../../lib/server/content-limit.js";
 import { activeServerProcess } from "../../lib/server/runtime-state.js";
 import { openDb } from "../../db/client.js";
-import { repairInventories } from "../../db/api/inventory.js";
+import { resumeServiceWorkspaceEnrollment } from "../../lib/server/service-database.js";
+import { repairInventoriesWithActions } from "../lib/inventory-repair-action.js";
 import { printInventoryRepair, repairChanged } from "./inventory.js";
 import { allCardIds } from "../lib/card-refs.js";
+import { createServiceContext } from "../../services/context.js";
 
 // Use `dbUrl` for the persistent workspace database. Migrations, backups, and restores must
 // target that file even while a `kozane open --memory` session is running.
@@ -54,6 +56,7 @@ export async function dbMigrate(): Promise<void> {
   const status = await getMigrationStatus(url);
 
   if (status.state === "current") {
+    await resumeServiceWorkspaceEnrollment(url, workspaceRoot);
     console.log("Database is already current.");
     console.log(migrationStatusMessage(status));
     return;
@@ -99,6 +102,7 @@ export async function dbMigrate(): Promise<void> {
 
   try {
     await runMigrations(url);
+    await resumeServiceWorkspaceEnrollment(url, workspaceRoot);
   } catch (e) {
     console.error("Migration failed.");
     console.error(e instanceof Error ? e.message : String(e));
@@ -176,13 +180,20 @@ export async function dbImport(file: string, options: DbImportOptions = {}): Pro
   }
 
   try {
-    const counts = await importDbJson(url, parsed, {
+    const imported = await importDbJsonWithResult(url, parsed, {
       allowAbsolutePaths: options.allowAbsolutePaths,
+      repair: "inventories",
     });
     console.log(`Backup created: ${backupPath}`);
     console.log(`Database imported: ${source}`);
-    for (const [table, count] of Object.entries(counts)) {
-      console.log(`${table}: ${count}`);
+    for (const [table, count] of Object.entries(imported.counts)) {
+      const ignored =
+        imported.ignoredLocalCounts[table as keyof typeof imported.ignoredLocalCounts];
+      console.log(
+        ignored === undefined
+          ? `${table}: ${count}`
+          : `${table}: preserved (${ignored} incoming ${ignored === 1 ? "row" : "rows"} ignored)`,
+      );
     }
     // Report limit warnings after the import commits. `dumpLimitWarnings` explains why imports
     // retain rows that exceed local policy. `kozane doctor` can report the same conditions
@@ -192,11 +203,18 @@ export async function dbImport(file: string, options: DbImportOptions = {}): Pro
       ...canvasBoundsForRoot(workspaceRoot),
     });
     for (const warning of warnings) console.warn(`Warning: ${warning}`);
-    // A dump can hold stored cards that overlap, whether written by hand or sized by an older
-    // layout. Repair them now rather than on each inventory's next write.
+    // Enrolled imports already repaired inside their captured group. Legacy imports
+    // keep the separate repair transaction for overlapping stored cards.
     const { db, close } = await openDb(url);
     try {
-      const repair = await repairInventories({ db });
+      const repair =
+        imported.repair ??
+        (
+          await repairInventoriesWithActions({
+            db,
+            context: createServiceContext(),
+          })
+        ).repair;
       if (repairChanged(repair)) {
         console.log("Inventories repaired:");
         printInventoryRepair(repair, await allCardIds(db));

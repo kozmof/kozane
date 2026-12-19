@@ -63,6 +63,10 @@ describe("layer CLI flow", () => {
     const added = cli(root, "layer", "add", "Draft");
     expect(outputField(added, "position")).toBe("1");
 
+    const duplicate = runCli(root, "layer", "add", "Draft");
+    expect(duplicate.status).toBe(1);
+    expect(duplicate.stderr).toContain('A layer named "Draft" already exists');
+
     const card = cli(root, "card", "add", "--layer", "Draft", "On the draft layer");
     const layerId = outputField(card, "layer");
 
@@ -93,6 +97,10 @@ describe("layer CLI flow", () => {
     cli(root, "init");
     cli(root, "layer", "add", "Draft");
     cli(root, "card", "add", "--layer", "Draft", "Stays put");
+
+    const conflict = runCli(root, "layer", "rename", "Draft", "Base");
+    expect(conflict.status).toBe(1);
+    expect(conflict.stderr).toContain('A layer named "Base" already exists');
 
     const renamed = cli(root, "layer", "rename", "Draft", "  Sketches  ");
     expect(outputField(renamed, "name")).toBe("Sketches");

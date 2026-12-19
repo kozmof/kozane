@@ -1,8 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { createActionBindings } from "@kozane/core/actions";
+import * as scopeService from "../../../../../../services/scopes.js";
+import type { ScopeActionRecording } from "../../../../../../db/scope-actions.js";
+import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../../../core/src/database.js";
+import { installCapturePrototype } from "../../../../../../test-utils/action-capture.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { addPartition } from "$db/api/partition.js";
 import { addCard } from "$db/api/card.js";
 import { addScope } from "$db/api/scope.js";
-import { getScopeRelsByCards } from "$db/api/scope-rel.js";
+import { addScopeRel, getScopeRelsByCards } from "$db/api/scope-rel.js";
 import { addNamespace } from "$db/api/namespace.js";
 import type { DB } from "$db/tx.js";
 import { createTestDB } from "../../../../../../test-utils/db.js";
@@ -122,3 +127,49 @@ describe("DELETE /[namespaceId]/api/scopes/[scopeId]/members", () => {
     );
   });
 });
+
+afterEach(() => vi.restoreAllMocks());
+
+async function capture(db: DB) {
+  const history = await installCapturePrototype(db as unknown as SourceDB),
+    hooks = history.hooks("http-scope");
+  const recording: ScopeActionRecording = {
+    id: "http-scope-root",
+    bindings: createActionBindings({
+      mode: "record",
+      allocateId: () => "http-created-entity",
+      now: () => {
+        throw Error("Unexpected scope clock");
+      },
+    }),
+    persistence: {
+      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
+      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
+      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
+    },
+  };
+  return { history, recording };
+}
+
+it.each(["addMembers", "removeMembers"] as const)(
+  "records the actual HTTP %s request",
+  async (method) => {
+    const { db, namespaceId, scopeId, cardId } = await setup();
+    if (method === "removeMembers") await addScopeRel({ db, scopeId, cardId });
+    const { history, recording } = await capture(db),
+      original = method === "addMembers" ? scopeService.addMembers : scopeService.removeMembers;
+    vi.spyOn(scopeService, method).mockImplementation((db, context, namespaceId, scopeId, body) =>
+      original(db, context, namespaceId, scopeId, body, recording),
+    );
+    const response = await (method === "addMembers" ? POST : DELETE)(
+      event(db, namespaceId, scopeId, jsonRequest({ cardIds: [cardId] })),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(await getScopeRelsByCards({ db, cardIds: [cardId] })).toEqual(
+      method === "addMembers" ? [{ scopeId, cardId }] : [],
+    );
+    expect(await history.runs()).toHaveLength(1);
+    await history.verify();
+  },
+);

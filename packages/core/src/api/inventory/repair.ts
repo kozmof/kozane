@@ -1,3 +1,4 @@
+import { withActionService } from "../../actions/service-frame.js";
 /** Finding and repairing inventories whose stored cards overlap or overflow. */
 import { cardTable, glueRelTable, inventoryTable } from "../../schema.js";
 import { eq } from "drizzle-orm";
@@ -30,10 +31,13 @@ export type InventoryRepair = {
  * After repair, {@link findInventoryConflicts} should find no conflicts.
  */
 export async function repairInventories(args: { db: DB }): Promise<InventoryRepair> {
-  return withTx(args.db, (tx) => repairInventoriesInTx({ ...args, db: tx }));
+  args = { ...args };
+  return withActionService<InventoryRepair>(args.db, async () => {
+    return withTx(args.db, (tx) => repairInventoriesInTx({ ...args, db: tx }));
+  });
 }
 export async function repairInventoriesInTx({ db: tx }: { db: Tx }): Promise<InventoryRepair> {
-  return (async () => {
+  return withActionService<InventoryRepair>(tx, async () => {
     const cleared = (
       await tx
         .update(cardTable)
@@ -58,7 +62,7 @@ export async function repairInventoriesInTx({ db: tx }: { db: Tx }): Promise<Inv
     // stored cards are reported, since those are what was wrong.
     await unglueCardsInTx({ db: tx, cardIds: stored });
     return { moved, unglued: stored, cleared };
-  })();
+  });
 }
 
 /** Stored cards that break an inventory rule, for `kozane doctor`. */

@@ -1,3 +1,5 @@
+import { withActionService } from "../actions/service-frame.js";
+import { boundEntityId } from "../actions/allocations.js";
 import {
   scopeTable,
   scopeRelTable,
@@ -21,7 +23,7 @@ import {
 import { union } from "drizzle-orm/sqlite-core";
 import type { NeedsDB, NeedsReader, ReadsNamespace, NeedsScope, Scope } from "../database-types.js";
 import { assertFound, assertNameWithinLimit } from "./utils.js";
-import { withTx, type DB } from "../database.js";
+import { withTx, type DB, type Tx } from "../database.js";
 
 /**
  * List all workspace scopes for the CLI. Use {@link getScopesInNamespace} for a board's
@@ -162,29 +164,38 @@ export async function getScope({ db, scopeId }: GetScope): Promise<Scope | undef
 
 type AddScope = NeedsDB & { name: string };
 export async function addScope({ db, name }: AddScope): Promise<string> {
-  assertNameWithinLimit(name, "Scope name");
-  const [row] = await db.insert(scopeTable).values({ name }).returning({ id: scopeTable.id });
-  return row.id;
+  return withActionService<string>(db, async () => {
+    assertNameWithinLimit(name, "Scope name");
+    const [row] = await db
+      .insert(scopeTable)
+      .values({ id: boundEntityId(db, "scope"), name })
+      .returning({ id: scopeTable.id });
+    return row.id;
+  });
 }
 
 type UpdateScopeName = NeedsScope & { name: string };
 export async function updateScopeName({ db, scopeId, name }: UpdateScopeName): Promise<void> {
-  assertNameWithinLimit(name, "Scope name");
-  const updated = await db
-    .update(scopeTable)
-    .set({ name })
-    .where(eq(scopeTable.id, scopeId))
-    .returning({ id: scopeTable.id });
-  assertFound(updated, `Scope scopeId=${scopeId}`);
+  return withActionService<void>(db, async () => {
+    assertNameWithinLimit(name, "Scope name");
+    const updated = await db
+      .update(scopeTable)
+      .set({ name })
+      .where(eq(scopeTable.id, scopeId))
+      .returning({ id: scopeTable.id });
+    assertFound(updated, `Scope scopeId=${scopeId}`);
+  });
 }
 
 type DeleteScope = NeedsDB & { scopeId: string };
 export async function deleteScope({ db, scopeId }: DeleteScope): Promise<void> {
-  const deleted = await db
-    .delete(scopeTable)
-    .where(eq(scopeTable.id, scopeId))
-    .returning({ id: scopeTable.id });
-  assertFound(deleted, `Scope scopeId=${scopeId}`);
+  return withActionService<void>(db, async () => {
+    const deleted = await db
+      .delete(scopeTable)
+      .where(eq(scopeTable.id, scopeId))
+      .returning({ id: scopeTable.id });
+    assertFound(deleted, `Scope scopeId=${scopeId}`);
+  });
 }
 
 /**
@@ -194,14 +205,27 @@ export async function deleteScope({ db, scopeId }: DeleteScope): Promise<void> {
  */
 export async function deleteScopeFromNamespace({
   db,
-  namespaceId,
-  scopeId,
+  ...fields
 }: {
   db: DB;
   namespaceId: string;
   scopeId: string;
 }): Promise<boolean> {
-  return withTx(db, async (tx) => {
+  return withActionService<boolean>(db, async () => {
+    return withTx(db, (tx) => deleteScopeFromNamespaceInTx({ ...fields, db: tx }));
+  });
+}
+
+export async function deleteScopeFromNamespaceInTx({
+  db: tx,
+  namespaceId,
+  scopeId,
+}: {
+  db: Tx;
+  namespaceId: string;
+  scopeId: string;
+}): Promise<boolean> {
+  return withActionService<boolean>(tx, async () => {
     const scope = await tx
       .select({ id: scopeTable.id })
       .from(scopeTable)

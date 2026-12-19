@@ -1,0 +1,369 @@
+import { afterEach, expect, it, vi } from "vitest";
+import * as fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createRequire } from "node:module";
+import { spawnSync } from "node:child_process";
+import { sql, type SQL } from "drizzle-orm";
+import {
+  enrollEmptyActionWorkspace,
+  createActionBindings,
+  createActionHistoryCaptureHooks,
+  runActionGroup,
+} from "@kozane/core/actions";
+import { migrations } from "@kozane/core/migrations";
+import { createServiceContext, type DB, type Tx } from "../db/database.js";
+import type { DB as SourceDB } from "../../../core/src/database.js";
+import { defineActionRegistry } from "../../../core/src/actions/registry.js";
+import { openServiceFixtureDb as openServiceDb } from "../test-utils/service-database.js";
+import type { OpenedDb } from "../db/client.js";
+import { migrateNodeDatabase } from "../db/tx.js";
+import { fileDbUrl } from "../lib/db-url.js";
+import { storeImage, imageDirectory, prepareImageDeletion } from "../lib/server/image-assets.js";
+import { captureHistoryWriterState } from "../test-utils/action-history-writer.js";
+import { defaultConfig } from "./lib/config.js";
+import { seedNamespaceWithActions } from "./lib/namespace-seed-action.js";
+import { changeNamespaceWithActions } from "./lib/namespace-action.js";
+import { changeStructureWithActions } from "./lib/structure-action.js";
+import { createCardWithActions } from "./lib/card-create-action.js";
+import { createCardBatchWithActions } from "./lib/card-batch-action.js";
+import { moveCardsWithActions } from "./lib/card-namespace-action.js";
+import { deleteCardsWithActions } from "./lib/card-delete-action.js";
+import { repairInventoriesWithActions } from "./lib/inventory-repair-action.js";
+import { reattachTaskspaceWithActions } from "./lib/taskspace-reattach-action.js";
+import { pruneTaskspaceWithActions } from "./lib/taskspace-prune-action.js";
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+const identity = { workspaceId: "workspace", deviceId: "device", epochId: "epoch" };
+const context = createServiceContext();
+const roots: string[] = [],
+  connections: OpenedDb[] = [];
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const connection of connections.splice(0)) connection.close();
+  for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true });
+});
+const rows = async (db: DB, query: SQL) => (await db.values(query)).map((row) => Array.from(row));
+const state = (db: DB) => captureHistoryWriterState(db as unknown as SourceDB);
+async function fixture(enrolled = true) {
+  const root = await fs.mkdtemp(join(tmpdir(), "kozane-enrolled-cli-"));
+  roots.push(root);
+  await fs.mkdir(join(root, ".kozane"));
+  await fs.writeFile(
+    join(root, ".kozane", "config.json"),
+    JSON.stringify(defaultConfig("Captured CLI")),
+  );
+  const opened = await openServiceDb(fileDbUrl(join(root, ".kozane", "kozane.db")));
+  connections.push(opened);
+  await migrateNodeDatabase(opened.db, { migrationsFolder: resolve("drizzle") });
+  if (enrolled) await enrollEmptyActionWorkspace(opened.db, identity);
+  return { root, db: opened.db };
+}
+const imageBytes = Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>',
+);
+async function upload(f: Awaited<ReturnType<typeof fixture>>) {
+  const url = await storeImage(f.root, f.db, "drawing.svg", imageBytes);
+  const filename = String(
+    (
+      await f.db.values(sql`SELECT filename FROM local_image_upload ORDER BY rowid DESC LIMIT 1`)
+    )[0][0],
+  );
+  return { content: `kozane-image:${url}`, filename, path: join(imageDirectory(f.root), filename) };
+}
+async function manifest(db: DB, id: string) {
+  const record = (
+    await rows(
+      db,
+      sql`SELECT state,manifest FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=${id}`,
+    )
+  )[0];
+  expect(record[0]).toBe("retained");
+  return JSON.parse(String(record[1])) as { entries: { name: string }[] };
+}
+
+it("captures finalized CLI compositions with ordered original children and root-owned effects", async () => {
+  const f = await fixture();
+  const seeded = await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const layer = await changeStructureWithActions({
+    db: f.db,
+    context,
+    kind: "layer",
+    operation: "create",
+    name: "Notes",
+  });
+  const repair = await repairInventoriesWithActions({ db: f.db, context });
+  for (const group of [seeded.group, layer.group, repair.group]) {
+    const stored = (
+      await rows(f.db, sql`SELECT kind,input,generated FROM action WHERE id=${group.invocation.id}`)
+    )[0];
+    expect(stored).toEqual([group.invocation.kind, expect.any(String), expect.any(String)]);
+    expect(JSON.parse(String(stored[1]))).toEqual(group.invocation.input);
+    expect(JSON.parse(String(stored[2]))).toEqual(group.generated);
+    expect(await manifest(f.db, group.invocation.id)).toEqual({ version: 1, entries: [] });
+  }
+  expect(
+    (seeded.group.invocation.input as { body: { children: { kind: string }[] } }).body.children.map(
+      (child) => child.kind,
+    ),
+  ).toEqual(["namespaces.create", "namespaces.setDefault"]);
+  expect(
+    (layer.group.invocation.input as { body: { children: { kind: string }[] } }).body.children.map(
+      (child) => child.kind,
+    ),
+  ).toEqual(["layers.create"]);
+  expect(repair.repair).toEqual({ moved: [], unglued: [], cleared: [] });
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT 1 FROM action_effect WHERE effect_set_id=${repair.group.invocation.id}`,
+    ),
+  ).toEqual([]);
+  expect(await rows(f.db, sql`SELECT complete FROM action_effect_set`)).toEqual([[1], [1], [1]]);
+  expect(await rows(f.db, sql`SELECT 1 FROM action_capture_scope`)).toEqual([]);
+});
+
+it("captures version 4 batch creation and version 8 namespace moves through the same host", async () => {
+  const f = await fixture();
+  await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const batch = await createCardBatchWithActions({ db: f.db, context, contents: ["One", "Two"] });
+  const target = await changeNamespaceWithActions({
+    db: f.db,
+    context,
+    operation: "create",
+    name: "Destination",
+  });
+  const moved = await moveCardsWithActions({
+    db: f.db,
+    context,
+    cards: batch.ids,
+    target: target.id,
+  });
+  expect(batch.group.invocation.contractVersion).toBe(4);
+  expect(moved.group.invocation.contractVersion).toBe(8);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT a.kind,a.contract_ver FROM action a WHERE a.root_id=${moved.group.invocation.id} ORDER BY seq`,
+    ),
+  ).toEqual([
+    ["system.compose", 8],
+    ["cards.move", 8],
+  ]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT DISTINCT p.namespace_id FROM card c JOIN partition p ON p.id=c.partition_id`,
+    ),
+  ).toEqual([[target.id]]);
+  await manifest(f.db, batch.group.invocation.id);
+  await manifest(f.db, moved.group.invocation.id);
+});
+
+it("hands off upload pins during batch capture and preserves image history through CLI deletion hooks", async () => {
+  const f = await fixture();
+  await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const image = await upload(f);
+  const batch = await createCardBatchWithActions({
+    db: f.db,
+    context,
+    contents: [image.content, "Text"],
+  });
+  expect(await rows(f.db, sql`SELECT state FROM local_image_upload`)).toEqual([["completed"]]);
+  const deletion = prepareImageDeletion(f.root, f.db);
+  const removed = await deleteCardsWithActions({
+    db: f.db,
+    context,
+    cards: batch.ids,
+    local: { before: deletion.capture, complete: deletion.complete },
+  });
+  await deletion.committed();
+  for (const group of [batch.group, removed.group])
+    expect((await manifest(f.db, group.invocation.id)).entries.map((entry) => entry.name)).toEqual([
+      `.kozane/assets/images/${image.filename}`,
+    ]);
+  expect(await rows(f.db, sql`SELECT 1 FROM card`)).toEqual([]);
+  expect(await fs.readFile(image.path)).toEqual(imageBytes);
+});
+
+it("rolls back a CLI completion failure with pending uploads and retries once with fresh bindings", async () => {
+  const f = await fixture();
+  await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const image = await upload(f),
+    before = await state(f.db);
+  const failure = Error("CLI completion refused");
+  await expect(
+    createCardWithActions({
+      db: f.db,
+      context,
+      content: image.content,
+      completeLocal: async () => {
+        throw failure;
+      },
+    }),
+  ).rejects.toBe(failure);
+  expect(await state(f.db)).toEqual(before);
+  expect(await fs.readFile(image.path)).toEqual(imageBytes);
+  await createCardWithActions({ db: f.db, context, content: image.content });
+  expect(await rows(f.db, sql`SELECT state FROM local_image_upload`)).toEqual([["completed"]]);
+  expect(await rows(f.db, sql`SELECT 1 FROM card`)).toHaveLength(1);
+});
+
+it("retains unrelated local metadata while capturing version 6 reattachment and version 5 pruning", async () => {
+  const f = await fixture();
+  const seeded = await seedNamespaceWithActions({ db: f.db, name: "main" });
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('orphan','local/keep','workspace_relative',9223372036854775807)`,
+  );
+  const attached = await reattachTaskspaceWithActions({
+    db: f.db,
+    context,
+    taskspaceId: "attached",
+    input: { namespaceId: seeded.namespace.id, name: "Attached" },
+    completeLocal: async (tx) => {
+      await tx.run(
+        sql`INSERT INTO taskspace_local VALUES('attached','local/new','workspace_relative',1)`,
+      );
+    },
+  });
+  const local = await rows(
+    f.db,
+    sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local ORDER BY taskspace_id`,
+  );
+  const pruned = await pruneTaskspaceWithActions({ db: f.db, context, taskspaceId: "attached" });
+  expect(attached.invocation.contractVersion).toBe(6);
+  expect(pruned.invocation.contractVersion).toBe(5);
+  expect(await rows(f.db, sql`SELECT 1 FROM taskspace`)).toEqual([]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local ORDER BY taskspace_id`,
+    ),
+  ).toEqual(local);
+  expect(local).toContainEqual(["orphan", "local/keep", "9223372036854775807"]);
+  await manifest(f.db, attached.invocation.id);
+  await manifest(f.db, pruned.invocation.id);
+});
+
+it("keeps unenrolled CLI behavior and respects explicitly supplied capture without double publication", async () => {
+  const ordinary = await fixture(false);
+  await seedNamespaceWithActions({ db: ordinary.db, name: "main" });
+  await repairInventoriesWithActions({ db: ordinary.db, context });
+  expect(await rows(ordinary.db, sql`SELECT 1 FROM action`)).toEqual([]);
+  const f = await fixture();
+  let next = 0;
+  const result = await seedNamespaceWithActions({
+    db: f.db,
+    name: "main",
+    recording: {
+      id: "explicit-cli",
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => `id-${++next}`,
+        now: () => 1,
+      }),
+      persistence: createActionHistoryCaptureHooks({
+        ...identity,
+        id: "explicit-set",
+        source: "origin",
+        schemaVersion: migrations.at(-1)!.idx,
+        hlc: "explicit-clock",
+      }),
+    },
+  });
+  expect(result.group.invocation.id).toBe("explicit-cli");
+  expect(await rows(f.db, sql`SELECT DISTINCT hlc FROM action`)).toEqual([["explicit-clock"]]);
+  expect(await rows(f.db, sql`SELECT id FROM action_effect_set`)).toEqual([["explicit-set"]]);
+  expect(await rows(f.db, sql`SELECT owner_kind,state FROM local_asset_manifest`)).toEqual([
+    ["baseline", "retained"],
+  ]);
+});
+
+it("rolls back a repair after missing image bytes and retains exact evidence for a successful retry", async () => {
+  const f = await fixture();
+  await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const image = await upload(f);
+  const batch = await createCardBatchWithActions({
+    db: f.db,
+    context,
+    contents: ["word ".repeat(40), image.content],
+  });
+  const registry = defineActionRegistry<{ root: {} }, { db: Tx }>({
+    contractVersion: 1,
+    schemaVersions: [migrations.at(-1)!.idx],
+    definitions: {
+      root: {
+        eligibility: "syncable",
+        prepare: () => ({}),
+        replay: (_input, { context }) =>
+          context.db.run(sql`UPDATE card SET inventory_slot=6 WHERE id=${batch.ids[1]}`),
+      },
+    },
+  });
+  await runActionGroup({
+    db: f.db,
+    schemaVersion: migrations.at(-1)!.idx,
+    registry,
+    invocation: { id: "repair-fixture", kind: "root", contractVersion: 1, input: {} },
+    bindings: createActionBindings({
+      mode: "record",
+      allocateId: () => {
+        throw Error("Unexpected allocation");
+      },
+      now: () => 1,
+    }),
+    createContext: (_actions, db) => ({ db }),
+    ...createActionHistoryCaptureHooks({
+      ...identity,
+      id: "repair-fixture-set",
+      source: "origin",
+      schemaVersion: migrations.at(-1)!.idx,
+      hlc: "fixture-clock",
+    }),
+  });
+  await fs.unlink(image.path);
+  const before = await state(f.db);
+  await expect(repairInventoriesWithActions({ db: f.db, context })).rejects.toThrow();
+  expect(await state(f.db)).toEqual(before);
+  await fs.writeFile(image.path, imageBytes);
+  const repaired = await repairInventoriesWithActions({ db: f.db, context });
+  expect(repaired.repair.moved.map((entry) => entry.cardId)).toEqual([batch.ids[1]]);
+  expect(repaired.group.generated).toEqual({});
+  expect(
+    (await manifest(f.db, repaired.group.invocation.id)).entries.map((entry) => entry.name),
+  ).toEqual([`.kozane/assets/images/${image.filename}`]);
+});
+
+it("captures real CLI commands from fresh processes on an enrolled managed workspace", async () => {
+  const f = await fixture();
+  await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
+  const entry = resolve("packages/kozane/src/cli/index.ts");
+  for (const args of [
+    ["layer", "add", "Process layer"],
+    ["inventory", "repair"],
+  ]) {
+    const result = spawnSync(process.execPath, ["--import", loader, entry, ...args], {
+      cwd: f.root,
+      encoding: "utf8",
+      timeout: 20_000,
+      env: { ...process.env, TMPDIR: tmpdir(), NO_COLOR: "1" },
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+  }
+  expect(
+    await rows(f.db, sql`SELECT kind FROM action WHERE parent_id IS NULL ORDER BY seq`),
+  ).toEqual([["system.compose"], ["system.compose"], ["system.repair"]]);
+  expect(await rows(f.db, sql`SELECT name FROM layer WHERE name='Process layer'`)).toEqual([
+    ["Process layer"],
+  ]);
+  expect(
+    await rows(f.db, sql`SELECT owner_kind,state FROM local_asset_manifest ORDER BY rowid`),
+  ).toEqual([
+    ["baseline", "retained"],
+    ["effect-set", "retained"],
+    ["effect-set", "retained"],
+    ["effect-set", "retained"],
+  ]);
+});

@@ -108,6 +108,10 @@ the workspace.
 A board shows the scopes and taskspaces associated with its namespace, along with
 any that have not been assigned to a namespace.
 
+Changing a taskspace label keeps its directory in place. Run `kozane doctor` to
+inspect directories outside the configured layout and `kozane doctor --fix` to
+move directories Kozane owns into that layout.
+
 ### Remote login
 
 For a browser on another device, open `https://your-proxy/`. Any unauthenticated
@@ -299,9 +303,14 @@ kozane doctor
 kozane doctor config
 ```
 
-Migrations create a database backup first. Back up the entire `.kozane` directory
+Schema migrations create a database backup first. Back up the entire `.kozane` directory
 to preserve image files as well, and test restores regularly. Database exports and
 database backups do not include image bytes.
+Normal CLI and server writes retain action history and its required images.
+Deleting the last live image reference preserves files retained by that history.
+Startup validates a baseline before enabling writes. After interrupted baseline
+initialization, inspect the failure and run `kozane db migrate` to resume its exact
+reservation. See [workspace enrollment](./docs/action-workspace-enrollment.md).
 After hand-editing `.kozane/config.json`, `kozane doctor config` lists every missing key,
 unknown key, and invalid value in one pass.
 For persisted-cache contents, refresh rules, and safe cleanup, see

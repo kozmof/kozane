@@ -1,3 +1,4 @@
+import { withActionService } from "../../actions/service-frame.js";
 /** Moving cards into and out of inventories, and refitting a card whose text grew. */
 import { cardTable, inventoryTable } from "../../schema.js";
 import { and, eq, inArray } from "drizzle-orm";
@@ -51,29 +52,31 @@ export async function refitStoredCardInTx({
   db: Tx;
   cardId: string;
 }): Promise<RefitResult> {
-  const card = await tx
-    .select({ inventoryId: cardTable.inventoryId })
-    .from(cardTable)
-    .where(eq(cardTable.id, cardId))
-    .get();
-  if (!card?.inventoryId) return { ok: true, moved: null, placements: [] };
-  const { inventoryId } = card;
-  // Repair the rest first, leaving this card to the refit, so its longer text moves it rather
-  // than the neighbour it now covers.
-  const held = await heldFootprints(tx, inventoryId);
-  const repaired = planRepair(held.filter((f) => f.cardId !== cardId));
-  // A repaired neighbour can land on this card's cells, top slot included. The refit then
-  // moves this card, and both go in one write, which frees every slot before filling any.
-  const [moved]: SlotPlacement[] = planRefit(withSlots(held, repaired), cardId);
-  const plan = moved ? [...repaired, moved] : repaired;
-  const spans = new Map(held.map(({ cardId: id, span }) => [id, span]));
-  if (passesSlotMax(plan, spans)) return { ok: false, reason: "inventory-full" };
-  if (plan.length > 0) await writePlacements(tx, inventoryId, plan);
-  return {
-    ok: true,
-    moved: moved ? { ...moved, inventoryId } : null,
-    placements: plan.map((p) => ({ ...p, inventoryId })),
-  };
+  return withActionService<RefitResult>(tx, async () => {
+    const card = await tx
+      .select({ inventoryId: cardTable.inventoryId })
+      .from(cardTable)
+      .where(eq(cardTable.id, cardId))
+      .get();
+    if (!card?.inventoryId) return { ok: true, moved: null, placements: [] };
+    const { inventoryId } = card;
+    // Repair the rest first, leaving this card to the refit, so its longer text moves it rather
+    // than the neighbour it now covers.
+    const held = await heldFootprints(tx, inventoryId);
+    const repaired = planRepair(held.filter((f) => f.cardId !== cardId));
+    // A repaired neighbour can land on this card's cells, top slot included. The refit then
+    // moves this card, and both go in one write, which frees every slot before filling any.
+    const [moved]: SlotPlacement[] = planRefit(withSlots(held, repaired), cardId);
+    const plan = moved ? [...repaired, moved] : repaired;
+    const spans = new Map(held.map(({ cardId: id, span }) => [id, span]));
+    if (passesSlotMax(plan, spans)) return { ok: false, reason: "inventory-full" };
+    if (plan.length > 0) await writePlacements(tx, inventoryId, plan);
+    return {
+      ok: true,
+      moved: moved ? { ...moved, inventoryId } : null,
+      placements: plan.map((p) => ({ ...p, inventoryId })),
+    };
+  });
 }
 
 /**
@@ -100,7 +103,9 @@ type StowCards = NeedsNamespaceInventory & {
  * Remove each stored card from its glue group.
  */
 export async function stowCards({ db, ...stow }: StowCards & { db: DB }): Promise<StowResult> {
-  return withTx(db, (tx) => stowCardsInTx({ db: tx, ...stow }));
+  return withActionService<StowResult>(db, async () => {
+    return withTx(db, (tx) => stowCardsInTx({ db: tx, ...stow }));
+  });
 }
 
 /**
@@ -114,40 +119,42 @@ export async function stowCardsInTx({
   cardIds,
   slot,
 }: StowCards & { db: Tx }): Promise<StowResult> {
-  const unique = [...new Set(cardIds)];
-  // Check the destination first, as card batch operations do.
-  const inventory = await tx
-    .select({ id: inventoryTable.id })
-    .from(inventoryTable)
-    .where(and(eq(inventoryTable.id, inventoryId), eq(inventoryTable.namespaceId, namespaceId)))
-    .get();
-  if (!inventory) return { ok: false, reason: "foreign-inventory" };
+  return withActionService<StowResult>(tx, async () => {
+    const unique = [...new Set(cardIds)];
+    // Check the destination first, as card batch operations do.
+    const inventory = await tx
+      .select({ id: inventoryTable.id })
+      .from(inventoryTable)
+      .where(and(eq(inventoryTable.id, inventoryId), eq(inventoryTable.namespaceId, namespaceId)))
+      .get();
+    if (!inventory) return { ok: false, reason: "foreign-inventory" };
 
-  const owned = await cardsBelongToNamespace({ db: tx, namespaceId, cardIds: unique });
-  if (!owned.ok) return owned;
+    const owned = await cardsBelongToNamespace({ db: tx, namespaceId, cardIds: unique });
+    if (!owned.ok) return owned;
 
-  const { held, repaired } = await settledFootprints(tx, inventoryId);
-  const moving = await sizedCards(tx, unique);
-  const plan = planStow(held, moving, slot);
-  const spans = new Map([...held, ...moving].map(({ cardId, span }) => [cardId, span]));
-  // The repair and the stow go in one write. A card the repair moved and the plan then moved
-  // again is named once, where it ended up.
-  const final = mergedPlans(repaired, plan);
-  // Check the whole write, repairs included, before anything is written, so a refusal leaves
-  // the inventory as it was, overlap and all, rather than committing half the work.
-  if (passesSlotMax(final, spans)) return { ok: false, reason: "inventory-full" };
-  await writePlacements(tx, inventoryId, final);
+    const { held, repaired } = await settledFootprints(tx, inventoryId);
+    const moving = await sizedCards(tx, unique);
+    const plan = planStow(held, moving, slot);
+    const spans = new Map([...held, ...moving].map(({ cardId, span }) => [cardId, span]));
+    // The repair and the stow go in one write. A card the repair moved and the plan then moved
+    // again is named once, where it ended up.
+    const final = mergedPlans(repaired, plan);
+    // Check the whole write, repairs included, before anything is written, so a refusal leaves
+    // the inventory as it was, overlap and all, rather than committing half the work.
+    if (passesSlotMax(final, spans)) return { ok: false, reason: "inventory-full" };
+    await writePlacements(tx, inventoryId, final);
 
-  const heldIds = new Set(held.map(({ cardId }) => cardId));
-  const clearedCardIds = await unglueCardsInTx({
-    db: tx,
-    cardIds: plan.map(({ cardId }) => cardId).filter((id) => !heldIds.has(id)),
+    const heldIds = new Set(held.map(({ cardId }) => cardId));
+    const clearedCardIds = await unglueCardsInTx({
+      db: tx,
+      cardIds: plan.map(({ cardId }) => cardId).filter((id) => !heldIds.has(id)),
+    });
+    return {
+      ok: true,
+      placements: final.map((p) => ({ ...p, inventoryId })),
+      clearedCardIds,
+    };
   });
-  return {
-    ok: true,
-    placements: final.map((p) => ({ ...p, inventoryId })),
-    clearedCardIds,
-  };
 }
 
 /** Refusals for a take. `unstored-cards` means a named card is not in any inventory. */
@@ -161,17 +168,21 @@ export type TakeResult = BatchResult<"foreign-cards" | "unstored-cards">;
 export async function takeCards(
   args: NeedsNamespace & { db: DB; cards: TakenCard[] },
 ): Promise<TakeResult> {
-  return withTx(args.db, (tx) => takeCardsInTx({ ...args, db: tx }));
+  args = { ...args };
+  return withActionService<TakeResult>(args.db, async () => {
+    return withTx(args.db, (tx) => takeCardsInTx({ ...args, db: tx }));
+  });
 }
 export async function takeCardsInTx({
   db: tx,
   namespaceId,
   cards,
 }: NeedsNamespace & { db: Tx; cards: TakenCard[] }): Promise<TakeResult> {
-  if (cards.length === 0) return { ok: true };
-  // Last entry wins for a repeated card, as position updates do.
-  const unique = [...new Map(cards.map((card) => [card.cardId, card])).values()];
-  return (async () => {
+  return withActionService<TakeResult>(tx, async () => {
+    if (cards.length === 0) return { ok: true };
+    // Last entry wins for a repeated card, as position updates do.
+    const unique = [...new Map(cards.map((card) => [card.cardId, card])).values()];
+
     const owned = await cardsBelongToNamespace({
       db: tx,
       namespaceId,
@@ -194,5 +205,5 @@ export async function takeCardsInTx({
       ),
     });
     return { ok: true };
-  })();
+  });
 }

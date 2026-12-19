@@ -67,6 +67,9 @@ async function openFromBrowser(page: Page, name: string): Promise<void> {
   await browser.getByRole("option", { name: "demo" }).click();
   await browser.getByRole("button", { name, exact: true }).click();
   await expect(page.getByRole("dialog", { name: new RegExp(`Editing ${name}`) })).toBeVisible();
+  const surface = page.getByTestId("editor-surface");
+  await expect(surface).toBeVisible();
+  await expect(surface.locator("[data-line]").first()).toBeVisible();
 }
 
 async function openTheFile(page: Page): Promise<void> {
@@ -255,7 +258,7 @@ test("wraps a line wider than the panel onto rows that fit it", async ({ page })
   const surface = page.getByTestId("editor-surface");
 
   const rows = page.locator('[data-line="0"]');
-  expect(await rows.count()).toBeGreaterThan(1);
+  await expect.poll(() => rows.count()).toBeGreaterThan(1);
   // Rows break after a space, so every row but the last ends in one.
   const texts = await rows.allTextContents();
   for (const text of texts.slice(0, -1)) expect(text.endsWith(" ")).toBe(true);

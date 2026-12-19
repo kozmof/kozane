@@ -1,4 +1,6 @@
+import { withActionService } from "../../actions/service-frame.js";
 /** Inventory rows: reading, creating, renaming, moving, and deleting them. */
+import { boundEntityId } from "../../actions/allocations.js";
 import { cardTable, inventoryTable } from "../../schema.js";
 import { and, asc, count, eq } from "drizzle-orm";
 import type {
@@ -52,7 +54,12 @@ export async function getInventoryCardCounts({
   return new Map(rows.map(({ inventoryId, cards }) => [inventoryId, cards]));
 }
 
-type AddInventory = NeedsNamespace & { name?: string; posX: number; posY: number };
+type AddInventory = NeedsNamespace & {
+  name?: string;
+  posX: number;
+  posY: number;
+  allocationPath?: readonly string[];
+};
 
 export async function addInventory({
   db,
@@ -60,13 +67,23 @@ export async function addInventory({
   name = "",
   posX,
   posY,
+  allocationPath = [],
 }: AddInventory): Promise<Inventory> {
-  assertNameWithinLimit(name, "Inventory name");
-  const [row] = await db
-    .insert(inventoryTable)
-    .values({ namespaceId, name, posX, posY })
-    .returning();
-  return row;
+  const path = [...allocationPath];
+  return withActionService<Inventory>(db, async () => {
+    assertNameWithinLimit(name, "Inventory name");
+    const [row] = await db
+      .insert(inventoryTable)
+      .values({
+        id: boundEntityId(db, "inventory", ...path),
+        namespaceId,
+        name,
+        posX,
+        posY,
+      })
+      .returning();
+    return row;
+  });
 }
 
 /**
@@ -78,13 +95,28 @@ export async function addSquashInventoryInTx({
   namespaceId,
   posX,
   posY,
-}: NeedsTx & { namespaceId: string; posX: number; posY: number }): Promise<Inventory> {
-  const existing = await tx
-    .select({ name: inventoryTable.name })
-    .from(inventoryTable)
-    .where(eq(inventoryTable.namespaceId, namespaceId));
-  const name = nextSquashInventoryName(existing.map(({ name }) => name));
-  return addInventory({ db: tx, namespaceId, name, posX, posY });
+  sourceCardId,
+}: NeedsTx & {
+  namespaceId: string;
+  posX: number;
+  posY: number;
+  sourceCardId?: string;
+}): Promise<Inventory> {
+  return withActionService<Inventory>(tx, async () => {
+    const existing = await tx
+      .select({ name: inventoryTable.name })
+      .from(inventoryTable)
+      .where(eq(inventoryTable.namespaceId, namespaceId));
+    const name = nextSquashInventoryName(existing.map(({ name }) => name));
+    return addInventory({
+      db: tx,
+      namespaceId,
+      name,
+      posX,
+      posY,
+      allocationPath: sourceCardId === undefined ? [] : ["squash", sourceCardId],
+    });
+  });
 }
 
 type UpdateInventory = NeedsNamespaceInventory & {
@@ -103,17 +135,20 @@ export async function updateInventory({
   name,
   position,
 }: UpdateInventory): Promise<Inventory> {
-  if (name !== undefined) assertNameWithinLimit(name, "Inventory name");
-  const fields = { ...(name !== undefined && { name }), ...position };
-  if (Object.keys(fields).length === 0) throw new Error("updateInventory: no fields to update");
-  // Check namespace ownership even though the ID is unique.
-  const updated = await db
-    .update(inventoryTable)
-    .set(fields)
-    .where(and(eq(inventoryTable.namespaceId, namespaceId), eq(inventoryTable.id, inventoryId)))
-    .returning();
-  assertFound(updated, `Inventory namespaceId=${namespaceId} inventoryId=${inventoryId}`);
-  return updated[0];
+  const ownedPosition = position && { ...position };
+  return withActionService<Inventory>(db, async () => {
+    if (name !== undefined) assertNameWithinLimit(name, "Inventory name");
+    const fields = { ...(name !== undefined && { name }), ...ownedPosition };
+    if (Object.keys(fields).length === 0) throw new Error("updateInventory: no fields to update");
+    // Check namespace ownership even though the ID is unique.
+    const updated = await db
+      .update(inventoryTable)
+      .set(fields)
+      .where(and(eq(inventoryTable.namespaceId, namespaceId), eq(inventoryTable.id, inventoryId)))
+      .returning();
+    assertFound(updated, `Inventory namespaceId=${namespaceId} inventoryId=${inventoryId}`);
+    return updated[0];
+  });
 }
 
 /**
@@ -123,14 +158,17 @@ export async function updateInventory({
 export async function deleteInventory(
   args: NeedsNamespaceInventory & { db: DB },
 ): Promise<{ releasedCardIds: string[] }> {
-  return withTx(args.db, (tx) => deleteInventoryInTx({ ...args, db: tx }));
+  args = { ...args };
+  return withActionService<{ releasedCardIds: string[] }>(args.db, async () => {
+    return withTx(args.db, (tx) => deleteInventoryInTx({ ...args, db: tx }));
+  });
 }
 export async function deleteInventoryInTx({
   db: tx,
   namespaceId,
   inventoryId,
 }: NeedsNamespaceInventory & { db: Tx }): Promise<{ releasedCardIds: string[] }> {
-  return (async () => {
+  return withActionService<{ releasedCardIds: string[] }>(tx, async () => {
     const held = await tx
       .select({ id: cardTable.id })
       .from(cardTable)
@@ -145,5 +183,5 @@ export async function deleteInventoryInTx({
     const releasedCardIds = held.map(({ id }) => id);
     await releaseCardsInTx({ db: tx, cardIds: releasedCardIds });
     return { releasedCardIds };
-  })();
+  });
 }

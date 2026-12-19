@@ -11,6 +11,7 @@ import { join, resolve } from "node:path";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 
 const cliEntry = resolve("packages/kozane/src/cli/index.ts");
 const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
@@ -53,6 +54,189 @@ afterEach(() => {
 });
 
 describe("database CLI flow", () => {
+  it("imports zero card timestamps through the shared root and preserves destination-local observations", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const dump = join(root, "bound-import.json");
+    cli(root, "db", "export", dump);
+    const parsed = JSON.parse(readFileSync(dump, "utf8"));
+    const initialized = new DatabaseSync(join(root, ".kozane", "kozane.db"));
+    try {
+      expect(
+        initialized.prepare("SELECT schema_ver FROM action_workspace_enrollment").get(),
+      ).toEqual(expect.objectContaining({ schema_ver: 48 }));
+      expect(initialized.prepare("SELECT state FROM action_workspace_transition").all()).toEqual([
+        expect.objectContaining({ state: "completed" }),
+      ]);
+      expect(initialized.prepare("SELECT kind FROM action ORDER BY seq").all()).toEqual([
+        expect.objectContaining({ kind: "system.compose" }),
+        expect.objectContaining({ kind: "namespaces.create" }),
+        expect.objectContaining({ kind: "namespaces.setDefault" }),
+      ]);
+      expect(
+        initialized
+          .prepare(
+            "SELECT kind FROM action_execution WHERE parent_id IS NOT NULL ORDER BY execution_ord",
+          )
+          .all(),
+      ).toEqual([
+        expect.objectContaining({ kind: "namespaces.create" }),
+        expect.objectContaining({ kind: "namespaces.setDefault" }),
+      ]);
+      expect(() => initialized.exec("UPDATE namespace SET name='Uncaptured'")).toThrow(
+        "stamped capture",
+      );
+    } finally {
+      initialized.close();
+    }
+    parsed.tables.card.push({
+      id: "zero-stamp",
+      partition_id: parsed.tables.partition[0].id,
+      layer_id: parsed.tables.layer[0].id,
+      content: "Bound import",
+      pos_x: 0,
+      pos_y: 0,
+      z_index: 0,
+      width: null,
+      inventory_id: null,
+      inventory_slot: null,
+      taskspace_id: null,
+      created_at: 0,
+      updated_at: 0,
+    });
+    parsed.tables.taskspace_local.push({
+      taskspace_id: "orphan",
+      path: "local/imported",
+      path_kind: "workspace_relative",
+      last_seen_at: Number.MAX_SAFE_INTEGER,
+    });
+    writeFileSync(dump, JSON.stringify(parsed));
+    const output = cli(root, "db", "import", dump, "--force");
+    expect(output).toContain("card: 1");
+    expect(output).toContain("taskspace_local: preserved (1 incoming row ignored)");
+    expect(output).toContain("Backup created:");
+    const database = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const stamp = database
+        .prepare("SELECT created_at,updated_at FROM card WHERE id='zero-stamp'")
+        .get()!;
+      expect(Number(stamp.created_at)).toBeGreaterThan(0);
+      expect(stamp.updated_at).toBe(stamp.created_at);
+      expect(
+        database
+          .prepare(
+            "SELECT path,CAST(last_seen_at AS TEXT) AS seen FROM taskspace_local WHERE taskspace_id='orphan'",
+          )
+          .get(),
+      ).toBeUndefined();
+    } finally {
+      database.close();
+    }
+  }, 30_000);
+  it("captures import and repair together and preserves prior rows after a refused import", () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const dump = join(root, "repair.json");
+    cli(root, "db", "export", dump);
+    const parsed = JSON.parse(readFileSync(dump, "utf8"));
+    const partition = parsed.tables.partition[0],
+      layer = parsed.tables.layer[0];
+    parsed.tables.inventory.push({
+      id: "repair-box",
+      namespace_id: partition.namespace_id,
+      name: "Repair box",
+      pos_x: 0,
+      pos_y: 0,
+    });
+    const emptyCard = {
+      id: "",
+      partition_id: partition.id,
+      layer_id: layer.id,
+      content: "",
+      pos_x: 0,
+      pos_y: 0,
+      z_index: 0,
+      width: null,
+      inventory_id: "repair-box",
+      inventory_slot: 0,
+      taskspace_id: null,
+      created_at: 1600000000,
+      updated_at: 1600000001,
+    };
+    parsed.tables.card.push(
+      { ...emptyCard, id: "long-card", content: "word ".repeat(40) },
+      { ...emptyCard, id: "overlap-card", content: "Below", inventory_slot: 6 },
+    );
+    writeFileSync(dump, JSON.stringify(parsed));
+    const output = cli(root, "db", "import", dump, "--force");
+    expect(output).toContain(`Database imported: ${dump}`);
+    expect(output).toContain("card: 2");
+    expect(output).toContain("Inventories repaired:");
+    expect(output).toMatch(/overlap.*moved to slot/);
+    const after = JSON.parse(cli(root, "db", "export")).tables;
+    expect(
+      after.card.find((card: { id: string }) => card.id === "overlap-card").inventory_slot,
+    ).not.toBe(6);
+    for (const card of after.card) {
+      expect(card.created_at).toBe(1600000000);
+      expect(card.updated_at).toBe(1600000001);
+    }
+    const database = new DatabaseSync(join(root, ".kozane", "kozane.db"));
+    try {
+      database.exec(
+        "CREATE TRIGGER refuse_post_import_repair BEFORE UPDATE OF inventory_id,inventory_slot ON card BEGIN SELECT RAISE(ABORT,'repair refused'); END",
+      );
+    } finally {
+      database.close();
+    }
+    const failed = runCli(root, "db", "import", dump, "--force");
+    expect(failed.status).toBe(1);
+    expect(failed.stdout).not.toContain(`Database imported: ${dump}`);
+    expect(failed.stderr).toContain("Import failed.");
+    expect(failed.stderr).toContain("Backup remains at:");
+    const retained = new DatabaseSync(join(root, ".kozane", "kozane.db"));
+    try {
+      expect(
+        retained
+          .prepare("SELECT id,inventory_slot,created_at,updated_at FROM card ORDER BY id")
+          .all(),
+      ).toEqual([
+        { id: "long-card", inventory_slot: 0, created_at: 1600000000, updated_at: 1600000001 },
+        {
+          id: "overlap-card",
+          inventory_slot: after.card.find((card: { id: string }) => card.id === "overlap-card")
+            .inventory_slot,
+          created_at: 1600000000,
+          updated_at: 1600000001,
+        },
+      ]);
+      retained.exec("DROP TRIGGER refuse_post_import_repair");
+    } finally {
+      retained.close();
+    }
+    expect(cli(root, "inventory", "repair")).toContain("Inventories already consistent.");
+    const current = JSON.parse(cli(root, "db", "export")).tables;
+    const { local_asset_manifest: priorOwners, ...priorRows } = after;
+    const { local_asset_manifest: owners, ...currentRows } = current;
+    expect(currentRows).toEqual(priorRows);
+    expect(owners).toHaveLength(priorOwners.length + 1);
+    for (const owner of priorOwners)
+      expect(
+        owners.find(
+          (entry: { owner_kind: string; owner_id: string }) =>
+            entry.owner_kind === owner.owner_kind && entry.owner_id === owner.owner_id,
+        ),
+      ).toEqual(owner);
+    const additional = owners.filter(
+      (owner: { owner_id: string }) =>
+        !priorOwners.some((entry: { owner_id: string }) => entry.owner_id === owner.owner_id),
+    );
+    expect(additional).toMatchObject([
+      { owner_kind: "effect-set", state: "retained", manifest: '{"version":1,"entries":[]}' },
+    ]);
+    expect(cli(root, "inventory", "repair")).toContain("Inventories already consistent.");
+  }, 30_000);
+
   /**
    * Verify that `.kozane/` stays out of Git, including credentials, runtime state, and tag
    * excerpts from taskspaces outside the repository.

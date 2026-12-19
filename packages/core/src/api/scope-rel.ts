@@ -1,3 +1,4 @@
+import { withActionService } from "../actions/service-frame.js";
 import { and, eq, getTableColumns, inArray } from "drizzle-orm";
 import { partitionTable, cardTable, glueRelTable, scopeRelTable, scopeTable } from "../schema.js";
 import type { NeedsDB, ReadsNamespace, NeedsScope, Card, ScopeRel } from "../database-types.js";
@@ -35,31 +36,73 @@ export async function getCardsByScopeWithPartitionName({
     .where(eq(scopeRelTable.scopeId, scopeId));
 }
 
-export async function addScopeRel({ db, scopeId, cardId }: ScopeRelKey): Promise<void> {
-  // Ignore duplicate scope/card pairs.
-  await db.insert(scopeRelTable).values({ scopeId, cardId }).onConflictDoNothing();
+export async function addScopeRel(args: {
+  db: DB;
+  scopeId: string;
+  cardId: string;
+}): Promise<void> {
+  args = { ...args };
+  return withActionService<void>(args.db, async () => {
+    return withTx(args.db, (tx) => addScopeRelInTx({ ...args, db: tx }));
+  });
+}
+
+export async function addScopeRelInTx({
+  db,
+  scopeId,
+  cardId,
+}: {
+  db: Tx;
+  scopeId: string;
+  cardId: string;
+}): Promise<void> {
+  return withActionService<void>(db, async () => {
+    await addScopeRelsInTx({ db, scopeId, cardIds: [cardId] });
+  });
 }
 
 export async function removeScopeRel({ db, scopeId, cardId }: ScopeRelKey): Promise<void> {
-  const deleted = await db
-    .delete(scopeRelTable)
-    .where(and(eq(scopeRelTable.scopeId, scopeId), eq(scopeRelTable.cardId, cardId)))
-    .returning({ scopeId: scopeRelTable.scopeId });
-  assertFound(deleted, `ScopeRel scopeId=${scopeId} cardId=${cardId}`);
+  return withActionService<void>(db, async () => {
+    const deleted = await db
+      .delete(scopeRelTable)
+      .where(and(eq(scopeRelTable.scopeId, scopeId), eq(scopeRelTable.cardId, cardId)))
+      .returning({ scopeId: scopeRelTable.scopeId });
+    assertFound(deleted, `ScopeRel scopeId=${scopeId} cardId=${cardId}`);
+  });
 }
 
-type AddScopeRels = NeedsScope & { cardIds: string[] };
+type AddScopeRels = { db: DB; scopeId: string; cardIds: string[] };
 
-/**
- * Add scope memberships idempotently in {@link chunked} statements. The caller must validate
- * ownership and provide a transaction, as the squash operation does.
- */
-export async function addScopeRels({ db, scopeId, cardIds }: AddScopeRels): Promise<void> {
-  for (const batch of chunked(cardIds))
-    await db
-      .insert(scopeRelTable)
-      .values(batch.map((cardId) => ({ scopeId, cardId })))
-      .onConflictDoNothing();
+/** Check membership and insert only missing rows inside one serialized write transaction. */
+export async function addScopeRels(args: AddScopeRels): Promise<void> {
+  args = { ...args };
+  return withActionService<void>(args.db, async () => {
+    return withTx(args.db, (tx) => addScopeRelsInTx({ ...args, db: tx }));
+  });
+}
+
+export async function addScopeRelsInTx({
+  db,
+  scopeId,
+  cardIds,
+}: Omit<AddScopeRels, "db"> & { db: Tx }): Promise<void> {
+  return withActionService<void>(db, async () => {
+    for (const batch of chunked([...new Set(cardIds)], {
+      columnsPerRow: columnCount(scopeRelTable),
+    })) {
+      const existing = new Set(
+        (
+          await db
+            .select({ cardId: scopeRelTable.cardId })
+            .from(scopeRelTable)
+            .where(and(eq(scopeRelTable.scopeId, scopeId), inArray(scopeRelTable.cardId, batch)))
+        ).map(({ cardId }) => cardId),
+      );
+      const missing = batch.filter((cardId) => !existing.has(cardId));
+      if (missing.length)
+        await db.insert(scopeRelTable).values(missing.map((cardId) => ({ scopeId, cardId })));
+    }
+  });
 }
 
 type AddScopeMembers = { db: DB; scopeId: string; namespaceId: string; cardIds: string[] };
@@ -72,7 +115,10 @@ export type ScopeMemberResult = BatchResult<"foreign-cards" | "foreign-scope">;
 
 /** Add cards to an existing scope after verifying that every card belongs to the namespace. */
 export async function addScopeMembers(args: AddScopeMembers): Promise<ScopeMemberResult> {
-  return withTx(args.db, (tx) => addScopeMembersInTx({ ...args, db: tx }));
+  args = { ...args };
+  return withActionService<ScopeMemberResult>(args.db, async () => {
+    return withTx(args.db, (tx) => addScopeMembersInTx({ ...args, db: tx }));
+  });
 }
 export async function addScopeMembersInTx({
   db: tx,
@@ -80,7 +126,7 @@ export async function addScopeMembersInTx({
   namespaceId,
   cardIds,
 }: Omit<AddScopeMembers, "db"> & { db: Tx }): Promise<ScopeMemberResult> {
-  return (async () => {
+  return withActionService<ScopeMemberResult>(tx, async () => {
     const scope = await tx
       .select({ id: scopeTable.id })
       .from(scopeTable)
@@ -91,17 +137,10 @@ export async function addScopeMembersInTx({
     const owned = await cardsBelongToNamespace({ db: tx, namespaceId, cardIds });
     if (!owned.ok) return owned;
 
-    // Chunk memberships within the parameter limit, allowing two columns per row.
-    for (const batch of chunked([...new Set(cardIds)], {
-      columnsPerRow: columnCount(scopeRelTable),
-    }))
-      await tx
-        .insert(scopeRelTable)
-        .values(batch.map((cardId) => ({ scopeId, cardId })))
-        .onConflictDoNothing();
+    await addScopeRelsInTx({ db: tx, scopeId, cardIds });
 
     return { ok: true };
-  })();
+  });
 }
 
 type RemoveScopeMembers = NeedsScope & { cardIds: string[] };
@@ -110,9 +149,11 @@ export async function removeScopeMembers({
   scopeId,
   cardIds,
 }: RemoveScopeMembers): Promise<void> {
-  await db
-    .delete(scopeRelTable)
-    .where(and(eq(scopeRelTable.scopeId, scopeId), inArray(scopeRelTable.cardId, cardIds)));
+  return withActionService<void>(db, async () => {
+    await db
+      .delete(scopeRelTable)
+      .where(and(eq(scopeRelTable.scopeId, scopeId), inArray(scopeRelTable.cardId, cardIds)));
+  });
 }
 
 type RemoveScopeMembersFromNamespace = {
@@ -125,7 +166,10 @@ type RemoveScopeMembersFromNamespace = {
 export async function removeScopeMembersFromNamespace(
   args: RemoveScopeMembersFromNamespace,
 ): Promise<ScopeMemberResult> {
-  return withTx(args.db, (tx) => removeScopeMembersFromNamespaceInTx({ ...args, db: tx }));
+  args = { ...args };
+  return withActionService<ScopeMemberResult>(args.db, async () => {
+    return withTx(args.db, (tx) => removeScopeMembersFromNamespaceInTx({ ...args, db: tx }));
+  });
 }
 export async function removeScopeMembersFromNamespaceInTx({
   db: tx,
@@ -133,7 +177,7 @@ export async function removeScopeMembersFromNamespaceInTx({
   namespaceId,
   cardIds,
 }: Omit<RemoveScopeMembersFromNamespace, "db"> & { db: Tx }): Promise<ScopeMemberResult> {
-  return (async () => {
+  return withActionService<ScopeMemberResult>(tx, async () => {
     const scope = await tx
       .select({ id: scopeTable.id })
       .from(scopeTable)
@@ -146,7 +190,7 @@ export async function removeScopeMembersFromNamespaceInTx({
 
     await removeScopeMembers({ db: tx, scopeId, cardIds });
     return { ok: true };
-  })();
+  });
 }
 
 type GetScopeRelsByCards = NeedsDB & { cardIds: string[] };

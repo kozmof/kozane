@@ -1,3 +1,4 @@
+import { withActionService } from "../../actions/service-frame.js";
 /** Card deletion with glue cleanup. */
 import { withTx, type DB, type Tx } from "../../database.js";
 import { cardsBelongToNamespace } from "../card.js";
@@ -17,21 +18,25 @@ type DeleteNamespaceCards = { db: DB; namespaceId: string; cardIds: string[] };
  * clean up the affected groups.
  */
 export async function deleteNamespaceCards(args: DeleteNamespaceCards): Promise<CardBatchResult> {
-  return withTx(args.db, (tx) => deleteNamespaceCardsInTx({ ...args, db: tx }));
+  args = { ...args };
+  return withActionService<CardBatchResult>(args.db, async () => {
+    return withTx(args.db, (tx) => deleteNamespaceCardsInTx({ ...args, db: tx }));
+  });
 }
 export async function deleteNamespaceCardsInTx({
   db: tx,
   namespaceId,
   cardIds,
 }: Omit<DeleteNamespaceCards, "db"> & { db: Tx }): Promise<CardBatchResult> {
-  if (cardIds.length === 0) return { ok: true };
-  const uniqueIds = [...new Set(cardIds)];
-  return (async () => {
+  return withActionService<CardBatchResult>(tx, async () => {
+    if (cardIds.length === 0) return { ok: true };
+    const uniqueIds = [...new Set(cardIds)];
+
     const owned = await cardsBelongToNamespace({ db: tx, namespaceId, cardIds: uniqueIds });
     if (!owned.ok) return owned;
     await unglueCardsInTx({ db: tx, cardIds: uniqueIds });
     for (const batch of chunked(uniqueIds, { size: BATCH_MAX }))
       await tx.delete(cardTable).where(inArray(cardTable.id, batch));
     return { ok: true };
-  })();
+  });
 }

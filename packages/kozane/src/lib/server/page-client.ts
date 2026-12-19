@@ -1,7 +1,7 @@
 import type { ClientCapabilities } from "@kozane/client";
 import type { StaticClientData } from "@kozane/client";
 import { httpClientCapabilities } from "./client-capabilities.js";
-/** Optional fields retain compatibility with page data from older exports. */
+/** Live pages supply HTTP capabilities. Static exports supply embedded data. */
 export interface PageClientData {
   clientCapabilities?: ClientCapabilities;
   clientLifetimeNotice?: string;

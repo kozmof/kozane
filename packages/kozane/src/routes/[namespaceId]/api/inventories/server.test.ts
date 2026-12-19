@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createActionBindings } from "@kozane/core/actions";
+import * as inventoryService from "../../../../services/inventories.js";
+import type { InventoryActionRecording } from "../../../../db/inventory-actions.js";
+import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../core/src/database.js";
+import { installCapturePrototype } from "../../../../test-utils/action-capture.js";
 import { eq } from "drizzle-orm";
 import { addInventory, getAllInventories, stowCards } from "$db/api/inventory.js";
 import { addNamespace } from "$db/api/namespace.js";
@@ -13,6 +18,8 @@ import { POST as create } from "./+server.js";
 import { PATCH as update, DELETE as remove } from "./[inventoryId]/+server.js";
 import { POST as stow } from "./[inventoryId]/cards/+server.js";
 import { POST as take } from "./take/+server.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 function event(db: DB, params: Record<string, string>, body?: unknown) {
   const request =
@@ -42,6 +49,106 @@ async function setup() {
   const card = (posX = 0, posY = 0) => addCard({ db, partitionId, content: "c", posX, posY });
   return { db, namespaceId, inventory, card };
 }
+
+it.each(["create", "update", "remove", "stow", "take"] as const)(
+  "records the actual HTTP %s request through trusted service hooks",
+  async (operation) => {
+    const { db, namespaceId, inventory, card } = await setup(),
+      cardId = await card(40, 80);
+    if (operation === "take" || operation === "remove")
+      await stowCards({
+        db,
+        namespaceId,
+        inventoryId: inventory.id,
+        cardIds: [cardId],
+        slot: null,
+      });
+    const history = await installCapturePrototype(db as unknown as SourceDB),
+      hooks = history.hooks("http-inventory");
+    const recording: InventoryActionRecording = {
+      id: "http-inventory-root",
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => "http-created-inventory",
+        now: () => {
+          throw Error("Unexpected clock");
+        },
+      }),
+      persistence: {
+        enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
+        leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
+        complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
+      },
+    };
+    const params = { namespaceId, inventoryId: inventory.id };
+    let response: Response;
+    if (operation === "create") {
+      const original = inventoryService.create;
+      vi.spyOn(inventoryService, "create").mockImplementation((db, context, namespaceId, body) =>
+        original(db, context, namespaceId, body, recording),
+      );
+      response = await create(event(db, params, { name: " Recorded ", posX: 10.6, posY: 20.4 }));
+    } else if (operation === "update") {
+      const original = inventoryService.update;
+      vi.spyOn(inventoryService, "update").mockImplementation(
+        (db, context, namespaceId, inventoryId, body) =>
+          original(db, context, namespaceId, inventoryId, body, recording),
+      );
+      response = await update(event(db, params, { name: " Later ", posX: 40.6, posY: 80.4 }));
+    } else if (operation === "remove") {
+      const original = inventoryService.remove;
+      vi.spyOn(inventoryService, "remove").mockImplementation(
+        (db, context, namespaceId, inventoryId) =>
+          original(db, context, namespaceId, inventoryId, recording),
+      );
+      response = await remove(event(db, params));
+    } else if (operation === "stow") {
+      const original = inventoryService.stow;
+      vi.spyOn(inventoryService, "stow").mockImplementation(
+        (db, context, namespaceId, inventoryId, body) =>
+          original(db, context, namespaceId, inventoryId, body, recording),
+      );
+      response = await stow(event(db, params, { cardIds: [cardId], slot: 3 }));
+    } else {
+      const original = inventoryService.take;
+      vi.spyOn(inventoryService, "take").mockImplementation((db, context, namespaceId, body) =>
+        original(db, context, namespaceId, body, recording),
+      );
+      response = await take(event(db, params, { cards: [{ cardId, posX: 500.4, posY: -5 }] }));
+    }
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(
+      operation === "create"
+        ? { id: "http-created-inventory", namespaceId, name: "Recorded", posX: 11, posY: 20 }
+        : operation === "update"
+          ? { id: inventory.id, namespaceId, name: "Later", posX: 41, posY: 80 }
+          : operation === "remove"
+            ? { releasedCardIds: [cardId] }
+            : operation === "stow"
+              ? {
+                  placements: [{ cardId, inventoryId: inventory.id, slot: 3 }],
+                  clearedCardIds: [cardId],
+                }
+              : { cards: [{ cardId, posX: 500, posY: 0 }] },
+    );
+    expect(await history.runs()).toHaveLength(1);
+    await history.verify();
+  },
+);
+
+it("keeps request-supplied recording fields in the body without enabling capture", async () => {
+  const { db, namespaceId } = await setup();
+  const response = await create(
+    event(
+      db,
+      { namespaceId },
+      { posX: 10, posY: 20, recording: { id: "untrusted" }, contractVersion: 99 },
+    ),
+  );
+  expect((await response.json()).id).toMatch(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
+});
 
 async function row(db: DB, cardId: string) {
   return db

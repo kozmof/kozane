@@ -1,12 +1,7 @@
 /** Replacing a workspace database's rows with a JSON dump. */
-import { sql } from "drizzle-orm";
-import { openDb } from "../../../db/client.js";
-import { withTx } from "../../../db/database.js";
-import { chunked } from "../../../lib/constants.js";
-import { TABLES, type TableName } from "./format.js";
-import { deleteSql } from "./sql.js";
-import { parseDump } from "./parse.js";
-import { validateDumpRefs, validateDumpPaths } from "./validate.js";
+import { openServiceDb as openDb } from "../../../lib/server/service-database.js";
+import type { TableName } from "./format.js";
+import { prepareManagedDbJsonImport, type ManagedDbJsonImportResult } from "./managed-import.js";
 
 export type ImportDbJsonOptions = {
   /**
@@ -15,6 +10,8 @@ export type ImportDbJsonOptions = {
    * on this machine to the board.
    */
   allowAbsolutePaths?: boolean;
+  /** Compose repair with enrolled imports. Legacy CLI imports retain separate repair. */
+  repair?: "inventories";
 };
 
 export async function importDbJson(
@@ -22,39 +19,19 @@ export async function importDbJson(
   input: unknown,
   options: ImportDbJsonOptions = {},
 ): Promise<Record<TableName, number>> {
-  const dump = parseDump(input);
-  validateDumpRefs(dump.tables);
-  validateDumpPaths(dump.tables, options);
+  return { ...(await importDbJsonWithResult(dbUrl, input, options)).counts };
+}
+
+export async function importDbJsonWithResult(
+  dbUrl: string,
+  input: unknown,
+  options: ImportDbJsonOptions = {},
+): Promise<ManagedDbJsonImportResult> {
+  const execute = prepareManagedDbJsonImport(input, options);
   const { db, close } = await openDb(dbUrl);
 
   try {
-    await withTx(db, async (tx) => {
-      for (const table of [...TABLES].reverse()) await tx.run(sql.raw(deleteSql(table)));
-      for (const table of TABLES) {
-        for (const batch of chunked(dump.tables[table.name], {
-          columnsPerRow: table.columns.length,
-        })) {
-          const columns = sql.join(
-            table.columns.map((column) => sql.identifier(column)),
-            sql`, `,
-          );
-          const rows = batch.map(
-            (row) =>
-              sql`(${sql.join(
-                table.columns.map((column) => sql`${row[column]}`),
-                sql`, `,
-              )})`,
-          );
-          await tx.run(
-            sql`INSERT INTO ${sql.identifier(table.name)} (${columns}) VALUES ${sql.join(rows, sql`, `)}`,
-          );
-        }
-      }
-    });
-
-    return Object.fromEntries(
-      TABLES.map((table) => [table.name, dump.tables[table.name].length]),
-    ) as Record<TableName, number>;
+    return await execute(db);
   } finally {
     close();
   }

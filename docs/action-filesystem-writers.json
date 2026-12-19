@@ -1,0 +1,190 @@
+[
+  {
+    "path": "cli/commands/db.ts",
+    "boundary": "export",
+    "capabilities": ["writeFileSync"]
+  },
+  {
+    "path": "cli/commands/init.ts",
+    "boundary": "configuration",
+    "capabilities": ["mkdirSync", "writeFileSync"]
+  },
+  {
+    "path": "cli/commands/open.ts",
+    "boundary": "database",
+    "capabilities": ["mkdtempSync", "rmSync"]
+  },
+  {
+    "path": "cli/commands/recovery.ts",
+    "boundary": "database",
+    "capabilities": ["mkdtemp", "rm"]
+  },
+  {
+    "path": "cli/commands/ssg.ts",
+    "boundary": "export",
+    "capabilities": ["cpSync", "rmSync", "writeFileSync"]
+  },
+  {
+    "path": "cli/lib/config-editor/handler.ts",
+    "boundary": "configuration",
+    "capabilities": ["writeFileAtomic"]
+  },
+  {
+    "path": "cli/lib/config.ts",
+    "boundary": "configuration",
+    "capabilities": ["writeFileAtomic"]
+  },
+  {
+    "path": "cli/lib/db.ts",
+    "boundary": "database",
+    "capabilities": ["mkdirSync", "openSync", "renameSync", "rmSync"]
+  },
+  {
+    "path": "cli/lib/recovery-expectations.ts",
+    "boundary": "readers",
+    "capabilities": ["openSync"]
+  },
+  {
+    "path": "cli/lib/taskspace-layout-operation.ts",
+    "boundary": "taskspace",
+    "capabilities": ["moveTaskspaceDirectory"]
+  },
+  {
+    "path": "cli/lib/taskspace-layout.ts",
+    "boundary": "configuration",
+    "capabilities": ["writeFileAtomic"]
+  },
+  {
+    "path": "db/client.ts",
+    "boundary": "database",
+    "capabilities": ["mkdtempSync", "rmSync"]
+  },
+  {
+    "path": "lib/server/api-key.ts",
+    "boundary": "configuration",
+    "capabilities": ["writeFileAtomic"]
+  },
+  {
+    "path": "lib/server/atomic-write.ts",
+    "boundary": "primitive",
+    "capabilities": ["chmodSync", "openSync", "renameSync", "rmSync", "writeFileSync"]
+  },
+  {
+    "path": "lib/server/file-signature.ts",
+    "boundary": "readers",
+    "capabilities": ["openSync"]
+  },
+  {
+    "path": "lib/server/image-assets.ts",
+    "boundary": "images",
+    "capabilities": ["archiveUnusedImage", "queueImageDeletion", "removeObservedImageFile"]
+  },
+  {
+    "path": "lib/server/image-cleanup.ts",
+    "boundary": "images",
+    "capabilities": ["link", "mkdir", "open", "unlink"]
+  },
+  {
+    "path": "lib/server/image-manifest-discovery.ts",
+    "boundary": "readers",
+    "capabilities": ["open"]
+  },
+  {
+    "path": "lib/server/image-upload.ts",
+    "boundary": "images",
+    "capabilities": ["link", "mkdir", "open", "unlink", "writeFile"]
+  },
+  {
+    "path": "lib/server/local-file-operations.ts",
+    "boundary": "readers",
+    "capabilities": ["openSync"]
+  },
+  {
+    "path": "lib/server/recovery-image-files.ts",
+    "boundary": "images",
+    "capabilities": ["link", "open", "unlink", "writeFile"]
+  },
+  {
+    "path": "lib/server/recovery-payload-files.ts",
+    "boundary": "recovery",
+    "capabilities": ["link", "mkdir", "open", "unlink", "writeFile"]
+  },
+  {
+    "path": "lib/server/runtime-state.ts",
+    "boundary": "runtime",
+    "capabilities": ["chmodSync", "openSync", "rmSync", "unlinkSync", "writeFileSync"]
+  },
+  {
+    "path": "lib/server/tag-cache.ts",
+    "boundary": "cache",
+    "capabilities": ["writeFileAtomic"]
+  },
+  {
+    "path": "lib/server/taskspace-directory-operations.ts",
+    "boundary": "readers",
+    "capabilities": ["openSync"]
+  },
+  {
+    "path": "lib/server/taskspace-directory.ts",
+    "boundary": "taskspace",
+    "capabilities": ["mkdirSync", "renameSync", "rmSync", "rmdirSync", "writeFileSync"]
+  },
+  {
+    "path": "lib/server/taskspace-file-operations.ts",
+    "boundary": "readers",
+    "capabilities": ["openSync"]
+  },
+  {
+    "path": "lib/server/taskspace-files.ts",
+    "boundary": "taskspace",
+    "capabilities": [
+      "mkdirSync",
+      "openSync",
+      "renameSync",
+      "rmSync",
+      "unlinkSync",
+      "writeFileAtomic",
+      "writeFileSync"
+    ]
+  },
+  {
+    "path": "lib/server/taskspace-service/claim-existing.ts",
+    "boundary": "taskspace",
+    "capabilities": ["claimTaskspaceDirectory"]
+  },
+  {
+    "path": "lib/server/taskspace-service/claim.ts",
+    "boundary": "taskspace",
+    "capabilities": ["claimTaskspaceDirectory"]
+  },
+  {
+    "path": "lib/server/taskspace-service/file.ts",
+    "boundary": "taskspace",
+    "capabilities": ["createTaskspaceFile", "writeTaskspaceFile"]
+  },
+  {
+    "path": "lib/server/taskspace-service/files.ts",
+    "boundary": "taskspace",
+    "capabilities": ["createTaskspaceDirectory", "deleteTaskspaceEntry", "renameTaskspaceEntry"]
+  },
+  {
+    "path": "lib/server/taskspace-service/marker.ts",
+    "boundary": "taskspace",
+    "capabilities": ["openSync", "writeFileAtomic"]
+  },
+  {
+    "path": "lib/server/taskspace-service/mutate.ts",
+    "boundary": "taskspace",
+    "capabilities": ["removeTaskspaceDirectory"]
+  },
+  {
+    "path": "lib/server/treemap-snapshot.ts",
+    "boundary": "cache",
+    "capabilities": ["writeFileAtomic"]
+  },
+  {
+    "path": "lib/server/workspace-change-token.ts",
+    "boundary": "readers",
+    "capabilities": ["openSync"]
+  }
+]

@@ -4,8 +4,10 @@ import { join, resolve } from "node:path";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createRequire } from "node:module";
 import { createClient } from "@libsql/client";
+import { capturedFixtureSql } from "../test-utils/captured-sql-fixture.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { writeServerState } from "../lib/server/runtime-state.js";
+import { UNDO_TASKSPACE_LOCAL_SQL } from "../test-utils/legacy-migrations.js";
 
 const cliEntry = resolve("packages/kozane/src/cli/index.ts");
 const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
@@ -51,6 +53,7 @@ function outputId(output: string): string {
  * names migration 0014 expects to remove.
  */
 const ROLLBACK_TO_0004 = [
+  ...UNDO_TASKSPACE_LOCAL_SQL,
   "ALTER TABLE `namespace` RENAME TO `project`",
   "ALTER TABLE `partition` RENAME TO `bundle`",
   "ALTER TABLE `bundle` RENAME COLUMN `namespace_id` TO `project_id`",
@@ -160,24 +163,21 @@ describe("additional database CLI branches", () => {
     try {
       const partitionId = (await client.execute("SELECT id FROM partition LIMIT 1")).rows[0]
         .id as string;
-      await client.batch(
-        [
-          { sql: "INSERT INTO scope (id, name) VALUES ('s1', 'demo')" },
-          { sql: "INSERT INTO glue (id) VALUES ('g1')" },
-          // Set timestamps explicitly to avoid the migration's epoch default in fixture rows.
-          {
-            sql: "INSERT INTO card (id, partition_id, layer_id, content, created_at, updated_at) SELECT 'c1', ?, id, 'one', unixepoch(), unixepoch() FROM layer LIMIT 1",
-            args: [partitionId],
-          },
-          {
-            sql: "INSERT INTO card (id, partition_id, layer_id, content, created_at, updated_at) SELECT 'c2', ?, id, 'two', unixepoch(), unixepoch() FROM layer LIMIT 1",
-            args: [partitionId],
-          },
-          { sql: "INSERT INTO glue_rel (glue_id, card_id) VALUES ('g1','c1'), ('g1','c2')" },
-          { sql: "INSERT INTO scope_rel (scope_id, card_id) VALUES ('s1','c1')" },
-        ],
-        "write",
-      );
+      capturedFixtureSql(dbPath, [
+        { sql: "INSERT INTO scope (id, name) VALUES ('s1', 'demo')" },
+        { sql: "INSERT INTO glue (id) VALUES ('g1')" },
+        // Set timestamps explicitly to avoid the migration's epoch default in fixture rows.
+        {
+          sql: "INSERT INTO card (id, partition_id, layer_id, content, created_at, updated_at) SELECT 'c1', ?, id, 'one', unixepoch(), unixepoch() FROM layer LIMIT 1",
+          args: [partitionId],
+        },
+        {
+          sql: "INSERT INTO card (id, partition_id, layer_id, content, created_at, updated_at) SELECT 'c2', ?, id, 'two', unixepoch(), unixepoch() FROM layer LIMIT 1",
+          args: [partitionId],
+        },
+        { sql: "INSERT INTO glue_rel (glue_id, card_id) VALUES ('g1','c1'), ('g1','c2')" },
+        { sql: "INSERT INTO scope_rel (scope_id, card_id) VALUES ('s1','c1')" },
+      ]);
 
       // Disable foreign keys before rolling back the fixture so its own table drops do not
       // cascade away the rows being tested.

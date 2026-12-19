@@ -1,4 +1,9 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createActionBindings } from "@kozane/core/actions";
+import * as warpService from "../../../../services/warps.js";
+import type { WarpActionRecording } from "../../../../db/warp-actions.js";
+import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../core/src/database.js";
+import { installCapturePrototype } from "../../../../test-utils/action-capture.js";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +15,8 @@ import { createTestDB } from "../../../../test-utils/db.js";
 import { CANVAS_W, CANVAS_H } from "../../../../lib/constants.js";
 import { _resetWorkspaceRootForTest } from "$db/internal/config.js";
 import { POST } from "./+server.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 function jsonRequest(body: unknown): Request {
   return new Request("http://localhost/namespace-1/api/warps", {
@@ -32,6 +39,55 @@ async function setup() {
   const namespaceId = await addNamespace({ db, name: "Namespace" });
   return { db, namespaceId };
 }
+
+it("records the actual HTTP creation request through trusted service hooks", async () => {
+  const { db, namespaceId } = await setup(),
+    history = await installCapturePrototype(db as unknown as SourceDB),
+    hooks = history.hooks("http-warp");
+  const recording: WarpActionRecording = {
+    id: "http-warp-root",
+    bindings: createActionBindings({
+      mode: "record",
+      allocateId: () => "http-created-warp",
+      now: () => {
+        throw Error("Unexpected clock");
+      },
+    }),
+    persistence: {
+      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
+      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
+      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
+    },
+  };
+  const original = warpService.create;
+  vi.spyOn(warpService, "create").mockImplementation((db, context, namespaceId, body) =>
+    original(db, context, namespaceId, body, recording),
+  );
+  const response = await POST(event(db, namespaceId, jsonRequest({ posX: 10.6, posY: 20.4 })));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    id: "http-created-warp",
+    namespaceId,
+    posX: 11,
+    posY: 20,
+  });
+  expect(await history.runs()).toHaveLength(1);
+  await history.verify();
+});
+
+it("keeps request-supplied recording fields in the body without enabling capture", async () => {
+  const { db, namespaceId } = await setup();
+  const response = await POST(
+    event(
+      db,
+      namespaceId,
+      jsonRequest({ posX: 10, posY: 20, recording: { id: "untrusted" }, contractVersion: 99 }),
+    ),
+  );
+  expect((await response.json()).id).toMatch(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
+});
 
 /** A workspace whose `ui` block is the one given, for the canvas the clamp reads. */
 function useWorkspaceConfig(ui: Record<string, unknown>): string {

@@ -1,5 +1,7 @@
+import { withActionService } from "../../actions/service-frame.js";
 /** Replace a canvas card with text segments stored in a new inventory. */
-import { withTx, type DB } from "../../database.js";
+import { withTx, type DB, type Tx } from "../../database.js";
+import { boundEntityId } from "../../actions/allocations.js";
 import {
   newCardStamps,
   onCanvas,
@@ -54,12 +56,22 @@ export type SquashCardResult =
  */
 export async function squashNamespaceCard({
   db,
+  ...fields
+}: SquashNamespaceCard): Promise<SquashCardResult> {
+  return withActionService<SquashCardResult>(db, async () => {
+    return withTx(db, (tx) => squashNamespaceCardInTx({ ...fields, db: tx }));
+  });
+}
+
+/** Reuse the caller's transaction for all split rows, memberships and stacking changes. */
+export async function squashNamespaceCardInTx({
+  db: tx,
   namespaceId,
   cardId,
   canvasWidth,
   canvasHeight,
-}: SquashNamespaceCard): Promise<SquashCardResult> {
-  return withTx(db, async (tx) => {
+}: Omit<SquashNamespaceCard, "db"> & { db: Tx }): Promise<SquashCardResult> {
+  return withActionService<SquashCardResult>(tx, async () => {
     const inNamespace = and(
       eq(cardTable.partitionId, partitionTable.id),
       eq(partitionTable.namespaceId, namespaceId),
@@ -127,13 +139,15 @@ export async function squashNamespaceCard({
       namespaceId,
       posX: source.posX,
       posY: source.posY,
+      sourceCardId: cardId,
     });
 
     const cards: Card[] = [];
     // Use one timestamp for every piece, as `addCards` does for CLI squash. See {@link
     // newCardStamps}.
-    const stamps = newCardStamps();
+    const stamps = newCardStamps(tx, ["squash", cardId]);
     const rows = contents.map((content, index) => ({
+      id: boundEntityId(tx, "card", "squash", cardId, String(index)),
       ...stamps,
       partitionId: source.partitionId,
       layerId: source.layerId,
@@ -158,8 +172,9 @@ export async function squashNamespaceCard({
     const scopeRels = scopeIds.flatMap((scopeId) =>
       cards.map(({ id }) => ({ scopeId, cardId: id })),
     );
-    for (const batch of chunked(scopeRels))
-      await tx.insert(scopeRelTable).values(batch).onConflictDoNothing();
+    // These card IDs were created in this transaction, so none has existing memberships.
+    for (const batch of chunked(scopeRels, { columnsPerRow: columnCount(scopeRelTable) }))
+      await tx.insert(scopeRelTable).values(batch);
 
     await unglueCardsInTx({ db: tx, cardIds: [cardId] });
     await tx.delete(cardTable).where(eq(cardTable.id, cardId));

@@ -19,7 +19,11 @@ export async function createTestDB(dbPath?: string): Promise<DB> {
   const db = brandDb(drizzle(client, { schema }));
   await migrate(db, { migrationsFolder: resolve("drizzle") });
   onTestFinished(() => {
-    if (existsSync(dbPath)) unlinkSync(dbPath);
+    try {
+      client.close();
+    } finally {
+      if (existsSync(dbPath)) unlinkSync(dbPath);
+    }
   });
   return db;
 }

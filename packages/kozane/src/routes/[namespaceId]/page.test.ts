@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import NamespacePage from "./+page.svelte";
-import { data } from "./page.fixtures.js";
+import { data, staticPage } from "./page.fixtures.js";
 
 // Stub router behavior for namespace navigation, URL cleanup, and unsaved-file guards.
 vi.mock("$app/navigation", () => ({
@@ -336,7 +336,7 @@ describe("Namespace page", () => {
   it("hides all editing affordances in read-only mode", async () => {
     const { container } = render(NamespacePage, {
       props: {
-        data: { ...data, readonly: true },
+        data: staticPage({ ...data, readonly: true }),
         params: { namespaceId: "namespace-1" },
         form: null,
       },
@@ -600,11 +600,11 @@ describe("Card width", () => {
   });
 
   it("draws a card at its own width and offers no handle in a read-only export", async () => {
-    const wide = {
+    const wide = staticPage({
       ...data,
       readonly: true,
       cards: data.cards.map((card) => (card.id === "card-1" ? { ...card, width: 336 } : card)),
-    };
+    });
     render(NamespacePage, {
       props: { data: wide, params: { namespaceId: "namespace-1" }, form: null },
     });
@@ -623,7 +623,11 @@ it("uses supplied routes for board tag links and the namespace list", async () =
   const { createDemoNavigation } = await import("../../../../client/src/navigation.js");
   render(NamespacePage, {
     props: {
-      data: { ...data, readonly: true, cards: [{ ...data.cards[0], content: ":private" }] },
+      data: staticPage({
+        ...data,
+        readonly: true,
+        cards: [{ ...data.cards[0], content: ":private" }],
+      }),
       params: { namespaceId: "namespace-1" },
       form: null,
       navigation: createDemoNavigation({ base: "/demo" }),
@@ -647,7 +651,7 @@ it("clears handled demo arrivals through supplied history while preserving names
   try {
     render(NamespacePage, {
       props: {
-        data: { ...data, readonly: true },
+        data: staticPage({ ...data, readonly: true }),
         params: { namespaceId: "namespace-1" },
         form: null,
         navigation: createDemoNavigation({ base: "/demo" }),

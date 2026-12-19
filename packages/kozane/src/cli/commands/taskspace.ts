@@ -2,10 +2,10 @@ import {
   claimRecordedTaskspace,
   TaskspaceClaimError,
 } from "../../lib/server/taskspace-service/claim.js";
-import { existsSync, readFileSync } from "node:fs";
-import { writeFileAtomic } from "../../lib/server/atomic-write.js";
+import { existsSync } from "node:fs";
+import { rewriteTaskspaceMarkerNamespace } from "../../lib/server/taskspace-service/marker.js";
+import { LocalOperationError } from "../../lib/server/taskspace-service/journal-operation.js";
 import { errorMessage } from "../../lib/error-message.js";
-import { isPlainObject } from "../../lib/plain-object.js";
 import { basename, dirname, join, resolve, isAbsolute } from "node:path";
 import {
   enclosingRecordedTaskspace,
@@ -13,7 +13,6 @@ import {
 } from "../../lib/server/taskspace-directory.js";
 import { TaskspaceFilesError } from "../../lib/server/taskspace-files.js";
 import { storedLocation } from "../../lib/server/taskspace-path.js";
-import { eq } from "drizzle-orm";
 import { runWorkspaceCommand } from "../lib/workspace-command.js";
 import type { WorkspaceConfig } from "../lib/config.js";
 import type { DB } from "../../db/tx.js";
@@ -22,17 +21,24 @@ import {
   diffTaskspaces,
   resolveTaskspacePath,
   TASKSPACE_MARKER_FILE,
-  TASKSPACE_MARKER_KIND,
 } from "../lib/taskspace-scan.js";
 import { taskspaceTable, scopeTable } from "../../db/schema.js";
 import { resolveShortId, shortId } from "../lib/short-id.js";
 import { pickNamespaceId, resolveNamespaceId } from "../lib/namespace-selection.js";
-import { getAllTaskspaces, getTaskspacesInNamespace } from "../../db/api/taskspace.js";
+import {
+  getAllTaskspaces,
+  getTaskspacesInNamespace,
+  updateTaskspaceLocation,
+  updateTaskspaceLocationInTx,
+} from "../../db/api/taskspace.js";
 import { getAllNamespaces } from "../../db/api/namespace.js";
 import { taskspaceParentDir } from "../../lib/taskspace-location.js";
 import { isStrictlyInside } from "../../lib/server/fs-paths.js";
 import { getAllScopes } from "../../db/api/scope.js";
 import { taskspaceNameIssue } from "../../lib/constants.js";
+import { createServiceContext } from "../../services/context.js";
+import { pruneTaskspaceWithActions } from "../lib/taskspace-prune-action.js";
+import { reattachTaskspaceWithActions } from "../lib/taskspace-reattach-action.js";
 
 // ─── taskspace scan ────────────────────────────────────────────────────────────────
 
@@ -84,7 +90,7 @@ async function scanWithin(
   const searchRoots = config.taskspace.searchRoots.map((r) => (isAbsolute(r) ? r : join(root, r)));
 
   const found = scanTaskspaces(searchRoots);
-  const dbRecords = await db.select().from(taskspaceTable);
+  const dbRecords = await getAllTaskspaces({ db });
   const taskspaceIds = [
     ...new Set([...dbRecords.map(({ id }) => id), ...found.map(({ taskspaceId }) => taskspaceId)]),
   ];
@@ -107,10 +113,11 @@ async function scanWithin(
       `  ok      ${shortId(taskspace.taskspaceId, taskspaceIds)}  ${taskspace.path}${seenSuffix}`,
     );
     if (options.apply) {
-      await db
-        .update(taskspaceTable)
-        .set({ lastSeenAt: new Date() })
-        .where(eq(taskspaceTable.id, taskspace.taskspaceId));
+      await updateTaskspaceLocation({
+        db,
+        taskspaceId: taskspace.taskspaceId,
+        lastSeenAt: new Date(),
+      });
     }
   }
 
@@ -123,10 +130,13 @@ async function scanWithin(
     console.log(`    new: ${scanned.path}`);
     if (options.apply) {
       const { pathKind, storedPath } = storedLocation(root, scanned.path);
-      await db
-        .update(taskspaceTable)
-        .set({ path: storedPath, pathKind, lastSeenAt: new Date(), updatedAt: new Date() })
-        .where(eq(taskspaceTable.id, record.id));
+      await updateTaskspaceLocation({
+        db,
+        taskspaceId: record.id,
+        path: storedPath,
+        pathKind,
+        lastSeenAt: new Date(),
+      });
       updated++;
     }
   }
@@ -146,13 +156,20 @@ async function scanWithin(
           workspaceDefault,
         });
         const { pathKind, storedPath } = storedLocation(root, taskspace.path);
-        await db.insert(taskspaceTable).values({
-          id: taskspace.taskspaceId,
-          namespaceId: placement.namespaceId,
-          name: basename(taskspace.path),
-          path: storedPath,
-          pathKind,
-          lastSeenAt: new Date(),
+        await reattachTaskspaceWithActions({
+          db,
+          context: createServiceContext(),
+          taskspaceId: taskspace.taskspaceId,
+          input: { namespaceId: placement.namespaceId ?? null, name: basename(taskspace.path) },
+          completeLocal: async (tx) => {
+            await updateTaskspaceLocationInTx({
+              db: tx,
+              taskspaceId: taskspace.taskspaceId,
+              path: storedPath,
+              pathKind,
+              lastSeenAt: new Date(),
+            });
+          },
         });
         if (
           placement.namespaceId === taskspace.namespaceId ||
@@ -172,9 +189,21 @@ async function scanWithin(
           // Match the marker to the saved record so a later reattach uses the same namespace.
           // Report marker write failures as warnings because the record is already saved.
           try {
-            rewriteMarkerNamespace(taskspace.path, taskspace.taskspaceId, placement.namespaceId);
+            await rewriteTaskspaceMarkerNamespace(
+              db,
+              root,
+              taskspace.path,
+              taskspace.taskspaceId,
+              placement.namespaceId,
+            );
           } catch (e) {
-            console.log(`    ! could not update ${TASKSPACE_MARKER_FILE}: ${errorMessage(e)}`);
+            const recovery =
+              e instanceof LocalOperationError
+                ? ` Inspect with kozane taskspace recover ${e.operationId}.`
+                : "";
+            console.log(
+              `    ! could not update ${TASKSPACE_MARKER_FILE}: ${errorMessage(e)}${recovery}`,
+            );
           }
         }
         updated++;
@@ -192,7 +221,11 @@ async function scanWithin(
       : "(no path)";
     console.log(`  missing ${shortId(record.id, taskspaceIds)}  ${absolutePath}`);
     if (options.apply && options.cleanup) {
-      await db.delete(taskspaceTable).where(eq(taskspaceTable.id, record.id));
+      await pruneTaskspaceWithActions({
+        db,
+        context: createServiceContext(),
+        taskspaceId: record.id,
+      });
       console.log(`    → deleted`);
       deleted++;
     }
@@ -268,23 +301,6 @@ function reattachNamespace(
       { cause: e },
     );
   }
-}
-
-/**
- * Point a taskspace's `.taskspace.json` at another namespace, keeping its other fields. A file
- * that is not this taskspace's marker, such as one replaced since the scan, is left alone.
- */
-function rewriteMarkerNamespace(dir: string, taskspaceId: string, namespaceId: string): void {
-  const markerPath = join(dir, TASKSPACE_MARKER_FILE);
-  const marker: unknown = JSON.parse(readFileSync(markerPath, "utf-8"));
-  if (
-    !isPlainObject(marker) ||
-    marker.kind !== TASKSPACE_MARKER_KIND ||
-    marker.taskspaceId !== taskspaceId
-  )
-    throw new Error("it is not this taskspace's marker");
-  marker.namespaceId = namespaceId;
-  writeFileAtomic(markerPath, JSON.stringify(marker, null, 2) + "\n");
 }
 
 // ─── taskspace create ──────────────────────────────────────────────────────────────
@@ -385,9 +401,16 @@ export async function taskspaceCreate(name: string, options: CreateOptions = {})
           parentsInside: checkParents,
           ownIfCreated: !options.dir,
         },
+        { name, scopeId: scopeId ?? null, exact: true },
       );
     } catch (failure) {
       if (!(failure instanceof TaskspaceClaimError)) throw failure;
+      if (failure.phase === "attach" || failure.cause instanceof AggregateError) {
+        console.error(
+          "Directory creation needs recovery. Run 'kozane doctor' before creating it again.",
+        );
+        process.exit(1);
+      }
       const e = failure.cause;
       console.error("Failed to initialize taskspace directory.");
       const outside = e instanceof TaskspaceFilesError && e.reason === "invalid-path";

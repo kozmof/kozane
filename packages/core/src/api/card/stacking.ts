@@ -1,3 +1,4 @@
+import { withActionService } from "../../actions/service-frame.js";
 /** Card stacking: layer moves and front/back reordering. */
 
 import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
@@ -163,8 +164,10 @@ export async function reassignCardsToLayer({
   cardIds,
   layerId,
 }: ReassignCardsToLayer): Promise<ReassignLayerResult> {
-  if (cardIds.length === 0) return { ok: true, stacking: [] };
-  return withTx(db, (tx) => reassignCardsToLayerInTx({ db: tx, namespaceId, cardIds, layerId }));
+  return withActionService<ReassignLayerResult>(db, async () => {
+    if (cardIds.length === 0) return { ok: true, stacking: [] };
+    return withTx(db, (tx) => reassignCardsToLayerInTx({ db: tx, namespaceId, cardIds, layerId }));
+  });
 }
 
 /**
@@ -177,34 +180,36 @@ export async function reassignCardsToLayerInTx({
   cardIds,
   layerId,
 }: NeedsTx & Omit<ReassignCardsToLayer, "db">): Promise<ReassignLayerResult> {
-  if (cardIds.length === 0) return { ok: true, stacking: [] };
-  // Check the destination first so a request with both an invalid layer and invalid cards
-  // reports the layer error consistently.
-  const layer = await tx
-    .select({ id: layerTable.id })
-    .from(layerTable)
-    .where(and(eq(layerTable.id, layerId), eq(layerTable.namespaceId, namespaceId)))
-    .get();
-  if (!layer) return { ok: false, reason: "foreign-layer" };
+  return withActionService<ReassignLayerResult>(tx, async () => {
+    if (cardIds.length === 0) return { ok: true, stacking: [] };
+    // Check the destination first so a request with both an invalid layer and invalid cards
+    // reports the layer error consistently.
+    const layer = await tx
+      .select({ id: layerTable.id })
+      .from(layerTable)
+      .where(and(eq(layerTable.id, layerId), eq(layerTable.namespaceId, namespaceId)))
+      .get();
+    if (!layer) return { ok: false, reason: "foreign-layer" };
 
-  const owned = await cardsBelongToNamespace({ db: tx, namespaceId, cardIds });
-  if (!owned.ok) return owned;
+    const owned = await cardsBelongToNamespace({ db: tx, namespaceId, cardIds });
+    if (!owned.ok) return owned;
 
-  const requested = await readStackRows(tx, cardIds);
-  const arriving = requested.filter((card) => card.layerId !== layerId);
-  if (arriving.length === 0) return { ok: true, stacking: [] };
+    const requested = await readStackRows(tx, cardIds);
+    const arriving = requested.filter((card) => card.layerId !== layerId);
+    if (arriving.length === 0) return { ok: true, stacking: [] };
 
-  const { top } = await layerStackBounds(tx, layerId);
+    const { top } = await layerStackBounds(tx, layerId);
 
-  // Preserve relative stacking order, using IDs to break ties.
-  const stacking = [...arriving]
-    .sort((a, b) => a.zIndex - b.zIndex || compareIds(a.id, b.id))
-    .map((card, index) => ({ cardId: card.id, zIndex: top + 1 + index }));
+    // Preserve relative stacking order, using IDs to break ties.
+    const stacking = [...arriving]
+      .sort((a, b) => a.zIndex - b.zIndex || compareIds(a.id, b.id))
+      .map((card, index) => ({ cardId: card.id, zIndex: top + 1 + index }));
 
-  // Only zIndex uses a CASE expression. `layerId` binds once per statement.
-  for (const batch of caseUpdateBatches(stacking, 1)) await writeStacking(tx, batch, { layerId });
+    // Only zIndex uses a CASE expression. `layerId` binds once per statement.
+    for (const batch of caseUpdateBatches(stacking, 1)) await writeStacking(tx, batch, { layerId });
 
-  return { ok: true, stacking };
+    return { ok: true, stacking };
+  });
 }
 
 type ReassignCardsStackOrder = {
@@ -225,13 +230,23 @@ export type ReassignStackOrderResult = BatchResult<"foreign-cards", { stacking: 
  */
 export async function reassignCardsStackOrder({
   db,
+  ...fields
+}: ReassignCardsStackOrder): Promise<ReassignStackOrderResult> {
+  return withActionService<ReassignStackOrderResult>(db, async () => {
+    if (fields.cardIds.length === 0) return { ok: true, stacking: [] };
+    return withTx(db, (tx) => reassignCardsStackOrderInTx({ ...fields, db: tx }));
+  });
+}
+
+export async function reassignCardsStackOrderInTx({
+  db: tx,
   namespaceId,
   cardIds,
   direction,
-}: ReassignCardsStackOrder): Promise<ReassignStackOrderResult> {
-  if (cardIds.length === 0) return { ok: true, stacking: [] };
+}: Omit<ReassignCardsStackOrder, "db"> & { db: Tx }): Promise<ReassignStackOrderResult> {
+  return withActionService<ReassignStackOrderResult>(tx, async () => {
+    if (cardIds.length === 0) return { ok: true, stacking: [] };
 
-  return withTx(db, async (tx) => {
     const owned = await cardsBelongToNamespace({ db: tx, namespaceId, cardIds });
     if (!owned.ok) return owned;
 
