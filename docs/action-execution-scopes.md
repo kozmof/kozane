@@ -1,8 +1,9 @@
 # Action execution scopes
 
 Action execution scopes keep a root and its children inside one rollback
-boundary. Trusted hosts opt into capture and recovery activation. Default
-application enrollment and routing remain pending.
+boundary. Normal CLI and server startup establish
+[mandatory enrollment and capture](action-workspace-enrollment.md#normal-application-startup).
+Portable embeddings supply their own trusted capture and recovery host.
 
 ## Use the public opt-in boundary
 
@@ -29,7 +30,7 @@ Contract version 8 keeps version 7's envelopes and binds namespace-move identiti
 to the destination namespace and exact source name. Use
 `createServiceActionRegistryV8` and `composeActionsV8` with `ActionInputsV8`,
 `CompositionOptionsV8`, `CompositionAccessV8` and `LocalRecoveryHandlersV8`.
-It supports schemas 39–47. New CLI and HTTP namespace moves select version 8.
+It supports schemas 39–48. New CLI and HTTP namespace moves select version 8.
 Earlier contracts retain their original allocation paths for historical replay.
 
 Contract version 5 adds `taskspaces.prune` on schema 39. Use
@@ -177,9 +178,10 @@ an action log.
 
 Replay sessions run roots sequentially with separate savepoints. Supply recorded
 bindings through `createActionBindings({mode: "replay", bindings})` for intent
-replay. Hosts still own durable selections, outcomes, failure classification and
-reconciliation. Browser runtime verification and production activation remain
-pending.
+replay. The [workspace recovery boundary](action-workspace-recovery.md) owns durable
+selections and production activation. Hosts still own outcomes and failure
+classification. Network reconciliation remains in the
+[later sync checklist](action-sync-tasks.md). Browser runtime checks run in CI.
 
 ## Dispatch real service actions
 
@@ -187,14 +189,15 @@ pending.
 It installs handlers for every declared syncable database service kind and
 the built-in `system.compose` interpreter. Each database handler forwards its
 complete routing arguments and body to the corresponding `InTx` service.
-The registry currently supports schemas 19–40.
+The registry supports schemas 19–48.
 
 Supply a complete `LocalRecoveryHandlersV1` map when constructing the registry.
 Missing handlers, wrong handler roles, unknown kinds and attempts to replace a
 database handler are refused. Local-only kinds remain excluded from recording
 and intent replay. The registry invokes host recovery callbacks only through
-its explicit `recover` operation. Durable filesystem recovery and separation of
-filesystem operations from shared handlers still need implementation.
+its explicit `recover` operation. The
+[filesystem boundary](action-stamping-production-routing.md#filesystem-separation)
+keeps durable local recovery separate from shared handlers.
 
 Use the registry with `runActionGroup`, `composeActions` or a replay session.
 Each execution context supplies the guarded `db`, current `actions` frame and
@@ -212,8 +215,8 @@ Explicit host recovery remains a separate operation.
 
 Handler semantics, invocation shapes and allocation paths belong to contract
 version 1. Incompatible service changes require a new registry version. This
-factory is an internal opt-in integration and does not install action history,
-route application writes or activate guards.
+factory selects handlers without installing history or guards. Shipping Node
+hosts add those through [managed enrollment](action-workspace-enrollment.md).
 
 Registry catalogs read each registration's version once and require a positive
 safe integer. The retained version controls duplicate checks, lookup and
@@ -258,9 +261,10 @@ compositions. The current HTTP client sends label changes to
 `PATCH /[namespaceId]/api/taskspaces/[taskspaceId]/label`. The Node wrapper uses the
 shared service and reads attachment fields for the existing response inside the
 same transaction. It does not consult directory configuration or touch disk.
-The older combined endpoint remains available for earlier clients.
-Creation, removal and CLI lifecycle workflows still require separation and
-durable local recovery. Production stamping remains pending.
+The older combined endpoint remains available for earlier clients. Creation,
+removal and CLI lifecycle workflows use the
+[production filesystem boundary](action-stamping-production-routing.md#filesystem-separation)
+for shared capture and durable local recovery.
 
 ## Request an inventory repair
 
@@ -284,10 +288,9 @@ and preserves card timestamps. It can run as a named composition child or inside
 a root replay savepoint.
 
 Exact restoration does not invoke this handler. Keep requested repair separate
-from loading recorded row images. Live `inventory repair` and the separate
-post-import repair now use version 3 `system.repair` roots through
-`cli/lib/inventory-repair-action.ts`. Ordinary calls use in-memory groups.
-Production capture routing and persistent history remain pending. See
+from loading recorded row images. Live `inventory repair` uses a version 3
+`system.repair` root through `cli/lib/inventory-repair-action.ts`. Managed imports
+record repair after import as ordered children of one captured composition. See
 [CLI inventory repair](action-composition.md#cli-inventory-repair) for transaction
 and output behavior.
 
@@ -295,11 +298,12 @@ and output behavior.
 
 `actions/import-shared.ts` provides the internal `importSharedRowsInTx` executor.
 It requires a live action handle and its owning binding provider.
-`createServiceActionRegistryV3` registers `system.import` on schemas 20–40 with
+`createServiceActionRegistryV3` registers `system.import` on schemas 20–48 with
 the envelope `{args: {}, body: {tables}}`. The `tables` field is the complete map
 described below. Version 3 inherits the version 2 database handlers and requires
 the same five local recovery registrations. Versions 1 and 2 refuse imports as
-roots and serialized children. Production stamping remains pending.
+roots and serialized children. Managed imports use
+[production capture](action-workspace-enrollment.md#capture-json-imports).
 
 `prepareSharedImportInput` from `@kozane/core` builds that envelope from decoded
 export tables. It selects shared SQL columns, reads selected fields through data
@@ -350,8 +354,9 @@ must run its `input` through the version 3 action registry and publish the
 [image ownership handoff](action-asset-manifests.md#publish-staged-import-images)
 with captured history. Node tests exercise that path and verify exact local and
 destination-authority preservation through successful publication and rollback,
-including historical values outside JavaScript's safe integer range. Live CLI
-routing remains pending.
+including historical values outside JavaScript's safe integer range. The
+[managed CLI importer](action-workspace-enrollment.md#capture-json-imports) joins
+this staging bridge to production capture and image publication.
 
 ### Run standalone inventory repair through capture
 
@@ -437,7 +442,8 @@ also reports the current selection without printing the request payload.
 These readers inspect canonical history and do not read prototype capture logs
 or recover handler replies. Keep automatic retry separate from inspection.
 
-Production capture, browser verification and live CLI routing remain pending.
+Managed CLI repair uses [production capture](action-workspace-enrollment.md#capture-cli-action-roots).
+Browser runtime verification runs in CI.
 
 ### Run staged JSON imports through capture
 
@@ -501,8 +507,9 @@ verification, capture publication or commit preserves the earlier staging owner
 and newer disk contents. Retry with fresh recording bindings. The runner returns
 the root input, generated bindings and execution records. It does not install
 capture tables or provide an enrollment workflow. Native tests use the persistent
-capture prototype with actual image files. Live CLI routing and production
-activation remain pending.
+capture prototype with actual image files. The
+[managed importer](action-workspace-enrollment.md#capture-json-imports) supplies
+production enrollment, canonical history and CLI routing.
 
 Native process tests terminate workers at eleven acknowledged boundaries across
 reservation, retained verification, root entry, import, repair, image handoff,
@@ -598,7 +605,9 @@ Native and Node WASM regression tests cover registry replacement during input
 copying, root entry and parent execution in recording and replay savepoints.
 They also check single field reads, method receivers, compatibility reports and
 reuse of unused providers after preparation failures. These cases are required
-in the existing browser capture gate. Production capture remains separate.
+in the browser capture gate. The
+[managed host](action-workspace-enrollment.md#capture-node-resource-services)
+connects these execution scopes to production capture.
 
 ## Handler ownership
 
@@ -624,14 +633,16 @@ A completion-hook failure rolls back the entire group.
 The [capture integration fixture](action-capture-prototype.md#capture-real-service-actions)
 uses these hooks to persist parent and child attribution, finalized invocation
 inputs and bindings on all application tables. It verifies the full projection
-before commit and tests rollback of data and history together. These tables and
-guards remain confined to test databases.
+before commit and tests rollback of data and history together. Production uses
+[canonical history](action-history-storage.md) and persistent enrollment guards.
 
 `actions/service-frame.ts` connects every core service function ending in `InTx`
 to its active execution frame. The bridge catches validation failures before SQL
 and tracks the Promise returned to the caller. Ordinary transactions without an
-execution frame retain their existing behavior. Mandatory active-action checks
-for record APIs and complete service coverage remain separate integration work.
+execution frame retain their existing behavior on unenrolled adapters. Enrolled
+services and shared record writers require their owning captured handler,
+including operations that return without changing rows. See
+[record admission](action-workspace-enrollment.md#guard-shared-record-writers).
 
 Stacking, squash, layer and partition removal, board scope removal and namespace
 administration now expose service and record variants that reuse the caller's
@@ -657,8 +668,8 @@ generators and supply values through action bindings before using such tables.
 Violations latch a root failure before the unsupported SQL runs. Ordinary
 transactions retain their existing defaults, generators and conflict behavior.
 These checks supplement the persistent SQL guards required before activation.
-Raw SQL and trusted persistence hooks remain internal interfaces, and persistent
-primary-key and write-mode enforcement remains pending.
+Raw SQL and trusted persistence hooks remain internal interfaces. Persistent
+capture guards enforce primary-key and write-mode rules on enrolled workspaces.
 
 ## Invocations and allocations
 
@@ -795,8 +806,9 @@ original input or source segment roles. Taskspace reattachment retains its
 caller-supplied identity. Composition children use explicit paths and retain
 their generated IDs when query results reorder or replay skips a branch.
 Local file-operation IDs, image names and recovery receipt clocks belong to host
-bookkeeping rather than shared intent replay. Production scope enforcement remains
-in phase 3. Migration 0046 replaces the SQL timestamp fallback with admission
+bookkeeping rather than shared intent replay. The
+[production routing audit](action-stamping-production-routing.md) accounts for
+shared writer admission. Migration 0046 replaces the SQL timestamp fallback with admission
 validation without changing these binding paths.
 
 Bound card times must be nonzero and fit a JavaScript Date. New card inserts in
@@ -841,16 +853,16 @@ Host creation now records a local directory claim before disk work and confirms
 the attachment in a second transaction. Migration 0021 keeps this journal outside
 the shared projection, without foreign keys to shared identities. See
 [local filesystem operation records](local-file-operations.md) for failure
-boundaries, `doctor` inspection and local recovery exports. Other filesystem
-handlers and production action routing remain pending. Migration 0022 now journals
+boundaries, `doctor` inspection and local recovery exports. Migration 0022 journals
 the five file mutation methods with affected paths and intended content hashes.
 These local operations leave shared application rows unchanged and retain pending
 evidence after statement and commit failures.
 Taskspace lifecycle kinds remain local-only in the version 1 service registry.
-Version 2 shared lifecycle routing is opt-in. Raw SQL allocation coverage and
-production capture routing still need integration.
-Migration 0019's fallback needs replacement before activation. These helpers do
-not enable mandatory SQL guards or route production writes.
+Versions 2–8 provide shared lifecycle routing. The
+[filesystem inventory](action-filesystem-coverage.md) accounts for production
+journals and image protection. Migration 0046 replaced migration 0019's timestamp
+fallback, and [normal startup](action-workspace-enrollment.md#normal-application-startup)
+enables mandatory guards before production writes.
 
 ## Record roots inside one transaction
 
@@ -965,10 +977,10 @@ pnpm exec vitest run --config vitest.source.config.ts packages/kozane/src/db/api
 pnpm exec vitest run --config scripts/database-parity/vitest.config.ts packages/kozane/src/db/api/action-write-policy.test.ts
 ```
 
-Production integration must supply persistent action/context hooks, route all
-registered handlers through the scope, bind generated service values and connect
-replay transactions to reconciliation. The browser capture/restoration gate
-remains incomplete. Existing application writes do not yet produce action logs.
+The [production host](action-workspace-enrollment.md) supplies persistent history
+hooks, scoped handlers and bound service values. Native, Node WASM and browser
+capture and restoration checks run in CI. Connecting replay transactions to the
+network protocol remains in the [later sync checklist](action-sync-tasks.md).
 
 Version 7 adds exact-name taskspace creation with explicit nullable scope selection.
 See [CLI taskspace creation with exact names](action-composition.md#cli-taskspace-creation-with-exact-names)

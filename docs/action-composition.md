@@ -837,8 +837,8 @@ host targets, opaque observations, replay and rollback after SQL, shared or loca
 trigger changes, capture-hook, publication and deferred commit failures with fresh
 attempts. Native endpoint tests capture kept, missing and unchanged-directory
 cases and verify retained files and request compatibility. The portable suite is
-required in browser CI. Production capture, durable history and managed directory
-move attribution remain pending.
+required in browser CI. The [managed host](action-stamping-production-routing.md)
+publishes canonical history and keeps directory work in its durable local journal.
 
 ## HTTP taskspace removal with retained directories
 
@@ -1045,8 +1045,8 @@ fresh bindings. The fixed capture gate requires the portable suite in browser
 CI.
 
 Unenrolled workspaces use in-memory groups. Trusted capture adapters can supply
-fresh bindings and all persistence hooks. Production capture routing and
-managed-image history integration remain pending.
+fresh bindings and all persistence hooks. Managed workspaces use
+[production capture and image retention](action-workspace-enrollment.md#capture-node-resource-services).
 
 ## CLI namespace deletion
 

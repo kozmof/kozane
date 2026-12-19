@@ -1,0 +1,87 @@
+# Stamping and restoration PR brief
+
+## Title
+
+Enable mandatory action capture with exact workspace restoration
+
+## Description
+
+Normal CLI and server writes now enroll the workspace and record versioned
+actions, complete row effects and retained image requirements in one transaction.
+For example, `kozane init` activates an empty baseline before capturing its seed,
+and opening a populated workspace validates its exact baseline before admitting
+shared writes. Unstamped shared writes fail after enrollment, including through
+independent connections.
+
+Baseline reconstruction and restoration preserve tagged SQLite storage classes,
+signed 64-bit integers and exact finite REAL values. Initialization, selected
+restoration and epoch migration retain durable progress and image protection
+across process interruption. Exact restoration preserves historical timestamps
+and device-local metadata. Requested inventory repair stays separate from exact
+installation.
+
+Taskspace file and directory changes commit local intent before disk work, then
+confirm the observed result. Image uploads, retained history, staged imports and
+recovery bundles keep their protection through rollback and cleanup. Managed JSON
+imports record shared replacement and requested repair together while preserving
+the destination's local attachments and authority.
+
+The verification workflow splits source coverage and browser work across CI jobs
+while preserving the complete suite inventory and global coverage gates. Recovery
+fixtures reduce repeated preparation and collect detached native handles after
+cleanup. Worker crashes remain failures with diagnostic artifacts.
+
+## Review map
+
+| Boundary                                      | Implementation and acceptance evidence                                                                                                                                                                                                                                                                                                                                 |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Contracts, bindings and writer coverage       | [Contract inventory](action-contract-inventory.md), [execution scopes](action-execution-scopes.md) and [production source audit](../packages/kozane/src/action-production-routing.test.ts). The historical [write inventory](action-stamping-write-inventory.md) remains a snapshot.                                                                                   |
+| Capture and exact row installation            | [Fixed adapter gate](action-capture-prototype.md#run-the-checks), [codec checks](../packages/kozane/src/db/api/action-codec-compatibility.test.ts) and [restoration plan checks](../packages/kozane/src/services/action-restoration-plan.test.ts).                                                                                                                     |
+| Mandatory shipping entry points               | [Startup contract](action-workspace-enrollment.md#normal-application-startup), [service constructors](../packages/kozane/src/lib/server/service-database.ts), [startup checks](../packages/kozane/src/lib/server/workspace-startup.test.ts) and [production routing](action-stamping-production-routing.md). Raw adapter embeddings supply trusted capture explicitly. |
+| Baselines, restoration and epoch migration    | [Workspace recovery](action-workspace-recovery.md), [portable enrollment checks](../packages/kozane/src/db/api/action-workspace-enrollment.test.ts) and [production recovery integration](../packages/kozane/src/action-workspace-recovery.integration.test.ts).                                                                                                       |
+| Local filesystem evidence and retained images | [Filesystem coverage](action-filesystem-coverage.md), [manifest contract](action-asset-manifests.md), [managed service checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts) and [production crash checks](../packages/kozane/src/lib/server/managed-image-crash.test.ts).                                                                       |
+
+The checkpoint review traced the shipping constructors, service admission,
+composition dispatch, trusted maintenance and filesystem boundaries against these
+inventories. It found no remaining opt-in capture dependency in the normal managed
+write path. Prototype fixtures and low-level unenrolled adapters retain their
+explicit roles. Active guides have been reconciled with that distinction.
+
+## Validation
+
+The user confirmed all CI checks passed after `d4e3dcff`, which follows the final
+P5 implementation at `d667b06b`. The
+[workflow](../.github/workflows/ci.yml) requires package checks and production
+audit, source coverage and merge checks on both Node matrix entries, Node WASM,
+browser capture and browser end-to-end tests. Earlier local checks covered
+production interruption, codec compatibility, native capture, package contracts,
+types, lint and formatting. See the [verification guide](verification.md) for
+commands and artifact checks.
+
+This PR preparation changes documentation and a schema-range comment. All 44
+checks across the contract, production routing and filesystem audit suites passed
+locally for the checkpoint. The reported CI pass applies to the tested
+implementation revision. Elapsed CI time remains dependent on runners and the
+longest shard.
+
+## Operational limits and follow-up
+
+Failed initialization leaves writes blocked and retains its reservation. Inspect
+the evidence and explicitly run `kozane db migrate` to resume. Known older enrolled
+epochs also require explicit migration. Changed image hashes and unsafe paths are
+refused. Supported schema and contract versions remain explicit.
+
+Filesystem checks detect observed identity and byte changes. Node's final rename
+and unlink operations cannot compare file identity atomically against arbitrary
+external writers. Retain the journal and inspect changed files before recovery.
+
+History and retained image protection can increase workspace storage. Compaction,
+purge policy, network transport, hub acceptance, spoke reconciliation and conflict
+handling remain in [phases 6–9](action-sync-tasks.md). Begin those after the
+stamping and restoration PR is reviewed and merged.
+
+## PR state
+
+The local title, description, review map and validation record are ready. Opening
+the PR, maintainer review and merge remain outstanding. No branch has been pushed
+as part of this checkpoint.

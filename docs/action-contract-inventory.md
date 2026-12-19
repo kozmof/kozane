@@ -1,8 +1,8 @@
 # Action contract inventory
 
 Use this inventory to identify the invocation and handler for each registered
-action. Production capture and routing are tracked separately in
-[phases 2 and 3](action-stamping-tasks.md#2-prove-capture-and-restoration-on-every-adapter).
+action. The [production routing audit](action-stamping-production-routing.md)
+maps these contracts to the shipping CLI, HTTP and system boundaries.
 The [write inventory](action-stamping-write-inventory.md) maps application callers,
 record helpers, migrations and host workflows to these boundaries.
 

@@ -5,11 +5,11 @@ Complete phases 1–5, take stamping and restoration through a PR, then start
 The [implementation history](action-stamping-progress.md) preserves earlier work
 and maps every original open requirement to a task below.
 
-| Stage      | Status                      | Completion gate                    |
-| ---------- | --------------------------- | ---------------------------------- |
-| Phases 1–5 | Locally verified            | Required CI for the final P5 batch |
-| PR         | Waiting for CI and review   | Review and required CI pass        |
-| Phases 6–9 | Deferred until after the PR | Separate sync checklist            |
+| Stage      | Status                      | Completion gate           |
+| ---------- | --------------------------- | ------------------------- |
+| Phases 1–5 | CI pass confirmed by user   | Passed after `d4e3dcff`   |
+| PR         | Brief prepared locally      | Open PR, review and merge |
+| Phases 6–9 | Deferred until after the PR | Separate sync checklist   |
 
 Existing opt-in primitives are evidence for these tasks, not completion of a
 whole phase. Close each task only when its production path and acceptance checks
@@ -233,22 +233,28 @@ validated production path and survive interruption without losing local evidence
       checks verify captured seeding and default imports. Static export retains
       its separate source reader.
 
-P5 implementation and local verification are complete. Native and Node WASM
-enrollment and image capture checks pass, alongside the filesystem audits,
-production crash suites and CLI regressions. Required CI for this final batch,
-including browser and HTTP runtime verification, remains the PR gate.
+P5 implementation and verification are complete. The user confirmed all CI checks
+passed after `d4e3dcff`, including the final P5 implementation at `d667b06b` and
+its source and browser regression follow-up. The
+[PR brief](action-stamping-pr.md) records the tested checkpoint and review evidence.
 
 Done when all filesystem paths have durable evidence, asset protection survives
 crashes and cleanup, and version one can ship with mandatory guards.
 
 ## PR checkpoint
 
-- [ ] PR-01 Confirm all phases 1–5 tasks are checked with evidence. Review the
+- [x] PR-01 Confirm all phases 1–5 tasks are checked with evidence. Review the
       write inventory, restoration and migration boundaries, and filesystem coverage
       together. Resolve remaining opt-in or prototype gaps in the shipping path.
+      The [checkpoint review map](action-stamping-pr.md#review-map) joins the
+      production entry points and acceptance evidence. All 44 contract, production
+      routing and filesystem audit checks passed locally. Active guides now
+      distinguish mandatory managed capture from explicit portable embeddings.
 - [ ] PR-02 Prepare the stamping and restoration PR with its scope, behavior,
       validation and remaining sync work. Run required checks and require passing
       browser runtime verification in CI.
+      The [local PR title and description](action-stamping-pr.md) are ready, and
+      the user confirmed required CI passed. Opening the PR remains outstanding.
 - [ ] PR-03 Address review and CI failures and complete the repository's PR
       process before starting phases 6–9.
 
