@@ -126,13 +126,17 @@ Follow the order in section 9.
 
 ### 3.3 Squash migrations 0020–0048 into 0020
 
-- Generate the DDL from the 0019 snapshot and add the data migration SQL by hand.
+- Generate the DDL from the 0019 snapshot and add the required data migrations and handwritten DDL. The TypeScript schema definitions do not express every guarantee in the migration SQL.
   - 0020: data migration that moves taskspace paths and observations into `taskspace_local` (needed by existing main databases)
   - 0022–0024, 0037–0042, 0044, 0045: triggers, INSERT and UPDATE
   - 0046: change `card_stamp_missing_timestamps` from "fill" to "refuse" (inactive in `restore` and `migrate` modes). Keep the trigger name
   - 0047: the enrollment table and persistent `BEFORE` guards on the 12 shared tables (39 triggers, including INSERT and UPDATE)
   - 0048: five tables for baselines, epoch transitions, boundaries, restoration selections and run contexts, plus 104 triggers (including SQL that writes data)
   - Do not include the combined rename operation kind removed in 3.2
+- Preserve handwritten table constraints, defaults, indexes and foreign-key semantics as well as triggers.
+  - 0040 declares history foreign keys as `DEFERRABLE INITIALLY DEFERRED`. Preserve that behavior when regenerating table DDL.
+  - 0048 adds enrollment and transition checks, the partial unique index `action_workspace_one_transition`, and foreign keys and effect-set uniqueness on restoration selections. These guarantees are absent from the corresponding TypeScript table definitions.
+- Compare the resulting live schema with schema 48 built from a fixed pre-cleanup revision. Allow only explicitly reviewed cleanup differences, including schema renumbering and removal of the combined rename kind. Verify checks, uniqueness, foreign keys and deferred constraint behavior during capture and restoration. The regenerated schema manifest must not be the sole comparison baseline.
 - Regenerate drizzle's `meta/_journal.json` and snapshots, `core/src/generated/migrations.ts` and the schema manifest.
 - Fix references to schema numbers.
   - Supported schema lists in the registries (`[19, …, 48]`, `[39, …, 48]`)
@@ -170,6 +174,7 @@ Guards are now mandatory, so remove these before opening the PR, following the p
 
 - Opt-in branches: optional arguments such as `recording?` in the HTTP and CLI wrappers, and paths that do not record. Keep the explicit `@kozane/core/actions` boundary published for portable embeddings that supply their own capture and recovery host (`docs/action-execution-scopes.md`)
 - Write entry points that bypass actions: `composeWrite` (defined in `core/src/database.ts`; used in three places in production code in `lib/server/image-assets.ts`) and the exported `*InTx` functions
+- Record removal of published exports as an `@kozane/core` breaking change in release notes. Existing exports include `records.cardUpdate.updateCardInTx` through `@kozane/core/database`. List each removed export and document how callers migrate to the supported action boundary while preserving caller-owned transaction needs.
 - Test-only prototypes: `test-utils/action-capture.ts`, `action-epochs.ts` and `action-initialization.ts` (after moving the 108 test files that use them to the production implementation)
 - Merge duplicate implementations:
   - JSON import: the production path became captured in P3-02. Remove the remaining legacy local replacement helper (it already refuses writes to enrolled workspaces)
@@ -282,10 +287,10 @@ Use the [cleanup checklist](action-stamping-cleanup-tasks.md) to record completi
 |---|---|---|
 | CL-01 | Remove compatibility for old clients (combined rename `PATCH`, directory movement in `renameTaskspace`, legacy combined rename journal and recovery, `managed-taskspace-rename-action.ts`, V1 local-only taskspace lifecycle, small compatibility behaviors, HTTP error compatibility mappings) | 3.2 |
 | CL-02 | Remove opt-in branches from managed hosts (optional arguments such as `recording?`). Keep the explicit boundary for portable embeddings | 5 |
-| CL-03 | Clean up write entry points that bypass actions (`composeWrite`, exported `*InTx` functions) and merge duplicate implementations (legacy local replacement helper, standalone inventory repair runner) | 5 |
+| CL-03 | Clean up write entry points that bypass actions (`composeWrite`, exported `*InTx` functions) and merge duplicate implementations (legacy local replacement helper, standalone inventory repair runner). Record published core API removals as breaking changes and provide migration guidance | 5 |
 | CL-04 | Remove test-only prototypes (`test-utils/action-capture.ts`, `action-epochs.ts`, `action-initialization.ts`). Move the 108 test files that use them to the production implementation | 5 |
 | CL-05 | Merge contract versions V1–V8 into one, restarting as version 1. Also rename public APIs whose names include a version (such as `createServiceActionRegistryV3` and `composeActionsV3` in `@kozane/core/actions`) | 3.1 |
-| CL-06 | Squash migrations 0020–0048 into 0020 (add data-writing SQL by hand) | 3.3 |
+| CL-06 | Squash migrations 0020–0048 into 0020. Preserve data migrations and all handwritten DDL, then compare against the fixed pre-cleanup schema | 3.3 |
 | CL-07 | Merge JSON export formats 10–26 into 10 and rebuild the compatibility corpus. Replace the 30 unreleased cohorts, document the exception and enforce its exact historical scope in the retention checker | 3.4, 3.5 |
 | CL-08 | Decide a minimal retention and purge policy and record it in the operational limits of `docs/action-stamping-pr.md` | 7 |
 | CL-09 | Verification and record updates (9.3) | 3.6 |
@@ -295,6 +300,7 @@ Use the [cleanup checklist](action-stamping-cleanup-tasks.md) to record completi
 - Rerun the full CI (native, both Node versions, Node WASM, browser capture and end-to-end, packages, coverage).
 - Redo the P4-08 checks: compatibility corpus, populated database upgrades, restoration constraints, corrupt images and interrupted activation.
 - Confirm that upgrades to the squashed 0020 succeed from main's schema 19 databases and the 0.1.0 rc cohorts (missing a data migration is the biggest risk).
+- Verify schema preservation against the fixed pre-cleanup revision under 3.3, including constraint enforcement and deferred foreign-key behavior. Review every allowed schema difference before accepting the regenerated manifest.
 - Rerun the 44 contract, production routing and filesystem audit checks.
 - Run corpus retention and package verification with the replacement corpus. Require coverage of both the permitted historical exception and refusal of changes to protected records.
 - Update the evidence in `docs/action-stamping-tasks.md`, the validation record and review map in `docs/action-stamping-pr.md`, and migration numbers and version names in the docs.
@@ -305,7 +311,7 @@ Use the [cleanup checklist](action-stamping-cleanup-tasks.md) to record completi
 - CL-04 (removing prototypes) involves moving 108 test files and is the largest piece of work.
 - It creates an exception to the compatibility corpus "append only" policy. Document it in the README and enforce it in the retention checker as a one-time exception for the exact historical records listed in 3.5.
 - Local databases created with branch builds during development will no longer work after the squash.
-- `@kozane/client` gets a breaking change (CL-01), so note it in the release notes.
+- `@kozane/client` gets a breaking change (CL-01). Removing published core APIs also breaks `@kozane/core` callers (CL-03). Cover both packages in release notes and provide migration guidance for the removed core exports.
 
 ## Appendix: sync conflict rules (proposal)
 

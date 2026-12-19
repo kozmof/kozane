@@ -30,7 +30,9 @@ recovery throughout the cleanup.
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
   local JSON replacement helper. Merge standalone inventory repair into captured
   production repair. Verify shared replacement, image handoff and requested repair
-  remain atomic.
+  remain atomic. Record removed published APIs as an `@kozane/core` breaking change
+  in release notes. List affected exports and give migration guidance to the
+  supported action boundary while preserving caller-owned transaction needs.
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
   remove `test-utils/action-capture.ts`, `action-epochs.ts` and
   `action-initialization.ts`. The plan currently identifies 108 affected test
@@ -47,12 +49,18 @@ recovery throughout the cleanup.
   `contract_ver` and version-based selection for future contracts. Replace obsolete
   per-version tests with final-behavior coverage.
 - [ ] CL-06 Squash migrations 0020–0048 into 0020. Generate the schema changes
-  from the 0019 snapshot and preserve required data migrations and handwritten
-  trigger SQL. Include taskspace-local data transfer, explicit timestamp refusal,
+  from the 0019 snapshot and preserve required data migrations and all handwritten
+  DDL, including triggers, checks, defaults, unique indexes and foreign keys with
+  their deferral semantics. Follow the schema preservation requirements in
+  [section 3.3 of the merge plan](action-stamping-merge-plan.en.md).
+  Include taskspace-local data transfer, explicit timestamp refusal,
   enrollment guards and baseline/epoch infrastructure. Exclude the removed combined
   rename kind. Regenerate migration metadata, snapshots, generated migrations and
   the schema manifest. Update schema numbers and supported ranges. Verify populated
-  main schema 19 and supported rc databases upgrade without data loss. Document
+  main schema 19 and supported rc databases upgrade without data loss. Compare the
+  resulting live schema with schema 48 from a fixed pre-cleanup revision, allowing
+  only explicitly reviewed cleanup differences. Verify constraint enforcement and
+  deferred foreign keys independently of the regenerated manifest. Document
   that branch-build development databases must be recreated.
 - [ ] CL-07 Consolidate JSON formats 10–26 into format 10 and rebuild the
   compatibility corpus. Keep reading formats 7–9. Remove the 30 unreleased cohorts
