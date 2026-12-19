@@ -1,6 +1,7 @@
 # Action stamping completion tasks
 
-Complete phases 1–5, take stamping and restoration through a PR, then start
+Complete phases 1–5 and the [pre-PR cleanup](action-stamping-cleanup-tasks.md),
+take stamping and restoration through a PR, then start
 [later sync work](action-sync-tasks.md). This is the active completion checklist.
 The [implementation history](action-stamping-progress.md) preserves earlier work
 and maps every original open requirement to a task below.
@@ -8,6 +9,7 @@ and maps every original open requirement to a task below.
 | Stage      | Status                      | Completion gate           |
 | ---------- | --------------------------- | ------------------------- |
 | Phases 1–5 | CI pass confirmed by user   | Passed after `d4e3dcff`   |
+| Cleanup    | CL-01 through CL-09 open    | Complete before PR-02     |
 | PR         | Brief prepared locally      | Open PR, review and merge |
 | Phases 6–9 | Deferred until after the PR | Separate sync checklist   |
 
