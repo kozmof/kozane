@@ -43,7 +43,8 @@ import { createLocalClaimStartupCheck } from "../local-claim-startup.js";
 import { recoverLocalClaim } from "./recover-claim.js";
 import { recoverDirectoryOperation } from "./recover-directory.js";
 import { journalTaskspaceDirectoryChange } from "./directory-operation.js";
-import { removeTaskspace, renameTaskspace } from "./mutate.js";
+import { removeTaskspace } from "./mutate.js";
+import { readDirectoryTaskspace } from "./directory-state.js";
 import { oneAtATime } from "./queue.js";
 
 let db: DB;
@@ -95,60 +96,82 @@ const record = () => getTaskspace({ db, taskspaceId: params.taskspaceId });
 const rows = () => db.select().from(localFileOperationTable);
 // The source alias and host adapter share their runtime handle in these filesystem tests.
 const shared = () => captureApplicationRows(db as unknown as CoreDB);
-function change(operation: "move" | "remove") {
-  return operation === "move"
-    ? renameTaskspace({ db }, params, { name: "final" })
-    : removeTaskspace({ db }, params);
+it("refuses combined rename requests before recording intent or touching disk", async () => {
+  const original = (await record())!,
+    callback = vi.fn();
+  await expect(
+    journalTaskspaceDirectoryChange(
+      {
+        db,
+        root,
+        namespaceId: params.namespaceId,
+        original,
+        // @ts-expect-error Combined rename requests are no longer supported.
+        request: { operation: "move", name: "final" },
+        recheck: async () => {},
+      },
+      callback,
+      () => undefined,
+    ),
+  ).rejects.toThrow("Unsupported taskspace directory operation");
+  expect(callback).not.toHaveBeenCalled();
+  expect(await rows()).toEqual([]);
+  expect(await record()).toEqual(original);
+  expect(readFileSync(join(root, path, "notes", "a.md"), "utf8")).toBe("Retained content");
+});
+async function change(operation: "layout" | "remove") {
+  if (operation === "remove") return removeTaskspace({ db }, params);
+  return journalTaskspaceDirectoryChange(
+    {
+      db,
+      root,
+      namespaceId: params.namespaceId,
+      original: (await readDirectoryTaskspace(db, params.taskspaceId))!,
+      request: { operation: "layout", targetPath: "tasks/final" },
+      recheck: async () => {},
+    },
+    () =>
+      disk.moveTaskspaceDirectory({
+        workspaceRoot: root,
+        storedPath: path,
+        taskspaceId: params.taskspaceId,
+        nextStored: "tasks/final",
+      }),
+    (tx, next) => updateTaskspace({ db: tx, taskspaceId: params.taskspaceId, path: next }),
+  );
 }
 
-it.each(["move", "remove"] as const)(
-  "owns the host database and routing before a %s waits in the taskspace queue",
-  async (operation) => {
-    let release!: () => void;
-    let entered!: () => void;
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const waiting = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const held = oneAtATime(params.taskspaceId, async () => {
-      entered();
-      await waiting;
-    });
-    await started;
-    const locals = { db };
-    const routing = { ...params };
-    const input = { name: "final" };
-    const changing =
-      operation === "move"
-        ? renameTaskspace(locals, routing, input)
-        : removeTaskspace(locals, routing);
-    locals.db = null as never;
-    routing.namespaceId = "missing";
-    routing.taskspaceId = "missing";
-    input.name = "Changed";
-    try {
-      release();
-      await held;
-      expect(await changing).toEqual(
-        operation === "move"
-          ? {
-              id: params.taskspaceId,
-              name: "final",
-              path: "tasks/final",
-              pathKind: "workspace_relative",
-            }
-          : { ok: true, directory: "deleted" },
-      );
-      expect(await rows()).toMatchObject([{ ...params, state: "confirmed" }]);
-      expect(existsSync(join(root, path))).toBe(false);
-    } finally {
-      release();
-      await held;
-    }
-  },
-);
+it("owns the host database and routing before removal waits in the taskspace queue", async () => {
+  let release!: () => void;
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const held = oneAtATime(params.taskspaceId, async () => {
+    entered();
+    await waiting;
+  });
+  await started;
+  const locals = { db },
+    routing = { ...params };
+  const changing = removeTaskspace(locals, routing);
+  locals.db = null as never;
+  routing.namespaceId = "missing";
+  routing.taskspaceId = "missing";
+  try {
+    release();
+    await held;
+    expect(await changing).toEqual({ ok: true, directory: "deleted" });
+    expect(await rows()).toMatchObject([{ ...params, state: "confirmed" }]);
+    expect(existsSync(join(root, path))).toBe(false);
+  } finally {
+    release();
+    await held;
+  }
+});
 
 it.each(["label", "timestamp", "path", "observation", "namespace"] as const)(
   "rolls back a move when confirmation changes final %s state",
@@ -166,10 +189,7 @@ it.each(["label", "timestamp", "path", "observation", "namespace"] as const)(
     );
     const before = await shared();
     const original = await record();
-    await expect(change("move")).rejects.toMatchObject({
-      status: 500,
-      message: expect.stringContaining("needs recovery"),
-    });
+    await expect(change("layout")).rejects.toMatchObject({ phase: "confirm" });
     expect(await shared()).toEqual(before);
     expect(await record()).toEqual(original);
     expect(await rows()).toMatchObject([{ state: "pending", error: null }]);
@@ -179,7 +199,7 @@ it.each(["label", "timestamp", "path", "observation", "namespace"] as const)(
   },
 );
 
-it.each(["move", "remove"] as const)(
+it.each(["layout", "remove"] as const)(
   "recovers refused %s publication with an exact large observation without repeating disk work",
   async (operation) => {
     await db.run(sql`UPDATE taskspace_local SET last_seen_at=9007199254740993
@@ -196,18 +216,22 @@ it.each(["move", "remove"] as const)(
     BEGIN UPDATE taskspace_local SET last_seen_at=9007199254740995; END`);
     const callback = vi.spyOn(
       disk,
-      operation === "move" ? "renameTaskspaceDirectory" : "removeTaskspaceDirectory",
+      operation === "layout" ? "moveTaskspaceDirectory" : "removeTaskspaceDirectory",
     );
-    await expect(change(operation)).rejects.toMatchObject({
-      status: 500,
-      message: expect.stringContaining("needs recovery"),
-    });
+    await expect(change(operation)).rejects.toMatchObject(
+      operation === "layout"
+        ? { phase: "confirm" }
+        : {
+            status: 500,
+            message: expect.stringContaining("needs recovery"),
+          },
+    );
     expect(await shared()).toEqual(before);
     expect(await attachment()).toEqual(originalAttachment);
     const [pending] = await rows();
     expect(pending).toMatchObject({ state: "pending", confirmedAt: null, error: null });
     expect(inspectTaskspaceDirectoryOperation(pending, root)).toBe(
-      operation === "move" ? "target-only" : "source-absent",
+      operation === "layout" ? "target-only" : "source-absent",
     );
     await db.run(sql`DROP TRIGGER change_observation`);
     expect((await recoverDirectoryOperation(db, root, pending.id, true)).status).toBe("confirmed");
@@ -216,7 +240,7 @@ it.each(["move", "remove"] as const)(
     );
     expect(callback).toHaveBeenCalledOnce();
     const expectedAttachment = originalAttachment.map((row) => [...row]);
-    if (operation === "move") expectedAttachment[0][0] = "tasks/final";
+    if (operation === "layout") expectedAttachment[0][0] = "tasks/final";
     expect(await attachment()).toEqual(expectedAttachment);
     expect(await rows()).toMatchObject([{ state: "confirmed", error: null }]);
   },
@@ -243,7 +267,7 @@ it("rolls back removal if confirmation recreates the shared identity and card li
   expect(existsSync(join(root, path))).toBe(false);
 });
 
-it.each(["move", "remove"] as const)(
+it.each(["layout", "remove"] as const)(
   "keeps newer disk state after %s publication is refused",
   async (operation) => {
     const before = await shared();
@@ -256,16 +280,18 @@ it.each(["move", "remove"] as const)(
           root,
           original,
           request:
-            operation === "move" ? { operation: "move", name: "final" } : { operation: "remove" },
+            operation === "layout"
+              ? { operation: "layout", targetPath: "tasks/final" }
+              : { operation: "remove" },
           recheck: async () => {},
         },
         () =>
-          operation === "move"
-            ? disk.renameTaskspaceDirectory({
+          operation === "layout"
+            ? disk.moveTaskspaceDirectory({
                 workspaceRoot: root,
                 storedPath: path,
                 taskspaceId: params.taskspaceId,
-                newName: "final",
+                nextStored: "tasks/final",
               })
             : disk.removeTaskspaceDirectory({
                 workspaceRoot: root,
@@ -273,11 +299,10 @@ it.each(["move", "remove"] as const)(
                 taskspaceId: params.taskspaceId,
               }),
         async (tx, result) => {
-          if (operation === "move") {
+          if (operation === "layout") {
             await updateTaskspace({
               db: tx,
               taskspaceId: params.taskspaceId,
-              name: "final",
               path: String(result),
             });
             writeFileSync(join(root, "tasks", "final", TASKSPACE_MARKER_FILE), "Newer marker");
@@ -294,12 +319,12 @@ it.each(["move", "remove"] as const)(
     expect(await rows()).toMatchObject([{ state: "pending", error: null }]);
     expect(
       readFileSync(
-        operation === "move"
+        operation === "layout"
           ? join(root, "tasks", "final", TASKSPACE_MARKER_FILE)
           : join(root, path, "new.txt"),
         "utf8",
       ),
-    ).toBe(operation === "move" ? "Newer marker" : "Recreated directory");
+    ).toBe(operation === "layout" ? "Newer marker" : "Recreated directory");
   },
 );
 
@@ -310,35 +335,34 @@ it("owns the directory request, snapshot dates and recheck before awaiting inten
     namespaceId: params.namespaceId,
     root,
     original,
-    request: { operation: "move" as const, name: "final" },
+    request: { operation: "layout" as const, targetPath: "tasks/final" },
     recheck: async () => {},
   };
   const changing = journalTaskspaceDirectoryChange(
     input,
     () =>
-      disk.renameTaskspaceDirectory({
+      disk.moveTaskspaceDirectory({
         workspaceRoot: root,
         storedPath: path,
         taskspaceId: params.taskspaceId,
-        newName: "final",
+        nextStored: "tasks/final",
       }),
     async (tx, target) => {
       await updateTaskspace({
         db: tx,
         taskspaceId: params.taskspaceId,
-        name: "final",
         path: target,
       });
     },
   );
-  input.request.name = "changed";
+  input.request.targetPath = "tasks/changed";
   input.original.name = "changed";
   input.original.updatedAt.setTime(1000);
   input.recheck = async () => {
     throw Error("Changed callback");
   };
   await changing;
-  expect(await record()).toMatchObject({ name: "final", path: join("tasks", "final") });
+  expect(await record()).toMatchObject({ name: "draft", path: join("tasks", "final") });
   expect((await rows())[0].state).toBe("confirmed");
 });
 
@@ -367,7 +391,7 @@ it("does not expose mutable marker identity to the filesystem callback", async (
   expect(readFileSync(join(root, path, "notes", "a.md"), "utf8")).toBe("Retained content");
 });
 
-it.each(["move", "remove"] as const)(
+it.each(["layout", "remove"] as const)(
   "rolls back %s publication if a trigger rewrites its receipt",
   async (operation) => {
     await db.run(sql`CREATE TRIGGER change_confirmation AFTER UPDATE ON local_file_operation
@@ -377,18 +401,22 @@ it.each(["move", "remove"] as const)(
     const original = await record();
     const callback = vi.spyOn(
       disk,
-      operation === "move" ? "renameTaskspaceDirectory" : "removeTaskspaceDirectory",
+      operation === "layout" ? "moveTaskspaceDirectory" : "removeTaskspaceDirectory",
     );
-    await expect(change(operation)).rejects.toMatchObject({
-      status: 500,
-      message: expect.stringContaining("needs recovery"),
-    });
+    await expect(change(operation)).rejects.toMatchObject(
+      operation === "layout"
+        ? { phase: "confirm" }
+        : {
+            status: 500,
+            message: expect.stringContaining("needs recovery"),
+          },
+    );
     expect(callback).toHaveBeenCalledTimes(1);
     expect(await shared()).toEqual(before);
     expect(await record()).toEqual(original);
     expect(await rows()).toMatchObject([{ state: "pending", confirmedAt: null, error: null }]);
     expect(inspectTaskspaceDirectoryOperation((await rows())[0], root)).toBe(
-      operation === "move" ? "target-only" : "source-absent",
+      operation === "layout" ? "target-only" : "source-absent",
     );
   },
 );
@@ -402,7 +430,7 @@ it("refuses unrepresentable shared timestamps before recording intent or touchin
   expect(readFileSync(join(root, path, "notes", "a.md"), "utf8")).toBe("Retained content");
 });
 
-it.each(["move", "remove"] as const)(
+it.each(["layout", "remove"] as const)(
   "commits %s shared changes, attachment and confirmation together",
   async (operation) => {
     const original = (await record())!;
@@ -418,11 +446,11 @@ it.each(["move", "remove"] as const)(
     });
     expect(row.confirmedAt).toBeInstanceOf(Date);
     expect(inspectTaskspaceDirectoryOperation(row, root)).toBe(
-      operation === "move" ? "target-only" : "source-absent",
+      operation === "layout" ? "target-only" : "source-absent",
     );
-    if (operation === "move") {
+    if (operation === "layout") {
       expect(await record()).toMatchObject({
-        name: "final",
+        name: "draft",
         path: join("tasks", "final"),
         createdAt: original.createdAt,
         lastSeenAt: original.lastSeenAt,
@@ -439,8 +467,8 @@ it.each(["move", "remove"] as const)(
 );
 
 it("commits intent before invoking the directory callback", async () => {
-  const original = disk.renameTaskspaceDirectory;
-  vi.spyOn(disk, "renameTaskspaceDirectory").mockImplementation((input) => {
+  const original = disk.moveTaskspaceDirectory;
+  vi.spyOn(disk, "moveTaskspaceDirectory").mockImplementation((input) => {
     const reader = new DatabaseSync(join(root, "database.sqlite"), { readOnly: true });
     try {
       expect(reader.prepare("SELECT state,kind FROM local_file_operation").get()).toMatchObject({
@@ -453,13 +481,13 @@ it("commits intent before invoking the directory callback", async () => {
     }
     return original(input);
   });
-  await change("move");
+  await change("layout");
 });
 
 it.each([
-  ["move", false],
+  ["layout", false],
   ["remove", false],
-  ["move", true],
+  ["layout", true],
   ["remove", true],
 ] as const)("leaves disk untouched when %s intent fails (commit=%s)", async (operation, commit) => {
   if (commit) {
@@ -477,9 +505,9 @@ it.each([
   const before = await shared();
   const callback = vi.spyOn(
     disk,
-    operation === "move" ? "renameTaskspaceDirectory" : "removeTaskspaceDirectory",
+    operation === "layout" ? "moveTaskspaceDirectory" : "removeTaskspaceDirectory",
   );
-  await expect(change(operation)).rejects.toMatchObject({ status: 500 });
+  await expect(change(operation)).rejects.toThrow();
   expect(callback).not.toHaveBeenCalled();
   expect(await rows()).toEqual([]);
   expect(await shared()).toEqual(before);
@@ -487,9 +515,9 @@ it.each([
 });
 
 it.each([
-  ["move", false],
+  ["layout", false],
   ["remove", false],
-  ["move", true],
+  ["layout", true],
   ["remove", true],
 ] as const)(
   "retains %s after confirmation failure and rolls back all shared changes (commit=%s)",
@@ -510,19 +538,23 @@ it.each([
     const attachment = await record();
     const callback = vi.spyOn(
       disk,
-      operation === "move" ? "renameTaskspaceDirectory" : "removeTaskspaceDirectory",
+      operation === "layout" ? "moveTaskspaceDirectory" : "removeTaskspaceDirectory",
     );
-    await expect(change(operation)).rejects.toMatchObject({
-      status: 500,
-      message: expect.stringContaining("needs recovery"),
-    });
+    await expect(change(operation)).rejects.toMatchObject(
+      operation === "layout"
+        ? { phase: "confirm" }
+        : {
+            status: 500,
+            message: expect.stringContaining("needs recovery"),
+          },
+    );
     const pending = await rows();
     expect(pending[0]).toMatchObject({ state: "pending", confirmedAt: null });
     expect(await shared()).toEqual(before);
     expect(await record()).toEqual(attachment);
     for (let i = 0; i < 2; i++)
       expect((await pendingTaskspaceDirectoryOperations(db, root)).named[0].observation).toBe(
-        operation === "move" ? "target-only" : "source-absent",
+        operation === "layout" ? "target-only" : "source-absent",
       );
     const warn = vi.fn();
     await createLocalClaimStartupCheck(warn)(db, root);
@@ -608,15 +640,15 @@ it("preserves a concurrent shared edit made after the disk move", async () => {
         namespaceId: params.namespaceId,
         root,
         original,
-        request: { operation: "move", name: "final" },
+        request: { operation: "layout", targetPath: "tasks/final" },
         recheck: async () => undefined,
       },
       async () => {
-        const target = disk.renameTaskspaceDirectory({
+        const target = disk.moveTaskspaceDirectory({
           workspaceRoot: root,
           storedPath: path,
           taskspaceId: params.taskspaceId,
-          newName: "final",
+          nextStored: "tasks/final",
         });
         await updateTaskspaceName({ db, taskspaceId: params.taskspaceId, name: "Later label" });
         return target;
@@ -633,7 +665,7 @@ it("preserves a concurrent shared edit made after the disk move", async () => {
 it("refuses traversal, symlinks, a replaced directory and a different marker during inspection", async () => {
   const evidence = directoryEvidence(root, path, params.taskspaceId);
   expect(evidence.state).toBe("owned");
-  await change("move");
+  await change("layout");
   const [row] = await rows();
   const intent = JSON.parse(row.intent);
   expect(
@@ -645,7 +677,7 @@ it("refuses traversal, symlinks, a replaced directory and a different marker dur
       },
       root,
     ),
-  ).toBe("unsafe-path");
+  ).toBe("invalid-intent");
   expect(
     inspectTaskspaceDirectoryOperation(
       { ...row, intent: JSON.stringify({ ...intent, targetPath: "../outside" }) },

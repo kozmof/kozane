@@ -18,6 +18,7 @@ Change log:
 - 2026-12-19 Corrected the sync appendix after review. Added complete deletion-set checks, authoritative scope membership, explicit same-result checks and required verification cases
 - 2026-12-19 Added intended-target preconditions for requests that originally made no changes and scoped enforcement of the unreleased corpus-retention exception
 - 2026-12-19 Started CL-01 by removing the page-data fallback and duplicate-name status 400 overrides. Remaining compatibility removals stay open in the cleanup checklist
+- 2026-12-19 Completed CL-01 with combined rename and V1 lifecycle removal. Retained deletion and layout recovery, narrowed CLI layout readers and recorded the CLI layout decision. Full CI remains in CL-09
 
 ## 1. Assumptions
 
@@ -109,7 +110,7 @@ Follow the order in section 9.
 - Switch production code to the consolidated registry.
   - `db/service-actions.ts`, `db/taskspace-label-action.ts`, `db/taskspace-exact-creation-action.ts`
   - `cli/lib/reference-action.ts`, `cli/lib/action-repair.ts`, `cli/lib/db-json/action-import-execution.ts`
-- Switch the client's `operation-kinds.ts` (currently type-checked against `ActionKindV1`) to the consolidated type.
+- Switch the client's `operation-kinds.ts` (currently type-checked against `ActionKindV3`) to the consolidated type.
 - Keep `contract_ver` persistence and version-based registry selection for future changes.
 - Delete tests that check per-version differences, or replace them with tests for the final behavior.
 
@@ -125,7 +126,7 @@ Follow the order in section 9.
 - HTTP error compatibility mappings (after confirming the current client does not depend on them)
 - Note this as a breaking change for `@kozane/client` in the release notes
 
-The first CL-01 batch removes the read-only page-data fallback and the status 400 overrides for duplicate layer and partition names. Current loaders supply explicit client metadata, and current clients recognize the conflict header and status 409. Standard HTTP status fallback and resource-specific error wording remain supported. Track the evidence and remaining CL-01 work in the [cleanup checklist](action-stamping-cleanup-tasks.md).
+CL-01 is complete. The first batch removes the read-only page-data fallback and the status 400 overrides for duplicate layer and partition names. The second removes the combined rename endpoint, journal and recovery branches, obsolete rename wrappers and V1 local-only lifecycle declarations. Shared lifecycle handlers remain in versions 2–8 until consolidation. Current loaders supply explicit client metadata, and current clients recognize the conflict header and status 409. Standard HTTP status fallback and resource-specific error wording remain supported. Directory movement uses `kozane doctor --fix`. The UI changes labels only. The [cleanup checklist](action-stamping-cleanup-tasks.md) records acceptance evidence and the incomplete full native gate. Full CI remains required by CL-09.
 
 ### 3.3 Squash migrations 0020–0048 into 0020
 
@@ -194,7 +195,7 @@ The fill behavior of the 0019 trigger `card_stamp_missing_timestamps`, originall
 
 ## 7. Open questions
 
-- The UI will lose its way to rename directories. Is the CLI layout move enough?
+- Directory movement uses the CLI layout journal through `kozane doctor --fix`. The UI changes labels only. This is sufficient for the stamping PR (decided in CL-01).
 - Should local-only kinds stay in the consolidated registry? (Decide together with the phase 3 "separate filesystem handlers from syncable handlers" work.)
 - Sync policy (phase 6, `docs/action-sync-tasks.md`): retention and purge of deletions and text were meant to be decided before guards became mandatory, but guards became mandatory without a decision. Decide a minimal policy before opening the PR and record it in the PR's operational limits (CL-08). The conflict rules are "no overlap: apply both; overlap: first writer wins; same result: success", with no last-writer-wins exceptions and hub data always authoritative. The overlap definition is also decided (see the appendix).
 - Cleanup timing: decided to do all of it before opening the PR (section 9). Track CL-01 to CL-09 in the [cleanup checklist](action-stamping-cleanup-tasks.md).
@@ -299,6 +300,9 @@ Use the [cleanup checklist](action-stamping-cleanup-tasks.md) to record completi
 | CL-09 | Verification and record updates (9.3) | 3.6 |
 
 ### 9.3 Verification
+
+The user will run full CI after cleanup implementation and focused local checks
+are complete. Record the final CI evidence under CL-09 before closing that task.
 
 - Rerun the full CI (native, both Node versions, Node WASM, browser capture and end-to-end, packages, coverage).
 - Redo the P4-08 checks: compatibility corpus, populated database upgrades, restoration constraints, corrupt images and interrupted activation.

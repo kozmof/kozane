@@ -51,9 +51,6 @@ export interface ActionInputsV1 {
   "namespaces.rename": Envelope<NamespaceArgs, Input.NamedInput>;
   "namespaces.remove": Envelope<NamespaceArgs>;
   "namespaces.setDefault": Envelope<NamespaceArgs>;
-  "taskspaces.create": Envelope<NamespaceArgs, { name: string; scopeId: string }>;
-  "taskspaces.rename": Envelope<TargetArgs<"taskspaceId">, Input.NamedInput>;
-  "taskspaces.remove": Envelope<TargetArgs<"taskspaceId">>;
   "taskspaces.createFile": Envelope<TargetArgs<"taskspaceId">, { path: string }>;
   "taskspaces.saveFile": Envelope<
     TargetArgs<"taskspaceId">,
@@ -113,10 +110,6 @@ export const actionContractsV1 = Object.freeze({
   "namespaces.rename": "syncable",
   "namespaces.remove": "syncable",
   "namespaces.setDefault": "syncable",
-  // Lifecycle methods currently mix filesystem work and shared database writes.
-  "taskspaces.create": "local-only",
-  "taskspaces.rename": "local-only",
-  "taskspaces.remove": "local-only",
   "taskspaces.createFile": "local-only",
   "taskspaces.saveFile": "local-only",
   "taskspaces.createDirectory": "local-only",

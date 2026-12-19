@@ -16,7 +16,11 @@ import type { DB as CoreDB } from "../../../../../core/src/database.js";
 import { createTestDB } from "../../../test-utils/db.js";
 import { captureApplicationRows } from "../../../test-utils/action-tables.js";
 import { addNamespace } from "../../../db/api/namespace.js";
-import { addTaskspace, getAllTaskspaceLocalMetadata } from "../../../db/api/taskspace.js";
+import {
+  addTaskspace,
+  getAllTaskspaceLocalMetadata,
+  updateTaskspaceLocationInTx,
+} from "../../../db/api/taskspace.js";
 import { localFileOperationTable } from "../../../db/schema.js";
 import { _resetWorkspaceRootForTest } from "../../../db/internal/config.js";
 import { TASKSPACE_MARKER_FILE, taskspaceMarkerText } from "../../taskspace-marker.js";
@@ -24,7 +28,10 @@ import { contentHash } from "../local-file-operations.js";
 import { readTaskspaceFile } from "../taskspace-files.js";
 import { claimRecordedTaskspace } from "./claim.js";
 import { saveFile } from "./file.js";
-import { renameTaskspace } from "./mutate.js";
+import { journalTaskspaceDirectoryChange } from "./directory-operation.js";
+import { readDirectoryTaskspace } from "./directory-state.js";
+import { moveTaskspaceDirectory } from "../taskspace-directory.js";
+import { taskspaceLayoutPaths } from "../taskspace-layout-paths.js";
 import { recoverLocalClaim } from "./recover-claim.js";
 import { recoverFileOperation } from "./recover-file.js";
 import { recoverDirectoryOperation } from "./recover-directory.js";
@@ -106,8 +113,25 @@ async function pending(kind: Kind) {
                 .signature,
             },
           )
-        : renameTaskspace({ db }, { namespaceId, taskspaceId }, { name: "final" }),
-    ).rejects.toMatchObject({ status: 500 });
+        : journalTaskspaceDirectoryChange(
+            {
+              db,
+              root,
+              namespaceId,
+              original: (await readDirectoryTaskspace(db, taskspaceId))!,
+              request: { operation: "layout", targetPath: "tasks/final" },
+              recheck: async () => {},
+            },
+            () =>
+              moveTaskspaceDirectory({
+                workspaceRoot: root,
+                storedPath: path,
+                taskspaceId,
+                nextStored: "tasks/final",
+              }),
+            (tx, next) => updateTaskspaceLocationInTx({ db: tx, taskspaceId, path: next }),
+          ),
+    ).rejects.toMatchObject(kind === "directory" ? { phase: "confirm" } : { status: 500 });
   }
   await db.run(sql`DROP TRIGGER reject_confirmation`);
   const [operation] = await rows();
@@ -163,8 +187,13 @@ describe.each(["claim", "file", "directory"] as const)("%s recovery evidence", (
             writeFileSync(join(root, path, "original.txt"), "Later bytes");
           }
           if (kind === "directory") {
-            intent.name = "revised";
             intent.targetPath = "tasks/revised";
+            intent.paths = taskspaceLayoutPaths(
+              root,
+              path,
+              intent.targetPath,
+              operation.taskspaceId,
+            );
             renameSync(join(root, "tasks", "final"), join(root, "tasks", "revised"));
           }
           await db.update(localFileOperationTable).set({ intent: JSON.stringify(intent) });

@@ -2,13 +2,14 @@
 import { lstatSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import type { DB } from "../../db/database.js";
-import { getTaskspace, updateTaskspace } from "../../db/api/taskspace.js";
+import { updateTaskspace } from "../../db/api/taskspace.js";
+import { readDirectoryTaskspace } from "../../lib/server/taskspace-service/directory-state.js";
+import { readTaskspaceAttachments } from "../../lib/server/taskspace-service/attachment.js";
 import {
   enclosingTaskspaceDirs,
   holdsOtherTaskspaces,
   moveTaskspaceDirectory,
 } from "../../lib/server/taskspace-directory.js";
-import { getAllTaskspaces } from "../../db/api/taskspace.js";
 import { errorCode, isStrictlyInside, sameEntry } from "../../lib/server/fs-paths.js";
 import { TaskspaceFilesError } from "../../lib/server/taskspace-files.js";
 import { taskspaceLayoutPaths } from "../../lib/server/taskspace-layout-paths.js";
@@ -34,7 +35,7 @@ async function moveLayoutDirectory(
   move: LayoutMove,
   pendingOwnedByBatch: ReadonlySet<string>,
 ) {
-  const original = await getTaskspace({ db, taskspaceId: move.taskspaceId });
+  const original = await readDirectoryTaskspace(db, move.taskspaceId);
   if (
     !original ||
     !original.namespaceId ||
@@ -78,7 +79,7 @@ async function moveLayoutDirectory(
       request: { operation: "layout", targetPath: destination },
       pendingOwnedByBatch,
       recheck: async () => {
-        if (holdsOtherTaskspaces(root, original, await getAllTaskspaces({ db })))
+        if (holdsOtherTaskspaces(root, original, await readTaskspaceAttachments(db)))
           throw new TaskspaceFilesError("stale", "Taskspace directory now holds another taskspace");
       },
     },

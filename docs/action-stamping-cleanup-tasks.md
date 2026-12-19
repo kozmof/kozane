@@ -3,16 +3,20 @@
 Complete CL-01 through CL-09 before opening the stamping and restoration PR
 (PR-02 in the [completion checklist](action-stamping-tasks.md)). The
 [merge plan](action-stamping-merge-plan.en.md) defines the scope and rationale.
-CL-01 is in progress. All cleanup tasks remain open. Earlier phase 1–5 evidence
-does not establish completion of this cleanup.
+CL-01 is complete. CL-02 through CL-09 remain open. Earlier phase 1–5 evidence
+does not establish completion of the remaining cleanup.
 
 Follow the order below. Keep task IDs stable and add evidence links when closing
 a task. Preserve supported database upgrades, exact restoration and filesystem
 recovery throughout the cleanup.
 
+Run focused local checks as each task changes behavior. The user will run full CI
+after cleanup implementation and local verification are complete. Keep CL-09 open
+until the final CI evidence is recorded.
+
 ## Remove compatibility and duplicate paths
 
-- [ ] CL-01 Remove old-client compatibility. Remove the combined taskspace rename
+- [x] CL-01 Remove old-client compatibility. Remove the combined taskspace rename
   `PATCH`, directory movement in `renameTaskspace`, its legacy combined journal
   and recovery, `managed-taskspace-rename-action.ts`, and V1 local-only lifecycle
   handlers. Remove the read-only fallback and HTTP error mappings after checking
@@ -21,19 +25,44 @@ recovery throughout the cleanup.
   release notes. Preserve the filesystem recovery and legacy layout handling
   listed in [what stays](action-stamping-merge-plan.en.md#6-what-stays).
 
-  The first batch removes the page-data fallback and duplicate-name status 400
+  The first batch (`9193e465`) removes the page-data fallback and duplicate-name status 400
   overrides. [Client selection checks](../packages/kozane/src/lib/client-session.test.ts)
   cover explicit metadata and embedded-data precedence.
   [Loader checks](../packages/kozane/src/lib/server/page-client.test.ts) cover live
   read-only servers and static exports. [HTTP adapter checks](../packages/kozane/src/lib/server/http/api-handler.test.ts)
   and the [client mutation contract suite](../packages/client/tests/client/mutation-contract.test.ts)
   cover status 409 and the conflict code. The [release note](../.changeset/require-explicit-page-client-metadata.md)
-  records these integration changes. Combined rename removal, V1 lifecycle removal,
-  the CLI layout decision and the client breaking-change release note remain open.
+  records these integration changes.
 
   First-batch validation passed with 435 tests across 20 focused Vitest suites,
   `pnpm check` (no errors or warnings), `pnpm exec oxlint` and `git diff --check`.
-  This evidence covers the first batch and does not close CL-01 or replace CL-09.
+  This evidence covers the first batch.
+
+  The second batch removes the combined rename endpoint, its journal and recovery
+  branches, both obsolete rename wrappers and V1 local-only lifecycle declarations.
+  Shared lifecycle handlers remain in versions 2–8 until CL-05. The
+  [contract checks](../packages/kozane/src/db/api/action-taskspace-v2.test.ts)
+  verify refusal of removed V1 kinds. The [route checks](../packages/kozane/src/routes/[namespaceId]/api/taskspaces/[taskspaceId]/server.test.ts)
+  retain deletion capture and rollback coverage. [Directory checks](../packages/kozane/src/lib/server/taskspace-service/directory-operation.test.ts)
+  and [recovery checks](../packages/kozane/src/lib/server/taskspace-service/recover-directory.test.ts)
+  cover layout and removal, including refusal of obsolete intents without changing
+  files or evidence. The fixed capture inventory retains its 87 remaining suites.
+
+  CLI layout movement through `kozane doctor --fix` is sufficient for this PR.
+  The UI changes labels only. [CLI layout checks](../packages/kozane/src/cli/lib/taskspace-layout-journal.test.ts)
+  cover complete path plans and preserve large integer, REAL, text and blob
+  observations through interrupted confirmation recovery. Layout readers omit
+  unnecessary timestamps. The [breaking-change release note](../.changeset/remove-combined-taskspace-renames.md)
+  covers the client endpoint and core contract changes. File recovery, managed
+  deletion and legacy layout handling remain supported.
+
+  Second-batch validation passed with 702 tests across 23 focused suites, followed
+  by 116 route and recovery checks, 44 CLI layout checks and 24 source/spec audit
+  checks. Both inventory runner suites passed all 13 checks. Final `pnpm check`
+  reported no errors or warnings, and lint and whitespace checks passed.
+  The full native gate remains incomplete after a worker `EPIPE` on the first
+  attempt. The isolated retry passed 20 suites before stalling and was stopped.
+  Full native, WASM, browser and CI validation remain required by CL-09.
 - [ ] CL-02 Remove managed-host opt-in branches. Remove optional `recording?`
   arguments and unrecorded managed write paths. Keep the explicit
   `@kozane/core/actions` boundary for portable embeddings that supply trusted

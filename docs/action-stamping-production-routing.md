@@ -68,7 +68,7 @@ local completion callbacks.
 
 Versions 2–8 replay taskspace lifecycle intents through shared database services.
 Those handlers refuse local paths and observation fields and do not import host
-filesystem code. Version 1 retains its historical local-only lifecycle declarations.
+filesystem code. Version 1 no longer declares taskspace lifecycle kinds.
 All versions keep file operations local-only. Generic roots, compositions and named
 child dispatch refuse those declarations before invoking their recovery handlers.
 
@@ -81,10 +81,11 @@ that preserves destination-local evidence. The
 verify that another device receives no source directory attachments, uploads,
 pending operations or local authority.
 
-Native production checks also cover file work between shared roots and recovery
-after a directory move succeeds but captured confirmation cannot commit. The moved
-files and pending journal survive. Explicit recovery captures the shared change
-once and acknowledges later retries without adding another root.
+Native production checks cover separate label, file and layout operations between
+shared roots. Layout changes and recovery preserve shared labels and timestamps.
+Managed deletion captures a shared removal root. If its confirmation cannot commit,
+pending evidence survives the completed disk deletion. Explicit recovery captures
+the shared removal once and acknowledges later retries without another root.
 
 ## Completion checkpoint
 

@@ -175,7 +175,7 @@
   {
     "path": "lib/server/taskspace-service/mutate.ts",
     "boundary": "taskspace",
-    "capabilities": ["removeTaskspaceDirectory", "renameTaskspaceDirectory"]
+    "capabilities": ["removeTaskspaceDirectory"]
   },
   {
     "path": "lib/server/treemap-snapshot.ts",

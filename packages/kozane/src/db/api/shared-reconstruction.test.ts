@@ -371,9 +371,6 @@ it("reconstructs real captured cascades without changing source rows, local path
     throw new Error("Unexpected filesystem recovery");
   };
   const registry = createServiceActionRegistryV1({
-    "taskspaces.create": { recover },
-    "taskspaces.rename": { recover },
-    "taskspaces.remove": { recover },
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },

@@ -1,4 +1,3 @@
-import { prepareManagedTaskspaceRenameAction } from "../../../db/managed-taskspace-rename-action.js";
 import { prepareManagedTaskspaceRemovalAction } from "../../../db/managed-taskspace-removal-action.js";
 import { createServiceContext } from "../../../db/database.js";
 /** Finish verified database publication after completed directory work. Never repeat disk work. */
@@ -23,7 +22,6 @@ type Operation = typeof localFileOperationTable.$inferSelect;
 type Before = DirectorySnapshot;
 type Intent = { before: Before } & (
   | { operation: "remove" }
-  | { operation: "move"; name: string; targetPath: string }
   | { operation: "layout"; targetPath: string }
 );
 
@@ -80,9 +78,6 @@ function recoveryIntent(operation: Operation): Intent | null {
     switch (intent.operation) {
       case "remove":
         return intent as Intent;
-      case "move":
-        if (typeof intent.name !== "string") return null;
-      // fall through: both move forms require a recorded destination.
       case "layout":
         return typeof intent.targetPath === "string" ? (intent as Intent) : null;
       default:
@@ -174,7 +169,12 @@ async function publishRecovery(
   if (issue !== null) throw new Error(`Directory operation cannot be confirmed: ${issue}`);
   return { operation: confirmed, status: "confirmed" as const, reason: null, intent };
 }
-async function recoverSharedChange(db: DB, root: string, operationId: string, reviewed: Operation) {
+async function recoverSharedRemoval(
+  db: DB,
+  root: string,
+  operationId: string,
+  reviewed: Operation,
+) {
   const preview = await withReadTx(db, async (tx) => {
     await requireReviewedRecovery(tx, reviewed);
     return inspect(tx, root, operationId);
@@ -183,9 +183,7 @@ async function recoverSharedChange(db: DB, root: string, operationId: string, re
   if (preview.status === "blocked")
     throw Error(`Directory operation cannot be confirmed: ${preview.reason}`);
   const sharedOperation = preview.intent.operation;
-  if (sharedOperation === "layout") throw Error("Layout recovery does not change shared labels");
-  const renameBody =
-    preview.intent.operation === "move" ? { name: preview.intent.name } : undefined;
+  if (sharedOperation !== "remove") throw Error("Shared recovery requires directory removal");
   const concurrentConfirmation = Error("Directory work was concurrently confirmed");
   let alreadyConfirmed:
     | Extract<Awaited<ReturnType<typeof inspect>>, { status: "already-confirmed" }>
@@ -221,19 +219,6 @@ async function recoverSharedChange(db: DB, root: string, operationId: string, re
         const { operation, intent, attachment } = prepared!;
         const expectedShared = { ...intent.before },
           expectedAttachment = { ...attachment };
-        if (intent.operation === "move") {
-          await updateTaskspaceLocationInTx({
-            db: tx,
-            taskspaceId: operation.taskspaceId,
-            path: intent.targetPath,
-          });
-          expectedShared.name = intent.name;
-          expectedShared.path = intent.targetPath;
-          expectedAttachment.path = intent.targetPath;
-          const changed = await readDirectorySnapshot(tx, operation.taskspaceId);
-          if (!changed) throw Error("Taskspace disappeared during directory recovery");
-          expectedShared.updatedAt = changed.updatedAt;
-        }
         response = await publishRecovery(
           tx,
           root,
@@ -244,11 +229,7 @@ async function recoverSharedChange(db: DB, root: string, operationId: string, re
         );
       },
     };
-    await (
-      sharedOperation === "remove"
-        ? prepareManagedTaskspaceRemovalAction(sharedOptions)
-        : prepareManagedTaskspaceRenameAction({ ...sharedOptions, body: renameBody! })
-    )();
+    await prepareManagedTaskspaceRemovalAction(sharedOptions)();
   } catch (cause) {
     if (cause === concurrentConfirmation && alreadyConfirmed) return alreadyConfirmed;
     throw cause;
@@ -273,11 +254,8 @@ export async function recoverDirectoryOperation(
   if (!reviewed) throw new Error("Local directory operation not found");
   return oneAtATime(reviewed.taskspaceId, () => {
     const reviewedIntent = recoveryIntent(reviewed);
-    if (
-      reviewed.kind === "taskspace.directory" &&
-      (reviewedIntent?.operation === "remove" || reviewedIntent?.operation === "move")
-    )
-      return recoverSharedChange(db, root, operationId, reviewed);
+    if (reviewed.kind === "taskspace.directory" && reviewedIntent?.operation === "remove")
+      return recoverSharedRemoval(db, root, operationId, reviewed);
     return withTx(db, async (tx) => {
       await requireReviewedRecovery(tx, reviewed);
       const current = await inspect(tx, root, operationId);
@@ -290,8 +268,6 @@ export async function recoverDirectoryOperation(
       const expectedShared = { ...intent.before };
       const expectedAttachment = { ...beforeAttachment };
       switch (intent.operation) {
-        case "move":
-          throw Error("Move recovery requires its prepared action");
         case "layout":
           await updateTaskspaceLocationInTx({
             db: tx,

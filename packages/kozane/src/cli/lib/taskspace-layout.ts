@@ -13,7 +13,7 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { getAllNamespaces } from "../../db/api/namespace.js";
-import { getAllTaskspaces } from "../../db/api/taskspace.js";
+import { readTaskspacePlacements } from "../../lib/server/taskspace-service/attachment.js";
 import type { DB } from "../../db/tx.js";
 import { DEFAULT_TASKSPACE_DIR } from "../../lib/constants.js";
 import { errorMessage } from "../../lib/error-message.js";
@@ -152,7 +152,7 @@ export async function planTaskspaceLayout(
       folders,
     });
 
-  const taskspaces = await getAllTaskspaces({ db });
+  const taskspaces = await readTaskspacePlacements(db);
   for (const taskspace of taskspaces) {
     const { id, name, path, pathKind, namespaceId } = taskspace;
     if (!path || pathKind !== "workspace_relative" || !namespaceId) continue;

@@ -1,8 +1,6 @@
-import { prepareManagedTaskspaceRenameAction } from "../../../db/managed-taskspace-rename-action.js";
-import { prepareInput, validation } from "@kozane/core/services";
 import { prepareManagedTaskspaceRemovalAction } from "../../../db/managed-taskspace-removal-action.js";
 import { createServiceContext } from "../../../db/database.js";
-import { join, dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { withReadTx, type DB, type ReadTx, type Tx } from "../../../db/database.js";
 import { getNamespace } from "../../../db/api/namespace.js";
 import { directoryEvidence, type DirectoryIdentity } from "../taskspace-directory-operations.js";
@@ -47,16 +45,11 @@ export async function journalTaskspaceDirectoryChange<T, R>(
     namespaceId: string;
     root: string;
     original: Snapshot;
-    request:
-      | { operation: "remove" }
-      | { operation: "move"; name: string }
-      | { operation: "layout"; targetPath: string };
+    request: { operation: "remove" } | { operation: "layout"; targetPath: string };
     recheck: () => Promise<void>;
     pendingOwnedByBatch?: ReadonlySet<string>;
     /** The prepared root deletes shared identity. The commit callback publishes the host reply. */
     sharedRemoval?: boolean;
-    /** The prepared root changes the label. The commit callback publishes only local state. */
-    sharedRename?: { readonly name: string };
   },
   change: (identity: Readonly<DirectoryIdentity>) => T | Promise<T>,
   commit: (tx: Tx, result: T) => R | Promise<R>,
@@ -64,19 +57,8 @@ export async function journalTaskspaceDirectoryChange<T, R>(
   const { db, namespaceId, root, recheck, sharedRemoval } = input;
   const original = Object.freeze(taskspaceDirectorySnapshot(input.original));
   const request = Object.freeze({ ...input.request });
-  const requestedRename = input.sharedRename;
-  const sharedRename = requestedRename === undefined ? undefined : prepareInput(requestedRename);
-  if (
-    sharedRename !== undefined &&
-    (!sharedRename ||
-      Array.isArray(sharedRename) ||
-      sharedRemoval ||
-      request.operation !== "move" ||
-      Object.keys(sharedRename).length !== 1 ||
-      validation.requireBoundedName(sharedRename) !== request.name)
-  )
-    throw Error("Shared rename requires a matching directory move request");
-  const sharedChange = sharedRemoval || sharedRename !== undefined;
+  if (request.operation !== "remove" && request.operation !== "layout")
+    throw new TypeError("Unsupported taskspace directory operation");
   const pendingOwnedByBatch = new Set(input.pendingOwnedByBatch);
   if (sharedRemoval && request.operation !== "remove")
     throw Error("Shared removal requires a directory removal request");
@@ -107,7 +89,6 @@ export async function journalTaskspaceDirectoryChange<T, R>(
     ...request,
     before: original,
     directory: identity,
-    ...(request.operation === "move" && { targetPath: join(dirname(path), request.name) }),
     ...(request.operation === "layout" && {
       paths: taskspaceLayoutPaths(root, path, request.targetPath, original.id),
     }),
@@ -123,12 +104,7 @@ export async function journalTaskspaceDirectoryChange<T, R>(
   });
   const preparePublication = async (tx: Tx) => {
     await guard(tx, namespaceId, original);
-    const target =
-      request.operation === "layout"
-        ? request.targetPath
-        : request.operation === "move"
-          ? join(dirname(path), request.name)
-          : path;
+    const target = request.operation === "layout" ? request.targetPath : path;
     const current = directoryEvidence(root, target, original.id);
     if (
       request.operation === "remove"
@@ -156,19 +132,13 @@ export async function journalTaskspaceDirectoryChange<T, R>(
       return change(identity);
     },
     async (tx, result) => {
-      const { target, attachment } = sharedChange ? preparedChange! : await preparePublication(tx);
+      const { target, attachment } = sharedRemoval ? preparedChange! : await preparePublication(tx);
       const response = await commit(tx, result);
       const expected = { ...original };
       const expectedAttachment = { ...attachment };
       if (request.operation !== "remove") {
         expected.path = target;
         expectedAttachment.path = target;
-        if (request.operation === "move") {
-          expected.name = request.name;
-          const changed = await readDirectorySnapshot(tx, original.id);
-          if (!changed) throw new Error("Taskspace disappeared during directory publication");
-          expected.updatedAt = changed.updatedAt;
-        }
       }
       return { response, expected, attachment: expectedAttachment };
     },
@@ -202,7 +172,7 @@ export async function journalTaskspaceDirectoryChange<T, R>(
           `Directory outcome changed before commit: ${observation}`,
         );
     },
-    sharedChange
+    sharedRemoval
       ? async (prepare, publish) => {
           let publication: Awaited<ReturnType<typeof publish>> | undefined;
           const sharedOptions = {
@@ -218,11 +188,7 @@ export async function journalTaskspaceDirectoryChange<T, R>(
               publication = await publish(tx);
             },
           };
-          await (
-            sharedRemoval
-              ? prepareManagedTaskspaceRemovalAction(sharedOptions)
-              : prepareManagedTaskspaceRenameAction({ ...sharedOptions, body: sharedRename! })
-          )();
+          await prepareManagedTaskspaceRemovalAction(sharedOptions)();
           return publication!;
         }
       : undefined,

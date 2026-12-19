@@ -108,6 +108,10 @@ the workspace.
 A board shows the scopes and taskspaces associated with its namespace, along with
 any that have not been assigned to a namespace.
 
+Changing a taskspace label keeps its directory in place. Run `kozane doctor` to
+inspect directories outside the configured layout and `kozane doctor --fix` to
+move directories Kozane owns into that layout.
+
 ### Remote login
 
 For a browser on another device, open `https://your-proxy/`. Any unauthenticated

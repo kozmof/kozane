@@ -1,3 +1,7 @@
+import { journalTaskspaceDirectoryChange } from "./taskspace-service/directory-operation.js";
+import { readDirectoryTaskspace } from "./taskspace-service/directory-state.js";
+import { moveTaskspaceDirectory } from "./taskspace-directory.js";
+import { updateTaskspaceLocationInTx } from "../../db/api/taskspace.js";
 import { afterEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,7 +37,7 @@ import { prepareTaskspaceLabelAction } from "../../db/taskspace-label-action.js"
 import { renameTaskspaceLabel } from "./taskspace-service/label.js";
 import { localFileOperationTable, localAssetManifestTable } from "../../db/schema.js";
 import { claimRecordedTaskspace, TaskspaceClaimError } from "./taskspace-service/claim.js";
-import { renameTaskspace, removeTaskspace } from "./taskspace-service/mutate.js";
+import { removeTaskspace } from "./taskspace-service/mutate.js";
 import { createDirectory } from "./taskspace-service/files.js";
 import { recoverDirectoryOperation } from "./taskspace-service/recover-directory.js";
 import { _resetWorkspaceRootForTest } from "../../db/internal/config.js";
@@ -604,7 +608,7 @@ it("captures the HTTP label-only path, preserves its attachment and rolls back r
   expect(await rows(f.db, sql`SELECT name FROM taskspace WHERE id=${id}`)).toEqual([["Retried"]]);
 });
 
-it("separates enrolled file work from captured directory rename and removal roots", async () => {
+it("separates enrolled file and layout work from captured label and removal roots", async () => {
   const f = await fixture();
   await fs.writeFile(
     join(f.root, ".kozane", "config.json"),
@@ -627,7 +631,30 @@ it("separates enrolled file work from captured directory rename and removal root
       ["taskspace.file", "confirmed"],
     ],
   );
-  await renameTaskspace({ db: f.db }, params, { name: "Renamed" });
+  await renameTaskspaceLabel({ db: f.db }, params, { name: "Renamed" });
+  expect(await rows(f.db, sql`SELECT path FROM taskspace_local WHERE taskspace_id=${id}`)).toEqual([
+    ["claimed"],
+  ]);
+  const labelled = await rows(f.db, sql`SELECT * FROM action ORDER BY seq`);
+  await journalTaskspaceDirectoryChange(
+    {
+      db: f.db,
+      root: f.root,
+      namespaceId: ns.id,
+      original: (await readDirectoryTaskspace(f.db, id))!,
+      request: { operation: "layout", targetPath: "Renamed" },
+      recheck: async () => {},
+    },
+    () =>
+      moveTaskspaceDirectory({
+        workspaceRoot: f.root,
+        storedPath: "claimed",
+        taskspaceId: id,
+        nextStored: "Renamed",
+      }),
+    (tx, next) => updateTaskspaceLocationInTx({ db: tx, taskspaceId: id, path: next }),
+  );
+  expect(await rows(f.db, sql`SELECT * FROM action ORDER BY seq`)).toEqual(labelled);
   expect((await fs.lstat(join(f.root, "Renamed", "notes"))).isDirectory()).toBe(true);
   expect(await rows(f.db, sql`SELECT name FROM taskspace WHERE id=${id}`)).toEqual([["Renamed"]]);
   await removeTaskspace({ db: f.db }, params);
@@ -659,7 +686,7 @@ it("separates enrolled file work from captured directory rename and removal root
   expect(await rows(f.db, sql`SELECT 1 FROM action_capture_scope`)).toEqual([]);
 });
 
-it("retains moved files and pending local evidence after captured rename commit failure and recovers once", async () => {
+it("retains pending local evidence after captured removal commit failure and recovers once", async () => {
   const f = await fixture();
   await fs.writeFile(
     join(f.root, ".kozane", "config.json"),
@@ -679,20 +706,20 @@ it("retains moved files and pending local evidence after captured rename commit 
     write: (operation) =>
       withTx(f.db, async (tx) => {
         const result = await operation(tx as unknown as DatabaseHandle);
-        if ((await tx.values(sql`SELECT 1 FROM action WHERE kind='taskspaces.rename'`)).length)
+        if ((await tx.values(sql`SELECT 1 FROM action WHERE kind='taskspaces.remove'`)).length)
           throw failure;
         return result;
       }),
   });
   bindEnrolledServiceActions(proxy, serviceWorkspaceFile(f.db)!);
   await expect(
-    renameTaskspace({ db: proxy }, { namespaceId: ns.id, taskspaceId: id }, { name: "Renamed" }),
+    removeTaskspace({ db: proxy }, { namespaceId: ns.id, taskspaceId: id }),
   ).rejects.toThrow("needs recovery");
   expect(await rows(f.db, sql`SELECT * FROM action ORDER BY seq`)).toEqual(history);
   expect(await rows(f.db, sql`SELECT name FROM taskspace WHERE id=${id}`)).toEqual([
     ["Exact label"],
   ]);
-  expect((await fs.lstat(join(f.root, "Renamed", TASKSPACE_MARKER_FILE))).isFile()).toBe(true);
+  await expect(fs.lstat(join(f.root, "claimed"))).rejects.toMatchObject({ code: "ENOENT" });
   const [[operationId]] = await rows(
     f.db,
     sql`SELECT id FROM local_file_operation WHERE state='pending'`,
@@ -705,11 +732,11 @@ it("retains moved files and pending local evidence after captured rename commit 
     "already-confirmed",
   );
   expect(await rows(f.db, sql`SELECT * FROM action ORDER BY seq`)).toEqual(restored);
-  expect(await rows(f.db, sql`SELECT name FROM taskspace WHERE id=${id}`)).toEqual([["Renamed"]]);
+  expect(await rows(f.db, sql`SELECT name FROM taskspace WHERE id=${id}`)).toEqual([]);
   expect(await rows(f.db, sql`SELECT path FROM taskspace_local WHERE taskspace_id=${id}`)).toEqual([
-    ["Renamed"],
+    ["claimed"],
   ]);
-  expect(await rows(f.db, sql`SELECT 1 FROM action WHERE kind='taskspaces.rename'`)).toHaveLength(
+  expect(await rows(f.db, sql`SELECT 1 FROM action WHERE kind='taskspaces.remove'`)).toHaveLength(
     1,
   );
 }, 30_000);

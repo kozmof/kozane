@@ -85,12 +85,10 @@ handlers refer to `packages/core/src/actions`.
 | `taskspaces.renameEntry`     | 1             | namespaceId, taskspaceId       | `{path, name}`                 | local-only  | Explicit host registration using `recoverFileOperation` |
 | `taskspaces.removeEntry`     | 1             | namespaceId, taskspaceId, path | none                           | local-only  | Explicit host registration using `recoverFileOperation` |
 
-The version 1 lifecycle kinds `taskspaces.create`, `taskspaces.rename` and
-`taskspaces.remove` remain local-only. Their historical recovery registrations
-use the host's `recoverLocalClaim` for creation and `recoverDirectoryOperation`
-for managed rename or removal. Version 2 changes those three kinds to shared
-database replay without changing version 1. Later versions add kinds without reinterpreting older
-contracts. `system.compose` always uses its own version's eligibility map.
+Version 1 no longer declares taskspace creation, rename or removal. CL-01 removed
+those unreleased local-only lifecycle kinds and their host registrations. Versions
+2–8 provide shared database lifecycle operations. File operations remain local-only
+in every version. `system.compose` uses its own version's eligibility map.
 
 Version 8 keeps version 7's envelopes and eligibility. It changes `cards.move`
 allocation paths to include the destination namespace and exact source name.

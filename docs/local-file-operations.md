@@ -4,8 +4,8 @@ Migration `0021_local_file_operation` adds a device-local journal. Its first
 supported operation is `taskspace.claim`, version 1, used by HTTP and CLI taskspace
 creation. Migration `0022_taskspace_file_operations` adds `taskspace.file`, version
 1, for the five file mutation methods. Migration `0023_taskspace_directory_operations`
-adds `taskspace.directory`, version 1, for managed directory removal and the legacy
-combined rename endpoint. Migration `0024_local_operation_abandonment` adds durable
+adds `taskspace.directory`, version 1, for managed directory removal and layout
+moves. CL-01 removed the former combined label-and-directory rename operation. Migration `0024_local_operation_abandonment` adds durable
 abandonment metadata. CLI layout moves now use directory intents that include
 all planned paths.
 
@@ -223,29 +223,35 @@ A separately committed attachment change stays intact when final verification
 refuses confirmation. The host reports that recovery is needed and keeps pending
 evidence without repeating file callbacks.
 
-Managed directory removal and legacy combined rename commit intent before changing
+Managed directory removal and CLI layout moves commit intent before changing
 disk. Their intent retains the original shared fields and attachment, the exact
-marker hash and directory device and inode IDs. Moves also record the new label
-and destination. Device and inode IDs are decimal strings so identity checks
+marker hash and directory device and inode IDs. Layout moves also record the
+complete source, temporary and destination path plan. Device and inode IDs are decimal strings so identity checks
 preserve their full values.
 
 The host rechecks shared fields, attachment, management rules, directory identity
 and marker before invoking the filesystem callback. It repeats shared record and
 attachment checks in the final transaction. That transaction commits shared
-deletion or label changes, any attachment update and journal confirmation together.
+deletion or a local layout attachment update with journal confirmation. Layout
+changes preserve shared labels and timestamps.
 A concurrent edit prevents the final transaction from overwriting newer state.
 Local observation timestamps remain unchanged.
 
-Legacy HTTP rename and removal read shared fields and attachment paths without
+Managed HTTP removal reads shared fields and attachment paths without
 decoding local observations. Directory nesting checks read only taskspace IDs and
 paths, so unrelated shared timestamps also stay opaque. Database context and
 routing are captured before waiting for other taskspace work. Version 1 directory
 intents still require representable shared timestamps for the taskspace being
 moved or removed.
 
-If the final transaction fails, the completed move or removal remains on disk and
-the intent stays pending. The legacy rename endpoint no longer moves a directory
-back automatically after a database failure. Partial deletion retains the marker
+CLI layout planning reads names, namespace placement and paths without decoding
+shared or local timestamps. Layout execution reads the selected shared snapshot
+and local path, and checks nesting through identities and paths only. Opaque
+observations and unrelated taskspace timestamps remain unchanged.
+
+If the final transaction fails, the completed layout move or removal remains on
+disk and the intent stays pending. Layout repair does not move a directory back
+automatically after a database failure. Partial deletion retains the marker
 when the existing filesystem helper can do so. A matching marker does not prove
 that all original contents survived a partial deletion.
 
@@ -286,7 +292,7 @@ Known collisions discovered before intent creation require no filesystem callbac
 
 `taskspace recover <operationId>` also previews completed directory mutations.
 Applying recovery requires the original shared fields and attachment to match
-the recorded snapshot. The invoking namespace must still exist. A move or layout
+the recorded snapshot. The invoking namespace must still exist. A layout
 operation requires the exact recorded directory and marker at its destination.
 A removal requires the source to be absent. Source-only, intermediate, ambiguous
 or unsafe disk states block recovery.
@@ -299,13 +305,14 @@ owned directories block confirmation. Refusal preserves both completed moves and
 newer independent work. After reviewing and resolving the conflicting path,
 retry explicit confirmation without repeating the move.
 
-`--apply` commits the recorded label and attachment change, layout attachment
-change or shared deletion with journal confirmation in one transaction. Deletion
+`--apply` commits the layout attachment change or shared deletion with journal
+confirmation in one transaction. Deletion
 clears linked card references and retains local metadata. Recovery preserves
 creation and local observation timestamps. Layout recovery preserves all shared
 fields. It never moves, removes, creates or restores files. Concurrent attempts
 serialize on the taskspace queue, and a failed confirmation rolls back database
-changes while retaining pending evidence.
+changes while retaining pending evidence. Removed combined rename intents are
+refused without changing their evidence or files.
 
 Live directory confirmation and explicit recovery share published-state checks.
 Before committing, the host verifies the final journal receipt, namespace, shared

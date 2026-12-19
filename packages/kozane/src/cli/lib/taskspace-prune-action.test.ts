@@ -399,17 +399,9 @@ it.each(["enter", "leave", "complete"] as const)(
   },
 );
 it("keeps contracts 1–4 pinned and selects version 5 only on schema 39", () => {
-  const handlers = recovery(),
-    recover = async () => {
-      throw Error("Unexpected recovery");
-    };
+  const handlers = recovery();
   const older = [
-      createServiceActionRegistryV1({
-        ...handlers,
-        "taskspaces.create": { recover },
-        "taskspaces.rename": { recover },
-        "taskspaces.remove": { recover },
-      }),
+      createServiceActionRegistryV1(handlers),
       createServiceActionRegistryV2(handlers),
       createServiceActionRegistryV3(handlers),
       createServiceActionRegistryV4(handlers),

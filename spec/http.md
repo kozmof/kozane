@@ -276,11 +276,11 @@ member is dissolved.
 
 Create a partition. Body: `name`. Return `{ id }`.
 
-`400` for a duplicate name within the namespace. `404` when the namespace does not exist.
+`409` for a duplicate name within the namespace. `404` when the namespace does not exist.
 
 ### `PATCH /[namespaceId]/api/partitions/[partitionId]`
 
-Rename a partition. Body: `name`. `404` when it is not this namespace's, `400` for a
+Rename a partition. Body: `name`. `404` when it is not this namespace's, `409` for a
 duplicate name.
 
 ### `DELETE /[namespaceId]/api/partitions/[partitionId]`
@@ -298,7 +298,7 @@ namespace's.
 Create a layer at the top of the stack. Body: `name`. Return `{ id, name, position,
 isDefault: false }`.
 
-`400` for a duplicate name within the namespace. `404` when the namespace does not exist.
+`409` for a duplicate name within the namespace. `404` when the namespace does not exist.
 
 ### `PATCH /[namespaceId]/api/layers`
 
@@ -310,7 +310,7 @@ matches the namespace's layers. A reload fixes that last case, and the error say
 
 ### `PATCH /[namespaceId]/api/layers/[layerId]`
 
-Rename a layer. Body: `name`. `404` when it is not this namespace's, `400` for a duplicate
+Rename a layer. Body: `name`. `404` when it is not this namespace's, `409` for a duplicate
 name.
 
 ### `DELETE /[namespaceId]/api/layers/[layerId]`
@@ -491,35 +491,6 @@ creation removes the new shared record only while its original fields, journal
 evidence and absence of local metadata and linked cards still match. See
 [local filesystem operation records](../docs/local-file-operations.md).
 
-### `PATCH /[namespaceId]/api/taskspaces/[taskspaceId]`
-
-Rename a taskspace. Body requires `name`. Return `{ id, name, path, pathKind }`.
-
-A managed directory is renamed on disk too. It must meet all these conditions.
-
-- Its path is workspace-relative.
-- It sits directly in `taskspace.defaultDir`, in a current namespace folder there,
-  or directly in a `taskspace.namespacePaths` directory.
-- Its `.taskspace.json` identifies this taskspace with `ownsDirectory: true`.
-- It contains no other taskspace.
-
-Managed directory names follow the creation rules. Other taskspaces change only their
-label. These include directories chosen with `kozane taskspace create --dir`, missing
-directories, symlinks, files, and directories holding another taskspace. Directories in
-a former namespace folder also change only their label after a namespace rename.
-
-Return 400 for an invalid name, 404 for a taskspace not on this board, and 409 when the new
-directory name is taken.
-
-Managed moves verify the final shared record, attachment and directory evidence
-after confirmation triggers finish. Failed publication returns 500 with a recovery
-message, restores prior database state and keeps the completed disk move pending.
-Run `kozane doctor` before repeating the change.
-
-Local observations retain their exact SQL values. Directory nesting checks do not
-read shared or local timestamps from other taskspaces. Database context and
-routing are captured before waiting for other taskspace changes.
-
 ### `PATCH /[namespaceId]/api/taskspaces/[taskspaceId]/label`
 
 Change the shared label without moving a directory. Body requires exactly
@@ -537,9 +508,20 @@ visible in every existing namespace. Return 400 for invalid input and 404 for an
 unknown namespace or a taskspace outside this board. A failed write or reply read
 rolls back the label change.
 
+Directory movement uses `kozane doctor --fix` to apply the configured layout. The
+former combined label-and-directory PATCH endpoint has been removed.
+
 ### `DELETE /[namespaceId]/api/taskspaces/[taskspaceId]`
 
-Delete a taskspace. A managed directory, as for PATCH, is deleted with everything in it.
+Delete a taskspace. Delete its managed directory with everything in it when all
+these conditions hold.
+
+- Its path is workspace-relative.
+- It sits directly in `taskspace.defaultDir`, in a current namespace folder there,
+  or directly in a `taskspace.namespacePaths` directory.
+- Its `.taskspace.json` identifies this taskspace with `ownsDirectory: true`.
+- It contains no other taskspace.
+
 Other directories stay on disk with a `kept` result. This also applies to symlinks,
 files, and directories holding another taskspace. Directory contents are deleted before the
 `.taskspace.json` marker so a failure preserves the record and allows a retry.

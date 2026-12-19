@@ -531,15 +531,9 @@ it("keeps an existing identity and retained metadata after a duplicate refusal",
   await f.history!.verify();
 });
 it("keeps contracts 1–5 unchanged and pins version 6 to schema 39", () => {
-  const handlers = recovery(),
-    recover = async () => {};
+  const handlers = recovery();
   const older = [
-      createServiceActionRegistryV1({
-        ...handlers,
-        "taskspaces.create": { recover },
-        "taskspaces.rename": { recover },
-        "taskspaces.remove": { recover },
-      }),
+      createServiceActionRegistryV1(handlers),
       createServiceActionRegistryV2(handlers),
       createServiceActionRegistryV3(handlers),
       createServiceActionRegistryV4(handlers),

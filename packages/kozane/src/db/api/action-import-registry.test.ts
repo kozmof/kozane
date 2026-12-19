@@ -116,12 +116,7 @@ async function fixture(
   } satisfies LocalRecoveryHandlersV3;
   const registry = createServiceActionRegistryV3(recovery);
   const v2 = createServiceActionRegistryV2(recovery);
-  const v1 = createServiceActionRegistryV1({
-    ...recovery,
-    "taskspaces.create": { recover },
-    "taskspaces.rename": { recover },
-    "taskspaces.remove": { recover },
-  });
+  const v1 = createServiceActionRegistryV1(recovery);
   const capture = await installCapturePrototype(db, assets.catalog, assets.publish);
   let runId = 0,
     nextId = 0;

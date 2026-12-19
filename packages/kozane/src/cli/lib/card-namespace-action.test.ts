@@ -64,12 +64,7 @@ const localRecovery = {
 };
 function registry(version: number) {
   return version === 1
-    ? createServiceActionRegistryV1({
-        ...localRecovery,
-        "taskspaces.create": { recover },
-        "taskspaces.rename": { recover },
-        "taskspaces.remove": { recover },
-      })
+    ? createServiceActionRegistryV1(localRecovery)
     : version === 2
       ? createServiceActionRegistryV2(localRecovery)
       : version === 3

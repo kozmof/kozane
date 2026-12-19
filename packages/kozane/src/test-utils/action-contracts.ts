@@ -135,12 +135,7 @@ export function actionContractRegistries(
   return [
     {
       contracts: actionContractsV1,
-      registry: createServiceActionRegistryV1({
-        ...fileRecovery,
-        "taskspaces.create": recovery,
-        "taskspaces.rename": recovery,
-        "taskspaces.remove": recovery,
-      }),
+      registry: createServiceActionRegistryV1(fileRecovery),
     },
     { contracts: actionContractsV2, registry: createServiceActionRegistryV2(fileRecovery) },
     { contracts: actionContractsV3, registry: createServiceActionRegistryV3(fileRecovery) },

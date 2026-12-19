@@ -71,9 +71,6 @@ function recoveryHandlers() {
     throw new Error("Local recovery must be explicit");
   });
   const handlers = {
-    "taskspaces.create": { recover },
-    "taskspaces.rename": { recover },
-    "taskspaces.remove": { recover },
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -455,9 +452,6 @@ it("retains the unresolved caller envelope while services normalize and clamp va
 });
 
 const localRequests = {
-  "taskspaces.create": { args: namespace, body: { name: "Taskspace", scopeId: "s" } },
-  "taskspaces.rename": { args: { ...namespace, taskspaceId: "t" }, body: { name: "Renamed" } },
-  "taskspaces.remove": { args: { ...namespace, taskspaceId: "t" } },
   "taskspaces.createFile": { args: { ...namespace, taskspaceId: "t" }, body: { path: "file.md" } },
   "taskspaces.saveFile": {
     args: { ...namespace, taskspaceId: "t" },

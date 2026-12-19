@@ -85,7 +85,7 @@ export function sameDirectorySnapshot(actual: DirectorySnapshot, expected: Direc
 export async function verifyDirectoryPublication(
   db: ReadTx | Tx,
   namespaceId: string,
-  operation: "move" | "layout" | "remove",
+  operation: "layout" | "remove",
   expected: DirectorySnapshot,
   attachment: DirectoryAttachment,
 ) {

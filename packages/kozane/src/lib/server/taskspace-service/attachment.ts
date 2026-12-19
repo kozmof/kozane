@@ -23,3 +23,17 @@ export function readTaskspaceAttachment(db: AnyDB, taskspaceId: string) {
 export async function readTaskspaceAttachments(db: AnyDB) {
   return attachmentRows(db);
 }
+
+/** Plan layout from labels and placement without decoding shared or local timestamps. */
+export function readTaskspacePlacements(db: AnyDB) {
+  return db
+    .select({
+      id: taskspaceTable.id,
+      namespaceId: taskspaceTable.namespaceId,
+      name: taskspaceTable.name,
+      path: taskspaceLocalTable.path,
+      pathKind: sql<PathKind>`coalesce(${taskspaceLocalTable.pathKind}, 'workspace_relative')`,
+    })
+    .from(taskspaceTable)
+    .leftJoin(taskspaceLocalTable, eq(taskspaceLocalTable.taskspaceId, taskspaceTable.id));
+}

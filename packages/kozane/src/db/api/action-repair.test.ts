@@ -88,9 +88,6 @@ async function fixture(completionFailure?: Error) {
     throw new Error("Unexpected filesystem recovery");
   });
   const host = {
-    "taskspaces.create": { recover },
-    "taskspaces.rename": { recover },
-    "taskspaces.remove": { recover },
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },

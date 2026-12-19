@@ -857,8 +857,8 @@ boundaries, `doctor` inspection and local recovery exports. Migration 0022 journ
 the five file mutation methods with affected paths and intended content hashes.
 These local operations leave shared application rows unchanged and retain pending
 evidence after statement and commit failures.
-Taskspace lifecycle kinds remain local-only in the version 1 service registry.
-Versions 2–8 provide shared lifecycle routing. The
+Version 1 no longer declares taskspace lifecycle kinds. Versions 2–8 provide
+shared lifecycle routing. File operations remain local-only in every version. The
 [filesystem inventory](action-filesystem-coverage.md) accounts for production
 journals and image protection. Migration 0046 replaced migration 0019's timestamp
 fallback, and [normal startup](action-workspace-enrollment.md#normal-application-startup)

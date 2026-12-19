@@ -1,4 +1,3 @@
-import * as renameActions from "../../../db/managed-taskspace-rename-action.js";
 import { createActionBindings } from "@kozane/core/actions";
 import * as removalActions from "../../../db/managed-taskspace-removal-action.js";
 import {
@@ -43,7 +42,7 @@ import { TASKSPACE_MARKER_FILE, taskspaceMarkerText } from "../../taskspace-mark
 import * as disk from "../taskspace-directory.js";
 import * as evidence from "../taskspace-directory-operations.js";
 import { journalTaskspaceDirectoryChange } from "./directory-operation.js";
-import { removeTaskspace, renameTaskspace } from "./mutate.js";
+import { removeTaskspace } from "./mutate.js";
 import { recoverTaskspaceOperation } from "./recover-operation.js";
 import { recoverDirectoryOperation } from "./recover-directory.js";
 import { oneAtATime } from "./queue.js";
@@ -97,6 +96,23 @@ afterEach(() => {
 const record = () => getTaskspace({ db, taskspaceId });
 const rows = () => db.select().from(localFileOperationTable);
 const recover = (id: string, apply = false) => recoverTaskspaceOperation(db, root, id, apply);
+it("refuses removed combined rename intents without changing their evidence or files", async () => {
+  const pending = await interrupted("layout");
+  const intent = JSON.parse(pending.intent);
+  delete intent.paths;
+  intent.operation = "move";
+  intent.name = "final";
+  await db.update(localFileOperationTable).set({ intent: JSON.stringify(intent) });
+  const before = await record(),
+    journal = await rows();
+  const bytes = readFileSync(join(root, target, "a.txt"));
+  expect(evidence.inspectTaskspaceDirectoryOperation(journal[0], root)).toBe("invalid-intent");
+  expect((await recover(pending.id)).status).toBe("blocked");
+  await expect(recover(pending.id, true)).rejects.toThrow("cannot be confirmed");
+  expect(await record()).toEqual(before);
+  expect(await rows()).toEqual(journal);
+  expect(readFileSync(join(root, target, "a.txt"))).toEqual(bytes);
+});
 it.each(
   (["preflight", "publication"] as const).flatMap((phase) =>
     (["unmarked", "different-directory", "foreign-marker"] as const).map(
@@ -144,7 +160,7 @@ it.each(
     expect((await recover(pending.id, true)).status).toBe("confirmed");
   },
 );
-async function interrupted(operation: "move" | "remove" | "layout" = "move") {
+async function interrupted(operation: "remove" | "layout" = "layout") {
   await db.run(
     sql`CREATE TRIGGER reject_confirmation BEFORE UPDATE ON local_file_operation BEGIN SELECT RAISE(ABORT,'interrupted'); END`,
   );
@@ -169,9 +185,7 @@ async function interrupted(operation: "move" | "remove" | "layout" = "move") {
             }),
           (tx) => updateTaskspaceLocation({ db: tx, taskspaceId, path: target }),
         )
-      : operation === "move"
-        ? renameTaskspace({ db }, params, { name: "final" })
-        : removeTaskspace({ db }, params),
+      : removeTaskspace({ db }, params),
   ).rejects.toMatchObject(operation === "layout" ? { phase: "confirm" } : { status: 500 });
   await db.run(sql`DROP TRIGGER reject_confirmation`);
   const [row] = await rows();
@@ -179,7 +193,7 @@ async function interrupted(operation: "move" | "remove" | "layout" = "move") {
   return row;
 }
 
-it.each(["move", "remove", "layout"] as const)(
+it.each(["remove", "layout"] as const)(
   "previews %s read-only and confirms all database changes together without disk callbacks",
   async (operation) => {
     const original = await record();
@@ -200,7 +214,7 @@ it.each(["move", "remove", "layout"] as const)(
     expect((await recover(pending.id, true)).status).toBe("confirmed");
     if (operation !== "remove") {
       expect(await record()).toMatchObject({
-        name: operation === "move" ? "final" : "draft",
+        name: "draft",
         path: target,
         createdAt: original!.createdAt,
         lastSeenAt: original!.lastSeenAt,
@@ -225,7 +239,7 @@ it.each(["move", "remove", "layout"] as const)(
   },
 );
 
-it.each(["move", "remove", "layout"] as const)(
+it.each(["remove", "layout"] as const)(
   "rolls back every %s change when recovery confirmation fails at commit",
   async (operation) => {
     const pending = await interrupted(operation);
@@ -253,8 +267,8 @@ it.each(["delete", "intent"] as const)(
     const original = await record();
     await db.run(
       changed === "delete"
-        ? sql`CREATE TRIGGER change_intent AFTER UPDATE ON taskspace BEGIN DELETE FROM local_file_operation; END`
-        : sql`CREATE TRIGGER change_intent AFTER UPDATE ON taskspace BEGIN UPDATE local_file_operation SET intent='{}'; END`,
+        ? sql`CREATE TRIGGER change_intent AFTER UPDATE ON taskspace_local BEGIN DELETE FROM local_file_operation; END`
+        : sql`CREATE TRIGGER change_intent AFTER UPDATE ON taskspace_local BEGIN UPDATE local_file_operation SET intent='{}'; END`,
     );
     await expect(recover(pending.id, true)).rejects.toThrow("intent changed or is missing");
     expect(await record()).toEqual(original);
@@ -380,7 +394,7 @@ it("refuses abandoned operations and directory recovery of another kind without 
   await expect(recover("missing")).rejects.toThrow("not found");
 });
 
-it.each(["move", "remove", "layout"] as const)(
+it.each(["remove", "layout"] as const)(
   "preserves an unsafe local observation during %s recovery",
   async (operation) => {
     const pending = await interrupted(operation);
@@ -714,254 +728,6 @@ it("returns an identical concurrent confirmation without publishing a second roo
   const runs = await f.history.runs();
   expect(runs).toHaveLength(1);
   expect(JSON.parse(runs[0].invocation!).id).toBe("other");
-  f.callbacks.forEach((callback) => expect(callback).not.toHaveBeenCalled());
-  await f.history.verify();
-});
-
-async function capturedMoveRecovery(
-  stage: "success" | "publication" | "commit" | "sql" | "attachment" | "receipt" = "success",
-) {
-  const pending = await interrupted("move");
-  await db.run(
-    sql`UPDATE taskspace_local SET last_seen_at=9007199254740993 WHERE taskspace_id=${taskspaceId}`,
-  );
-  if (stage === "commit") {
-    await db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-    await db.run(
-      sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-    );
-  }
-  if (stage === "sql")
-    await db.run(
-      sql`CREATE TRIGGER refuse_recovery BEFORE UPDATE ON taskspace BEGIN SELECT RAISE(ABORT,'refused'); END`,
-    );
-  if (stage === "attachment")
-    await db.run(
-      sql`CREATE TRIGGER refuse_recovery AFTER UPDATE ON local_file_operation BEGIN UPDATE taskspace_local SET path='changed' WHERE taskspace_id=NEW.taskspace_id; END`,
-    );
-  if (stage === "receipt")
-    await db.run(
-      sql`CREATE TRIGGER refuse_recovery AFTER UPDATE ON local_file_operation WHEN NEW.intent<>'changed' BEGIN UPDATE local_file_operation SET intent='changed' WHERE id=NEW.id; END`,
-    );
-  const source = db as unknown as SourceDB,
-    history = await installCapturePrototype(source),
-    hooks = history.hooks("move-recovery"),
-    original = renameActions.prepareManagedTaskspaceRenameAction;
-  const allocate = vi.fn(() => {
-      throw Error("Unexpected allocation");
-    }),
-    now = vi.fn(() => 1700000000);
-  const recording = {
-    id: "move-recovery-root",
-    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-    persistence: {
-      enter: (tx: SourceTx, entry: Parameters<typeof hooks.enter>[1]) => hooks.enter(tx, entry),
-      leave: hooks.leave,
-      complete: async (tx: SourceTx, group: Parameters<typeof hooks.complete>[1]) => {
-        expect(
-          (
-            await tx.values(sql`SELECT state FROM local_file_operation WHERE id=${pending.id}`)
-          )[0][0],
-        ).toBe("confirmed");
-        await hooks.complete(tx, group);
-        if (stage === "publication") throw Error("Refused recovery publication");
-        if (stage === "commit") await tx.run(sql`INSERT INTO deferred_child VALUES('absent')`);
-      },
-    },
-  };
-  const spy = vi
-    .spyOn(renameActions, "prepareManagedTaskspaceRenameAction")
-    .mockImplementation((options) =>
-      original({
-        ...options,
-        recording: recording as unknown as renameActions.ManagedTaskspaceRenameRecording,
-      }),
-    );
-  const callbacks = [
-    vi.spyOn(disk, "removeTaskspaceDirectory"),
-    vi.spyOn(disk, "renameTaskspaceDirectory"),
-    vi.spyOn(disk, "moveTaskspaceDirectory"),
-  ];
-  return { pending, source, history, hooks, original, spy, callbacks, allocate, now };
-}
-it("captures reviewed move recovery once with a bound clock and atomic path confirmation", async () => {
-  const f = await capturedMoveRecovery(),
-    before = await captureApplicationRows(f.source);
-  expect((await recover(f.pending.id)).status).toBe("confirmable");
-  expect(f.spy).not.toHaveBeenCalled();
-  expect(await f.history.runs()).toEqual([]);
-  expect((await recover(f.pending.id, true)).status).toBe("confirmed");
-  const runs = await f.history.runs();
-  expect(runs).toHaveLength(1);
-  expect(JSON.parse(runs[0].invocation!)).toEqual({
-    id: "move-recovery-root",
-    kind: "taskspaces.rename",
-    contractVersion: 3,
-    input: { args: { namespaceId, taskspaceId }, body: { name: "final" } },
-  });
-  expect(await captureApplicationRows(f.source)).toEqual(
-    before.map((row) =>
-      row.table === "taskspace" && row.row.id[1] === taskspaceId
-        ? {
-            ...row,
-            row: { ...row.row, name: ["text", "final"], updated_at: ["integer", "1700000000"] },
-          }
-        : row,
-    ),
-  );
-  const local = (
-    await db.values(
-      sql`SELECT path,path_kind,CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
-    )
-  )[0];
-  expect([local[0], local[1], local[2]]).toEqual([
-    target,
-    "workspace_relative",
-    "9007199254740993",
-  ]);
-  expect((await rows())[0]).toMatchObject({
-    ...f.pending,
-    state: "confirmed",
-    confirmedAt: expect.any(Date),
-  });
-  f.spy.mockClear();
-  expect((await recover(f.pending.id, true)).status).toBe("already-confirmed");
-  expect(f.spy).not.toHaveBeenCalled();
-  expect(await f.history.runs()).toEqual(runs);
-  expect(f.allocate).not.toHaveBeenCalled();
-  expect(f.now).toHaveBeenCalledTimes(1);
-  f.callbacks.forEach((callback) => expect(callback).not.toHaveBeenCalled());
-  expect(readFileSync(join(root, target, "a.txt"), "utf8")).toBe("Retained content");
-  await f.history.verify();
-});
-it.each(["publication", "commit", "sql", "attachment", "receipt"] as const)(
-  "keeps reviewed move evidence pending after captured %s failure",
-  async (stage) => {
-    const f = await capturedMoveRecovery(stage),
-      before = await captureApplicationRows(f.source);
-    await expect(recover(f.pending.id, true)).rejects.toThrow();
-    expect(await captureApplicationRows(f.source)).toEqual(before);
-    expect(await rows()).toEqual([f.pending]);
-    expect(await f.history.runs()).toEqual([]);
-    const local = (
-      await db.values(
-        sql`SELECT path,CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
-      )
-    )[0];
-    expect([local[0], local[1]]).toEqual([path, "9007199254740993"]);
-    expect(existsSync(join(root, path))).toBe(false);
-    expect(readFileSync(join(root, target, "a.txt"), "utf8")).toBe("Retained content");
-    f.callbacks.forEach((callback) => expect(callback).not.toHaveBeenCalled());
-    if (["sql", "attachment", "receipt"].includes(stage))
-      await db.run(sql`DROP TRIGGER refuse_recovery`);
-    f.spy.mockImplementation((options) =>
-      f.original({
-        ...options,
-        recording: {
-          id: "move-retry",
-          bindings: createActionBindings({ mode: "record", allocateId: f.allocate, now: f.now }),
-          persistence: f.history.hooks("move-retry"),
-        } as unknown as renameActions.ManagedTaskspaceRenameRecording,
-      }),
-    );
-    expect((await recover(f.pending.id, true)).status).toBe("confirmed");
-    await f.history.verify();
-  },
-);
-it.each([0, 8640000000001])(
-  "handles reviewed move clock %s without losing evidence",
-  async (clock) => {
-    const f = await capturedMoveRecovery(),
-      before = await captureApplicationRows(f.source);
-    f.now.mockReturnValue(clock);
-    if (clock === 0) {
-      expect((await recover(f.pending.id, true)).status).toBe("confirmed");
-      expect(
-        (await db.values(sql`SELECT updated_at FROM taskspace WHERE id=${taskspaceId}`))[0][0],
-      ).toBe(0);
-      await f.history.verify();
-    } else {
-      await expect(recover(f.pending.id, true)).rejects.toThrow();
-      expect(await captureApplicationRows(f.source)).toEqual(before);
-      expect(await rows()).toEqual([f.pending]);
-      expect(await f.history.runs()).toEqual([]);
-      await f.history.verify();
-    }
-    f.callbacks.forEach((callback) => expect(callback).not.toHaveBeenCalled());
-    expect(readFileSync(join(root, target, "a.txt"), "utf8")).toBe("Retained content");
-  },
-);
-it("preserves newer disk content if move evidence changes after preflight", async () => {
-  const f = await capturedMoveRecovery(),
-    inspect = evidence.inspectTaskspaceDirectoryOperation;
-  let observations = 0;
-  vi.spyOn(evidence, "inspectTaskspaceDirectoryOperation").mockImplementation((...args) => {
-    const result = inspect(...args);
-    if (++observations === 2) {
-      mkdirSync(join(root, path));
-      writeFileSync(join(root, path, "newer.txt"), "Newer bytes");
-    }
-    return result;
-  });
-  await expect(recover(f.pending.id, true)).rejects.toThrow("cannot be confirmed");
-  expect(await rows()).toEqual([f.pending]);
-  expect((await db.values(sql`SELECT name FROM taskspace WHERE id=${taskspaceId}`))[0][0]).toBe(
-    "draft",
-  );
-  expect(readFileSync(join(root, path, "newer.txt"), "utf8")).toBe("Newer bytes");
-  expect(readFileSync(join(root, target, "a.txt"), "utf8")).toBe("Retained content");
-  expect(await f.history.runs()).toEqual([]);
-  f.callbacks.forEach((callback) => expect(callback).not.toHaveBeenCalled());
-  await f.history.verify();
-});
-it("returns an identical concurrent move confirmation without rebinding the clock", async () => {
-  const f = await capturedMoveRecovery(),
-    outerHooks = f.history.hooks("outer-move"),
-    otherHooks = f.history.hooks("other-move");
-  let competing = false;
-  f.spy.mockImplementation((options) => {
-    const outer = f.original({
-      ...options,
-      recording: {
-        id: "outer-move",
-        bindings: createActionBindings({ mode: "record", allocateId: f.allocate, now: f.now }),
-        persistence: outerHooks,
-      } as unknown as renameActions.ManagedTaskspaceRenameRecording,
-    });
-    return async () => {
-      if (!competing) {
-        competing = true;
-        await f.original({
-          db,
-          context: options.context,
-          namespaceId,
-          taskspaceId,
-          body: { name: "final" },
-          before: async () => {},
-          complete: async (tx) => {
-            await tx.run(
-              sql`UPDATE taskspace_local SET path=${target} WHERE taskspace_id=${taskspaceId}`,
-            );
-            await tx.run(
-              sql`UPDATE local_file_operation SET state='confirmed',confirmed_at=123 WHERE id=${f.pending.id}`,
-            );
-          },
-          recording: {
-            id: "other-move",
-            bindings: createActionBindings({ mode: "record", allocateId: f.allocate, now: f.now }),
-            persistence: otherHooks,
-          } as unknown as renameActions.ManagedTaskspaceRenameRecording,
-        })();
-      }
-      return outer();
-    };
-  });
-  expect((await recover(f.pending.id, true)).status).toBe("already-confirmed");
-  const runs = await f.history.runs();
-  expect(runs).toHaveLength(1);
-  expect(JSON.parse(runs[0].invocation!).id).toBe("other-move");
-  expect(f.now).toHaveBeenCalledTimes(1);
-  expect(f.allocate).not.toHaveBeenCalled();
   f.callbacks.forEach((callback) => expect(callback).not.toHaveBeenCalled());
   await f.history.verify();
 });

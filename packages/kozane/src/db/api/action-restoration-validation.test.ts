@@ -212,9 +212,6 @@ it("validates final cascade states after unconstrained reconstruction and preser
     throw new Error("Unexpected recovery");
   };
   const host = {
-    "taskspaces.create": { recover },
-    "taskspaces.rename": { recover },
-    "taskspaces.remove": { recover },
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },

@@ -66,6 +66,62 @@ const rows = () => db.select().from(localFileOperationTable);
 // Source aliases share this adapter with the host package during filesystem integration tests.
 const shared = () => captureApplicationRows(db as unknown as CoreDB);
 
+it.each([
+  "9007199254740993",
+  "-9007199254740995",
+  "1.0000000000000002",
+  "CAST(x'610062' AS TEXT)",
+  "x'80ff00'",
+  "NULL",
+])(
+  "preserves opaque observation %s through layout and interrupted confirmation recovery",
+  async (value) => {
+    const id = await owned("notes");
+    const other = await addTaskspace({ db, namespaceId, name: "other", path: "elsewhere" });
+    await db.run(sql.raw(`UPDATE taskspace_local SET last_seen_at=${value}`));
+    await db.run(
+      sql`UPDATE taskspace SET created_at=9007199254740993,updated_at=-9007199254740995 WHERE id=${other}`,
+    );
+    const observations = async () =>
+      (
+        await db.values(
+          sql`SELECT taskspace_id,typeof(last_seen_at),hex(last_seen_at) FROM taskspace_local ORDER BY taskspace_id`,
+        )
+      ).map((row) => Array.from(row));
+    const before = await observations();
+    const sharedBefore = await shared();
+    const planned = await plan();
+    expect(planned.moves).toHaveLength(1);
+    await db.run(
+      sql`CREATE TRIGGER interrupt_layout BEFORE UPDATE ON local_file_operation BEGIN SELECT RAISE(ABORT,'interrupted'); END`,
+    );
+    const callback = vi.spyOn(disk, "moveTaskspaceDirectory");
+    expect(await applyTaskspaceLayout(db, root, planned)).toMatchObject({
+      moved: [],
+      failed: [expect.anything()],
+    });
+    const [pending] = await rows();
+    expect(pending).toMatchObject({ taskspaceId: id, state: "pending", error: null });
+    expect(await observations()).toEqual(before);
+    expect(await shared()).toEqual(sharedBefore);
+    expect(readFileSync(join(root, planned.moves[0].to, "notes.txt"), "utf8")).toBe(
+      "Original content",
+    );
+    await db.run(sql`DROP TRIGGER interrupt_layout`);
+    expect((await recoverTaskspaceOperation(db, root, pending.id, true)).status).toBe("confirmed");
+    expect(await applyTaskspaceLayout(db, root, await plan())).toMatchObject({
+      config: "updated",
+      failed: [],
+    });
+    expect(callback).toHaveBeenCalledOnce();
+    expect(await observations()).toEqual(before);
+    expect(await shared()).toEqual(sharedBefore);
+    expect(
+      (await db.values(sql`SELECT path FROM taskspace_local WHERE taskspace_id=${id}`))[0][0],
+    ).toBe(planned.moves[0].to);
+  },
+);
+
 it.each(["notes", "taskspaces"])(
   "keeps completed %s layout pending when confirmation changes the attachment",
   async (source) => {

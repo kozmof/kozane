@@ -683,69 +683,23 @@ is required in browser CI. CLI scope-free and exact-name creation uses its
 
 ## Reviewed taskspace move recovery
 
-Applying reviewed recovery for a completed managed directory rename uses one
-prepared version 3 `taskspaces.rename` root. It records full namespace and
-taskspace IDs and the name from the reviewed journal. Journal validation already
-requires a trimmed directory name, so the existing shared rename contract retains
-that name exactly. Recovery never repeats the directory move.
+Directory move recovery handles the CLI layout journal. It verifies the reviewed
+receipt, shared snapshot, attachment and complete recorded path plan. Confirmation
+updates the local path and journal together without changing shared labels or
+timestamps. It never repeats directory work. Failed confirmation preserves the
+pending record and moved bytes. Confirmed retries remain read-only.
 
-Read-only preflight checks reviewed identity and disk evidence. The owning writer
-transaction repeats those checks before binding one label clock. Local completion
-publishes the recorded target path, confirms the receipt and rechecks shared
-fields, exact attachment observations and the disk outcome before capture
-publication. Label, path and confirmation commit together. No entity IDs are
-allocated. A recorded epoch-zero clock remains valid.
-
-SQL, clock, attachment, receipt, publication and commit failures roll back the
-confirmation transaction and preserve pending evidence and moved bytes for a fresh
-attempt. Preview and already-confirmed retries publish no root and bind no clock.
-An identical concurrent confirmation aborts the losing capture attempt before its
-handler, returns the existing receipt and leaves one published execution. Shared
-replay changes only the label with its recorded clock and leaves destination
-paths, journals and files untouched.
-
-Native recovery tests cover exact rows, captured success, retained observations,
-read-only retries, changed disk state, bound clocks, failed confirmation and
-competing commits without repeated filesystem callbacks. Existing portable managed
-rename tests cover the shared action, host callbacks and shared-only replay on
-native and Node WASM and remain required in browser CI. Layout recovery continues
-to update only local paths and its journal in a local transaction.
-HTTP creation uses its [claim preparation and compensation actions](#http-taskspace-creation-and-claim-compensation).
-CLI creation uses its [version 7 boundary](#cli-taskspace-creation-with-exact-names).
-Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+CL-01 removed recovery for the former combined label-and-directory rename.
+Unsupported combined rename intents are refused without changing their evidence
+or files. Shared deletion uses [reviewed removal recovery](#reviewed-taskspace-removal-recovery).
 
 ## HTTP managed taskspace rename
 
-Managed taskspace PATCH requests retain their directory journal and move the
-directory before shared confirmation. Confirmation now uses one prepared version 3
-`taskspaces.rename` root through `db/managed-taskspace-rename-action.ts`.
-The invocation owns full namespace and taskspace IDs and the original name field.
-Directory paths, marker identity and journal evidence remain host-local. Other
-body fields retain their existing compatibility behavior.
-
-Before the shared handler, the owning transaction checks pending evidence, the
-original snapshot and the moved directory identity. The handler binds one label
-clock without allocating entity IDs. Local completion publishes the new path,
-assembles the existing reply, confirms the journal and rechecks shared fields,
-exact attachment observations, the receipt and disk outcome before capture
-publication. The shared label, local path and confirmation commit together.
-
-Failed SQL, clock, local work, capture or commit leaves the original shared label
-and local path with pending journal evidence. The moved directory and its bytes
-remain available for reviewed recovery. Shared replay changes only the label with
-its recorded clock and leaves destination paths, journals and files untouched.
-The taskspace queue still serializes directory moves and following file work.
-
-Native and Node WASM tests cover exact shared rows, retained local authorities,
-bound clocks including epoch zero, callback ordering, owned text and hooks,
-shared-only replay and rollback with fresh attempts. Native endpoint tests capture
-success, failed publication and failed commit after real moves. Existing directory,
-recovery, layout and endpoint tests cover host behavior and queued file work. The
-portable suite is required in browser CI. Completed moves also support
-[reviewed recovery](#reviewed-taskspace-move-recovery). HTTP creation uses its
-[claim preparation and compensation actions](#http-taskspace-creation-and-claim-compensation).
-CLI creation uses its [version 7 boundary](#cli-taskspace-creation-with-exact-names).
-Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+The combined taskspace PATCH endpoint and its shared rename confirmation action
+were removed in CL-01. Use the [label endpoint](#http-taskspace-labels) for shared
+name changes. Directory movement uses the CLI layout journal through
+`kozane doctor --fix`. File operations, managed deletion and their recovery
+boundaries remain supported.
 
 ## Reviewed taskspace removal recovery
 
@@ -808,37 +762,16 @@ fresh attempts. Native endpoint tests capture success, publication failure and
 failed commit after real disk deletion and verify read-only recovery inspection.
 Existing journal, directory, recovery and layout suites cover retained host
 behavior. The portable suite is required in browser CI. Removal confirmation also supports [reviewed recovery](#reviewed-taskspace-removal-recovery).
-Managed renames use their [journaled confirmation action](#http-managed-taskspace-rename).
+Label changes use the [label endpoint](#http-taskspace-labels).
 CLI creation uses its [version 7 boundary](#cli-taskspace-creation-with-exact-names).
 Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP taskspace labels with retained directories
 
-The compatibility PATCH endpoint uses a prepared version 3 `taskspaces.rename`
-root when it keeps the directory or the normalized label is unchanged.
-`taskspace-service/mutate.ts` owns the original name field before the taskspace
-queue. `db/taskspace-kept-label-action.ts` records that name and full namespace
-and taskspace IDs. The existing endpoint continues to ignore other body fields.
-Managed directory moves use their [journaled confirmation action](#http-managed-taskspace-rename).
-
-An owned callback checks the selected shared fields and local path under the
-writer lock before changing the label. Completion rechecks the expected label,
-placement and attachment and assembles the existing path reply in the same
-transaction before capture publication. Attachment observations retain their
-exact values and SQL storage classes. Missing local metadata stays absent.
-Rename requests bind one clock, including epoch zero, without allocating IDs.
-Repeating normalized text records its clock and existing SQL effects while
-keeping the stored timestamp. Unplaced taskspaces remain visible. Shared replay
-uses the recorded name and clock without changing destination attachments or
-running host checks.
-
-Native and Node WASM tests cover exact rows and replies, owned input, stale
-host targets, opaque observations, replay and rollback after SQL, shared or local
-trigger changes, capture-hook, publication and deferred commit failures with fresh
-attempts. Native endpoint tests capture kept, missing and unchanged-directory
-cases and verify retained files and request compatibility. The portable suite is
-required in browser CI. The [managed host](action-stamping-production-routing.md)
-publishes canonical history and keeps directory work in its durable local journal.
+The compatibility PATCH endpoint and its kept-directory action were removed in
+CL-01. All HTTP taskspace label changes use the explicit
+[label endpoint](#http-taskspace-labels). It preserves the attachment, observations
+and files. CLI layout changes manage directory placement separately.
 
 ## HTTP taskspace removal with retained directories
 

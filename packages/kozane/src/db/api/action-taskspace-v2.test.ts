@@ -88,12 +88,7 @@ async function fixture() {
     "taskspaces.removeEntry": { recover },
   } satisfies LocalRecoveryHandlersV2;
   const registry = createServiceActionRegistryV2(recovery);
-  const v1 = createServiceActionRegistryV1({
-    ...recovery,
-    "taskspaces.create": { recover },
-    "taskspaces.rename": { recover },
-    "taskspaces.remove": { recover },
-  });
+  const v1 = createServiceActionRegistryV1(recovery);
   let nextId = 0;
   let nextRun = 0;
   const allocateId = vi.fn(() => `allocated-${++nextId}`);
@@ -162,7 +157,7 @@ it("pins changed taskspace lifecycle semantics to version 2 and schema 20", asyn
   expect(() => catalog.select(2, migrations.at(-1)!.idx + 1)).toThrow();
   expect(() => catalog.select(2, 19)).toThrow();
   for (const kind of ["taskspaces.create", "taskspaces.rename", "taskspaces.remove"] as const) {
-    expect(actionContractsV1[kind]).toBe("local-only");
+    expect(actionContractsV1).not.toHaveProperty(kind);
     expect(actionContractsV2[kind]).toBe("syncable");
   }
   expect(
@@ -422,7 +417,7 @@ it("rolls back earlier shared writes when a named handler catches taskspace vali
   expect(await f.capture.runs()).toEqual([]);
 });
 
-it("refuses version 2 local file children and leaves version 1 lifecycle requests local-only", async () => {
+it("refuses local file children and removed version 1 lifecycle requests", async () => {
   const f = await fixture();
   await expect(
     f.run("system.compose", {
@@ -449,7 +444,7 @@ it("refuses version 2 local file children and leaves version 1 lifecycle request
       createContext: (actions, db) => ({ actions, db, value }),
       ...f.capture.hooks("v1"),
     }),
-  ).rejects.toThrow("local-only");
+  ).rejects.toThrow("Unknown action kind");
   expect(await f.capture.runs()).toEqual([]);
   expect(f.recover).not.toHaveBeenCalled();
 });
@@ -508,6 +503,7 @@ it("refuses the wrong composition registry before invoking its callback", async 
     readers: {},
     operation,
   };
+  // @ts-expect-error Version 1 omits the shared taskspace lifecycle signatures.
   await expect(composeActionsV2({ ...options, registry: f.v1 })).rejects.toThrow("contract 2");
   await expect(composeActions({ ...options, registry: f.registry })).rejects.toThrow("contract 1");
   expect(operation).not.toHaveBeenCalled();

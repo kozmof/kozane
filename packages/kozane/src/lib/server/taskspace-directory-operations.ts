@@ -9,12 +9,11 @@ import {
   realpathSync,
   type BigIntStats,
 } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { and, count, eq } from "drizzle-orm";
 import type { DB } from "../../db/database.js";
 import { localFileOperationTable } from "../../db/schema.js";
 import { TASKSPACE_MARKER_FILE, TASKSPACE_MARKER_KIND } from "../taskspace-marker.js";
-import { taskspaceNameIssue } from "../constants.js";
 import { contentHash } from "./local-file-operations.js";
 import { errorCode, isStrictlyInside, pathRemainsAbsent, sameFileState } from "./fs-paths.js";
 import { taskspacePathIssue } from "./taskspace-path.js";
@@ -198,7 +197,7 @@ export function inspectTaskspaceDirectoryOperation(
       !intent ||
       typeof intent !== "object" ||
       Array.isArray(intent) ||
-      !["move", "remove", "layout"].includes(intent.operation) ||
+      !["remove", "layout"].includes(intent.operation) ||
       !intent.before ||
       typeof intent.before !== "object" ||
       !intent.directory ||
@@ -208,14 +207,6 @@ export function inspectTaskspaceDirectoryOperation(
       !/^[0-9]+$/.test(intent.directory.ino) ||
       typeof intent.directory.markerHash !== "string" ||
       !/^[a-f0-9]{64}$/.test(intent.directory.markerHash)
-    )
-      return "invalid-intent";
-    if (
-      intent.operation === "move" &&
-      (typeof intent.name !== "string" ||
-        taskspaceNameIssue(intent.name) ||
-        typeof intent.targetPath !== "string" ||
-        intent.targetPath !== join(dirname(operation.path), intent.name))
     )
       return "invalid-intent";
     if (intent.operation === "layout") {
@@ -273,18 +264,13 @@ export function inspectTaskspaceDirectoryOperation(
       if (states.some((evidence) => evidence.state === "foreign-marker")) return "foreign-marker";
       return "both-absent";
     }
-    const fields =
-      intent.operation === "move"
-        ? ["operation", "before", "directory", "name", "targetPath"]
-        : ["operation", "before", "directory"];
+    const fields = ["operation", "before", "directory"];
     if (
       Object.keys(intent).length !== fields.length ||
       fields.some((field) => !Object.hasOwn(intent, field))
     )
       return "invalid-intent";
     const states = [directoryEvidence(root, operation.path, operation.taskspaceId)];
-    if (intent.operation === "move")
-      states.push(directoryEvidence(root, intent.targetPath, operation.taskspaceId));
     for (const evidence of states) {
       if (evidence.state !== "owned" && evidence.state !== "absent") return evidence.state;
       if (
@@ -295,16 +281,7 @@ export function inspectTaskspaceDirectoryOperation(
       )
         return "different-directory";
     }
-    const source = states[0].state === "owned";
-    if (intent.operation === "remove") return source ? "source-present" : "source-absent";
-    const target = states[1].state === "owned";
-    return source
-      ? target
-        ? "both-present"
-        : "source-only"
-      : target
-        ? "target-only"
-        : "both-absent";
+    return states[0].state === "owned" ? "source-present" : "source-absent";
   } catch (error) {
     return error instanceof SyntaxError ? "invalid-intent" : "unreadable";
   }

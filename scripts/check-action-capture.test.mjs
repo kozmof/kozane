@@ -35,17 +35,11 @@ test("all adapters retain the complete capture, restoration, asset and epoch gat
     captureSuites.includes("packages/kozane/src/db/api/managed-taskspace-creation-action.test.ts"),
   );
   assert.ok(
-    captureSuites.includes("packages/kozane/src/db/api/managed-taskspace-rename-action.test.ts"),
-  );
-  assert.ok(
     captureSuites.includes("packages/kozane/src/db/api/managed-taskspace-removal-action.test.ts"),
-  );
-  assert.ok(
-    captureSuites.includes("packages/kozane/src/db/api/taskspace-kept-label-action.test.ts"),
   );
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/taskspace-removal-action.test.ts"));
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/taskspace-action.test.ts"));
-  assert.equal(new Set(captureSuites).size, 89);
+  assert.equal(new Set(captureSuites).size, 87);
   assert.ok(captureSuites.includes("packages/kozane/src/db/api/recovery-action-history.test.ts"));
   assert.ok(
     captureSuites.includes("packages/kozane/src/db/api/action-history-recovery-bundle.test.ts"),
