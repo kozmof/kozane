@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { createClient } from "@libsql/client";
 import { afterEach, expect, it } from "vitest";
+import { capturedFixtureSql } from "../test-utils/captured-sql-fixture.js";
 import { openDb } from "../db/client.js";
 import { journalTaskspaceFileChange } from "../lib/server/taskspace-service/file-operation.js";
 import { readTaskspaceFile, writeTaskspaceFile } from "../lib/server/taskspace-files.js";
@@ -20,6 +21,26 @@ function run(root: string, ...args: string[]) {
     timeout: 30000,
   });
 }
+function createWithFault(root: string, fault: "compensation" | "confirmation", ...args: string[]) {
+  return spawnSync(
+    process.execPath,
+    [
+      "--max-old-space-size=256",
+      "--import",
+      loader,
+      "--import",
+      resolve("packages/kozane/src/test-utils/cli-claim-fault.ts"),
+      cliEntry,
+      ...args,
+    ],
+    {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 30_000,
+      env: { ...process.env, NO_COLOR: "1", KOZANE_TEST_CLAIM_FAULT: fault },
+    },
+  );
+}
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -31,10 +52,16 @@ it("directs CLI callers to recovery when failed creation cannot compensate share
   writeFileSync(join(root, "blocked"), "Keep this file");
   const client = createClient({ url: `file:${join(root, ".kozane", "kozane.db")}` });
   try {
-    await client.execute(
-      "CREATE TRIGGER reject_compensation BEFORE DELETE ON taskspace BEGIN SELECT RAISE(ABORT,'compensation refused'); END",
+    const creation = createWithFault(
+      root,
+      "compensation",
+      "taskspace",
+      "create",
+      "Blocked",
+      "--no-scope",
+      "--dir",
+      "blocked",
     );
-    const creation = run(root, "taskspace", "create", "Blocked", "--no-scope", "--dir", "blocked");
     expect(creation.status).toBe(1);
     expect(creation.stderr).toContain("needs recovery");
     expect((await client.execute("SELECT name FROM taskspace")).rows).toEqual([
@@ -56,10 +83,14 @@ it("inspects and explicitly confirms a real interrupted CLI creation without ret
   expect(run(root, "init").status).toBe(0);
   const client = createClient({ url: `file:${join(root, ".kozane", "kozane.db")}` });
   try {
-    await client.execute(
-      "CREATE TRIGGER interrupt_claim AFTER UPDATE ON local_file_operation WHEN NEW.state='confirmed' AND OLD.state='pending' BEGIN UPDATE local_file_operation SET created_at=created_at+1 WHERE id=NEW.id; END",
+    const creation = createWithFault(
+      root,
+      "confirmation",
+      "taskspace",
+      "create",
+      "Interrupted",
+      "--no-scope",
     );
-    const creation = run(root, "taskspace", "create", "Interrupted", "--no-scope");
     expect(creation.status).toBe(1);
     expect(creation.stderr).toContain("needs recovery");
     await client.execute("DROP TRIGGER interrupt_claim");
@@ -217,9 +248,9 @@ it("previews and confirms a real interrupted file save through the CLI without r
     const pending = (
       await client.execute("SELECT * FROM local_file_operation WHERE kind='taskspace.file'")
     ).rows[0];
-    await client.execute(
+    capturedFixtureSql(join(root, ".kozane", "kozane.db"), [
       "UPDATE taskspace SET created_at=9007199254740993,updated_at=-9007199254740995",
-    );
+    ]);
     await client.execute("UPDATE taskspace_local SET last_seen_at=9007199254740997");
     const sharedQuery =
       "SELECT id,namespace_id,scope_id,name,CAST(created_at AS TEXT) AS created_at,CAST(updated_at AS TEXT) AS updated_at FROM taskspace";

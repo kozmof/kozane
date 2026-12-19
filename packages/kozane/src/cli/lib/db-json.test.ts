@@ -12,14 +12,9 @@ import * as schema from "../../db/schema";
 import { runMigrations } from "./db";
 import type { DbJsonDump } from "./db-json/format.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
-import {
-  TABLES,
-  dumpLimitWarnings,
-  exportDbJson,
-  hasDbJsonRows,
-  importDbJson,
-  stringifyDbJson,
-} from "./db-json";
+// Conversion compatibility stays explicit. Enrolled CLI imports have separate production checks.
+import { importFixtureDbJson as importDbJson } from "../../test-utils/db-json-conversion.js";
+import { TABLES, dumpLimitWarnings, exportDbJson, hasDbJsonRows, stringifyDbJson } from "./db-json";
 
 const tempRoots: string[] = [];
 
@@ -2323,7 +2318,7 @@ import * as importActions from "./db-json/import-action.js";
 import { createActionBindings } from "@kozane/core/actions";
 import { installCapturePrototype } from "../../test-utils/action-capture.js";
 import type { DB as SourceDB } from "../../../../core/src/database.js";
-it("routes the real JSON importer through one captured shared root and local completion", async () => {
+it("routes retained conversion through an explicitly captured shared root and local completion", async () => {
   const url = await migratedDbUrl("captured-import.db");
   await seedDb(url);
   const dump = await exportDbJson(url),

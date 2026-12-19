@@ -353,7 +353,9 @@ export {
 } from "./actions/workspace-materialization.js";
 export {
   stageActionWorkspaceInitialization,
+  stageActionWorkspaceInitializationWithAssets,
   beginActionWorkspaceEpochTransition,
+  beginActionWorkspaceEpochTransitionWithAssets,
   runActionWorkspaceMigrationBatch,
   repairActionWorkspaceInitialization,
   prepareActionWorkspaceBaseline,

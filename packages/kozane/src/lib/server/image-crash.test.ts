@@ -38,7 +38,16 @@ async function run(operation: string, stop = "", atBoundary?: () => Promise<void
   await new Promise<void>((resolveRun, reject) => {
     const child = spawn(
       process.execPath,
-      ["--expose-gc", "--import", loader, worker, root, operation, stop],
+      [
+        "--max-old-space-size=384",
+        "--expose-gc",
+        "--import",
+        loader,
+        worker,
+        root,
+        operation,
+        stop,
+      ],
       {
         stdio: ["ignore", "pipe", "pipe", "ipc"],
         env: { ...process.env, KOZANE_MEMORY_MODE: "0" },

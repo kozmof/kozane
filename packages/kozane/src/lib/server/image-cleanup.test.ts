@@ -13,7 +13,9 @@ import {
   readImage,
   retryImageDeletions,
   withImageDeletion,
+  storeImage,
 } from "./image-assets.js";
+import { abandonImageUpload } from "./image-upload-recovery.js";
 
 vi.mock("node:fs/promises", async (original) => ({
   ...(await original<typeof import("node:fs/promises")>()),
@@ -319,3 +321,98 @@ it.each(["replace", "recreate"])(
     expect(existsSync(request)).toBe(true);
   },
 );
+
+it.each(["live", "retained"])(
+  "preserves newer %s bytes behind an older deletion request",
+  async (location) => {
+    await fs.mkdir(queue());
+    const request = join(queue(), name);
+    await fs.writeFile(request, "");
+    const target = location === "live" ? live() : join(archive(), name);
+    if (location === "retained") {
+      await fs.mkdir(archive());
+      await fs.rm(live());
+    }
+    await fs.writeFile(target, "Newer user bytes");
+    const future = new Date(Date.now() + 60_000);
+    await fs.utimes(target, future, future);
+    await retryImageDeletions(root, db);
+    expect(await fs.readFile(target, "utf8")).toBe("Newer user bytes");
+    expect(existsSync(request)).toBe(true);
+  },
+);
+
+it.each(["changed", "symlink"])(
+  "rechecks a %s target before unlinking and leaves its request pending",
+  async (replacement) => {
+    await fs.mkdir(queue());
+    const request = join(queue(), name);
+    await fs.writeFile(request, "");
+    const stat = fs.lstat;
+    const open = fs.open;
+    let requestOpened = false;
+    vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await open(...args);
+      if (String(args[0]) === request) requestOpened = true;
+      return handle;
+    });
+    let replaced = false;
+    vi.spyOn(fs, "lstat").mockImplementation(async (...args) => {
+      const result = await stat(...args);
+      if (String(args[0]) === images() && requestOpened && !replaced) {
+        replaced = true;
+        if (replacement === "changed") await fs.writeFile(live(), "Changed during cleanup");
+        else {
+          await fs.writeFile(join(outside, name), "External bytes");
+          await fs.unlink(live());
+          await fs.symlink(join(outside, name), live());
+        }
+      }
+      return result;
+    });
+    await retryImageDeletions(root, db);
+    expect(replaced).toBe(true);
+    expect(await fs.readFile(live(), "utf8")).toBe(
+      replacement === "changed" ? "Changed during cleanup" : "External bytes",
+    );
+    expect(existsSync(request)).toBe(true);
+  },
+);
+
+it("preserves a replaced abandoned temporary file observed during collection", async () => {
+  const url = await storeImage(root, db, "abandoned.svg", Buffer.from("<svg/>"));
+  const filename = url.split("/").at(-1)!;
+  const temporary = join(images(), `.upload-${filename}`);
+  await fs.rename(join(images(), filename), temporary);
+  await fs.utimes(temporary, new Date(0), new Date(0));
+  await abandonImageUpload(db, filename, "Reviewed interrupted upload", true);
+  const stat = fs.lstat;
+  let parents = 0;
+  let replaced = false;
+  vi.spyOn(fs, "lstat").mockImplementation(async (...args) => {
+    const result = await stat(...args);
+    if (String(args[0]) === images() && ++parents === 2 && !replaced) {
+      replaced = true;
+      await fs.writeFile(temporary, "Newer interrupted evidence");
+    }
+    return result;
+  });
+  await collectUnusedImages(root, db);
+  expect(replaced).toBe(true);
+  expect(await fs.readFile(temporary, "utf8")).toBe("Newer interrupted evidence");
+});
+
+it("keeps changed bytes and their deletion request even when their timestamp was reset", async () => {
+  const url = await storeImage(root, db, "abandoned.svg", Buffer.from("<svg/>"));
+  const filename = url.split("/").at(-1)!;
+  await abandonImageUpload(db, filename, "Reviewed upload", true);
+  await fs.mkdir(queue());
+  const request = join(queue(), filename);
+  await fs.writeFile(request, "");
+  const file = join(images(), filename);
+  await fs.writeFile(file, "Changed evidence with an old timestamp");
+  await fs.utimes(file, new Date(0), new Date(0));
+  await retryImageDeletions(root, db);
+  expect(await fs.readFile(file, "utf8")).toBe("Changed evidence with an old timestamp");
+  expect(existsSync(request)).toBe(true);
+});

@@ -157,8 +157,9 @@ Queued deletion and cleanup preserve both incoming and replaced image files.
 
 ## Current integration
 
-Enrolled managed workspaces retain manifests for production baselines and effect
-sets. [Workspace initialization](action-workspace-recovery.md) reserves baseline
+Normal managed workspaces retain manifests for production baselines and effect
+sets. [Default startup](action-workspace-enrollment.md#normal-application-startup)
+discovers baseline images under the writer lock. Workspace initialization reserves baseline
 protection before physical verification and retains it through activation. Failed
 preparation or activation keeps the earlier protection. Removing the last live
 reference does not release the baseline owner.
@@ -183,8 +184,16 @@ changed bytes. The [portable capture checks](../packages/kozane/src/lib/server/a
 cover invocation-only, intermediate and empty requirements. The
 [staged publication checks](../packages/kozane/src/lib/server/shared-import-image-publication.test.ts)
 exercise protection handoff, rollback, cleanup contention and newer file evidence.
-Shipping defaults and mandatory enrollment remain gated by P5 in the
-[completion checklist](action-stamping-tasks.md).
+The [production crash checks](../packages/kozane/src/lib/server/managed-image-crash.test.ts)
+kill real managed service processes before file creation, after installation and
+on both sides of the action commit. Reopen preserves upload pins or the committed
+card, complete history and retained manifest together. Deleting the final live
+reference keeps both creation and deletion images protected by history.
+
+The [cleanup checks](action-filesystem-coverage.md#production-assets-and-cleanup)
+cover durable deletion requests, changed bytes and newer files. Shipping service
+constructors establish mandatory enrollment before returning. The
+[completion checklist](action-stamping-tasks.md) tracks the CI and PR gate.
 
 ## Prototype checks
 

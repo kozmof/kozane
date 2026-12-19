@@ -171,8 +171,12 @@ Deletion requests are empty regular files synced before the card transaction
 commits. Their directory is also synced where supported. A failed database commit
 can leave a request, but live references and active pins still protect the image.
 The worker keeps requests until removals and supported directory syncs finish.
-It checks the request's file identity before acknowledging it. Replaced, nonempty
-or unsafe request entries remain available for review.
+It rechecks the request and observed target identities before unlinking and
+acknowledgment. Newer targets and bytes that differ from recorded upload or
+manifest hashes preserve their request. Replaced, nonempty or unsafe request
+entries remain available for review. See the
+[cleanup contract](action-filesystem-coverage.md#production-assets-and-cleanup)
+for the external filesystem race limit.
 
 Native subprocess tests stop workers with `SIGKILL` at upload reservation,
 temporary creation, writes and syncs, publication, card commits, archiving and
@@ -203,5 +207,7 @@ persistent image cleanup.
 
 Upload staging does not infer history or transfer references. The separate
 [manifest ledger](asset-manifest-retention.md) protects registered owners alongside
-upload pins. Production workflows must register their manifests before relying
-on that protection. Mandatory action capture remains disabled.
+upload pins. Normal service startup establishes enrollment. Production capture
+registers baseline and effect-set manifests through the
+[managed host](action-workspace-enrollment.md#normal-application-startup).
+Low-level embeddings remain responsible for their own capture and retention.

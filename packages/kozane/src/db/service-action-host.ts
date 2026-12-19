@@ -33,6 +33,20 @@ export interface ServiceWorkspaceFile {
   readonly managedIdentity: ServiceFileIdentity;
 }
 const files = new WeakMap<DB, ServiceWorkspaceFile>();
+const databases = new WeakMap<
+  DB,
+  { readonly path: string; readonly identity: ServiceFileIdentity }
+>();
+export function rememberServiceDatabaseFile(
+  db: DB,
+  file: { readonly path: string; readonly identity: ServiceFileIdentity },
+) {
+  if (databases.has(db)) throw Error("Service database file already bound");
+  databases.set(db, Object.freeze(file));
+}
+export function serviceDatabaseFile(db: DB) {
+  return databases.get(db);
+}
 export function rememberServiceWorkspaceFile(db: DB, file: ServiceWorkspaceFile): void {
   if (files.has(db)) throw Error("Service workspace file already bound");
   files.set(db, file);

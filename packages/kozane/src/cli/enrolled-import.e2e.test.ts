@@ -17,7 +17,7 @@ import {
 import type { OpenedDb } from "../db/client.js";
 import { migrateNodeDatabase } from "../db/tx.js";
 import { serviceWorkspaceFile, rememberServiceWorkspaceFile } from "../db/service-action-host.js";
-import { openServiceDb } from "../lib/server/service-database.js";
+import { openServiceFixtureDb as openServiceDb } from "../test-utils/service-database.js";
 import { bindEnrolledServiceActions } from "../lib/server/enrolled-service-actions.js";
 import { fileDbUrl } from "../lib/db-url.js";
 import { storeImage, imageDirectory } from "../lib/server/image-assets.js";
@@ -390,15 +390,20 @@ it("checks opened workspace identity again after staging before executing shared
   ).toEqual([["retained"]]);
 });
 
-it("preserves full local replacement and unstamped behavior on unenrolled managed databases", async () => {
+it("enrolls a previously unstamped managed destination before importing and preserves its local evidence", async () => {
   const f = await fixture(false);
   const result = await importDbJsonWithResult(f.url, dump(), { repair: "inventories" });
-  expect(result.localPolicy).toBe("replace");
-  expect(result.counts.taskspace_local).toBe(1);
-  expect(result.repair).toBeUndefined();
-  expect(await rows(f.db, sql`SELECT path FROM taskspace_local`)).toEqual([["source/private"]]);
-  expect(await rows(f.db, sql`SELECT 1 FROM local_file_operation`)).toEqual([]);
-  expect(await rootHistory(f.db)).toEqual([]);
+  expect(result.localPolicy).toBe("preserve-existing");
+  expect(result.counts.taskspace_local).toBe(0);
+  expect(result.ignoredLocalCounts.taskspace_local).toBe(1);
+  expect(result.repair).toBeDefined();
+  expect(await rows(f.db, sql`SELECT path FROM taskspace_local`)).toEqual([
+    ["destination/private"],
+  ]);
+  expect(await rows(f.db, sql`SELECT id FROM local_file_operation`)).toEqual([["destination-op"]]);
+  expect(await rows(f.db, sql`SELECT schema_ver FROM action_workspace_enrollment`)).toEqual([[48]]);
+  expect((await rootHistory(f.db)).map((row) => row[1])).toEqual(["system.compose"]);
+  await expect(f.db.run(sql`UPDATE namespace SET name='Uncaptured'`)).rejects.toThrow();
 });
 
 it("imports and repairs from a fresh CLI process and reports preserved local rows", async () => {

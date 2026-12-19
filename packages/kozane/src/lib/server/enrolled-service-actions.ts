@@ -1,4 +1,4 @@
-/** Capture ordinary Node service calls for explicitly enrolled managed workspaces. */
+/** Capture ordinary Node service calls after managed workspace enrollment. */
 import { lstat } from "node:fs/promises";
 import { sql } from "drizzle-orm";
 import {
@@ -6,7 +6,7 @@ import {
   type CompositionPersistence,
   type ActionGroupResult,
 } from "@kozane/core/actions";
-import { migrations } from "@kozane/core/migrations";
+import { migrations, validateDatabaseSchema } from "@kozane/core/migrations";
 import { readRecoveryEpochActivation } from "@kozane/core/recovery";
 import { withReadTx, type DB, type Tx } from "../../db/database.js";
 import {
@@ -112,6 +112,11 @@ export function bindEnrolledServiceActions(db: DB, workspace: ServiceWorkspaceFi
       }
       await assertFiles();
       if (prepare) {
+        try {
+          await validateDatabaseSchema(db);
+        } catch (cause) {
+          throw Error("Service capture requires the canonical destination schema", { cause });
+        }
         await prepare();
         await assertFiles();
       }

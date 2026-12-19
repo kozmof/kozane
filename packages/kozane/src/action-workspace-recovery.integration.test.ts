@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { sql } from "drizzle-orm";
 import type { OpenedDb } from "./db/client.js";
-import { openServiceDb as openDb } from "./lib/server/service-database.js";
+import { openServiceFixtureDb as openDb } from "./test-utils/service-database.js";
 import { migrateNodeDatabase } from "./db/tx.js";
 import { createServiceContext, withTx } from "./db/database.js";
 import { enrollEmptyActionWorkspace } from "@kozane/core/actions";

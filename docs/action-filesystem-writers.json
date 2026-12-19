@@ -77,7 +77,7 @@
   {
     "path": "lib/server/image-assets.ts",
     "boundary": "images",
-    "capabilities": ["rm"]
+    "capabilities": ["archiveUnusedImage", "queueImageDeletion", "removeObservedImageFile"]
   },
   {
     "path": "lib/server/image-cleanup.ts",

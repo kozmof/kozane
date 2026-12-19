@@ -76,7 +76,7 @@ describe("API key CLI flow", () => {
 });
 
 describe("namespace, status, and doctor CLI flow", () => {
-  it("deletes a namespace with image cards and preserves surviving cards and the replacement default", () => {
+  it("deletes a namespace while retaining history images, surviving cards and the replacement default", () => {
     const root = tempWorkspace();
     cli(root, "init");
     const initial = JSON.parse(cli(root, "db", "export")).tables;
@@ -115,7 +115,17 @@ describe("namespace, status, and doctor CLI flow", () => {
     expect(
       after.layer.every((row: { namespace_id: string }) => row.namespace_id !== target.id),
     ).toBe(true);
-    expect(() => readFileSync(join(root, ".kozane", "assets", "images", filename))).toThrow();
+    expect(readFileSync(join(root, ".kozane", "assets", "images", filename), "utf8")).toBe(svg);
+    expect(
+      after.local_asset_manifest.filter(
+        (owner: { owner_kind: string; state: string; manifest: string }) =>
+          owner.owner_kind === "effect-set" &&
+          owner.state === "retained" &&
+          JSON.parse(owner.manifest).entries.some(
+            (entry: { name: string }) => entry.name === `.kozane/assets/images/${filename}`,
+          ),
+      ).length,
+    ).toBeGreaterThanOrEqual(2);
     expect(readFileSync(source, "utf8")).toBe(svg);
     const refused = runCli(root, "namespace", "delete", "missing");
     expect(refused.status).toBe(1);

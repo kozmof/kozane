@@ -15,7 +15,7 @@ import { migrations } from "@kozane/core/migrations";
 import { createServiceContext, type DB, type Tx } from "../db/database.js";
 import type { DB as SourceDB } from "../../../core/src/database.js";
 import { defineActionRegistry } from "../../../core/src/actions/registry.js";
-import { openServiceDb } from "../lib/server/service-database.js";
+import { openServiceFixtureDb as openServiceDb } from "../test-utils/service-database.js";
 import type { OpenedDb } from "../db/client.js";
 import { migrateNodeDatabase } from "../db/tx.js";
 import { fileDbUrl } from "../lib/db-url.js";

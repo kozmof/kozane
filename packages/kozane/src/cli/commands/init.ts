@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { KOZANE_DIR, defaultConfig, writeConfig, dbUrl } from "../lib/config.js";
 import { runMigrations } from "../lib/db.js";
-import { openDb } from "../../db/client.js";
+import { openServiceDb as openDb } from "../../lib/server/service-database.js";
 import { seedNamespaceWithActions } from "../lib/namespace-seed-action.js";
 
 /**

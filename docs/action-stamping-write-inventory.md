@@ -1,10 +1,11 @@
 # Action stamping write inventory
 
-Shared capture is available after explicit enrollment. This file preserves the
-original write-path inventory and its prototype checkpoint notes. Use the
+This file preserves the original write-path inventory and its prototype
+checkpoint notes. Use the
 [production routing audit](action-stamping-production-routing.md) for current P3
-status and the [task list](action-stamping-tasks.md) for remaining work. Shipping
-defaults and mandatory enrollment remain in phase 5.
+status and the [task list](action-stamping-tasks.md) for remaining work. Normal
+application startup now establishes
+[mandatory enrollment](action-workspace-enrollment.md#normal-application-startup).
 
 Schema 40 adds [durable action history storage](action-history-storage.md). Its
 five bookkeeping tables are excluded from application capture, shared and local

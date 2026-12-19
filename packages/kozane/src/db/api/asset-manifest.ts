@@ -48,6 +48,12 @@ export async function assertImageAssetIdentityInTx(
   input: unknown,
 ): Promise<AssetManifest> {
   const manifest = parseAssetManifest(input);
+  mergeAssetManifests([manifest, await recordedImageAssetsInTx(tx)]);
+  return manifest;
+}
+
+/** Released owners and completed or abandoned uploads still identify immutable filenames. */
+export async function recordedImageAssetsInTx(tx: Tx | ReadTx): Promise<AssetManifest> {
   const uploads = await tx
     .select({
       filename: localImageUploadTable.filename,
@@ -59,8 +65,7 @@ export async function assertImageAssetIdentityInTx(
     .select({ manifest: localAssetManifestTable.manifest })
     .from(localAssetManifestTable);
   // Released owners and completed/abandoned uploads still record immutable name identity.
-  mergeAssetManifests([
-    manifest,
+  return mergeAssetManifests([
     {
       version: 1,
       entries: uploads.map((row) => ({
@@ -71,7 +76,6 @@ export async function assertImageAssetIdentityInTx(
     },
     ...retained.map((row) => JSON.parse(row.manifest)),
   ]);
-  return manifest;
 }
 
 export async function reserveAssetManifestInTx(tx: Tx, input: AssetManifestOwner, value: unknown) {

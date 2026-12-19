@@ -9,6 +9,7 @@ import { DROP_CARD_GUARDS_SQL } from "../test-utils/db.js";
 import { contentHash, localClaimIntent } from "../lib/server/local-file-operations.js";
 import { directoryEvidence } from "../lib/server/taskspace-directory-operations.js";
 import { TASKSPACE_MARKER_FILE, taskspaceMarkerText } from "../lib/taskspace-marker.js";
+import { unloggedFixtureSql } from "../test-utils/unlogged-sql-fixture.js";
 
 /**
  * Test `kozane doctor` through the CLI, including SQLite integrity checks and reports of rows
@@ -56,10 +57,12 @@ function dbUrlOf(root: string): string {
 async function withRawDb(
   root: string,
   write: (client: ReturnType<typeof createClient>) => Promise<void>,
+  corruptShared = false,
 ) {
   const client = createClient({ url: dbUrlOf(root) });
   try {
-    await write(client);
+    if (corruptShared) await unloggedFixtureSql(client, () => write(client));
+    else await write(client);
   } finally {
     client.close();
   }
@@ -195,15 +198,19 @@ describe("kozane doctor — integrity and limits", () => {
     const root = initWorkspace();
     const { layerId } = await defaults(root);
 
-    await withRawDb(root, async (client) => {
-      // Disable foreign-key enforcement explicitly so this connection can insert a dangling
-      // reference.
-      await client.execute("PRAGMA foreign_keys = OFF");
-      await client.execute({
-        sql: INSERT_CARD,
-        args: ["orphan-card", "no-such-partition", layerId, "stranded", 0],
-      });
-    });
+    await withRawDb(
+      root,
+      async (client) => {
+        // Disable foreign-key enforcement explicitly so this connection can insert a dangling
+        // reference.
+        await client.execute("PRAGMA foreign_keys = OFF");
+        await client.execute({
+          sql: INSERT_CARD,
+          args: ["orphan-card", "no-such-partition", layerId, "stranded", 0],
+        });
+      },
+      true,
+    );
 
     const result = runCli(root, "doctor");
     expect(result.stdout).toContain("✗  Database integrity");
@@ -220,21 +227,25 @@ describe("kozane doctor — integrity and limits", () => {
     const root = initWorkspace();
     const { partitionId, layerId } = await defaults(root);
 
-    await withRawDb(root, async (client) => {
-      await client.execute("PRAGMA foreign_keys = ON");
-      await client.execute({
-        sql: INSERT_CARD,
-        args: ["over-long", partitionId, layerId, "x".repeat(200_001), 0],
-      });
-      await client.execute({
-        sql: INSERT_CARD,
-        args: ["off-board", partitionId, layerId, "somewhere else", 999_999],
-      });
-      await client.execute({
-        sql: "INSERT INTO scope (id, name) VALUES (?, ?)",
-        args: ["wide-scope", "n".repeat(300)],
-      });
-    });
+    await withRawDb(
+      root,
+      async (client) => {
+        await client.execute("PRAGMA foreign_keys = ON");
+        await client.execute({
+          sql: INSERT_CARD,
+          args: ["over-long", partitionId, layerId, "x".repeat(200_001), 0],
+        });
+        await client.execute({
+          sql: INSERT_CARD,
+          args: ["off-board", partitionId, layerId, "somewhere else", 999_999],
+        });
+        await client.execute({
+          sql: "INSERT INTO scope (id, name) VALUES (?, ?)",
+          args: ["wide-scope", "n".repeat(300)],
+        });
+      },
+      true,
+    );
 
     const result = runCli(root, "doctor");
     expect(result.stdout).toContain("✗  Rows within workspace limits");
@@ -253,9 +264,13 @@ describe("kozane doctor — integrity and limits", () => {
     const root = initWorkspace();
     expect(runCli(root, "doctor").stdout).toContain("✓  Namespace defaults present");
 
-    await withRawDb(root, async (client) => {
-      await client.execute("UPDATE layer SET is_default = 0");
-    });
+    await withRawDb(
+      root,
+      async (client) => {
+        await client.execute("UPDATE layer SET is_default = 0");
+      },
+      true,
+    );
 
     const result = runCli(root, "doctor");
     expect(result.stdout).toContain("✗  Namespace defaults present");
@@ -264,19 +279,23 @@ describe("kozane doctor — integrity and limits", () => {
     expect(result.status).toBe(1);
   });
 
-  it("reports a card with only one inventory column set, and repair clears it", async () => {
+  it("reports legacy half-placement and refuses repair under a noncanonical schema", async () => {
     const root = initWorkspace();
     const { partitionId, layerId } = await defaults(root);
 
-    await withRawDb(root, async (client) => {
-      await client.execute({
-        sql: INSERT_CARD,
-        args: ["half-placed", partitionId, layerId, "halfway", 0],
-      });
-      // Migration 0019 refuses such a row. A database from before it can still hold one.
-      for (const statement of DROP_CARD_GUARDS_SQL) await client.execute(statement);
-      await client.execute("UPDATE card SET inventory_slot = 4 WHERE id = 'half-placed'");
-    });
+    await withRawDb(
+      root,
+      async (client) => {
+        await client.execute({
+          sql: INSERT_CARD,
+          args: ["half-placed", partitionId, layerId, "halfway", 0],
+        });
+        // Migration 0019 refuses such a row. A database from before it can still hold one.
+        for (const statement of DROP_CARD_GUARDS_SQL) await client.execute(statement);
+        await client.execute("UPDATE card SET inventory_slot = 4 WHERE id = 'half-placed'");
+      },
+      true,
+    );
 
     const before = runCli(root, "doctor");
     expect(before.stdout).toContain("✗  Inventories consistent");
@@ -284,9 +303,11 @@ describe("kozane doctor — integrity and limits", () => {
     expect(before.status).toBe(1);
 
     const repair = runCli(root, "inventory", "repair");
-    expect(repair.status).toBe(0);
-    expect(repair.stdout).toContain("put back on the canvas");
+    expect(repair.status).toBe(1);
+    expect(repair.stderr).toContain("canonical destination schema");
 
-    expect(runCli(root, "doctor").stdout).toContain("✓  Inventories consistent");
+    expect(runCli(root, "doctor").stdout).toContain(
+      "1 card with only one of inventory_id and inventory_slot set",
+    );
   });
 });

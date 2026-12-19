@@ -2,8 +2,8 @@
 
 Taskspace changes commit local intent before touching disk. Image installation
 and recovery publication retain their own reservations before creating files.
-Use this inventory to review new filesystem writers before enabling mandatory
-action guards.
+Use this inventory to review new filesystem writers alongside mandatory action
+guards.
 
 The [writer inventory](action-filesystem-writers.json) records every application
 module with filesystem mutation capabilities, file opens, atomic writes or
@@ -71,6 +71,41 @@ verify committed hashes before writing, failed publication, recovery without
 disk replay, newer bytes and unsafe markers. CLI reattachment checks exercise
 the real scan entry point.
 
-Image and recovery boundaries also require the production asset, cleanup race
-and interruption checks in P5-02 through P5-04. This filesystem inventory alone
-does not complete those tasks or enable mandatory enrollment.
+## Production assets and cleanup
+
+Default startup reserves baseline image identities in the same transaction that
+blocks writes. Validation and activation retain those exact identities. Captured
+service roots reserve and retain effect-set images with shared rows, complete
+history and upload completion. Invocation-only, intermediate, removed and
+unselected images remain protected. Pending transfers and recovery owners keep
+their separate durable reservations. Follow the [manifest contract](action-asset-manifests.md)
+for handoff and explicit release.
+
+Cleanup holds the image database writer lock while reading live references,
+uploads and every pending or retained owner. It rechecks each zero-byte deletion
+request before changing targets and before acknowledgment. Newer targets,
+symlinks and observed inode, size, modification-time or change-time differences
+preserve the target and pending request. Recorded upload and manifest hashes
+remain immutable after completion, abandonment or release. Cleanup checks those
+hashes before deleting a known filename, including when a writer resets its
+modification time.
+
+Abandoned temporary cleanup also checks the observed file and parent identities
+immediately before unlinking. An entry appearing during deletion prevents request
+acknowledgment. Directory synchronization makes successful removals durable.
+External writers can race the final unlink because Node has no conditional unlink
+against file identity. These checks preserve observed changes and do not claim
+an atomic compare-and-delete operation against arbitrary external processes.
+Explicit memory-session controls keep maintenance from deleting persistent files.
+
+The [cleanup suite](../packages/kozane/src/lib/server/image-cleanup.test.ts) covers
+newer live and archived bytes, replaced requests, symlinks, changed immutable
+bytes and temporary-file replacement. The
+[production crash suite](../packages/kozane/src/lib/server/managed-image-crash.test.ts)
+uses acknowledged boundaries to kill real managed services at reservation,
+before file creation, after linking and installation, and before and after card
+commit. It verifies exact protection after reopen and subsequent cleanup.
+The [broader interruption suite](../packages/kozane/src/lib/server/image-crash.test.ts)
+covers deletion acknowledgment, archive publication, imports and initialization.
+These checks run alongside the existing manifest, upload, handoff and filesystem
+source audits. Browser runtime verification remains in CI.

@@ -5,11 +5,11 @@ Complete phases 1–5, take stamping and restoration through a PR, then start
 The [implementation history](action-stamping-progress.md) preserves earlier work
 and maps every original open requirement to a task below.
 
-| Stage      | Status                      | Completion gate                               |
-| ---------- | --------------------------- | --------------------------------------------- |
-| Phases 1–5 | In progress                 | Production integration and verification below |
-| PR         | Waiting for phases 1–5      | Review and required CI pass                   |
-| Phases 6–9 | Deferred until after the PR | Separate sync checklist                       |
+| Stage      | Status                      | Completion gate                    |
+| ---------- | --------------------------- | ---------------------------------- |
+| Phases 1–5 | Locally verified            | Required CI for the final P5 batch |
+| PR         | Waiting for CI and review   | Review and required CI pass        |
+| Phases 6–9 | Deferred until after the PR | Separate sync checklist            |
 
 Existing opt-in primitives are evidence for these tasks, not completion of a
 whole phase. Close each task only when its production path and acceptance checks
@@ -135,7 +135,7 @@ on every supported adapter and production enrollment uses that verified path.
 
 P3 implementation and verification are complete for enrolled managed workspaces.
 Required CI passed for `46d79087`. Chromium runtime verification remains in CI.
-Shipping defaults and mandatory guards remain in P5.
+P5 now connects this routing to mandatory enrollment at normal startup.
 
 Done when normal application writes use stamped boundaries and the coverage
 matrix has no unexplained writer or replay path.
@@ -202,19 +202,41 @@ validated production path and survive interruption without losing local evidence
       and supports explicit confirmation without disk replay. Source, journal,
       recovery and CLI reattachment checks pass locally, including failed commits
       and preservation of newer marker bytes.
-- [ ] P5-02 Integrate [asset manifests](action-asset-manifests.md) with production
+- [x] P5-02 Integrate [asset manifests](action-asset-manifests.md) with production
       baselines and effect sets. Cover invocations and full before and after images.
       Protect assets needed by live rows, uploads, staged transfers, pending work,
-      retained history and recovery records.
-- [ ] P5-03 Commit image references, manifests and staging completion together.
+      retained history and recovery records. [Default startup](action-workspace-enrollment.md#normal-application-startup)
+      discovers baseline images and reserves their identities with the blocked
+      transition. Production capture retains invocation-only requirements and full
+      before and after images, including intermediate and unselected history.
+- [x] P5-03 Commit image references, manifests and staging completion together.
       Preserve staging pins after rollback. Serialize file installation, staging
       transitions and cleanup decisions so protection transfers without a gap.
-- [ ] P5-04 Verify cleanup races and crashes before file creation, after
+      The [managed capture checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts)
+      and [import handoff checks](../packages/kozane/src/lib/server/shared-import-image-publication.test.ts)
+      verify atomic history, retained manifests, upload completion and staging release.
+      Callback and commit failures preserve earlier reservations and newer files.
+- [x] P5-04 Verify cleanup races and crashes before file creation, after
       installation and after action commit across the production paths. Preserve
       newer files and retained recovery evidence when interrupted work is inspected.
-- [ ] P5-05 Enable mandatory guards only after P1-01 through P5-04 and their
+      The [production interruption and cleanup evidence](action-filesystem-coverage.md#production-assets-and-cleanup)
+      covers managed service process death, deletion acknowledgment, changed or
+      newer targets, symlink replacement and immutable hashes after timestamp reset.
+      The broader image crash suite also passes with bounded child heaps.
+- [x] P5-05 Enable mandatory guards only after P1-01 through P5-04 and their
       verification pass. Confirm the shipping defaults use production capture,
-      enrollment and stamped routing.
+      enrollment and stamped routing. `openServiceDb` and `getServiceDb` validate
+      and activate enrollment before returning writable service connections.
+      [Startup checks](../packages/kozane/src/lib/server/workspace-startup.test.ts)
+      cover populated, custom-path, cached, memory and interrupted workspaces,
+      known old epochs and refusal of unsafe files before reservation. Real CLI
+      checks verify captured seeding and default imports. Static export retains
+      its separate source reader.
+
+P5 implementation and local verification are complete. Native and Node WASM
+enrollment and image capture checks pass, alongside the filesystem audits,
+production crash suites and CLI regressions. Required CI for this final batch,
+including browser and HTTP runtime verification, remains the PR gate.
 
 Done when all filesystem paths have durable evidence, asset protection survives
 crashes and cleanup, and version one can ship with mandatory guards.

@@ -8,8 +8,11 @@ import { eq } from "drizzle-orm";
 import { brandDb } from "../db/tx.js";
 import * as schema from "../db/schema.js";
 import { classifyLibsqlFailure } from "../db/internal/classify-failure.js";
+import type { DatabaseHandle } from "@kozane/core/database";
 
-const [root, operation, stop = ""] = process.argv.slice(2);
+const [root, requestedOperation, stop = ""] = process.argv.slice(2);
+const managed = requestedOperation.startsWith("managed-");
+const operation = managed ? requestedOperation.slice("managed-".length) : requestedOperation;
 const images = join(root, ".kozane", "assets", "images");
 const archive = join(images, ".retained");
 const queue = join(images, ".pending-delete");
@@ -72,7 +75,20 @@ Object.assign(fs.promises, {
     await boundary("linked");
   },
   unlink: async (...args: Parameters<typeof original.unlink>) => {
+    const path = String(args[0]);
+    if (operation === "delete" && path.startsWith(images) && !path.startsWith(queue))
+      await boundary("delete-committed");
     await original.unlink(...args);
+    if (operation === "delete") {
+      removed = true;
+      if (path.startsWith(queue + "/") || path.startsWith(queue + "\\")) {
+        requestRemoved = true;
+        await boundary("request-removed");
+      } else if (path.startsWith(archive + "/") || path.startsWith(archive + "\\"))
+        await boundary("archive-removed");
+      else await boundary("live-removed");
+      return;
+    }
     await boundary(
       basename(String(args[0])).startsWith(".upload-") ? "temporary-unlinked" : "live-unlinked",
     );
@@ -100,8 +116,36 @@ const { recoverImageUpload } = await import("../lib/server/image-upload-recovery
 const cards = await import("../services/cards.js");
 const { createServiceContext } = await import("../services/context.js");
 const { withTx } = await import("../db/database.js");
-const client = createClient({ url: `file:${join(root, "db.sqlite")}` });
-const db = brandDb(drizzle(client, { schema }));
+const { fileDbUrl } = await import("../lib/db-url.js");
+const url = fileDbUrl(managed ? join(root, ".kozane", "kozane.db") : join(root, "db.sqlite"));
+const client = createClient({ url });
+const opened = managed
+  ? await (await import("../lib/server/service-database.js")).openServiceDb(url)
+  : undefined;
+let db = opened?.db ?? brandDb(drizzle(client, { schema }));
+if (managed) {
+  const { createDatabaseAdapter, withReadTx } = await import("../db/database.js");
+  const { serviceWorkspaceFile, rememberServiceWorkspaceFile } =
+    await import("../db/service-action-host.js");
+  const { bindEnrolledServiceActions } = await import("../lib/server/enrolled-service-actions.js");
+  const source = db;
+  let firstWrite = true;
+  db = createDatabaseAdapter(new Proxy(source, {}) as unknown as DatabaseHandle, {
+    read: (work) => withReadTx(source, (tx) => work(tx as unknown as DatabaseHandle)),
+    write: (work) =>
+      withTx(source, async (tx) => {
+        const result = await work(tx as unknown as DatabaseHandle);
+        if (operation === "card" && firstWrite) {
+          firstWrite = false;
+          await boundary("card-before-commit");
+        }
+        return result;
+      }),
+  }) as unknown as typeof db;
+  const file = serviceWorkspaceFile(source)!;
+  rememberServiceWorkspaceFile(db, file);
+  bindEnrolledServiceActions(db, file);
+}
 try {
   if (operation === "upload") {
     await storeImage(
@@ -115,14 +159,25 @@ try {
     const [namespace] = await db.select().from(schema.namespaceTable);
     const [partition] = await db.select().from(schema.partitionTable);
     const [upload] = await db.select().from(schema.localImageUploadTable);
-    await withTx(db, async (tx) => {
-      await cards.createInTx(tx, createServiceContext(), namespace.id, {
+    if (managed)
+      await cards.create(db, createServiceContext(), namespace.id, {
         partitionId: partition.id,
         content: "kozane-image:/api/images/" + upload.filename,
       });
-      await boundary("card-before-commit");
-    });
+    else
+      await withTx(db, async (tx) => {
+        await cards.createInTx(tx, createServiceContext(), namespace.id, {
+          partitionId: partition.id,
+          content: "kozane-image:/api/images/" + upload.filename,
+        });
+        await boundary("card-before-commit");
+      });
     await boundary("card-committed");
+  } else if (operation === "remove" && managed) {
+    const [namespace] = await db.select().from(schema.namespaceTable);
+    const [card] = await db.select().from(schema.cardTable);
+    await cards.removeOne(db, createServiceContext(), namespace.id, card.id);
+    await boundary("removal-committed");
   } else if (operation === "delete") {
     const [namespace] = await db.select().from(schema.namespaceTable);
     const [card] = await db.select().from(schema.cardTable);
@@ -168,6 +223,7 @@ try {
   } else throw new Error(`Unknown image crash operation ${operation}`);
   if (stop) throw new Error(`Image operation never reached ${stop}`);
 } finally {
+  opened?.close();
   client.close();
 }
 process.send!({ complete: true });

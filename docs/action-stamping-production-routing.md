@@ -6,8 +6,9 @@ maps the completed P3 implementation to its production entry points and checks.
 
 Required CI passed for the P3 implementation at `46d79087`. Browser runtime
 verification runs in CI. [Workspace recovery](action-workspace-recovery.md)
-describes the P4 baseline, restoration and migration boundaries. Mandatory
-enrollment and shipping guards remain in phase 5.
+describes the P4 baseline, restoration and migration boundaries. Shipping service
+openers now establish [mandatory enrollment](action-workspace-enrollment.md#normal-application-startup)
+before normal writes.
 
 ## Production boundaries
 
@@ -28,8 +29,9 @@ Persistent guards reject unstamped shared row changes across connections.
 
 Database convenience methods do not invent a root invocation. Use the corresponding
 transaction-bound record method inside a captured handler, or use the managed
-resource services. Historical and unenrolled databases retain their ordinary
-behavior until phase 5 enables the shipping policy.
+resource services. Low-level historical and unenrolled adapters remain available
+for explicit integrations. Normal application service openers require current
+migrations and validated enrollment.
 
 The legacy JSON helper refuses local replacement after enrollment, including
 requests with explicit capture hooks. It checks under the root writer lock so

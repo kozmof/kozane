@@ -8,6 +8,7 @@ import { MIN_SHORT_ID_LENGTH } from "./lib/short-id.js";
 import { idMatches } from "../lib/short-id-key.js";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
+import { capturedFixtureSql } from "../test-utils/captured-sql-fixture.js";
 
 const cliEntry = resolve("packages/kozane/src/cli/index.ts");
 const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
@@ -71,7 +72,7 @@ describe("taskspace CLI flow", () => {
     writeFileSync(join(dir, "notes.md"), "Preserved notes");
     const db = new DatabaseSync(join(root, ".kozane", "kozane.db"));
     try {
-      db.exec("PRAGMA foreign_keys=ON; DELETE FROM namespace");
+      capturedFixtureSql(join(root, ".kozane", "kozane.db"), ["DELETE FROM namespace"]);
       db.exec(
         "INSERT INTO taskspace_local VALUES('unplaced-marker','old/path','absolute',9223372036854775807)",
       );
@@ -115,7 +116,7 @@ describe("taskspace CLI flow", () => {
     expect(cli(root, "taskspace", "scan")).toContain("Nothing to apply");
   }, 30_000);
 
-  it("rolls back a failed local reattachment and continues with other orphans", () => {
+  it("refuses unregistered local triggers before reattachment and retries after schema repair", () => {
     const root = tempWorkspace();
     cli(root, "init");
     for (const id of ["bad", "good"]) {
@@ -141,10 +142,11 @@ describe("taskspace CLI flow", () => {
     const failed = runCli(root, "taskspace", "scan", "--apply", "--reattach");
     expect(failed.status).toBe(1);
     expect(failed.stdout).toContain("not reattached:");
-    expect(failed.stdout).toContain("1 updated, 1 failed");
+    expect(failed.stdout).toContain("canonical destination schema");
+    expect(failed.stdout).toContain("0 updated, 2 failed");
     const after = new DatabaseSync(join(root, ".kozane", "kozane.db"));
     try {
-      expect(after.prepare("SELECT id FROM taskspace ORDER BY id").all()).toEqual([{ id: "good" }]);
+      expect(after.prepare("SELECT id FROM taskspace ORDER BY id").all()).toEqual([]);
       expect(
         after
           .prepare(
@@ -154,12 +156,12 @@ describe("taskspace CLI flow", () => {
       ).toEqual({ path: "old/bad", path_kind: "absolute", seen: "9223372036854775807" });
       expect(
         after.prepare("SELECT path,path_kind FROM taskspace_local WHERE taskspace_id='good'").get(),
-      ).toEqual({ path: "good", path_kind: "workspace_relative" });
+      ).toEqual({ path: "old/good", path_kind: "absolute" });
       after.exec("DROP TRIGGER refuse_local_reattach");
     } finally {
       after.close();
     }
-    expect(cli(root, "taskspace", "scan", "--apply", "--reattach")).toContain("1 updated");
+    expect(cli(root, "taskspace", "scan", "--apply", "--reattach")).toContain("2 updated");
     expect(cli(root, "taskspace", "scan")).toContain("Nothing to apply");
   }, 30_000);
 
@@ -171,10 +173,10 @@ describe("taskspace CLI flow", () => {
     writeFileSync(join(localDir, "keep.md"), "Retained local content");
     const db = new DatabaseSync(join(root, ".kozane", "kozane.db"));
     try {
-      db.exec("PRAGMA foreign_keys=ON; DELETE FROM namespace");
-      db.exec(
+      capturedFixtureSql(join(root, ".kozane", "kozane.db"), [
+        "DELETE FROM namespace",
         "INSERT INTO taskspace(id,namespace_id,name,created_at,updated_at) VALUES('unplaced-cleanup',NULL,'Unplaced',1600000000,1600000001)",
-      );
+      ]);
       db.exec(
         "INSERT INTO taskspace_local(taskspace_id,path,path_kind,last_seen_at) VALUES('unplaced-cleanup','missing/unplaced','workspace_relative',1600000000)",
       );
@@ -203,14 +205,14 @@ describe("taskspace CLI flow", () => {
     expect(cli(root, "taskspace", "scan", "--apply", "--cleanup")).toContain("0 deleted");
   }, 30_000);
 
-  it("retains earlier cleanup commits when a later prune fails and retries the remaining record", () => {
+  it("refuses cleanup under unregistered triggers before deleting records and retries after schema repair", () => {
     const root = tempWorkspace();
     cli(root, "init");
     const db = new DatabaseSync(join(root, ".kozane", "kozane.db"));
     try {
-      db.exec(
+      capturedFixtureSql(join(root, ".kozane", "kozane.db"), [
         "INSERT INTO taskspace(id,name,created_at,updated_at) VALUES('cleanup-a','First',1600000000,1600000001),('cleanup-b','Second',1600000000,1600000001)",
-      );
+      ]);
       db.exec(
         "INSERT INTO taskspace_local(taskspace_id,path,path_kind,last_seen_at) VALUES('cleanup-a','missing/a','workspace_relative',1600000000),('cleanup-b','missing/b','workspace_relative',1600000001)",
       );
@@ -222,10 +224,11 @@ describe("taskspace CLI flow", () => {
     }
     const failed = runCli(root, "taskspace", "scan", "--apply", "--cleanup");
     expect(failed.status).not.toBe(0);
-    expect(failed.stdout).toContain("→ deleted");
+    expect(failed.stderr).toContain("canonical destination schema");
     const after = new DatabaseSync(join(root, ".kozane", "kozane.db"));
     try {
       expect(after.prepare("SELECT id FROM taskspace ORDER BY id").all()).toEqual([
+        { id: "cleanup-a" },
         { id: "cleanup-b" },
       ]);
       expect(
@@ -238,7 +241,7 @@ describe("taskspace CLI flow", () => {
     } finally {
       after.close();
     }
-    expect(cli(root, "taskspace", "scan", "--apply", "--cleanup")).toContain("1 deleted");
+    expect(cli(root, "taskspace", "scan", "--apply", "--cleanup")).toContain("2 deleted");
   }, 30_000);
 
   it("keeps exact scoped and scope-free labels with explicitly selected directories", () => {
@@ -438,11 +441,12 @@ describe("taskspace CLI flow", () => {
     const cleanupDb = new DatabaseSync(join(root, ".kozane", "kozane.db"));
     let localBefore: unknown;
     try {
-      cleanupDb
-        .prepare(
-          "INSERT INTO card(id,partition_id,layer_id,content,taskspace_id,created_at,updated_at) SELECT 'linked',p.id,l.id,'Linked',?,9007199254740993,9223372036854775807 FROM partition p JOIN layer l ON l.namespace_id=p.namespace_id WHERE p.is_default=1 AND l.is_default=1 LIMIT 1",
-        )
-        .run(marker.taskspaceId);
+      capturedFixtureSql(join(root, ".kozane", "kozane.db"), [
+        {
+          sql: "INSERT INTO card(id,partition_id,layer_id,content,taskspace_id,created_at,updated_at) SELECT 'linked',p.id,l.id,'Linked',?,9007199254740993,9223372036854775807 FROM partition p JOIN layer l ON l.namespace_id=p.namespace_id WHERE p.is_default=1 AND l.is_default=1 LIMIT 1",
+          args: [marker.taskspaceId],
+        },
+      ]);
       localBefore = cleanupDb
         .prepare(
           "SELECT taskspace_id,path,path_kind,CAST(last_seen_at AS TEXT) AS seen FROM taskspace_local ORDER BY taskspace_id",
@@ -575,34 +579,32 @@ describe("taskspace CLI flow", () => {
       }
     }, 60_000);
 
-    it("retains the reattachment and pending marker evidence after confirmation fails", () => {
+    it("refuses unregistered marker confirmation triggers before reattachment", () => {
       const { root, dir, marker } = orphanedByDelete();
+      const before = marker();
       const database = new DatabaseSync(join(root, ".kozane", "kozane.db"));
       try {
         database.exec(
           "CREATE TRIGGER reject_marker_confirmation BEFORE UPDATE ON local_file_operation WHEN json_extract(NEW.intent,'$.operation')='rewrite-marker' BEGIN SELECT RAISE(ABORT,'confirmation refused'); END",
         );
-        const output = cli(root, "taskspace", "scan", "--apply", "--reattach");
-        expect(output).toContain("1 updated");
-        expect(output).toContain("could not update .taskspace.json");
+        const failed = runCli(root, "taskspace", "scan", "--apply", "--reattach");
+        expect(failed.status).toBe(1);
+        expect(failed.stdout).toContain("canonical destination schema");
+        expect(failed.stdout).toContain("0 updated, 1 failed");
         const current = marker();
+        expect(current).toEqual(before);
         expect(
           database
             .prepare("SELECT namespace_id FROM taskspace WHERE id=?")
             .get(current.taskspaceId),
-        ).toMatchObject({ namespace_id: current.namespaceId });
+        ).toBeUndefined();
         const pending = database
           .prepare(
             "SELECT id,state,intent FROM local_file_operation WHERE taskspace_id=? AND json_extract(intent,'$.operation')='rewrite-marker'",
           )
           .get(current.taskspaceId)!;
-        expect(pending.state).toBe("pending");
-        expect(output).toContain(`kozane taskspace recover ${pending.id}`);
-        expect(JSON.parse(String(pending.intent)).contentHash).toBe(
-          createHash("sha256")
-            .update(readFileSync(join(dir, ".taskspace.json")))
-            .digest("hex"),
-        );
+        expect(pending).toBeUndefined();
+        expect(readFileSync(join(dir, ".taskspace.json"), "utf8")).toContain(before.namespaceId);
       } finally {
         database.close();
       }

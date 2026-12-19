@@ -343,7 +343,24 @@ describe("card add --type image", () => {
       database.close();
     }
     expect(cli(root, "card", "delete", id)).toContain("deleted");
-    expect(() => readFileSync(join(root, ".kozane", "assets", "images", name))).toThrow();
+    expect(readFileSync(join(root, ".kozane", "assets", "images", name), "utf8")).toBe(svg);
+    const history = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const owners = history
+        .prepare(
+          "SELECT manifest FROM local_asset_manifest WHERE owner_kind='effect-set' AND state='retained'",
+        )
+        .all();
+      expect(
+        owners.filter((owner) =>
+          JSON.parse(String(owner.manifest)).entries.some(
+            (entry: { name: string }) => entry.name === `.kozane/assets/images/${name}`,
+          ),
+        ),
+      ).toHaveLength(2);
+    } finally {
+      history.close();
+    }
     expect(readFileSync(source, "utf8")).toBe(svg);
   });
 

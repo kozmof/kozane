@@ -1,13 +1,44 @@
-# Enroll an empty action workspace
+# Enroll an action workspace
 
-Empty workspaces can opt into durable action capture. Enrollment binds a workspace,
-device and epoch to the current schema, row encoding and empty shared baseline.
-Schema 47 introduced the guards. Schema 48 adds stored baselines, maintenance
-authority and ordered selections. Workspaces remain unenrolled until explicitly requested.
+Normal CLI and server startup enroll migrated local workspaces before shared
+writes. Enrollment binds a workspace, device and epoch to a validated shared
+baseline. Schema 47 introduced the guards. Schema 48 adds stored baselines,
+maintenance authority and ordered selections.
+
+## Normal application startup
+
+`kozane init` activates an empty baseline before recording its namespace seed.
+Opening an existing workspace captures its exact populated baseline without
+implicit repair. Startup discovers baseline image identities and reserves their
+protection under the same writer lock. It validates the rows and physical image
+bytes before activating enrollment. Identity remains stable across connections
+and restarts.
+
+The server uses `getServiceDb`. CLI writers use `openServiceDb`, including configured
+local database paths. Both establish enrollment and bind the native capture host
+before returning the database. Explicit memory sessions also capture their shared
+writes. Their existing memory controls prevent image cleanup from changing the
+persistent workspace.
+Read-only diagnostics and static prerendering use their separate readers and do
+not create enrollment in the source database.
+
+Failed initialization preserves its committed transition and image reservations.
+Reopening does not resume it automatically. Shared writes remain blocked. Inspect
+the failure and image evidence, then run `kozane db migrate` to resume the exact
+reservation. This also applies when the bundled SQL migrations are already current.
+Changed bytes cannot replace the recorded hashes. Known older enrolled epochs
+require explicit migration and retain their original ledger.
+
+The [startup checks](../packages/kozane/src/lib/server/workspace-startup.test.ts)
+cover populated initialization, stable identities, baseline images, interruption,
+custom files, cached server connections, memory sessions and known epoch upgrades.
+The [CLI checks](../packages/kozane/src/cli/db.e2e.test.ts) verify captured seeding
+and mandatory guards through the real entry point.
 
 ## Enroll before shared rows exist
 
-Import `enrollEmptyActionWorkspace` and `readActionWorkspaceEnrollment` from
+For an embedding that owns its database adapter, import
+`enrollEmptyActionWorkspace` and `readActionWorkspaceEnrollment` from
 `@kozane/core/actions`. Start with a migrated database with no shared rows, prior
 action history, recovery activation or active capture state.
 
@@ -65,8 +96,8 @@ guards to reject. A group without capture hooks cannot run those services. Caugh
 admission failures still fail the root and roll back its earlier work. Nested
 services use the current child's captured scope and return to the parent's scope
 when the child finishes. Local taskspace paths and observations remain writable
-outside shared capture. Unenrolled and historical databases keep ordinary service
-transactions.
+outside shared capture. Low-level unenrolled and historical adapters retain their
+explicit integration behavior. Shipping service openers establish enrollment first.
 
 Canonical completion removes temporary capture objects and durable ownership
 markers while publishing the root and complete effects in the same transaction.
@@ -143,8 +174,8 @@ also follows indirect record writes and checks application action producers.
 
 ## Capture Node resource services
 
-After explicit enrollment, the server and CLI workspace commands automatically
-record resource service calls on `<root>/.kozane/kozane.db`. Namespace, layer, card
+The server and CLI workspace commands automatically enroll and record resource
+service calls on `<root>/.kozane/kozane.db`. Namespace, layer, card
 and other resource service calls no longer need supplied recording hooks on those
 connections. Each successful root publishes complete
 history and a retained effect-set image manifest in the same transaction, including
@@ -169,17 +200,17 @@ increments the exact decimal counter. Other hosts' clock strings remain opaque.
 Malformed metadata using this host's prefix refuses new automatic captures.
 
 Explicit recording hooks retain their existing authority and publication duties.
-Callers using raw database handles, custom database paths or portable adapters
-still supply trusted capture explicitly. Unenrolled connections retain ordinary
-service behavior.
+Embeddings using raw database handles or portable adapters still supply trusted
+capture explicitly. Custom local files opened through the shipping service
+constructor use mandatory enrollment and the configured workspace's image root.
 The [Node host tests](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts)
 cover automatic routing, image handoff, clock ordering, owned inputs, rollback and
 workspace replacement.
 
 ## Capture CLI action roots
 
-CLI workspace commands use the same native host for prepared action roots after
-explicit enrollment. Reference resolution runs inside the root transaction.
+CLI workspace commands establish enrollment and use the same native host for
+prepared action roots. Reference resolution runs inside the root transaction.
 Compositions publish their finalized child list, generated bindings and complete
 effects together. Standalone inventory repair, taskspace prune and taskspace
 reattach publish their own roots through this boundary.
@@ -196,7 +227,7 @@ upload handoff, local observations, repair retries and fresh CLI processes.
 
 ## Capture JSON imports
 
-`kozane db import` uses the managed host on explicitly enrolled workspaces. It
+`kozane db import` enrolls the destination and uses the managed host. It
 validates and owns the dump before opening the database, then stages and verifies
 incoming image requirements before shared replacement. The command records import
 and inventory repair as ordered children of one composition. A repair or commit
@@ -204,8 +235,8 @@ failure rolls back shared rows, history, upload completion and the image handoff
 
 Enrolled imports preserve destination-local paths, pending file operations,
 recovery records and installation authority. Incoming local rows stay outside
-the recorded action and are reported as ignored. Unenrolled imports keep their
-existing local replacement policy and separate post-import repair.
+the recorded action and are reported as ignored. The low-level conversion primitive
+retains its legacy local replacement policy only for explicit unenrolled adapters.
 The legacy local-replacement helper checks enrollment under the root writer lock.
 It refuses enrolled destinations even when supplied with explicit recording hooks.
 
@@ -245,13 +276,13 @@ cover claims, compensation, image changes, rollback, retry and unenrolled behavi
 The [portable exact creation checks](../packages/kozane/src/db/api/taskspace-exact-creation-action.test.ts)
 cover the versioned action and replay contract.
 
-## Remaining production integration
+## Production verification
 
 P3 routing passed required CI at `46d79087`. Its production boundaries and checks
 are recorded at the [P3 checkpoint](action-stamping-production-routing.md).
-Application startup does not enroll databases automatically. Seeded and populated
-initialization, restoration, migration authority and baseline image protection
-use the explicit [workspace recovery boundaries](action-workspace-recovery.md).
-Shipping defaults remain in phase 5 of the
-[completion checklist](action-stamping-tasks.md). Existing captured image
-publication still uses the [serialized host boundary](action-history-storage.md#retain-images-with-canonical-capture).
+Default startup joins seeded and populated initialization to the validated
+[workspace recovery boundaries](action-workspace-recovery.md). Image publication
+uses the [serialized host boundary](action-history-storage.md#retain-images-with-canonical-capture).
+The [filesystem verification](action-filesystem-coverage.md#production-assets-and-cleanup)
+records production crash and cleanup evidence. The
+[completion checklist](action-stamping-tasks.md) tracks CI and PR review.

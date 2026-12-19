@@ -2,20 +2,26 @@ import { and, eq, inArray, like } from "drizzle-orm";
 import { composeWrite } from "../../db/database.js";
 import { validPng, validJpeg } from "./raster-validation.js";
 import { activeServerProcess } from "./runtime-state.js";
-import { readFile, readdir, lstat, rm } from "node:fs/promises";
+import { readFile, readdir, lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { imagePath, IMAGE_MAX_BYTES } from "@kozane/core";
 import type { DB, Tx } from "../../db/tx.js";
 import { cardTable, partitionTable } from "../../db/schema.js";
 
-import { imageDirectory, installImageUpload, syncImageDirectory } from "./image-upload.js";
+import {
+  imageDirectory,
+  installImageUpload,
+  syncImageDirectory,
+  verifyImageUploadFile,
+} from "./image-upload.js";
 import {
   archiveUnusedImage,
   imageCleanupDirectories,
   openImageDeletionRequest,
   queueImageDeletion,
+  removeObservedImageFile,
 } from "./image-cleanup.js";
-import { retainedImageNames } from "../../db/api/asset-manifest.js";
+import { retainedImageNames, recordedImageAssetsInTx } from "../../db/api/asset-manifest.js";
 import {
   lockImageAssetWork,
   pinnedImageNames,
@@ -151,11 +157,12 @@ export async function collectUnusedImages(root: string, db: DB, now = Date.now()
           continue;
         try {
           const path = join(directories.images, name);
-          const entry = await lstat(path);
-          if (entry.isFile() && entry.mtimeMs < now - 86400000) {
-            if ((await imageCleanupDirectories(root)).images !== directories.images)
-              throw new Error("Image cleanup directory changed");
-            await rm(path);
+          const entry = await lstat(path, { bigint: true });
+          if (entry.isFile() && entry.mtimeMs < BigInt(Math.trunc(now - 86400000))) {
+            await removeObservedImageFile(path, entry, async () => {
+              if ((await imageCleanupDirectories(root)).images !== directories.images)
+                throw new Error("Image cleanup directory changed");
+            });
             await syncImageDirectory(directories.images);
           }
         } catch {
@@ -307,6 +314,12 @@ export async function retryImageDeletions(root: string, db: DB): Promise<void> {
       const pins = await pinnedImageNames(tx);
       for (const filename of await retainedImageNames(tx)) pins.add(filename);
       const abandoned = await abandonedImageNames(tx);
+      const identities = new Map(
+        (await recordedImageAssetsInTx(tx)).entries.map((entry) => [
+          entry.name.slice(".kozane/assets/images/".length),
+          entry,
+        ]),
+      );
       const referenced = new Set(
         (
           await tx
@@ -330,10 +343,46 @@ export async function retryImageDeletions(root: string, db: DB): Promise<void> {
           const requestPath = join(current.pending!, name);
           request = await openImageDeletionRequest(current.pending!, name);
           if (!request) continue;
-          await rm(join(current.images, name), { force: true });
-          if (current.retained) await rm(join(current.retained, name), { force: true });
-          if (abandoned.has(name))
-            await rm(join(current.images, `.upload-${name}`), { force: true });
+          const verifyRequest = async () => {
+            const checked = await imageCleanupDirectories(root);
+            const entry = await lstat(requestPath, { bigint: true });
+            if (
+              checked.images !== current.images ||
+              checked.pending !== current.pending ||
+              checked.retained !== current.retained ||
+              !entry.isFile() ||
+              entry.isSymbolicLink() ||
+              entry.size !== 0n ||
+              entry.dev !== request!.identity.dev ||
+              entry.ino !== request!.identity.ino ||
+              entry.mtimeNs !== request!.identity.mtimeNs ||
+              entry.ctimeNs !== request!.identity.ctimeNs
+            )
+              throw Error("Image deletion request changed");
+          };
+          const targets = [
+            join(current.images, name),
+            ...(current.retained ? [join(current.retained, name)] : []),
+            ...(abandoned.has(name) ? [join(current.images, `.upload-${name}`)] : []),
+          ];
+          for (const path of targets) {
+            let original;
+            try {
+              original = await lstat(path, { bigint: true });
+            } catch (error) {
+              if (error && typeof error === "object" && "code" in error && error.code === "ENOENT")
+                continue;
+              throw error;
+            }
+            if (original.mtimeNs > request.identity.mtimeNs)
+              throw Error("Image deletion target is newer than its request");
+            await removeObservedImageFile(path, original, async () => {
+              await verifyRequest();
+              const expected = identities.get(name);
+              if (expected) await verifyImageUploadFile(path, expected.byteLength, expected.sha256);
+              await verifyRequest();
+            });
+          }
           await syncImageDirectory(current.images);
           if (current.retained) await syncImageDirectory(current.retained);
           const finalDirectories = await imageCleanupDirectories(root);
@@ -347,7 +396,17 @@ export async function retryImageDeletions(root: string, db: DB): Promise<void> {
             finalRequest.ino !== request.identity.ino
           )
             throw new Error("Image deletion request changed");
-          await rm(requestPath, { force: true });
+          for (const path of targets) {
+            const exists = await lstat(path).then(
+              () => true,
+              (error) => {
+                if (error.code === "ENOENT") return false;
+                throw error;
+              },
+            );
+            if (exists) throw Error("Image deletion target appeared during cleanup");
+          }
+          await removeObservedImageFile(requestPath, request.identity, verifyRequest);
           await syncImageDirectory(current.pending!);
         } catch (cause) {
           console.warn("Pending image deletion failed:", cause);

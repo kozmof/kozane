@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { createClient } from "@libsql/client";
 import { afterEach, expect, it } from "vitest";
 import { taskspaceMarkerText } from "../lib/taskspace-marker.js";
+import { capturedFixtureSql } from "../test-utils/captured-sql-fixture.js";
 
 const cliEntry = resolve("packages/kozane/src/cli/index.ts");
 const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
@@ -25,10 +26,12 @@ async function workspace() {
   expect(run(root, "init").status).toBe(0);
   const client = createClient({ url: `file:${join(root, ".kozane", "kozane.db")}` });
   const namespaceId = String((await client.execute("SELECT id FROM namespace LIMIT 1")).rows[0].id);
-  await client.execute({
-    sql: "INSERT INTO taskspace(id,namespace_id,name,created_at,updated_at) VALUES(?,?,?,123,456)",
-    args: [taskspaceId, namespaceId, "Shared taskspace"],
-  });
+  capturedFixtureSql(join(root, ".kozane", "kozane.db"), [
+    {
+      sql: "INSERT INTO taskspace(id,namespace_id,name,created_at,updated_at) VALUES(?,?,?,123,456)",
+      args: [taskspaceId, namespaceId, "Shared taskspace"],
+    },
+  ]);
   return { root, client, namespaceId };
 }
 afterEach(() => {
@@ -79,9 +82,9 @@ it("recovers interrupted attachment of a new external directory without recreati
   roots.push(external);
   const target = join(external, "notes");
   try {
-    await client.execute(
+    capturedFixtureSql(join(root, ".kozane", "kozane.db"), [
       "UPDATE taskspace SET created_at=9007199254740993,updated_at=9007199254740995",
-    );
+    ]);
     const sharedQuery =
       "SELECT id,namespace_id,scope_id,name,CAST(created_at AS TEXT) AS created_at,CAST(updated_at AS TEXT) AS updated_at FROM taskspace";
     const shared = (await client.execute(sharedQuery)).rows;
@@ -135,7 +138,9 @@ it("requires an explicit directory and a matching namespaced identity before rec
     );
     expect(mismatch.status).toBe(1);
     expect(mismatch.stderr).toContain("Namespace");
-    await client.execute("UPDATE taskspace SET namespace_id=NULL");
+    capturedFixtureSql(join(root, ".kozane", "kozane.db"), [
+      "UPDATE taskspace SET namespace_id=NULL",
+    ]);
     const unplaced = run(root, "taskspace", "attach", taskspaceId, "--dir", "notes");
     expect(unplaced.status).toBe(1);
     expect(unplaced.stderr).toContain("must belong to a namespace");

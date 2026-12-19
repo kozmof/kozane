@@ -53,6 +53,7 @@ import { requireSharedRecoveryCheckpoint } from "../../../../core/src/actions/sh
 import { requireLocalRecoveryCheckpoint } from "../../../../core/src/actions/local-recovery-checkpoint.js";
 import {
   stageActionWorkspaceInitialization,
+  stageActionWorkspaceInitializationWithAssets,
   prepareActionWorkspaceBaseline,
   activateActionWorkspaceBaseline,
   inspectActionWorkspaceTransition,
@@ -1280,6 +1281,70 @@ it("refuses conflicting recovery authority while preserving its durable write bl
   );
   expect(await state(f.db)).toEqual(before);
 });
+
+it("discovers every baseline image under the staging transaction before committing protection", async () => {
+  const f = await fixture();
+  const name = ".kozane/assets/images/00000000-0000-4000-8000-000000000001.svg";
+  await f.db.run(
+    sql`INSERT INTO namespace VALUES('seeded',${"kozane-image:/api/images/" + name.split("/").at(-1)},0)`,
+  );
+  const catalog = {
+    version: 1 as const,
+    entries: [{ name, byteLength: 1, sha256: "a".repeat(64) }],
+  };
+  const discover = vi.fn(async (tx: Tx, names: readonly string[]) => {
+    expect(names).toEqual([name]);
+    expect(Object.isFrozen(names)).toBe(true);
+    expect((await tx.values(sql`SELECT id FROM namespace`)).map((row) => Array.from(row))).toEqual([
+      ["seeded"],
+    ]);
+    return catalog;
+  });
+  const result = await stageActionWorkspaceInitializationWithAssets(
+    f.db,
+    { id: "discovered", identity },
+    discover,
+  );
+  expect(discover).toHaveBeenCalledOnce();
+  expect(result.phase).toBe("pending");
+  const source = JSON.parse(
+    String((await f.db.values(sql`SELECT source FROM action_workspace_transition`))[0][0]),
+  );
+  expect(source.provisional.assets).toEqual(catalog);
+  expect(
+    (await f.db.values(sql`SELECT state FROM local_asset_manifest`)).map((row) => Array.from(row)),
+  ).toEqual([["pending"]]);
+  await expect(f.db.run(sql`UPDATE namespace SET name='unlogged'`)).rejects.toThrow();
+  await stageActionWorkspaceInitializationWithAssets(
+    f.db,
+    { id: "discovered", identity },
+    discover,
+  );
+  expect(discover).toHaveBeenCalledOnce();
+});
+
+it.each(["shared rows", "rejection", "malformed catalog"])(
+  "rolls back baseline staging after discovery changes %s",
+  async (failure) => {
+    const f = await fixture();
+    await f.db.run(sql`INSERT INTO namespace VALUES('seeded','Before',0)`);
+    const before = await state(f.db);
+    await expect(
+      stageActionWorkspaceInitializationWithAssets(
+        f.db,
+        { id: "discovered", identity },
+        async (tx) => {
+          if (failure === "shared rows") await tx.run(sql`UPDATE namespace SET name='Changed'`);
+          if (failure === "rejection") throw Error("Discovery refused");
+          return { version: failure === "malformed catalog" ? 2 : 1, entries: [] } as never;
+        },
+      ),
+    ).rejects.toThrow();
+    expect(await state(f.db)).toEqual(before);
+    expect(await f.db.values(sql`SELECT 1 FROM action_workspace_transition`)).toEqual([]);
+    expect(await f.db.values(sql`SELECT 1 FROM local_asset_manifest`)).toEqual([]);
+  },
+);
 
 it("stages a populated production baseline and blocks all shared boundaries until validated activation", async () => {
   const f = await fixture();

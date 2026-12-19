@@ -23,6 +23,7 @@ import { canvasBoundsForRoot } from "../../lib/server/canvas.js";
 import { contentMaxForRoot } from "../../lib/server/content-limit.js";
 import { activeServerProcess } from "../../lib/server/runtime-state.js";
 import { openDb } from "../../db/client.js";
+import { resumeServiceWorkspaceEnrollment } from "../../lib/server/service-database.js";
 import { repairInventoriesWithActions } from "../lib/inventory-repair-action.js";
 import { printInventoryRepair, repairChanged } from "./inventory.js";
 import { allCardIds } from "../lib/card-refs.js";
@@ -55,6 +56,7 @@ export async function dbMigrate(): Promise<void> {
   const status = await getMigrationStatus(url);
 
   if (status.state === "current") {
+    await resumeServiceWorkspaceEnrollment(url, workspaceRoot);
     console.log("Database is already current.");
     console.log(migrationStatusMessage(status));
     return;
@@ -100,6 +102,7 @@ export async function dbMigrate(): Promise<void> {
 
   try {
     await runMigrations(url);
+    await resumeServiceWorkspaceEnrollment(url, workspaceRoot);
   } catch (e) {
     console.error("Migration failed.");
     console.error(e instanceof Error ? e.message : String(e));

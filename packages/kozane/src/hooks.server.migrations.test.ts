@@ -15,6 +15,9 @@ vi.mock("./db/internal/config", () => ({
   getWorkspaceRoot: () => state.root,
   getDBURL: () => state.dbUrl,
 }));
+vi.mock("./lib/server/service-database", () => ({
+  getServiceDb: vi.fn(async () => ({ ready: true })),
+}));
 vi.mock("./db/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./db/client")>()),
   getDb: vi.fn(async () => ({ ready: true })),

@@ -11,7 +11,12 @@ import { localTableNames, recoveryDestinationTableNames } from "./local-tables.j
 import { captureRowSql, decodeCapturedRow } from "./sql-codec.js";
 import { fields, array, id } from "./recovery-action-data.js";
 import { ROW_ENCODING_VERSION } from "./row-codec.js";
-import { parseAssetManifest, type AssetManifest, type ReadAsset } from "./asset-manifest.js";
+import {
+  baselineAssetNames,
+  parseAssetManifest,
+  type AssetManifest,
+  type ReadAsset,
+} from "./asset-manifest.js";
 import {
   validateSharedRecoveryProjection,
   verifySharedRecoveryProjection,
@@ -46,6 +51,7 @@ import {
   workspaceAssetReceipt,
   type ActionWorkspaceBaseline,
   workspaceDigest,
+  workspaceProjectionRows,
 } from "./workspace-baseline.js";
 
 export interface ActionWorkspaceTransition {
@@ -270,7 +276,11 @@ async function completed(
     baseline: current.candidate,
   });
 }
-async function stage(db: DB, request: ActionWorkspaceTransition, catalog: AssetManifest) {
+async function stage(
+  db: DB,
+  request: ActionWorkspaceTransition,
+  catalog: AssetManifest | ((tx: Tx, names: readonly string[]) => Promise<AssetManifest>),
+) {
   return withTx(db, async (tx) => {
     await configureActionConnection((query) => tx.values(sql.raw(query)));
     await tx.run(sql`UPDATE local_asset_manifest SET state=state WHERE 0`);
@@ -385,12 +395,23 @@ async function stage(db: DB, request: ActionWorkspaceTransition, catalog: AssetM
       throw Error("Workspace epoch identity has already been used");
     if (request.kind === "restore")
       await resolveWorkspaceSelection(tx, request.identity, request.selection);
-    const provisional = await describeWorkspaceBaseline(
-      request.identity,
-      await captureWorkspaceProjection(tx),
-      catalog,
-    );
     const receipt = await sourceReceipt(tx);
+    const projection = await captureWorkspaceProjection(tx);
+    const assets =
+      typeof catalog === "function"
+        ? parseAssetManifest(
+            await catalog(tx, baselineAssetNames(workspaceProjectionRows(projection))),
+          )
+        : catalog;
+    if (typeof catalog === "function") {
+      await clear(tx);
+      await verifyActionConnection((query) => tx.values(sql.raw(query)));
+    }
+    const provisional = await describeWorkspaceBaseline(request.identity, projection, assets);
+    if (typeof catalog === "function" && !same(await captureWorkspaceProjection(tx), projection))
+      throw Error("Workspace asset discovery changed shared rows");
+    if ((await sourceReceipt(tx)) !== receipt)
+      throw Error("Workspace asset discovery changed source authority");
     await reserveWorkspaceAssets(tx, provisional);
     if ((await sourceReceipt(tx)) !== receipt)
       throw Error("Workspace staging changed source authority");
@@ -407,6 +428,21 @@ export function stageActionWorkspaceInitialization(
   input: ActionWorkspaceInitialization,
   catalog: AssetManifest = emptyAssets,
 ) {
+  return stage(db, initializationRequest(input), parseAssetManifest(catalog));
+}
+
+/** Trusted hosts discover required bytes under the same writer lock as baseline reservation. */
+export function stageActionWorkspaceInitializationWithAssets(
+  db: DB,
+  input: ActionWorkspaceInitialization,
+  discover: (tx: Tx, names: readonly string[]) => Promise<AssetManifest>,
+) {
+  if (typeof discover !== "function")
+    throw Error("Workspace initialization requires asset discovery");
+  return stage(db, initializationRequest(input), discover);
+}
+
+function initializationRequest(input: ActionWorkspaceInitialization) {
   const value = fields(input, [
     "id",
     "identity",
@@ -422,7 +458,7 @@ export function stageActionWorkspaceInitialization(
     sourceEpochId: null,
     batches: value.repair === "inventories" ? ["initial-inventory-repair:v1"] : [],
   });
-  return stage(db, request, parseAssetManifest(catalog));
+  return request;
 }
 export function beginActionWorkspaceEpochTransition(
   db: DB,
@@ -434,6 +470,18 @@ export function beginActionWorkspaceEpochTransition(
   },
   catalog: AssetManifest = emptyAssets,
 ) {
+  return stage(db, epochRequest(input), parseAssetManifest(catalog));
+}
+export function beginActionWorkspaceEpochTransitionWithAssets(
+  db: DB,
+  input: Parameters<typeof beginActionWorkspaceEpochTransition>[1],
+  discover: (tx: Tx, names: readonly string[]) => Promise<AssetManifest>,
+) {
+  if (typeof discover !== "function")
+    throw Error("Workspace epoch transition requires asset discovery");
+  return stage(db, epochRequest(input), discover);
+}
+function epochRequest(input: Parameters<typeof beginActionWorkspaceEpochTransition>[1]) {
   const value = fields(input, ["id", "source", "epochId", "batches"]),
     source = ownWorkspaceIdentity(value.source);
   const request = own({
@@ -444,7 +492,7 @@ export function beginActionWorkspaceEpochTransition(
     sourceEpochId: source.epochId,
     batches: value.batches,
   });
-  return stage(db, request, parseAssetManifest(catalog));
+  return request;
 }
 
 export function stageActionWorkspaceRestoration(

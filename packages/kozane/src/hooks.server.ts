@@ -3,6 +3,7 @@ import { error } from "@sveltejs/kit";
 import { building } from "$app/environment";
 import { randomUUID } from "node:crypto";
 import { getServiceDb as getDb } from "./lib/server/service-database";
+import { getDb as getExportDb } from "./db/client";
 import { getDBURL, getWorkspaceRoot } from "./db/internal/config";
 import { isMemoryDbUrl } from "./lib/db-url";
 import { isSsgBuild } from "./lib/server/ssg";
@@ -178,7 +179,8 @@ const handleRequest: Handle = async ({ event, resolve }) => {
   // has `building` set, so a stray `KOZANE_SSG=1` in its environment cannot open every gate
   // below to anyone who can reach it.
   if (building && isSsgBuild()) {
-    event.locals.db = await getDb();
+    // Static export reads the source without creating enrollment or maintenance authority.
+    event.locals.db = await getExportDb();
     return resolve(event);
   }
 

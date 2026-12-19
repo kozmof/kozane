@@ -118,9 +118,11 @@ verification preserves that reservation. The workflow does not retain history
 records or publish bundles.
 
 This is a retention mechanism for trusted host workflows. Production action
-history, transfer queues and recovery-bundle builders still need to register
-their owners and release them under their retention policies. No new end-user
-manifest commands are added, and mandatory action capture remains disabled.
+history and recovery builders register owners through their validated publication
+boundaries. Transfer queues remain part of later sync work. Hosts release owners
+under their explicit retention policies. Normal service startup now establishes
+[mandatory capture](action-workspace-enrollment.md#normal-application-startup).
+No end-user manifest commands are added.
 
 The [saved checkpoint image workflow](recovery-checkpoint-images.md) also checks
 baseline and intermediate row-image coverage against saved shared history. It

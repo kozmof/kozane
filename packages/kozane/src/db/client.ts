@@ -10,7 +10,10 @@ import { applyConnectionPragmas, BUSY_TIMEOUT_MS } from "./pragmas.js";
 import { resolveMigrationsFolder } from "./internal/migrations.js";
 import * as schema from "./schema.js";
 import { brandDb, type DB } from "./tx.js";
-import { rememberServiceWorkspaceFile } from "./service-action-host.js";
+import {
+  rememberServiceDatabaseFile,
+  rememberServiceWorkspaceFile,
+} from "./service-action-host.js";
 
 export type { DB, Tx, ReadTx, AnyDB } from "./tx.js";
 export { withTx, withReadTx } from "./tx.js";
@@ -38,9 +41,10 @@ export async function openDb(url: string): Promise<OpenedDb> {
       const fullPath = resolve(path),
         managed = dirname(fullPath),
         root = dirname(managed);
+      const receipt = ({ dev, ino, birthtimeNs }: BigIntStats) =>
+        Object.freeze({ dev, ino, birthtimeNs });
+      rememberServiceDatabaseFile(db, { path: fullPath, identity: receipt(file) });
       if (basename(fullPath) === "kozane.db" && basename(managed) === ".kozane") {
-        const receipt = ({ dev, ino, birthtimeNs }: BigIntStats) =>
-          Object.freeze({ dev, ino, birthtimeNs });
         rememberServiceWorkspaceFile(
           db,
           Object.freeze({

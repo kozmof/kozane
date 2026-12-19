@@ -2,8 +2,8 @@
 
 Production workspaces can stage a populated baseline, restore a selected history
 and resume an interrupted epoch change. Schema 48 stores baselines, ordered
-selections, run contexts and maintenance progress. These boundaries remain
-explicit opt-ins until phase 5 enables shipping defaults.
+selections, run contexts and maintenance progress. Normal application startup uses
+these boundaries for initial enrollment. Restoration remains explicitly requested.
 
 Import the portable functions below from `@kozane/core/recovery`. The host owns
 workspace and device identities, image catalogs, physical image readers and the
@@ -68,6 +68,20 @@ an opened `.kozane/kozane.db`. It binds the database and directory file identiti
 uses the trusted catalog and checks live or retained image bytes. It refuses
 symbolic links, changed files and outstanding upload evidence. The host still
 owns the validation database factory.
+
+For required images whose identities have not yet been recorded, trusted hosts can
+use `stageActionWorkspaceInitializationWithAssets` or
+`beginActionWorkspaceEpochTransitionWithAssets`. The callback receives the owning
+transaction and immutable required names. It discovers bytes while that writer
+lock is held. Staging refuses changed rows, authority or connection flags and
+commits the complete image reservation with the blocked transition. Matching
+retries reuse the original catalog without rediscovery.
+
+The shipping Node startup follows this path automatically. It supplies a temporary
+validation database and closes it after activation or failure. Its automatic
+transitions have stable stored requests. `kozane db migrate` explicitly resumes
+those requests after inspection. An interrupted explicit restoration keeps its
+separate recovery workflow.
 
 ## Restore an ordered selection
 

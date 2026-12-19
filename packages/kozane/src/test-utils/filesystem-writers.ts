@@ -35,6 +35,10 @@ const mutations = new Set([
 const capability = (name: string) => mutations.has(name.replace(/Sync$/, ""));
 const wrappers = new Map([
   [
+    "image-cleanup.js",
+    new Set(["archiveUnusedImage", "queueImageDeletion", "removeObservedImageFile"]),
+  ],
+  [
     "taskspace-files.js",
     new Set([
       "writeTaskspaceFile",

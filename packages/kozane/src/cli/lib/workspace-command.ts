@@ -45,7 +45,7 @@ export async function runWorkspaceCommand<T>(
     const { root, config } = requireWorkspace();
     const url = commandDbUrl(root);
     if (requireMigrations) await requireCurrentMigrations(url, "this command can run");
-    const { db, close } = await openDb(url);
+    const { db, close } = await openDb(url, root);
     try {
       return await run({ db, root, config, dbUrl: url });
     } finally {

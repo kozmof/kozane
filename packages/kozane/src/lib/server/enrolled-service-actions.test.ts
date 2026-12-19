@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { sql } from "drizzle-orm";
 import { type OpenedDb, resetDb } from "../../db/client.js";
-import { openServiceDb as openDb, getServiceDb } from "./service-database.js";
+import { openServiceFixtureDb as openDb } from "../../test-utils/service-database.js";
+import { getServiceDb } from "./service-database.js";
 import { serviceWorkspaceFile } from "../../db/service-action-host.js";
 import { migrateNodeDatabase } from "../../db/tx.js";
 import {

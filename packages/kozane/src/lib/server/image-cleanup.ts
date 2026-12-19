@@ -1,7 +1,7 @@
 /** Filesystem cleanup helpers. The caller owns the image database writer lock. */
 import * as fs from "node:fs/promises";
 import { constants, type BigIntStats } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { imagePath } from "@kozane/core";
 import { imageAssetDirectory, syncImageDirectory } from "./image-upload.js";
 
@@ -77,6 +77,37 @@ export async function openImageDeletionRequest(pending: string, name: string) {
     await handle.close();
     throw error;
   }
+}
+
+/** Recheck observed bytes and their parent immediately before unlinking. Never follow links. */
+export async function removeObservedImageFile(
+  path: string,
+  original: BigIntStats,
+  verify: () => Promise<void>,
+) {
+  if (!original.isFile() || original.isSymbolicLink())
+    throw Error("Image deletion target is unsafe");
+  const directory = dirname(path);
+  const parent = await fs.lstat(directory, { bigint: true });
+  if (!parent.isDirectory() || parent.isSymbolicLink())
+    throw Error("Image deletion directory is unsafe");
+  await verify();
+  const currentParent = await fs.lstat(directory, { bigint: true });
+  if (
+    !currentParent.isDirectory() ||
+    currentParent.isSymbolicLink() ||
+    parent.dev !== currentParent.dev ||
+    parent.ino !== currentParent.ino
+  )
+    throw Error("Image deletion directory changed");
+  const current = await fs.lstat(path, { bigint: true });
+  if (
+    !sameFile(current, original) ||
+    current.isSymbolicLink() ||
+    current.ctimeNs !== original.ctimeNs
+  )
+    throw Error("Image deletion target changed");
+  await fs.unlink(path);
 }
 
 /** Publish without overwriting. A same-inode archive resumes an interrupted link and unlink. */

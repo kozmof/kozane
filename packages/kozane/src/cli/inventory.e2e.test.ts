@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
+import { capturedFixtureSql } from "../test-utils/captured-sql-fixture.js";
 
 const cliEntry = resolve("packages/kozane/src/cli/index.ts");
 const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
@@ -56,20 +57,23 @@ describe("inventory service CLI integration", () => {
       const namespace = database
         .prepare("SELECT namespace_id FROM partition LIMIT 1")
         .get()!.namespace_id;
-      database
-        .prepare("INSERT INTO inventory(id,namespace_id,name) VALUES('repair-box',?,'Repair box')")
-        .run(namespace);
-      const insert = database.prepare(
-        "INSERT INTO card(id,partition_id,layer_id,content,inventory_id,inventory_slot,created_at,updated_at) VALUES(?,?,?,?,?,?,9007199254740993,9223372036854775807)",
-      );
-      insert.run("long-card", partition, layer, "word ".repeat(40), "repair-box", 0);
-      insert.run("overlap-card", partition, layer, "Below", "repair-box", 6);
-      insert.run("glued-card", partition, layer, "Glued", "repair-box", 1);
-      insert.run("canvas-partner", partition, layer, "Partner", null, null);
-      database.exec("INSERT INTO glue VALUES('repair-group')");
-      database.exec(
+      capturedFixtureSql(join(root, ".kozane", "kozane.db"), [
+        {
+          sql: "INSERT INTO inventory(id,namespace_id,name) VALUES('repair-box',?,'Repair box')",
+          args: [namespace],
+        },
+        ...[
+          ["long-card", "word ".repeat(40), "repair-box", 0],
+          ["overlap-card", "Below", "repair-box", 6],
+          ["glued-card", "Glued", "repair-box", 1],
+          ["canvas-partner", "Partner", null, null],
+        ].map(([id, content, inventory, slot]) => ({
+          sql: "INSERT INTO card(id,partition_id,layer_id,content,inventory_id,inventory_slot,created_at,updated_at) VALUES(?,?,?,?,?,?,9007199254740993,9223372036854775807)",
+          args: [id, partition, layer, content, inventory, slot],
+        })),
+        "INSERT INTO glue VALUES('repair-group')",
         "INSERT INTO glue_rel VALUES('repair-group','glued-card'),('repair-group','canvas-partner')",
-      );
+      ]);
     } finally {
       database.close();
     }
@@ -127,7 +131,25 @@ describe("inventory service CLI integration", () => {
     const unchanged = cli(root, "card", "edit", edited, "  " + long + "  ");
     expect(unchanged).toContain("Card updated.");
     expect(unchanged).not.toContain("moved to inventory slot");
-    expect(JSON.parse(cli(root, "db", "export")).tables).toEqual(after);
+    const current = JSON.parse(cli(root, "db", "export")).tables;
+    const { local_asset_manifest: oldOwners, ...oldRows } = after;
+    const { local_asset_manifest: owners, ...currentRows } = current;
+    expect(currentRows).toEqual(oldRows);
+    expect(owners).toHaveLength(oldOwners.length + 1);
+    for (const owner of oldOwners)
+      expect(
+        owners.find(
+          (entry: { owner_kind: string; owner_id: string }) =>
+            entry.owner_kind === owner.owner_kind && entry.owner_id === owner.owner_id,
+        ),
+      ).toEqual(owner);
+    const added = owners.filter(
+      (owner: { owner_id: string }) =>
+        !oldOwners.some((entry: { owner_id: string }) => entry.owner_id === owner.owner_id),
+    );
+    expect(added).toMatchObject([
+      { owner_kind: "effect-set", state: "retained", manifest: '{"version":1,"entries":[]}' },
+    ]);
   }, 30000);
 
   it("creates renames stores takes repairs and deletes through short IDs", () => {

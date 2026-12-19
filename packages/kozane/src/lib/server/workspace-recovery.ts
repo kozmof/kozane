@@ -1,6 +1,7 @@
 /** Managed file binding for production initialization and complete recovery bundle publication. */
 import { lstat } from "node:fs/promises";
 import { parseAssetManifest, type AssetManifest } from "@kozane/core";
+import { prepareInput } from "@kozane/core/services";
 import type { ActionWorkspaceIdentity } from "@kozane/core/actions";
 import {
   stageActionWorkspaceInitialization,
@@ -14,6 +15,7 @@ import {
   rememberRecoveryAssetCheckpoint,
   rememberRunArchiveAssetCheckpoint,
   type ActionWorkspaceInitialization,
+  type ActionWorkspaceTransition,
 } from "@kozane/core/recovery";
 import type { DB } from "../../db/database.js";
 import { serviceWorkspaceFile, type ServiceWorkspaceFile } from "../../db/service-action-host.js";
@@ -49,6 +51,7 @@ async function assertWorkspace(db: DB, expected?: ServiceWorkspaceFile) {
   }
   return file;
 }
+export { assertWorkspace as assertManagedWorkspaceFile };
 /** Trusted identity and image catalog must already be established by the host. Matching steps resume. */
 export async function initializeManagedActionWorkspace(options: {
   readonly db: DB;
@@ -64,6 +67,30 @@ export async function initializeManagedActionWorkspace(options: {
     catalog = parseAssetManifest(options.catalog);
   if (typeof createValidationDatabase !== "function")
     throw Error("Workspace initialization requires a validation database factory");
+  const file = await assertWorkspace(db);
+  const staged = await stageActionWorkspaceInitialization(db, initialization, catalog);
+  await assertWorkspace(db, file);
+  if (initialization.repair) await repairActionWorkspaceInitialization(db, staged.request);
+  return completeManagedWorkspaceTransition({
+    db,
+    request: staged.request,
+    catalog,
+    createValidationDatabase,
+  });
+}
+
+/** Finish an already reserved initialization or epoch change against its exact managed files. */
+export async function completeManagedWorkspaceTransition(options: {
+  readonly db: DB;
+  readonly request: ActionWorkspaceTransition;
+  readonly catalog: AssetManifest;
+  readonly createValidationDatabase: () => Promise<DB>;
+}) {
+  const { db, createValidationDatabase } = options;
+  const request = prepareInput(options.request) as unknown as ActionWorkspaceTransition;
+  const catalog = parseAssetManifest(options.catalog);
+  if (typeof createValidationDatabase !== "function")
+    throw Error("Workspace transition requires a validation database factory");
   const file = await assertWorkspace(db),
     entries = new Map(catalog.entries.map((entry) => [entry.name, entry]));
   const readAsset = async (name: string) => {
@@ -85,12 +112,9 @@ export async function initializeManagedActionWorkspace(options: {
     await assertWorkspace(db, file);
     return bytes;
   };
-  const staged = await stageActionWorkspaceInitialization(db, initialization, catalog);
-  await assertWorkspace(db, file);
-  if (initialization.repair) await repairActionWorkspaceInitialization(db, staged.request);
   await prepareActionWorkspaceBaseline(
     db,
-    staged.request,
+    request,
     async () => {
       await assertWorkspace(db, file);
       return createValidationDatabase();
@@ -99,7 +123,7 @@ export async function initializeManagedActionWorkspace(options: {
     readAsset,
   );
   await assertWorkspace(db, file);
-  return activateActionWorkspaceBaseline(db, staged.request, readAsset);
+  return activateActionWorkspaceBaseline(db, request, readAsset);
 }
 
 type Prepared = Awaited<ReturnType<typeof describeActionWorkspaceRecoveryBundle>>;

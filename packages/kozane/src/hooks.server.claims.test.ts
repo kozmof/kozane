@@ -14,6 +14,7 @@ vi.mock("./db/internal/config", () => ({
   getWorkspaceRoot: () => state.root,
   getDBURL: () => ":memory:",
 }));
+vi.mock("./lib/server/service-database", () => ({ getServiceDb: vi.fn(async () => state.db) }));
 vi.mock("./db/client", () => ({ getDb: vi.fn(async () => state.db) }));
 vi.mock("$app/environment", () => ({
   get building() {
@@ -104,6 +105,9 @@ it("does not inspect claims during static prerendering", async () => {
   state.building = true;
   process.env.KOZANE_SSG = "1";
   const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const { getServiceDb } = await import("./lib/server/service-database");
+  const opened = vi.mocked(getServiceDb).mock.calls.length;
   expect((await request()).status).toBe(200);
   expect(warn).not.toHaveBeenCalled();
+  expect(vi.mocked(getServiceDb).mock.calls).toHaveLength(opened);
 });
