@@ -1,7 +1,15 @@
 import { DEFAULT_UI_CONFIG } from "$lib/ui-config";
+import type { StaticClientData } from "@kozane/client";
 
 /** Board data shared by the namespace page tests. */
 export const data = {
+  clientCapabilities: {
+    writable: true,
+    persistent: true,
+    taskspaces: true,
+    externalWrites: true,
+    auth: false,
+  },
   namespace: { id: "namespace-1", name: "Namespace", isDefault: true },
   partitions: [
     { id: "b1", namespaceId: "namespace-1", name: "General", isDefault: true },
@@ -103,3 +111,24 @@ export const data = {
   ],
   readonly: false,
 };
+
+/** Build the explicit embedded metadata supplied by static page loaders. */
+export function staticPage<
+  T extends {
+    namespace: typeof data.namespace;
+    otherNamespaces: (typeof data.namespace)[];
+    warpDirectory?: NonNullable<StaticClientData["warpDirectories"]>[string];
+    taskspaceFiles?: StaticClientData["files"];
+  },
+>(snapshot: T) {
+  return {
+    ...snapshot,
+    readonly: true,
+    staticClientData: {
+      namespaces: [snapshot.namespace, ...snapshot.otherNamespaces],
+      snapshots: [snapshot],
+      files: snapshot.taskspaceFiles,
+      warpDirectories: { [snapshot.namespace.id]: snapshot.warpDirectory ?? [] },
+    },
+  };
+}

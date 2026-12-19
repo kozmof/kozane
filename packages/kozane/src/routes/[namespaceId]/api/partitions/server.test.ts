@@ -110,7 +110,7 @@ describe("POST /[namespaceId]/api/partitions", () => {
 
     await expectHttpRejection(
       POST(event(db, namespaceId, jsonRequest({ name: "Dup" }))),
-      400,
+      409,
       'A partition named "Dup" already exists',
     );
   });

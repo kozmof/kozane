@@ -3,8 +3,8 @@
 Complete CL-01 through CL-09 before opening the stamping and restoration PR
 (PR-02 in the [completion checklist](action-stamping-tasks.md)). The
 [merge plan](action-stamping-merge-plan.en.md) defines the scope and rationale.
-All cleanup tasks remain open. Earlier phase 1–5 evidence does not establish
-completion of this cleanup.
+CL-01 is in progress. All cleanup tasks remain open. Earlier phase 1–5 evidence
+does not establish completion of this cleanup.
 
 Follow the order below. Keep task IDs stable and add evidence links when closing
 a task. Preserve supported database upgrades, exact restoration and filesystem
@@ -20,6 +20,20 @@ recovery throughout the cleanup.
   directory rename leaves the UI. Record the `@kozane/client` breaking change in
   release notes. Preserve the filesystem recovery and legacy layout handling
   listed in [what stays](action-stamping-merge-plan.en.md#6-what-stays).
+
+  The first batch removes the page-data fallback and duplicate-name status 400
+  overrides. [Client selection checks](../packages/kozane/src/lib/client-session.test.ts)
+  cover explicit metadata and embedded-data precedence.
+  [Loader checks](../packages/kozane/src/lib/server/page-client.test.ts) cover live
+  read-only servers and static exports. [HTTP adapter checks](../packages/kozane/src/lib/server/http/api-handler.test.ts)
+  and the [client mutation contract suite](../packages/client/tests/client/mutation-contract.test.ts)
+  cover status 409 and the conflict code. The [release note](../.changeset/require-explicit-page-client-metadata.md)
+  records these integration changes. Combined rename removal, V1 lifecycle removal,
+  the CLI layout decision and the client breaking-change release note remain open.
+
+  First-batch validation passed with 435 tests across 20 focused Vitest suites,
+  `pnpm check` (no errors or warnings), `pnpm exec oxlint` and `git diff --check`.
+  This evidence covers the first batch and does not close CL-01 or replace CL-09.
 - [ ] CL-02 Remove managed-host opt-in branches. Remove optional `recording?`
   arguments and unrecorded managed write paths. Keep the explicit
   `@kozane/core/actions` boundary for portable embeddings that supply trusted

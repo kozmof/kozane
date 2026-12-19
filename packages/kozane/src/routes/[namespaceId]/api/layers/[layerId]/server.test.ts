@@ -112,7 +112,7 @@ describe("PATCH /[namespaceId]/api/layers/[layerId]", () => {
 
     await expectHttpRejection(
       PATCH(event(db, namespaceId, layerId, jsonRequest({ name: "Base" }))),
-      400,
+      409,
       'A layer named "Base" already exists',
     );
   });

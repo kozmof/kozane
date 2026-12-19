@@ -17,6 +17,7 @@ Change log:
 - 2026-12-19 Reflected completion of phase 5 and PR-01. Decided to do all cleanup before opening the PR, and added "9. Pre-PR cleanup plan"
 - 2026-12-19 Corrected the sync appendix after review. Added complete deletion-set checks, authoritative scope membership, explicit same-result checks and required verification cases
 - 2026-12-19 Added intended-target preconditions for requests that originally made no changes and scoped enforcement of the unreleased corpus-retention exception
+- 2026-12-19 Started CL-01 by removing the page-data fallback and duplicate-name status 400 overrides. Remaining compatibility removals stay open in the cleanup checklist
 
 ## 1. Assumptions
 
@@ -123,6 +124,8 @@ Follow the order in section 9.
 - Small compatibility behaviors such as the read-only fallback (`lib/client-session.ts`)
 - HTTP error compatibility mappings (after confirming the current client does not depend on them)
 - Note this as a breaking change for `@kozane/client` in the release notes
+
+The first CL-01 batch removes the read-only page-data fallback and the status 400 overrides for duplicate layer and partition names. Current loaders supply explicit client metadata, and current clients recognize the conflict header and status 409. Standard HTTP status fallback and resource-specific error wording remain supported. Track the evidence and remaining CL-01 work in the [cleanup checklist](action-stamping-cleanup-tasks.md).
 
 ### 3.3 Squash migrations 0020–0048 into 0020
 

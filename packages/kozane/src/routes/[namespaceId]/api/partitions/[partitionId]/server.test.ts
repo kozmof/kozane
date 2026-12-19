@@ -122,7 +122,7 @@ describe("PATCH /[namespaceId]/api/partitions/[partitionId]", () => {
 
     await expectHttpRejection(
       PATCH(event(db, namespaceId, partitionId, jsonRequest({ name: "General" }))),
-      400,
+      409,
       'A partition named "General" already exists',
     );
   });

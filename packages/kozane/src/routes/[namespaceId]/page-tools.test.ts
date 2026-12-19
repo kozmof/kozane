@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import NamespacePage from "./+page.svelte";
-import { data } from "./page.fixtures.js";
+import { data, staticPage } from "./page.fixtures.js";
 
 // Stub router behavior for namespace navigation, URL cleanup, and unsaved-file guards.
 vi.mock("$app/navigation", () => ({
@@ -155,7 +155,7 @@ describe("Scoped-file export", () => {
   // published data.
   function exportData(suffix: string) {
     const taskspaceId = `taskspace-${suffix}`;
-    return {
+    return staticPage({
       ...data,
       readonly: true,
       namespace: { id: `namespace-${suffix}`, name: `Namespace ${suffix}`, isDefault: false },
@@ -184,7 +184,7 @@ describe("Scoped-file export", () => {
           },
         },
       },
-    };
+    });
   }
 
   it("browses the arriving namespace's files after warping, not the one it was opened on", async () => {

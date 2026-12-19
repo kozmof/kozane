@@ -20,7 +20,6 @@ import {
  * kind of failure. The status stays the same.
  */
 export type DbErrorMessages = {
-  conflictStatus?: 400 | 409;
   /** For a `NotFoundError`. Defaults to the error's own message. */
   notFound?: string;
   /** For a foreign-key failure, such as a namespace deleted while the request ran. */
@@ -42,8 +41,7 @@ export type DbErrorMessages = {
 export function httpErrorFromDb(e: unknown, messages: DbErrorMessages = {}): unknown {
   try {
     if (e instanceof TaskspaceServiceError) error(e.status, e.message);
-    if (e instanceof ConflictError)
-      error(messages.conflictStatus ?? 409, messages.unique ?? e.message);
+    if (e instanceof ConflictError) error(409, messages.unique ?? e.message);
     if (e instanceof LimitError) error(413, e.message);
     if (e instanceof UnavailableError) error(500, e.message);
     if (e instanceof ValidationError) error(400, e.message);

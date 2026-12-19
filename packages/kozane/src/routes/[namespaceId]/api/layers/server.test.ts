@@ -126,7 +126,7 @@ describe("POST /[namespaceId]/api/layers", () => {
 
     await expectHttpRejection(
       POST(event(db, namespaceId, jsonRequest({ name: "Base" }))),
-      400,
+      409,
       'A layer named "Base" already exists',
     );
   });
