@@ -3,13 +3,21 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { sql } from "drizzle-orm";
-import { afterAll } from "vitest";
+import { afterAll, beforeEach, onTestFinished } from "vitest";
 import { openDb, type OpenedDb } from "../db/client.js";
 import { fileDbUrl } from "../lib/db-url.js";
 
 export { recoveryTestTimeouts } from "./recovery-test-timeouts.js";
 
 export function createRecoveryValidationFactory() {
+  // libsql detaches a native connection on every transaction. Its prepared statements
+  // keep native handles until GC, even after clients close (libsql-client-ts#350).
+  // Register before the test so onTestFinished's stack closes test-owned handles first.
+  beforeEach(() => {
+    onTestFinished(async () => {
+      await globalThis.gc?.({ type: "major", execution: "async" });
+    });
+  });
   let root: string | undefined;
   let template: Promise<string> | undefined;
   async function prepare() {

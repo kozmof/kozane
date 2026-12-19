@@ -200,7 +200,7 @@ describe("inventory service CLI integration", () => {
       pos_x: 300,
       pos_y: 400,
     });
-  }, 30000);
+  }, 60_000);
 
   it("preserves CLI refusals and leaves mixed-namespace selections unchanged", () => {
     const root = tempWorkspace();

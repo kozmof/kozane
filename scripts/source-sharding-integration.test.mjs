@@ -121,7 +121,7 @@ export default { ...base, test: { ...base.test,
   try {
     for (const [work, exit, signal] of [
       [
-        `expect(process.execArgv).toContain('--max-old-space-size=768'); expect(getHeapStatistics().heap_size_limit).toBe(${heapLimit})`,
+        `expect(process.execArgv).toContain('--max-old-space-size=768'); expect(getHeapStatistics().heap_size_limit).toBe(${heapLimit}); expect(globalThis.gc).toBeTypeOf('function')`,
         0,
         null,
       ],

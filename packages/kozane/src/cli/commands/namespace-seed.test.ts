@@ -4,11 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import processes from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { v7 as uuidv7 } from "uuid";
 import { sql } from "drizzle-orm";
-import { createActionBindings } from "@kozane/core/actions";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
-import { installCapturePrototype } from "../../test-utils/action-capture.js";
+import { readActionWorkspaceEnrollment } from "@kozane/core/actions";
+import { readActionWorkspaceMaterialization } from "@kozane/core/recovery";
 import * as seeds from "../lib/namespace-seed-action.js";
 import * as workspace from "../lib/workspace.js";
 import { readConfig } from "../lib/config.js";
@@ -45,22 +43,15 @@ it("initializes through a captured composition with one default namespace and it
     seed = seeds.seedNamespaceWithActions;
   let result: Awaited<ReturnType<typeof seed>> | undefined;
   const spy = vi.spyOn(seeds, "seedNamespaceWithActions").mockImplementation(async (options) => {
-    const history = await installCapturePrototype(options.db as unknown as SourceDB);
-    result = await seed({
-      ...options,
-      recording: {
-        id: "init-root",
-        bindings: createActionBindings({
-          mode: "record",
-          allocateId: uuidv7,
-          now: () => {
-            throw Error("Unexpected seed clock");
-          },
-        }),
-        persistence: history.hooks("init"),
-      } as unknown as NonNullable<Parameters<typeof seed>[0]["recording"]>,
+    result = await seed(options);
+    const enrollment = await readActionWorkspaceEnrollment(options.db);
+    expect(enrollment).not.toBeNull();
+    const selected = await readActionWorkspaceMaterialization(options.db, {
+      workspaceId: enrollment!.workspaceId,
+      deviceId: enrollment!.deviceId,
+      epochId: enrollment!.epochId,
     });
-    await history.verify();
+    expect(selected.effectSets.map((entry) => entry.id)).toEqual([result.group.invocation.id]);
     return result;
   });
   await init();

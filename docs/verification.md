@@ -56,6 +56,19 @@ as CI artifacts.
 The target is about 30 minutes of elapsed time, subject to runner availability
 and the longest shard. Parallel jobs can use more total CI minutes.
 
+Source forks set `--max-old-space-size=768` and expose garbage collection to
+recovery fixtures. Those fixtures collect after test-owned database handles close. The
+[native driver's detached transaction handles](https://github.com/tursodatabase/libsql-client-ts/issues/350)
+can otherwise survive until a later collection despite client cleanup. This
+test-only cleanup reduces native retention between cases. It does not retry tests
+or accept worker crashes. Worker diagnostics retain the interrupted suite, exit
+signal and available memory observations.
+
+Run-asset retention checks prepare their saved sources once, then copy the
+checkpointed database and published files into a new directory for each case.
+Each case keeps independent database and file identities while exercising its
+own validation, catalog changes, image races and cleanup.
+
 Run `pnpm verify` for complete local verification. CI uses
 `pnpm verify --package-checks-only` for its package job. That flag omits source
 coverage and WASM tests, which CI requires in separate jobs.

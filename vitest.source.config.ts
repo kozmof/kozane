@@ -54,7 +54,7 @@ export default defineConfig({
     maxWorkers: 4,
     // Bound each fork independently so CI's two coverage workers leave room for
     // Vite, native SQLite buffers and CLI subprocesses on the runner.
-    execArgv: ["--max-old-space-size=768"],
+    execArgv: ["--max-old-space-size=768", "--expose-gc"],
     // Limit each test's runtime. This does not bound the whole run. Redirect output to a file
     // before filtering it so a consumer that exits early cannot leave the runner running
     // unattended.

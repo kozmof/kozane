@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -62,6 +62,8 @@ const owner = () => registeredLocalRecoveryImageOwner(identity);
 let mainDatabase: Awaited<ReturnType<typeof openDb>> | undefined;
 const validationDatabases: Awaited<ReturnType<typeof openDb>>[] = [];
 const openValidationDb = createRecoveryValidationFactory();
+let pristineRoot: string | undefined;
+let pristine: { source: typeof source; assets: typeof assets; uploads: typeof uploads };
 const factory = async () => {
   const opened = await openValidationDb();
   validationDatabases.push(opened);
@@ -141,9 +143,10 @@ async function handoff() {
     if (existsSync(file(n))) await fs.utimes(file(n), new Date(0), new Date(0));
   }
 }
-beforeEach(async () => {
+async function seedFixture() {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
   root = await fs.mkdtemp(join(tmpdir(), "kozane-run-image-work-"));
+  pristineRoot = root;
   mainDatabase = await openDb(`file:${join(root, "db.sqlite")}`);
   db = mainDatabase.db;
   await migrateNodeDatabase(db, { migrationsFolder: resolve("drizzle") });
@@ -280,14 +283,47 @@ beforeEach(async () => {
   });
   await files.saveRegisteredRunArchiveAssetPayload({ ...ctx, input: assets.payload });
   await reserveAssetManifest(db, stage, assets.payload.manifest);
+}
+
+function closeDatabases() {
+  mainDatabase?.close();
+  mainDatabase = undefined;
+  for (const opened of validationDatabases.splice(0)) opened.close();
+}
+
+beforeAll(async () => {
+  try {
+    await seedFixture();
+    const checkpoint = await db.values(sql`PRAGMA wal_checkpoint(TRUNCATE)`);
+    expect(Number(checkpoint[0][0])).toBe(0);
+    pristine = structuredClone({ source, assets, uploads });
+  } finally {
+    closeDatabases();
+    await globalThis.gc?.({ type: "major", execution: "async" });
+  }
+});
+beforeEach(async () => {
+  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
+  root = await fs.mkdtemp(join(tmpdir(), "kozane-run-image-work-"));
+  await fs.cp(pristineRoot!, root, {
+    recursive: true,
+    filter: (path) =>
+      path !== join(pristineRoot!, "db.sqlite-wal") &&
+      path !== join(pristineRoot!, "db.sqlite-shm"),
+  });
+  ({ source, assets, uploads } = structuredClone(pristine));
+  mainDatabase = await openDb(`file:${join(root, "db.sqlite")}`);
+  db = mainDatabase.db;
 });
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  mainDatabase?.close();
-  mainDatabase = undefined;
-  for (const opened of validationDatabases.splice(0)) opened.close();
+  closeDatabases();
   await fs.rm(root, { recursive: true, force: true });
+});
+afterAll(async () => {
+  closeDatabases();
+  if (pristineRoot) await fs.rm(pristineRoot, { recursive: true, force: true });
 });
 it("commits protection before reads and preserves origin, superseded, skipped and local images through cleanup", async () => {
   const other = await openDb(`file:${join(root, "db.sqlite")}`),
