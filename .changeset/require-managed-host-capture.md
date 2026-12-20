@@ -89,3 +89,7 @@ Remove the optional recording argument from CLI taskspace reattachment. The
 helper requires a bound action host. Preserve the selected identity, placement
 and creation clock. Local attachment updates remain in the same transaction
 before history publication and stay outside shared replay.
+
+Remove the optional recording argument from workspace namespace seeding. The
+helper requires a bound action host. Normal initialization and temporary-memory
+startup enroll before recording the atomic creation and default-selection group.

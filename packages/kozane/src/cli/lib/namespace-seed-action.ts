@@ -2,11 +2,7 @@
 import { composeActionsV3, defineCompositionReader } from "@kozane/core/actions";
 import { createServiceContext, type DB } from "../../db/database.js";
 import { namespaceTable } from "../../db/schema.js";
-import {
-  runCliAction,
-  prepareCliReferenceAction,
-  type CliActionRecording,
-} from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
 
 const readers = {
   emptyNamespaces: defineCompositionReader({
@@ -21,16 +17,15 @@ const readers = {
   }),
 };
 
-/** Migrations precede seeding. Production baseline activation remains a separate boundary. */
+/** Migrations and host enrollment precede captured seeding. */
 export async function seedNamespaceWithActions(options: {
   readonly db: DB;
   readonly name: "main" | ":memory:";
-  readonly recording?: CliActionRecording;
 }) {
-  const { db, name, recording } = options;
+  const { db, name } = options;
   if (name !== "main" && name !== ":memory:") throw Error("Invalid initial namespace name");
-  const runtime = prepareCliReferenceAction(createServiceContext(), recording);
-  const group = await runCliAction(db, runtime, (persistence) =>
+  const runtime = prepareCliReferenceAction(createServiceContext());
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,

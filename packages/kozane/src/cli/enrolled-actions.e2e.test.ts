@@ -126,6 +126,63 @@ async function overlapStoredCard(db: DB, cardId: string) {
   });
 }
 
+it.each(["main", ":memory:"] as const)(
+  "captures CLI %s seeding with bound structure and retained local evidence",
+  async (name) => {
+    const f = await fixture();
+    await f.db.run(
+      sql`INSERT INTO taskspace_local VALUES('orphan','local/seed','workspace_relative',9223372036854775807)`,
+    );
+    const local = await rows(
+      f.db,
+      sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+    );
+    const { namespace, group } = await seedNamespaceWithActions({ db: f.db, name });
+    expect(namespace.name).toBe(name);
+    expect(group.executions.map((entry) => entry.kind)).toEqual([
+      "system.compose",
+      "namespaces.create",
+      "namespaces.setDefault",
+    ]);
+    expect(await rows(f.db, sql`SELECT id,name,is_default FROM namespace`)).toEqual([
+      [namespace.id, name, 1],
+    ]);
+    const partition = (await rows(f.db, sql`SELECT id,namespace_id,is_default FROM partition`))[0];
+    const layer = (await rows(f.db, sql`SELECT id,namespace_id,is_default FROM layer`))[0];
+    expect(partition.slice(1)).toEqual([namespace.id, 1]);
+    expect(layer.slice(1)).toEqual([namespace.id, 1]);
+    const generated = Object.values(group.generated);
+    expect(generated).toHaveLength(5);
+    expect(generated).toEqual(
+      expect.arrayContaining([
+        { type: "child-id", value: group.executions[1].id },
+        { type: "child-id", value: group.executions[2].id },
+        { type: "entity-id", value: namespace.id },
+        { type: "entity-id", value: partition[0] },
+        { type: "entity-id", value: layer[0] },
+      ]),
+    );
+    expect(new Set([group.invocation.id, ...generated.map((binding) => binding.value)]).size).toBe(
+      6,
+    );
+    expect((await readActionHistoryRoot(f.db, group.invocation.id))!.root.input).toEqual(
+      group.invocation.input,
+    );
+    expect(await manifest(f.db, group.invocation.id)).toEqual({ version: 1, entries: [] });
+    expect(
+      await rows(
+        f.db,
+        sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+      ),
+    ).toEqual(local);
+    const before = await state(f.db);
+    await expect(seedNamespaceWithActions({ db: f.db, name })).rejects.toThrow(
+      "empty namespace table",
+    );
+    expect(await state(f.db)).toEqual(before);
+  },
+);
+
 it("captures finalized CLI compositions with ordered original children and root-owned effects", async () => {
   const f = await fixture();
   const seeded = await seedNamespaceWithActions({ db: f.db, name: "main" });
@@ -1001,9 +1058,11 @@ it("refuses a CLI recording override without allocating identities or changing c
   const allocateId = vi.fn(() => "override-child");
   const enter = vi.fn(async () => {});
   await expect(
-    seedNamespaceWithActions({
+    changeNamespaceWithActions({
       db: f.db,
-      name: "main",
+      context,
+      operation: "create",
+      name: "Override",
       recording: {
         id: "explicit-cli",
         bindings: createActionBindings({

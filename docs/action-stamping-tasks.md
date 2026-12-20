@@ -43,6 +43,7 @@ CLI inventory put and take now require a host and accept no recording argument.
 CLI inventory repair now requires a host and accepts no recording argument.
 CLI taskspace pruning and reattachment now require a host and accept no recording
 argument.
+Workspace namespace seeding now requires a host and accepts no recording argument.
 Their portable and HTTP tests and native claim, directory and recovery fixtures
 use production enrollment and capture. Standalone inventory repair remains for
 CL-03.

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import processes from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { sql } from "drizzle-orm";
-import { readActionWorkspaceEnrollment } from "@kozane/core/actions";
+import { readActionWorkspaceEnrollment, readActionHistoryRoot } from "@kozane/core/actions";
 import { readActionWorkspaceMaterialization } from "@kozane/core/recovery";
 import * as seeds from "../lib/namespace-seed-action.js";
 import * as workspace from "../lib/workspace.js";
@@ -52,6 +52,9 @@ it("initializes through a captured composition with one default namespace and it
       epochId: enrollment!.epochId,
     });
     expect(selected.effectSets.map((entry) => entry.id)).toEqual([result.group.invocation.id]);
+    expect(
+      (await readActionHistoryRoot(options.db, result.group.invocation.id))!.root.input,
+    ).toEqual(result.group.invocation.input);
     return result;
   });
   await init();
@@ -61,6 +64,10 @@ it("initializes through a captured composition with one default namespace and it
     "namespaces.create",
     "namespaces.setDefault",
   ]);
+  const generated = Object.values(result!.group.generated);
+  expect(generated.filter((binding) => binding.type === "child-id")).toHaveLength(2);
+  expect(generated.filter((binding) => binding.type === "entity-id")).toHaveLength(3);
+  expect(generated).toHaveLength(5);
   expect(shared(join(target, ".kozane", "kozane.db"))).toEqual({
     namespaces: [{ id: result!.namespace.id, name: "main", is_default: 1 }],
     partitions: [{ namespace_id: result!.namespace.id, is_default: 1 }],
@@ -92,6 +99,17 @@ it("seeds memory startup separately and cleans it before launch without changing
       partitions: [{ namespace_id: result.namespace.id, is_default: 1 }],
       layers: [{ namespace_id: result.namespace.id, is_default: 1 }],
     });
+    const enrollment = await readActionWorkspaceEnrollment(options.db);
+    expect(enrollment).not.toBeNull();
+    const selected = await readActionWorkspaceMaterialization(options.db, {
+      workspaceId: enrollment!.workspaceId,
+      deviceId: enrollment!.deviceId,
+      epochId: enrollment!.epochId,
+    });
+    expect(selected.effectSets.map((entry) => entry.id)).toEqual([result.group.invocation.id]);
+    expect(
+      (await readActionHistoryRoot(options.db, result.group.invocation.id))!.root.input,
+    ).toEqual(result.group.invocation.input);
     expect(readFileSync(persistent)).toEqual(before);
     // Stop before server launch so this host test requires no running server or browser.
     throw ready;

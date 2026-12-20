@@ -621,6 +621,34 @@ until the final CI evidence is recorded.
   and twelve native CLI checks, including fresh-process scan checks. Type
   checking, lint and whitespace checks passed. Browser runtime checks and full CI
   remain required by CL-09.
+
+  The twenty-seventh batch removes `recording?` from workspace namespace
+  seeding. The helper requires a host. Its portable suite uses production
+  enrollment, durable capture and materialization verification. It preserves
+  both fixed seed names, ordered creation and default-selection children, the
+  three bound entity IDs, retained local evidence and owned inputs. Replay uses
+  independent enrolled destinations with the recorded identities. Repeated
+  seeding refuses before child entry or changing the existing default. SQL fault
+  probes run at the selected child entry and verify creation and default-update
+  refusals. SQL, child entry, capture-hook, publication and commit failures roll
+  back shared rows and history. Allocation failure and fresh retry use an
+  explicit portable action boundary with production capture. Native checks
+  verify recorded structure, bindings, local evidence and repeated-seed refusal
+  for both names. Startup checks verify enrollment and selected durable history
+  for initialization and memory setup, temporary cleanup and unchanged persistent
+  database bytes. Fresh-process checks cover initialization and database status.
+  The native override check uses a remaining CLI namespace boundary. Other CLI
+  recording arguments and shared preparation fallbacks remain open.
+
+  Evidence is in the [portable namespace-seeding suite](../packages/kozane/src/cli/lib/namespace-seed-action.test.ts),
+  [startup checks](../packages/kozane/src/cli/commands/namespace-seed.test.ts),
+  [native CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts),
+  [initialization command check](../packages/kozane/src/cli/db.e2e.test.ts)
+  and [routing audit](../packages/kozane/src/action-production-routing.test.ts).
+  Validation for this batch passed with 25 source checks, 21 Node WASM checks
+  and eleven native CLI checks, including startup and fresh-process checks. Type
+  checking, lint and whitespace checks passed. Browser runtime checks and full CI
+  remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -652,6 +680,7 @@ until the final CI evidence is recorded.
   The portable CLI inventory-repair suite also uses production enrollment and capture.
   The portable CLI taskspace-pruning suite also uses production enrollment and capture.
   The portable CLI taskspace-reattachment suite also uses production enrollment and capture.
+  The portable namespace-seeding suite also uses production enrollment and capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.

@@ -1073,23 +1073,33 @@ children. Creation binds the namespace, default partition and default layer IDs.
 The default-selection child records the full new namespace ID. The composition
 allocates two child IDs and no clocks.
 
-Seeding commits the complete default structure together. Failed child entry,
-allocation, SQL, capture publication or commit leaves no partial seed. Recording
-refuses a populated namespace table before allocating IDs or changing its default.
+The helper requires a bound action host and accepts no recording argument.
+Managed workspaces require enrollment before seeding. Normal initialization and
+temporary-memory startup establish enrollment before calling the helper.
+Seeding commits the complete default structure and durable history together.
+Child entry, allocation, SQL, capture-hook, publication and commit failures leave
+no partial seed. Seeding refuses a populated namespace table before child entry
+or changes to its default.
 Shared replay uses the recorded children and bindings without rerunning the
 recording-time admission reader. Local metadata stays outside shared replay.
 
-Native and Node WASM tests cover both fixed seed names, exact structure and
-execution order, local authorities, replay, input and hook ownership, refusal,
-fresh retries and UUIDv7 defaults. The portable suite is required in browser CI.
-Native host tests exercise actual initialization and inspect memory setup before
-server launch. They verify temporary cleanup after setup interruption or seed
-failure and unchanged bytes in the persistent database. Existing CLI
-output and temporary-database routing remain intact.
+Portable fixtures use production enrollment, durable capture and materialization
+verification. Native and Node WASM tests cover both fixed seed names, exact
+structure and execution order, local authorities, replay into independent enrolled
+destinations, input ownership, refusal, rollback and UUIDv7 identities. SQL fault
+probes run at the selected child entry and verify the intended refusal.
+Capture-hook errors retain their identity after database error normalization.
+Allocation failures and retries use an explicit portable action boundary with
+production capture. The portable suite is required in browser CI.
 
-Unenrolled startup uses in-memory groups. Restartable workspace initialization
-and baseline activation remain in phase 4. Enrolled managed workspaces use the
-production capture host.
+Native-host checks verify both seed names, recorded bindings, retained local
+evidence and repeated-seed refusal. Startup tests exercise actual initialization
+and inspect captured memory setup before server launch. They verify temporary
+cleanup after setup interruption or seed failure and unchanged bytes in the
+persistent database. Fresh-process checks cover initialization and the resulting
+database status. Existing CLI output and temporary-database routing remain intact.
+Managed enrolled workspaces use
+[production capture](action-stamping-production-routing.md).
 
 ## CLI namespace creation and defaults
 
