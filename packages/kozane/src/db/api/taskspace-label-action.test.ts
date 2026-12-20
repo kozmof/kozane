@@ -285,7 +285,7 @@ it("uses a UUIDv7 root and persists history through its bound host", async () =>
 it("refuses label writes on an unbound adapter without changing shared or local rows", async () => {
   const f = await fixture(false),
     before = await f.state();
-  await expect(f.run()).rejects.toThrow("Taskspace label writes require an enrolled action host");
+  await expect(f.run()).rejects.toThrow("Managed service writes require an enrolled action host");
   expect(await f.state()).toEqual(before);
   expect(f.readReply).not.toHaveBeenCalled();
 });

@@ -247,9 +247,8 @@ configuration, read local metadata or invoke host filesystem callbacks. A label
 may contain characters that would be invalid in a directory name. Removal clears
 card references through the existing foreign key and preserves local metadata.
 
-Version 1 retains all eight local-only taskspace lifecycle and file declarations.
-Version 2 classifies only its five file methods as local-only. The contract bump
-keeps earlier recorded lifecycle requests tied to their host recovery semantics.
+Version 1 retains five local-only file declarations. Shared taskspace lifecycle
+handlers start with version 2. Its five file methods also remain local-only.
 Select the contract explicitly through the registry catalog. Version 2 refuses
 schema 19 before entering handlers.
 
@@ -264,7 +263,7 @@ compositions. The current HTTP client sends label changes to
 `PATCH /[namespaceId]/api/taskspaces/[taskspaceId]/label`. The Node wrapper uses the
 shared service and reads attachment fields for the existing response inside the
 same transaction. It does not consult directory configuration or touch disk.
-The older combined endpoint remains available for earlier clients. Creation,
+The combined label and directory rename endpoint has been removed. Creation,
 removal and CLI lifecycle workflows use the
 [production filesystem boundary](action-stamping-production-routing.md#filesystem-separation)
 for shared capture and durable local recovery.

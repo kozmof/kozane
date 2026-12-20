@@ -672,6 +672,54 @@ it("separates enrolled file and layout work from captured label and removal root
   expect(await rows(f.db, sql`SELECT 1 FROM action_capture_scope`)).toEqual([]);
 });
 
+it.each(["kept", "missing"] as const)(
+  "captures shared removal through the native host when the directory is %s",
+  async (outcome) => {
+    const f = await fixture();
+    await fs.writeFile(
+      join(f.root, ".kozane", "config.json"),
+      JSON.stringify({
+        name: "Workspace",
+        taskspace: { defaultDir: outcome === "kept" ? "elsewhere" : ".", namespaceDirs: false },
+      }),
+    );
+    vi.stubEnv("KOZANE_WORKSPACE_ROOT", f.root);
+    _resetWorkspaceRootForTest();
+    const ns = await createNamespace(f.db, context, { name: "Workspace" });
+    const id = await claim(f, ns.id);
+    await f.db.run(
+      sql`UPDATE taskspace_local SET last_seen_at=9007199254740993 WHERE taskspace_id=${id}`,
+    );
+    const observation = () =>
+      rows(
+        f.db,
+        sql`SELECT path,path_kind,typeof(last_seen_at),hex(last_seen_at) FROM taskspace_local WHERE taskspace_id=${id}`,
+      );
+    const local = await observation();
+    const journal = await rows(f.db, sql`SELECT * FROM local_file_operation`);
+    const marker = await fs.readFile(join(f.root, "claimed", TASKSPACE_MARKER_FILE));
+    if (outcome === "missing") await fs.rm(join(f.root, "claimed"), { recursive: true });
+    expect(await removeTaskspace({ db: f.db }, { namespaceId: ns.id, taskspaceId: id })).toEqual({
+      ok: true,
+      directory: outcome,
+    });
+    expect(await observation()).toEqual(local);
+    expect(await rows(f.db, sql`SELECT * FROM local_file_operation`)).toEqual(journal);
+    expect(await rows(f.db, sql`SELECT id FROM taskspace WHERE id=${id}`)).toEqual([]);
+    const [[root]] = await rows(f.db, sql`SELECT id FROM action WHERE kind='taskspaces.remove'`);
+    expect(
+      await rows(
+        f.db,
+        sql`SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=${String(root)}`,
+      ),
+    ).toEqual([["retained"]]);
+    expect(await rows(f.db, sql`SELECT 1 FROM action_capture_scope`)).toEqual([]);
+    if (outcome === "kept")
+      expect(await fs.readFile(join(f.root, "claimed", TASKSPACE_MARKER_FILE))).toEqual(marker);
+    else await expect(fs.lstat(join(f.root, "claimed"))).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
 it("retains pending local evidence after captured removal commit failure and recovers once", async () => {
   const f = await fixture();
   await fs.writeFile(

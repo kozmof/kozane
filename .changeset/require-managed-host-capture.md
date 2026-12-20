@@ -8,6 +8,7 @@ imports require the workspace host and preserve destination-local rows instead o
 falling back to legacy replacement. Normal CLI and server startup establish
 enrollment before returning writable connections.
 
-Remove the optional recording argument from taskspace label helpers. Label writes
+Remove optional recording arguments from taskspace label helpers, shared taskspace
+create, rename and remove services and kept-directory removal. These writes
 require a bound action host, including on low-level unbound adapters. Portable
 integrations supply trusted capture through `@kozane/core/actions`.

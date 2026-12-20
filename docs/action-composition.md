@@ -789,6 +789,10 @@ and taskspace IDs. Its host-only expected target stays outside the invocation.
 Removal allocates no IDs or clocks and keeps the existing `kept` or `missing`
 directory reply.
 
+This helper requires a bound capture host and accepts no recording argument.
+The HTTP tests use production enrollment and durable capture for both directory
+outcomes and for journaled deletion failures.
+
 Before the handler runs, an owned callback checks the selected shared fields and
 local path under the writer lock. A changed target refuses removal. Completion
 requires the shared identity and card links to be gone and the retained local
@@ -800,7 +804,7 @@ identity and leaves destination attachments untouched.
 Native and Node WASM tests cover exact retained rows, opaque observations,
 full-ID replay, unplaced targets, owned inputs and stale target refusal. Trigger
 changes to attachments or resurrection of the shared record refuse publication.
-SQL, publication and deferred commit failures roll back the complete attempt and
+SQL, publication and commit failures roll back the complete attempt and
 permit a fresh retry. Native endpoint tests record both directory outcomes and
 verify retained files. The portable suite is required in browser CI. Managed
 directory deletion uses its [journaled confirmation action](#http-managed-taskspace-deletion).
@@ -810,9 +814,14 @@ Managed enrolled workspaces use [production capture](action-stamping-production-
 
 The outer create, rename and remove methods in `services/taskspaces.ts` use
 prepared version 3 roots through `db/taskspace-actions.ts`. Preparation owns
-full routing IDs, original input, context, bindings and capture hooks. These
+full routing IDs, original input and context. The connection's host owns capture
+and the action prepares fresh bindings. These
 methods return shared records or the existing removal reply. Local directory
 attachments and filesystem work stay outside these actions.
+
+All three methods require a bound action host and accept no recording argument.
+Unbound adapters refuse these writes. Portable integrations use
+`@kozane/core/actions` with their own trusted capture and recovery host.
 
 Creation binds the taskspace ID and one clock for both timestamps. It retains
 namespace and scope validation, trimmed names and the closed input envelope.
@@ -825,11 +834,12 @@ authorities. A recorded epoch-zero taskspace clock remains valid.
 
 Native and Node WASM tests cover exact rows and replies, bindings, shared replay,
 owned requests, validation, local authorities and rollback after SQL, capture-hook,
-publication and deferred commit failures with fresh attempts. The portable suite
-is required in browser CI. Unenrolled calls use in-memory groups. The separate HTTP
+publication and commit failures with fresh attempts. The tests use production
+enrollment, durable history and materialization verification. The portable suite
+retains its path in the native, Node WASM and browser gates. The separate HTTP
 label workflow retains its atomic local reply reader. Directory creation,
-confirmation, compensation and recovery retain their existing host journals and
-still need production action attribution. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+confirmation, compensation and recovery keep their existing host journals and
+[production action attribution](action-stamping-production-routing.md).
 
 ## HTTP taskspace labels
 

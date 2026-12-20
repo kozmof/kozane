@@ -1,10 +1,13 @@
-import * as managedRemoval from "../../../../../db/managed-taskspace-removal-action.js";
 import { recoverDirectoryOperation } from "../../../../../lib/server/taskspace-service/recover-directory.js";
-import { createActionBindings } from "@kozane/core/actions";
-import * as removalActions from "../../../../../db/taskspace-removal-action.js";
-import { installCapturePrototype } from "../../../../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../../core/src/database.js";
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import {
+  createDatabaseAdapter,
+  withReadTx,
+  withTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
+import { bindCapturedServiceFixture } from "../../../../../test-utils/service-action-capture.js";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   chmodSync,
   existsSync,
@@ -63,6 +66,7 @@ function writeMarker(dir: string, taskspaceId: string, namespaceId: string, owns
 
 describe("/[namespaceId]/api/taskspaces/[taskspaceId]", () => {
   let db: DB;
+  let capture: ReturnType<typeof bindCapturedServiceFixture>;
   let namespaceId: string;
   let taskspaceId: string;
   let tmpRoot: string;
@@ -99,6 +103,7 @@ describe("/[namespaceId]/api/taskspaces/[taskspaceId]", () => {
     mkdirSync(join(tmpRoot, "tasks", "draft", "notes"), { recursive: true });
     writeFileSync(join(tmpRoot, "tasks", "draft", "notes", "a.md"), "a");
     writeMarker(join(tmpRoot, "tasks", "draft"), taskspaceId, namespaceId);
+    capture = bindCapturedServiceFixture(db);
   });
 
   afterEach(() => {
@@ -202,57 +207,25 @@ describe("/[namespaceId]/api/taskspaces/[taskspaceId]", () => {
     async (outcome) => {
       if (outcome === "missing") rmSync(join(tmpRoot, "tasks", "draft"), { recursive: true });
       else useDefaultDir("elsewhere");
-      const history = await installCapturePrototype(db as unknown as SourceDB),
-        hooks = history.hooks("http-remove"),
-        original = removalActions.prepareTaskspaceRemovalAction;
-      const allocate = vi.fn(() => {
-          throw Error("Unexpected allocation");
-        }),
-        now = vi.fn(() => {
-          throw Error("Unexpected clock");
-        });
-      const recording = {
-        id: "http-taskspace-remove",
-        bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-        persistence: {
-          enter: (tx: SourceTx, entry: Parameters<typeof hooks.enter>[1]) => hooks.enter(tx, entry),
-          leave: hooks.leave,
-          complete: hooks.complete,
-        },
-      };
-      const spy = vi
-        .spyOn(removalActions, "prepareTaskspaceRemovalAction")
-        .mockImplementation((options) =>
-          original({
-            ...options,
-            recording: recording as unknown as removalActions.TaskspaceRemovalRecording,
-          }),
-        );
-      try {
-        const response = await DELETE(event(db, namespaceId, taskspaceId, "DELETE"));
-        expect(await response.json()).toEqual({ ok: true, directory: outcome });
-        const runs = await history.runs();
-        expect(runs).toHaveLength(1);
-        expect(JSON.parse(runs[0].invocation!)).toEqual({
-          id: "http-taskspace-remove",
-          kind: "taskspaces.remove",
-          contractVersion: 3,
-          input: { args: { namespaceId, taskspaceId } },
-        });
-        expect(
-          await db.values(
-            sql`SELECT taskspace_id FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
-          ),
-        ).toHaveLength(1);
-        expect(allocate).not.toHaveBeenCalled();
-        expect(now).not.toHaveBeenCalled();
-        expect(existsSync(join(tmpRoot, "tasks", "draft", "notes", "a.md"))).toBe(
-          outcome === "kept",
-        );
-        await history.verify();
-      } finally {
-        spy.mockRestore();
-      }
+      const response = await DELETE(event(db, namespaceId, taskspaceId, "DELETE"));
+      expect(await response.json()).toEqual({ ok: true, directory: outcome });
+      expect(capture.groups).toHaveLength(1);
+      const group = capture.groups[0];
+      expect(group.invocation).toEqual({
+        id: group.invocation.id,
+        kind: "taskspaces.remove",
+        contractVersion: 3,
+        input: { args: { namespaceId, taskspaceId } },
+      });
+      expect(group.generated).toEqual({});
+      expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+      expect(
+        await db.values(
+          sql`SELECT taskspace_id FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+        ),
+      ).toHaveLength(1);
+      expect(existsSync(join(tmpRoot, "tasks", "draft", "notes", "a.md"))).toBe(outcome === "kept");
+      await capture.verify();
     },
   );
 
@@ -262,95 +235,76 @@ describe("/[namespaceId]/api/taskspaces/[taskspaceId]", () => {
       await db.run(
         sql`UPDATE taskspace_local SET last_seen_at=9007199254740993 WHERE taskspace_id=${taskspaceId}`,
       );
+      let connection = db,
+        history = capture;
       if (stage === "commit") {
-        await db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-        await db.run(
-          sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-        );
-      }
-      const history = await installCapturePrototype(db as unknown as SourceDB),
-        hooks = history.hooks("http-managed-remove"),
-        original = managedRemoval.prepareManagedTaskspaceRemovalAction;
-      const allocate = vi.fn(() => {
-          throw Error("Unexpected allocation");
-        }),
-        now = vi.fn(() => {
-          throw Error("Unexpected clock");
+        connection = createDatabaseAdapter(Object.create(db), {
+          read: (operation) => withReadTx(db, (tx) => operation(tx as unknown as DatabaseHandle)),
+          write: (operation) =>
+            withTx(db, async (tx) => {
+              const result = await operation(tx);
+              if ((await tx.values(sql`SELECT 1 FROM action_effect_set LIMIT 1`)).length)
+                throw Error("Refused root commit");
+              return result;
+            }),
         });
-      const recording = {
-        id: "http-managed-remove",
-        bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-        persistence: {
-          enter: async (tx: SourceTx, entry: Parameters<typeof hooks.enter>[1]) => {
-            expect(existsSync(join(tmpRoot, "tasks", "draft"))).toBe(false);
-            expect((await tx.values(sql`SELECT state FROM local_file_operation`))[0][0]).toBe(
-              "pending",
-            );
-            await hooks.enter(tx, entry);
-          },
-          leave: hooks.leave,
-          complete: async (tx: SourceTx, group: Parameters<typeof hooks.complete>[1]) => {
-            expect((await tx.values(sql`SELECT state FROM local_file_operation`))[0][0]).toBe(
-              "confirmed",
-            );
-            await hooks.complete(tx, group);
-            if (stage === "publication") throw Error("Refused publication");
-            if (stage === "commit") await tx.run(sql`INSERT INTO deferred_child VALUES('absent')`);
-          },
-        },
-      };
-      const spy = vi
-        .spyOn(managedRemoval, "prepareManagedTaskspaceRemovalAction")
-        .mockImplementation((options) =>
-          original({
-            ...options,
-            recording: recording as unknown as managedRemoval.ManagedTaskspaceRemovalRecording,
-          }),
-        );
-      try {
-        const response = DELETE(event(db, namespaceId, taskspaceId, "DELETE"));
-        if (stage === "success") {
-          expect(await (await response).json()).toEqual({ ok: true, directory: "deleted" });
-          const runs = await history.runs();
-          expect(runs).toHaveLength(1);
-          expect(JSON.parse(runs[0].invocation!)).toEqual({
-            id: "http-managed-remove",
-            kind: "taskspaces.remove",
-            contractVersion: 3,
-            input: { args: { namespaceId, taskspaceId } },
-          });
-          expect(await getTaskspace({ db, taskspaceId })).toBeUndefined();
-        } else {
-          await expect(response).rejects.toMatchObject({ status: 500 });
-          expect(
-            await db.values(sql`SELECT id FROM taskspace WHERE id=${taskspaceId}`),
-          ).toHaveLength(1);
-          expect(await history.runs()).toEqual([]);
-        }
-        const journal = (
-          await db.values(sql`SELECT id,state,confirmed_at FROM local_file_operation`)
-        )[0];
-        expect(journal[1]).toBe(stage === "success" ? "confirmed" : "pending");
-        if (stage !== "success") {
-          expect(journal[2]).toBeNull();
-          expect((await recoverDirectoryOperation(db, tmpRoot, String(journal[0]))).status).toBe(
-            "confirmable",
-          );
-        }
-        expect(existsSync(join(tmpRoot, "tasks", "draft"))).toBe(false);
-        expect(
-          (
-            await db.values(
-              sql`SELECT CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
-            )
-          )[0][0],
-        ).toBe("9007199254740993");
-        expect(allocate).not.toHaveBeenCalled();
-        expect(now).not.toHaveBeenCalled();
-        await history.verify();
-      } finally {
-        spy.mockRestore();
+        history = bindCapturedServiceFixture(connection);
       }
+      await history.initialize();
+      history.after.enter = async (tx) => {
+        expect(existsSync(join(tmpRoot, "tasks", "draft"))).toBe(false);
+        expect((await tx.values(sql`SELECT state FROM local_file_operation`))[0][0]).toBe(
+          "pending",
+        );
+      };
+      history.publication.run = async (tx) => {
+        expect((await tx.values(sql`SELECT state FROM local_file_operation`))[0][0]).toBe(
+          "confirmed",
+        );
+        if (stage === "publication") throw Error("Refused publication");
+      };
+      const response = DELETE(event(connection, namespaceId, taskspaceId, "DELETE"));
+      if (stage === "success") {
+        expect(await (await response).json()).toEqual({ ok: true, directory: "deleted" });
+        expect(history.groups).toHaveLength(1);
+        const group = history.groups[0];
+        expect(group.invocation).toEqual({
+          id: group.invocation.id,
+          kind: "taskspaces.remove",
+          contractVersion: 3,
+          input: { args: { namespaceId, taskspaceId } },
+        });
+        expect(group.generated).toEqual({});
+        expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+        expect(await getTaskspace({ db, taskspaceId })).toBeUndefined();
+      } else {
+        await expect(response).rejects.toMatchObject({ status: 500 });
+        expect(await db.values(sql`SELECT id FROM taskspace WHERE id=${taskspaceId}`)).toHaveLength(
+          1,
+        );
+        expect(await db.values(sql`SELECT 1 FROM action`)).toEqual([]);
+        expect(history.groups).toEqual([]);
+      }
+      const journal = (
+        await db.values(sql`SELECT id,state,confirmed_at FROM local_file_operation`)
+      )[0];
+      expect(journal[1]).toBe(stage === "success" ? "confirmed" : "pending");
+      if (stage !== "success") {
+        expect(journal[2]).toBeNull();
+        expect((await recoverDirectoryOperation(db, tmpRoot, String(journal[0]))).status).toBe(
+          "confirmable",
+        );
+      }
+      expect(existsSync(join(tmpRoot, "tasks", "draft"))).toBe(false);
+      expect(
+        (
+          await db.values(
+            sql`SELECT CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id=${taskspaceId}`,
+          )
+        )[0][0],
+      ).toBe("9007199254740993");
+      expect(await history.marker()).toEqual([]);
+      await history.verify();
     },
   );
 

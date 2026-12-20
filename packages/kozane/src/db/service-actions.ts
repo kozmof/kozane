@@ -289,3 +289,20 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
     return { result: group.result as ServiceActionResults[K], group };
   };
 }
+
+/** Prepare managed adapters with capture owned by their connection's host. */
+export function prepareHostedServiceAction<K extends keyof ServiceActionResults>({
+  db,
+  context,
+  kind,
+  input,
+  beforeLocal,
+  completeLocal,
+}: Omit<Parameters<typeof prepareServiceAction<K>>[0], "recording">) {
+  const execute = prepareServiceAction({ db, context, kind, input, beforeLocal, completeLocal });
+  return async () => {
+    if (!serviceActionHost(db))
+      throw Error("Managed service writes require an enrolled action host");
+    return execute();
+  };
+}

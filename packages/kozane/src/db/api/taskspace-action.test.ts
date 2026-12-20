@@ -5,21 +5,27 @@ import {
   createActionBindings,
   createServiceActionRegistryV3,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext } from "@kozane/core/database";
-import { createTestDB } from "../../test-utils/db.js";
 import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+  createServiceContext,
+  createDatabaseAdapter,
+  withReadTx,
+  withTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
+import { migrations } from "@kozane/core/migrations";
+import { createTestDB } from "../../test-utils/db.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
-import { prepareTaskspaceAction, type TaskspaceActionRecording } from "../taskspace-actions.js";
+import { prepareTaskspaceAction } from "../taskspace-actions.js";
 
 const value = createServiceContext(),
   stamp = 1700000000;
@@ -63,25 +69,16 @@ async function fixture(captured = true, path = "local/original") {
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('target',${path},'workspace_relative',9007199254740993),('foreign','local/foreign','absolute',9223372036854775807),('absent','local/keep','workspace_relative',9223372036854775807)`,
   );
-  const history = captured ? await installCapturePrototype(source) : undefined;
-  const allocate = vi.fn(() => "new-taskspace"),
-    now = vi.fn(() => stamp);
-  const persistence = (runId = "label"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(runId);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): TaskspaceActionRecording => ({
-    id: "label-root",
-    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-    persistence: persistence(),
-  });
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  const now = vi.isMockFunction(Date.now) ? vi.mocked(Date.now) : vi.spyOn(Date, "now");
+  now.mockReturnValue(stamp * 1000);
+  const persistence = (id = "replay") => history!.persistence(id);
   const local = async () => {
     const output: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      // Successful capture advances materialization. Full rollback snapshots still include it.
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -98,10 +95,10 @@ async function fixture(captured = true, path = "local/original") {
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
-  return { db, source, history, allocate, now, persistence, recording, local, state };
+  return { db, source, history, now, persistence, local, state };
 }
 import * as service from "../../services/taskspaces.js";
 const cases = [
@@ -134,22 +131,27 @@ it.each(cases)(
       context: value,
       kind: test.kind,
       input: test.input,
-      recording: f.recording(),
     })();
     expect(group.invocation).toEqual({
-      id: "label-root",
+      id: group.invocation.id,
       kind: test.kind,
       contractVersion: 3,
       input: test.input,
     });
     expect(group.executions).toHaveLength(1);
-    expect(f.now).toHaveBeenCalledTimes(test.clock ? 1 : 0);
-    expect(f.allocate).toHaveBeenCalledTimes(test.entity ? 1 : 0);
+    const bindings = Object.values(group.generated);
+    expect(bindings.filter(({ type }) => type === "clock")).toEqual(
+      test.clock ? [{ type: "clock", value: stamp }] : [],
+    );
+    expect(bindings.filter(({ type }) => type === "entity-id")).toHaveLength(test.entity ? 1 : 0);
+    expect(bindings.filter(({ type }) => type === "child-id")).toEqual([]);
     const after = await f.state();
     expect(after.local).toEqual(before.local);
     if (test.kind === "taskspaces.create") {
+      const created = result as Awaited<ReturnType<typeof service.create>>;
+      expect(created.id).toMatch(/^[0-9a-f-]{14}7/);
       expect(result).toEqual({
-        id: "new-taskspace",
+        id: created.id,
         namespaceId: "n",
         scopeId: "scope",
         name: "New / label",
@@ -157,13 +159,10 @@ it.each(cases)(
         updatedAt: new Date(stamp * 1000),
       });
       expect(
-        after.rows.filter(
-          (row) => !(row.table === "taskspace" && row.row.id[1] === "new-taskspace"),
-        ),
+        after.rows.filter((row) => !(row.table === "taskspace" && row.row.id[1] === created.id)),
       ).toEqual(before.rows);
       expect(
-        after.rows.find((row) => row.table === "taskspace" && row.row.id[1] === "new-taskspace")!
-          .row,
+        after.rows.find((row) => row.table === "taskspace" && row.row.id[1] === created.id)!.row,
       ).toMatchObject({
         created_at: ["integer", String(stamp)],
         updated_at: ["integer", String(stamp)],
@@ -203,9 +202,10 @@ it.each(cases)(
     const target = await fixture(true, "destination/kept"),
       targetLocal = await target.local();
     await target.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
+    target.now.mockClear();
     await withActionReplayTransaction(target.db, (session) =>
       session.replay({
-        schemaVersion: 39,
+        schemaVersion: migrations.at(-1)!.idx,
         registry: registry(),
         invocation: group.invocation,
         bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -215,25 +215,24 @@ it.each(cases)(
     );
     expect((await target.state()).rows).toEqual(after.rows);
     expect(await target.local()).toEqual(targetLocal);
-    expect(target.allocate).not.toHaveBeenCalled();
     expect(target.now).not.toHaveBeenCalled();
     await f.history!.verify();
     await target.history!.verify();
   },
 );
 it.each(cases)("records the outer $kind service", async (test) => {
-  const f = await fixture(),
-    recording = f.recording();
+  const f = await fixture();
   const result =
     test.kind === "taskspaces.create"
-      ? await service.create(f.db, value, "n", test.input.body, recording)
+      ? await service.create(f.db, value, "n", test.input.body)
       : test.kind === "taskspaces.rename"
-        ? await service.rename(f.db, value, "n", "target", test.input.body, recording)
-        : await service.remove(f.db, value, "n", "target", recording);
+        ? await service.rename(f.db, value, "n", "target", test.input.body)
+        : await service.remove(f.db, value, "n", "target");
   expect(result).toBeDefined();
-  const runs = await f.history!.runs();
-  expect(runs).toHaveLength(1);
-  expect(JSON.parse(runs[0].invocation!)).toMatchObject({ kind: test.kind, input: test.input });
+  expect(f.history!.groups).toHaveLength(1);
+  const group = f.history!.groups[0];
+  expect(group.invocation).toMatchObject({ kind: test.kind, input: test.input });
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
   await f.history!.verify();
 });
 it.each(
@@ -242,8 +241,6 @@ it.each(
   ),
 )("rolls back $kind after $stage and permits a fresh attempt", async (test) => {
   const f = await fixture(),
-    before = await f.state(),
-    recording = f.recording(),
     failure = Error("SQLITE_CONSTRAINT: refused taskspace");
   if (test.stage === "sql")
     await f.db.run(
@@ -251,30 +248,36 @@ it.each(
         `CREATE TRIGGER refuse_taskspace BEFORE ${test.kind === "taskspaces.create" ? "INSERT" : test.kind === "taskspaces.rename" ? "UPDATE" : "DELETE"} ON taskspace BEGIN SELECT RAISE(ABORT,'refused'); END`,
       ),
     );
-  if (test.stage === "commit") {
-    await f.db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-    await f.db.run(
-      sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-    );
-  }
-  for (const key of ["enter", "leave", "complete"] as const) {
-    const original = recording.persistence[key];
-    Object.assign(recording.persistence, {
-      [key]: async (...args: Parameters<typeof original>) => {
-        await (original as (...args: unknown[]) => Promise<void>)(...args);
-        if (test.stage === (key === "complete" ? "publication" : key)) throw failure;
-        if (test.stage === "commit" && key === "complete")
-          await args[0].run(sql`INSERT INTO deferred_child VALUES('absent')`);
-      },
-    });
-  }
+  if (test.stage === "enter" || test.stage === "leave")
+    f.history!.after[test.stage] = async () => {
+      throw failure;
+    };
+  if (test.stage === "publication")
+    f.history!.publication.run = async () => {
+      throw failure;
+    };
   const options = { db: f.db, context: value, kind: test.kind, input: test.input };
+  if (test.stage === "commit") {
+    options.db = createDatabaseAdapter(Object.create(f.db), {
+      read: (operation) => withReadTx(f.db, (tx) => operation(tx as unknown as DatabaseHandle)),
+      write: (operation) =>
+        withTx(f.db, async (tx) => {
+          await operation(tx);
+          throw failure;
+        }),
+    });
+    bindCapturedServiceFixture(options.db);
+  }
+  const before = await f.state();
   if (["enter", "leave", "publication"].includes(test.stage))
-    await expect(prepareTaskspaceAction({ ...options, recording })()).rejects.toBe(failure);
-  else await expect(prepareTaskspaceAction({ ...options, recording })()).rejects.toThrow();
+    await expect(prepareTaskspaceAction(options)()).rejects.toBe(failure);
+  else await expect(prepareTaskspaceAction(options)()).rejects.toThrow();
   expect(await f.state()).toEqual(before);
   if (test.stage === "sql") await f.db.run(sql`DROP TRIGGER refuse_taskspace`);
-  await prepareTaskspaceAction({ ...options, recording: f.recording() })();
+  f.history!.after.enter = undefined;
+  f.history!.after.leave = undefined;
+  f.history!.publication.run = undefined;
+  await prepareTaskspaceAction({ ...options, db: f.db })();
   await f.history!.verify();
 });
 it.each(["taskspaces.rename", "taskspaces.remove"] as const)(
@@ -290,7 +293,6 @@ it.each(["taskspaces.rename", "taskspaces.remove"] as const)(
         args: { namespaceId: "n", taskspaceId: "unplaced" },
         ...(kind === "taskspaces.rename" ? { body: { name: "Unplaced edited" } } : {}),
       },
-      recording: f.recording(),
     })();
     expect(await f.local()).toEqual(before);
     await f.history!.verify();
@@ -302,7 +304,7 @@ it.each(cases)("owns the original request before $kind entry", async (test) => {
       args: { namespaceId: string };
       body?: { name: string };
     },
-    options = { db: f.db, context: value, kind: test.kind, input, recording: f.recording() };
+    options = { db: f.db, context: value, kind: test.kind, input };
   const execute = prepareTaskspaceAction(options);
   input.args.namespaceId = "missing";
   if (input.body) input.body.name = "Changed";
@@ -320,7 +322,6 @@ it.each(cases)("rejects a missing namespace for $kind atomically", async (test) 
       context: value,
       kind: test.kind,
       input: { ...test.input, args: { ...test.input.args, namespaceId: "missing" } },
-      recording: f.recording(),
     })(),
   ).rejects.toThrow();
   expect(await f.state()).toEqual(before);
@@ -339,7 +340,6 @@ it.each(["taskspaces.rename", "taskspaces.remove"] as const)(
           args: { namespaceId: "n", taskspaceId: "foreign" },
           ...(kind === "taskspaces.rename" ? { body: { name: "Edited" } } : {}),
         },
-        recording: f.recording(),
       })(),
     ).rejects.toThrow();
     expect(await f.state()).toEqual(before);
@@ -348,28 +348,23 @@ it.each(["taskspaces.rename", "taskspaces.remove"] as const)(
 it.each([0, 8640000000001])("handles taskspace clock %s without partial work", async (clock) => {
   const f = await fixture(),
     before = await f.state();
-  f.now.mockReturnValue(clock);
+  f.now.mockReturnValue(clock * 1000);
   const execute = prepareTaskspaceAction({
     db: f.db,
     context: value,
     kind: "taskspaces.create",
     input: cases[0].input,
-    recording: f.recording(),
   });
   if (clock === 0) {
-    await execute();
-    expect(
-      (
-        await f.db.values(sql`SELECT created_at,updated_at FROM taskspace WHERE id='new-taskspace'`)
-      )[0][0],
-    ).toBe(0);
+    const { result } = await execute();
+    expect(result).toMatchObject({ createdAt: new Date(0), updatedAt: new Date(0) });
     await f.history!.verify();
   } else {
     await expect(execute()).rejects.toThrow();
     expect(await f.state()).toEqual(before);
   }
 });
-it("rejects input accessors and incomplete recording before action entry", async () => {
+it("rejects input accessors before action entry", async () => {
   const f = await fixture(),
     getter = vi.fn(() => "Hidden"),
     input = { args: { namespaceId: "n" }, body: { scopeId: "scope" } };
@@ -378,15 +373,6 @@ it("rejects input accessors and incomplete recording before action entry", async
     prepareTaskspaceAction({ db: f.db, context: value, kind: "taskspaces.create", input }),
   ).toThrow(ValidationError);
   expect(getter).not.toHaveBeenCalled();
-  expect(() =>
-    prepareTaskspaceAction({
-      db: f.db,
-      context: value,
-      kind: "taskspaces.create",
-      input: cases[0].input,
-      recording: { ...f.recording(), persistence: {} } as never,
-    }),
-  ).toThrow("enter, leave and complete");
 });
 it.each([
   { name: " ", scopeId: "scope" },
@@ -402,7 +388,6 @@ it.each([
       context: value,
       kind: "taskspaces.create",
       input: { args: { namespaceId: "n" }, body },
-      recording: f.recording(),
     })(),
   ).rejects.toThrow();
   expect(await f.state()).toEqual(before);
@@ -415,15 +400,13 @@ it("records unchanged text without changing its stored timestamp", async () => {
       context: value,
       kind: "taskspaces.rename",
       input: { args: { namespaceId: "n", taskspaceId: "target" }, body: { name: " Draft " } },
-      recording: f.recording(),
     })();
   expect((await f.state()).rows).toEqual(before.rows);
-  expect(f.now).toHaveBeenCalledTimes(1);
   expect(group.executions).toHaveLength(1);
   await f.history!.verify();
 });
-it("uses ordinary in-memory groups for the complete database-only lifecycle", async () => {
-  const f = await fixture(false),
+it("captures the complete database-only lifecycle without changing local evidence", async () => {
+  const f = await fixture(),
     before = await f.local(),
     created = await service.create(f.db, value, "n", { name: "New", scopeId: "scope" });
   expect(created.id).toMatch(/^[0-9a-f-]{14}7/);
@@ -434,6 +417,8 @@ it("uses ordinary in-memory groups for the complete database-only lifecycle", as
   });
   expect(await service.remove(f.db, value, "n", created.id)).toEqual({ ok: true });
   expect(await f.local()).toEqual(before);
+  expect(f.history!.groups).toHaveLength(3);
+  await f.history!.verify();
 });
 it("rejects filesystem kinds through the shared taskspace helper", async () => {
   const f = await fixture(),
@@ -446,5 +431,14 @@ it("rejects filesystem kinds through the shared taskspace helper", async () => {
       input: {},
     }),
   ).toThrow("Invalid taskspace action kind");
+  expect(await f.state()).toEqual(before);
+});
+
+it.each(cases)("refuses an unbound $kind service without changing data", async (test) => {
+  const f = await fixture(false),
+    before = await f.state();
+  await expect(
+    prepareTaskspaceAction({ db: f.db, context: value, kind: test.kind, input: test.input })(),
+  ).rejects.toThrow("Managed service writes require an enrolled action host");
   expect(await f.state()).toEqual(before);
 });

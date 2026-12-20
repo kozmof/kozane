@@ -1,12 +1,11 @@
 import { taskspaces as service } from "@kozane/core/services";
 import type { DB, ServiceContext } from "../db/database.js";
-import { prepareTaskspaceAction, type TaskspaceActionRecording } from "../db/taskspace-actions.js";
+import { prepareTaskspaceAction } from "../db/taskspace-actions.js";
 export async function create(
   db: DB,
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: TaskspaceActionRecording,
 ): ReturnType<typeof service.create> {
   return (
     await prepareTaskspaceAction({
@@ -14,7 +13,6 @@ export async function create(
       context,
       kind: "taskspaces.create",
       input: { args: { namespaceId }, body },
-      recording,
     })()
   ).result;
 }
@@ -25,7 +23,6 @@ export async function rename(
   namespaceId: string,
   taskspaceId: string,
   body: Record<string, unknown>,
-  recording?: TaskspaceActionRecording,
 ): ReturnType<typeof service.rename> {
   return (
     await prepareTaskspaceAction({
@@ -33,7 +30,6 @@ export async function rename(
       context,
       kind: "taskspaces.rename",
       input: { args: { namespaceId, taskspaceId }, body },
-      recording,
     })()
   ).result;
 }
@@ -43,7 +39,6 @@ export async function remove(
   context: ServiceContext,
   namespaceId: string,
   taskspaceId: string,
-  recording?: TaskspaceActionRecording,
 ): ReturnType<typeof service.remove> {
   return (
     await prepareTaskspaceAction({
@@ -51,7 +46,6 @@ export async function remove(
       context,
       kind: "taskspaces.remove",
       input: { args: { namespaceId, taskspaceId } },
-      recording,
     })()
   ).result;
 }
