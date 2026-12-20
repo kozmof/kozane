@@ -36,6 +36,7 @@ owning transaction, and deletion keeps file cleanup after commit.
 CLI layer movement also requires a host and accepts no recording argument.
 CLI scope creation, membership changes and workspace deletion now require a host
 and accept no recording argument.
+CLI warp and inventory creation also require a host and accept no recording argument.
 Their portable and HTTP tests and native claim, directory and recovery fixtures
 use production enrollment and capture. Standalone inventory repair remains for
 CL-03.

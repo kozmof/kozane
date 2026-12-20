@@ -1241,20 +1241,27 @@ position clamping and inventory name normalization and limits. CLI output uses
 the created row and keeps the existing listing order.
 
 The entity ID is stored in the group's generated bindings. Replay recreates
-that ID after baseline restoration without repeating namespace selection or
-allocating a new ID. Failed allocation, SQL, capture completion or deferred
+that ID in an enrolled destination without repeating namespace selection or
+allocating a new ID. Failed allocation, SQL, capture completion or
 commit rolls back created rows and history. Fresh recording bindings support
 retries after rollback. Local metadata and unrelated shared rows stay unchanged.
 
 Default bindings in `cli/lib/reference-action.ts` now use UUIDv7 for root, child
 and entity IDs. Kozane pins the same `uuid` version as core so action creation
-retains the ID order used by warp numbering and inventory listings. Hosts can
-still supply their own recording bindings and all three persistence hooks.
+retains the ID order used by warp numbering and inventory listings. Both creation
+helpers require a bound action host and accept no recording argument. Missing
+hosts or enrollment refuse before namespace reads. Portable integrations supply
+trusted capture through `@kozane/core/actions`.
 
-Native and Node WASM tests cover creation, replay, rollback, owned request fields,
-context and hooks, and ordering alongside legacy record writes under a fixed
-clock. The fixed capture gate requires this portable suite in browser CI.
-Unenrolled workspaces use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+Portable fixtures use production enrollment, durable capture and materialization
+verification. Native and Node WASM tests cover creation, replay, rollback, owned
+inputs and context, capture errors and ordering alongside record writes under a
+fixed clock. Allocation failures and interleaved record writes use explicit
+portable action boundaries. Native-host checks verify original coordinates,
+clamped replies, entity and child bindings, local metadata and enrollment refusal.
+The fresh-process command check covers both creation commands. The fixed capture
+gate requires this portable suite in browser CI. Managed enrolled workspaces use
+[production capture](action-stamping-production-routing.md).
 
 ## CLI warp and inventory changes
 

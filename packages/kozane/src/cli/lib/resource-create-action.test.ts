@@ -1,19 +1,30 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
+import { v7 as uuidv7 } from "uuid";
+import { defineActionRegistry } from "../../../../core/src/actions/registry.js";
 import {
   createActionBindings,
   runActionGroup,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  composeActionsV3,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext, records } from "@kozane/core/database";
+import {
+  createServiceContext,
+  records,
+  createDatabaseAdapter,
+  withTx,
+  withReadTx,
+  type DatabaseHandle,
+  type DB,
+  type Tx,
+} from "@kozane/core/database";
 import { migrations } from "@kozane/core/migrations";
 import { createTestDB } from "../../test-utils/db.js";
-import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -21,7 +32,7 @@ import {
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
 import { NAME_MAX } from "../../lib/constants.js";
 import { createWarpWithActions, createInventoryWithActions } from "./resource-create-action.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import { prepareCliReferenceAction } from "./reference-action.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -34,6 +45,30 @@ const createdId = "01900000-0000-7000-8000-000000000001",
 const value = createServiceContext({ canvasWidth: 800, canvasHeight: 600 });
 type Kind = "warp" | "inventory";
 
+function commitRefusal(db: Awaited<ReturnType<typeof createTestDB>>) {
+  return createDatabaseAdapter(Object.create(db), {
+    read: (operation) => withReadTx(db, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(db, async (tx) => {
+        await operation(tx);
+        throw Error("Commit refused");
+      }),
+  });
+}
+async function expectSqlRefusal(attempt: Promise<unknown>, message: string) {
+  const failure = await attempt.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    ),
+    messages: string[] = [],
+    seen = new Set<unknown>();
+  for (let cause = failure; cause instanceof Error && !seen.has(cause); ) {
+    seen.add(cause);
+    messages.push(cause.message);
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  expect(messages.join("\n")).toContain(message);
+}
 async function fixture(
   captured = true,
   selection: "default" | "none" | "single" | "ambiguous" = "default",
@@ -65,25 +100,14 @@ async function fixture(
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('absent','local/keep','workspace_relative',9223372036854775807)`,
   );
-  const history = captured ? await installCapturePrototype(source) : undefined;
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
   let nextAllocation = 0;
-  const allocate = vi.fn(() => (nextAllocation++ % 2 === 0 ? "resource-child" : createdId)),
+  const allocate = vi.fn((): string => (nextAllocation++ % 2 === 0 ? "resource-child" : createdId)),
     now = vi.fn(() => {
       throw Error("Creation must not allocate clocks");
     });
-  const persistence = (runId = "resource"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(runId);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): CliActionRecording => ({
-    id: "resource-root",
-    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-    persistence: persistence(),
-  });
+  const persistence = (id = "resource-replay") => history!.persistence(id);
   const run = (
     kind: Kind,
     options: {
@@ -91,7 +115,7 @@ async function fixture(
       x?: number;
       y?: number;
       name?: string;
-      recording?: CliActionRecording;
+      db?: DB;
     } = {},
   ) => {
     const common = {
@@ -99,7 +123,6 @@ async function fixture(
       context: value,
       x: 999.5,
       y: -10,
-      recording: captured ? recording() : undefined,
       ...options,
     };
     return kind === "warp"
@@ -109,6 +132,7 @@ async function fixture(
   const local = async () => {
     const result: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -125,11 +149,27 @@ async function fixture(
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
-  const registry = () => prepareCliReferenceAction(value, recording()).registry;
-  return { db, history, recording, persistence, registry, run, state, allocate, now };
+  const registry = () => prepareCliReferenceAction(value).registry;
+  const portable = (kind: Kind) =>
+    composeActionsV3({
+      db,
+      registry: registry(),
+      value,
+      schemaVersion: migrations.at(-1)!.idx,
+      id: "portable-resource-root",
+      bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
+      ...persistence("portable-resource-set"),
+      readers: {},
+      operation: async (actions) =>
+        actions.dispatch(["create"], kind === "warp" ? "warps.create" : "inventories.create", {
+          args: { namespaceId: namespace },
+          body: { posX: 999.5, posY: -10, ...(kind === "inventory" ? { name: "New" } : {}) },
+        }),
+    });
+  return { db, history, persistence, registry, run, state, allocate, now, portable };
 }
 
 for (const kind of ["warp", "inventory"] as const) {
@@ -147,6 +187,7 @@ for (const kind of ["warp", "inventory"] as const) {
             : {},
       );
       const row = "warp" in result ? result.warp : result.inventory;
+      const createdId = row.id;
       expect(row).toMatchObject({ id: createdId, namespaceId: namespace, posX: 800, posY: 0 });
       if ("name" in row) expect(row.name).toBe("New");
       expect(result.group.invocation).toMatchObject({
@@ -156,7 +197,7 @@ for (const kind of ["warp", "inventory"] as const) {
           body: {
             children: [
               {
-                id: "resource-child",
+                id: expect.any(String),
                 path: ["create"],
                 kind: kind === "warp" ? "warps.create" : "inventories.create",
                 input: {
@@ -177,8 +218,9 @@ for (const kind of ["warp", "inventory"] as const) {
       ).toEqual([{ type: "entity-id", value: createdId }]);
       expect(
         Object.values(result.group.generated).filter((binding) => binding.type === "child-id"),
-      ).toEqual([{ type: "child-id", value: "resource-child" }]);
-      expect(f.allocate).toHaveBeenCalledTimes(2);
+      ).toEqual([{ type: "child-id", value: result.group.executions[1].id }]);
+      expect(Object.values(result.group.generated)).toHaveLength(2);
+      expect(await readActionHistoryRoot(f.db, result.group.invocation.id)).not.toBeNull();
       expect(f.now).not.toHaveBeenCalled();
       const after = await f.state();
       expect(after.local).toEqual(before.local);
@@ -201,7 +243,6 @@ for (const kind of ["warp", "inventory"] as const) {
       await expect(
         f.run(kind, failure === "missing" ? { namespace: "missing" } : {}),
       ).rejects.toThrow();
-      expect(f.allocate).not.toHaveBeenCalled();
       expect(f.now).not.toHaveBeenCalled();
       expect(await f.state()).toEqual(before);
     },
@@ -209,10 +250,13 @@ for (const kind of ["warp", "inventory"] as const) {
   it(`replays ${kind} creation with its recorded entity ID after the default namespace changes`, async () => {
     const f = await fixture(),
       { group } = await f.run(kind);
-    await f.history!.restore(async () => (await createTestDB()) as unknown as SourceDB, []);
-    const registry = f.registry();
+    const target = await fixture();
+    const createdId = String(
+      Object.values(group.generated).find((binding) => binding.type === "entity-id")!.value,
+    );
+    const registry = target.registry();
     await runActionGroup({
-      db: f.db,
+      db: target.db,
       registry,
       schemaVersion: migrations.at(-1)!.idx,
       invocation: {
@@ -231,65 +275,61 @@ for (const kind of ["warp", "inventory"] as const) {
         },
       }),
       createContext: (actions, db) => ({ actions, db, value }),
-      ...f.persistence("default"),
+      ...target.persistence("default"),
     });
-    await withActionReplayTransaction(f.db, async (session) => {
+    await withActionReplayTransaction(target.db, async (session) => {
       await session.replay({
         registry,
         schemaVersion: migrations.at(-1)!.idx,
         invocation: group.invocation,
         bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
         createContext: (actions, db) => ({ actions, db, value }),
-        ...f.persistence("replay"),
+        ...target.persistence("replay"),
       });
     });
-    const rows = await f.db.values(
+    const rows = await target.db.values(
       sql`SELECT id,namespace_id,pos_x,pos_y FROM ${sql.identifier(kind)} WHERE id=${createdId}`,
     );
     expect(rows.map((row) => Array.from({ length: 4 }, (_, index) => row[index]))).toEqual([
       [createdId, namespace, 800, 0],
     ]);
-    expect(f.allocate).toHaveBeenCalledTimes(2);
     expect(f.now).not.toHaveBeenCalled();
-    await f.history!.verify();
+    await target.history!.verify();
   });
-  it(`rolls back ${kind} rows and history after SQL, capture and deferred commit failures`, async () => {
+  it(`rolls back ${kind} rows and history after SQL, capture and commit failures`, async () => {
     const f = await fixture();
     for (const failure of ["SQL", "capture", "commit"] as const) {
+      let connection = f.db;
       if (failure === "SQL")
-        await f.db.run(
-          sql.raw(
-            `CREATE TRIGGER fail_resource BEFORE INSERT ON ${kind} BEGIN SELECT RAISE(ABORT,'Refused'); END`,
-          ),
-        );
+        f.history!.after.enter = async (tx, entry) => {
+          if (entry.parentId !== null)
+            await tx.run(
+              sql.raw(
+                `CREATE TRIGGER fail_resource BEFORE INSERT ON ${kind} BEGIN SELECT RAISE(ABORT,'Refused resource'); END`,
+              ),
+            );
+        };
+      if (failure === "capture")
+        f.history!.publication.run = async () => {
+          throw Error("Capture refused");
+        };
       if (failure === "commit") {
-        await f.db.run(sql`CREATE TABLE resource_parent(id TEXT PRIMARY KEY)`);
-        await f.db.run(
-          sql`CREATE TABLE resource_child(id TEXT REFERENCES resource_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-        );
-        await f.db.run(
-          sql.raw(
-            `CREATE TRIGGER fail_resource AFTER INSERT ON ${kind} BEGIN INSERT INTO resource_child VALUES('missing'); END`,
-          ),
-        );
+        connection = commitRefusal(f.db);
+        bindCapturedServiceFixture(connection);
       }
       const before = await f.state(),
-        recording = f.recording();
-      if (failure === "capture") {
-        const complete = recording.persistence.complete;
-        Object.assign(recording.persistence, {
-          complete: async (...args: Parameters<typeof complete>) => {
-            await complete(...args);
-            throw Error("Capture refused");
-          },
-        });
-      }
-      await expect(f.run(kind, { recording })).rejects.toThrow();
+        attempt = f.run(kind, { db: connection });
+      if (failure === "SQL") await expectSqlRefusal(attempt, "Refused resource");
+      else
+        await expect(attempt).rejects.toThrow(
+          failure === "capture" ? "Capture refused" : "Commit refused",
+        );
       expect(await f.state()).toEqual(before);
-      if (failure !== "capture") await f.db.run(sql`DROP TRIGGER fail_resource`);
+      f.history!.after.enter = undefined;
+      f.history!.publication.run = undefined;
     }
     await f.run(kind);
-    expect(await f.history!.runs()).toHaveLength(1);
+    expect(f.history!.groups).toHaveLength(1);
     await f.history!.verify();
   });
   it.each(["child", "entity"])(
@@ -301,86 +341,108 @@ for (const kind of ["warp", "inventory"] as const) {
       f.allocate.mockImplementationOnce(() => {
         throw Error("Allocation refused");
       });
-      await expect(f.run(kind)).rejects.toThrow("Allocation refused");
+      await expect(f.portable(kind)).rejects.toThrow("Allocation refused");
       expect(await f.state()).toEqual(before);
       await f.run(kind);
-      expect(await f.history!.runs()).toHaveLength(1);
+      expect(f.history!.groups).toHaveLength(1);
       await f.history!.verify();
     },
   );
-  it(`owns ${kind} position, namespace, name, context and hooks before entry`, async () => {
+  it(`owns ${kind} position, namespace, name and context before entry`, async () => {
     const f = await fixture(),
-      recording = f.recording(),
-      limits = { ...value };
-    const request = {
-      db: f.db,
-      context: limits,
-      x: 999.5,
-      y: -10,
-      namespace: undefined as string | undefined,
-      name: "Original",
-      recording,
-    };
-    const enter = recording.persistence.enter;
-    Object.assign(recording.persistence, {
-      enter: async (...args: Parameters<typeof enter>) => {
-        await enter(...args);
+      limits = { ...value },
+      request = {
+        db: f.db,
+        context: limits,
+        x: 999.5,
+        y: -10,
+        namespace: undefined as string | undefined,
+        name: "Original",
+      };
+    f.history!.after.enter = async (_tx, entry) => {
+      if (entry.parentId === null) {
         request.namespace = other;
         request.x = 1;
         request.y = 2;
         request.name = "Changed";
         limits.canvasWidth = 400;
-        Object.assign(recording.persistence, {
-          complete: async () => {
-            throw Error("Changed hooks");
-          },
-        });
-      },
-    });
+      }
+    };
     const result =
-      kind === "warp"
-        ? await createWarpWithActions(request)
-        : await createInventoryWithActions(request);
-    const row = "warp" in result ? result.warp : result.inventory;
-    expect(row).toMatchObject({ id: createdId, namespaceId: namespace, posX: 800, posY: 0 });
+        kind === "warp"
+          ? await createWarpWithActions(request)
+          : await createInventoryWithActions(request),
+      row = "warp" in result ? result.warp : result.inventory;
+    expect(row).toMatchObject({ namespaceId: namespace, posX: 800, posY: 0 });
     if ("name" in row) expect(row.name).toBe("Original");
     await f.history!.verify();
   });
-  it(`requires persistence hooks for guarded ${kind} creation`, async () => {
-    const f = await fixture(),
+  it(`requires a host for ${kind} creation before reference reads`, async () => {
+    const f = await fixture(false),
       before = await f.state();
-    await expect(f.run(kind, { recording: undefined })).rejects.toThrow();
+    await expect(f.run(kind)).rejects.toThrow("Managed CLI writes require an enrolled action host");
     expect(await f.state()).toEqual(before);
   });
   it(`preserves UUIDv7 creation order when ${kind} actions and legacy record writes share a clock`, async () => {
-    const f = await fixture(false),
+    const f = await fixture(),
       frozenNow = Date.now();
     vi.spyOn(Date, "now").mockReturnValue(frozenNow);
     const expected: string[] = [oldId];
     for (let index = 0; index < 4; index++) {
       const result = await f.run(kind),
         row = "warp" in result ? result.warp : result.inventory;
-      const legacy =
-        kind === "warp"
-          ? await records.warp.addWarp({
-              db: f.db,
-              namespaceId: namespace,
-              posX: index,
-              posY: index,
-            })
-          : await records.inventory.addInventory({
-              db: f.db,
-              namespaceId: namespace,
-              posX: index,
-              posY: index,
-            });
-      expected.push(row.id, legacy.id);
+      const registry = defineActionRegistry<{ "fixture.record": null }, { db: Tx }>({
+        contractVersion: 1,
+        schemaVersions: [migrations.at(-1)!.idx],
+        definitions: {
+          "fixture.record": {
+            eligibility: "syncable",
+            prepare: () => null,
+            replay: (_input, { context }) =>
+              kind === "warp"
+                ? records.warp.addWarp({
+                    db: context.db,
+                    namespaceId: namespace,
+                    posX: index,
+                    posY: index,
+                  })
+                : records.inventory.addInventory({
+                    db: context.db,
+                    namespaceId: namespace,
+                    posX: index,
+                    posY: index,
+                  }),
+          },
+        },
+      });
+      const legacy = await runActionGroup({
+        db: f.db,
+        registry,
+        schemaVersion: migrations.at(-1)!.idx,
+        invocation: {
+          id: `legacy-${kind}-${index}`,
+          kind: "fixture.record",
+          contractVersion: 1,
+          input: null,
+        },
+        bindings: createActionBindings({
+          mode: "record",
+          allocateId: uuidv7,
+          now: () => {
+            throw Error("Record fixture must not allocate clocks");
+          },
+        }),
+        createContext: (_actions, db) => ({ db }),
+        ...f.persistence(`legacy-${kind}-${index}`),
+      });
+      const legacyId = String((legacy.result as { id: string }).id);
+      expected.push(row.id, legacyId);
       for (const id of [
         result.group.invocation.id,
         ...Object.values(result.group.generated)
           .filter((binding) => binding.type !== "clock")
           .map((binding) => binding.value),
-        legacy.id,
+        legacyId,
       ])
         expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     }
@@ -389,10 +451,35 @@ for (const kind of ["warp", "inventory"] as const) {
         ? await records.warp.getAllWarps({ db: f.db, namespaceId: namespace })
         : await records.inventory.getAllInventories({ db: f.db, namespaceId: namespace });
     expect(rows.map((row) => row.id)).toEqual(expected);
-    expect(await f.db.values(sql`SELECT name FROM sqlite_schema WHERE name='capture_run'`)).toEqual(
-      [],
-    );
+    await f.history!.verify();
   });
+  it(`ignores the removed recording option for ${kind} creation`, async () => {
+    const f = await fixture(),
+      options = { db: f.db, context: value, x: 1, y: 2 },
+      getter = vi.fn(() => {
+        throw Error("Removed recording option was read");
+      });
+    Object.defineProperty(options, "recording", { get: getter });
+    if (kind === "warp") await createWarpWithActions(options);
+    else await createInventoryWithActions(options);
+    expect(getter).not.toHaveBeenCalled();
+    await f.history!.verify();
+  });
+  it.each(["enter", "leave", "complete"] as const)(
+    `preserves SQL-shaped %s capture errors for ${kind}`,
+    async (hook) => {
+      const f = await fixture(),
+        before = await f.state(),
+        failure = Object.assign(Error("Capture unique refusal"), {
+          code: "SQLITE_CONSTRAINT_UNIQUE",
+        });
+      f.history!.after[hook] = async () => {
+        throw failure;
+      };
+      await expect(f.run(kind)).rejects.toBe(failure);
+      expect(await f.state()).toEqual(before);
+    },
+  );
 }
 
 it.each([undefined, "   ", "  New  "])(
@@ -415,6 +502,5 @@ it("preserves namespace validation before inventory name limits and refuses befo
   await expect(f.run("inventory", { name })).rejects.toThrow(
     `Inventory name must be ${NAME_MAX} characters or fewer.`,
   );
-  expect(f.allocate).not.toHaveBeenCalled();
   expect(await f.state()).toEqual(before);
 });

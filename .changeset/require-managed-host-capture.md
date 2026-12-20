@@ -63,3 +63,7 @@ errors when database adapters normalize SQL-shaped failures after rollback.
 Remove optional recording arguments from CLI scope creation, membership changes
 and workspace deletion. These helpers require a bound action host. Capture
 validation errors retain their identity instead of becoming membership errors.
+
+Remove optional recording arguments from CLI warp and inventory creation. Both
+helpers require a bound action host before namespace resolution and preserve
+coordinate limits, inventory names and generated identities.

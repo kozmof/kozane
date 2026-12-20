@@ -35,6 +35,7 @@ import { reattachTaskspaceWithActions } from "./lib/taskspace-reattach-action.js
 import { pruneTaskspaceWithActions } from "./lib/taskspace-prune-action.js";
 import { moveLayerWithActions } from "./lib/layer-move-action.js";
 import { changeScopeWithActions, createScopeWithActions } from "./lib/scope-action.js";
+import { createWarpWithActions, createInventoryWithActions } from "./lib/resource-create-action.js";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 const identity = { workspaceId: "workspace", deviceId: "device", epochId: "epoch" };
@@ -275,6 +276,80 @@ it.each(["create", "change"] as const)(
   },
 );
 
+it.each(["warp", "inventory"] as const)(
+  "captures CLI %s creation with bound identities and original coordinates",
+  async (kind) => {
+    const f = await fixture();
+    const { namespace } = await seedNamespaceWithActions({ db: f.db, name: "main" });
+    await f.db.run(
+      sql`INSERT INTO taskspace_local VALUES('absent','local/retained','workspace_relative',9223372036854775807)`,
+    );
+    const local = await rows(
+      f.db,
+      sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+    );
+    const limits = createServiceContext({ canvasWidth: 800, canvasHeight: 600 });
+    const options = { db: f.db, context: limits, namespace: namespace.id, x: 999.5, y: -10 };
+    const result =
+      kind === "warp"
+        ? await createWarpWithActions(options)
+        : await createInventoryWithActions({ ...options, name: "  Native inventory  " });
+    const row = "warp" in result ? result.warp : result.inventory;
+    expect(row).toMatchObject({ namespaceId: namespace.id, posX: 800, posY: 0 });
+    if ("name" in row) expect(row.name).toBe("Native inventory");
+    const child = result.group.executions[1];
+    expect(Object.values(result.group.generated)).toHaveLength(2);
+    expect(Object.values(result.group.generated)).toEqual(
+      expect.arrayContaining([
+        { type: "child-id", value: child.id },
+        { type: "entity-id", value: row.id },
+      ]),
+    );
+    expect(new Set([result.group.invocation.id, child.id, row.id]).size).toBe(3);
+    const history = await readActionHistoryRoot(f.db, result.group.invocation.id);
+    expect(history!.root.input).toEqual({
+      args: {},
+      body: {
+        children: [
+          {
+            id: child.id,
+            path: ["create"],
+            kind: kind === "warp" ? "warps.create" : "inventories.create",
+            input: {
+              args: { namespaceId: namespace.id },
+              body: {
+                posX: 999.5,
+                posY: -10,
+                ...(kind === "inventory" ? { name: "Native inventory" } : {}),
+              },
+            },
+          },
+        ],
+      },
+    });
+    expect(await manifest(f.db, result.group.invocation.id)).toEqual({ version: 1, entries: [] });
+    expect(
+      await rows(
+        f.db,
+        sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+      ),
+    ).toEqual(local);
+  },
+);
+
+it.each(["warp", "inventory"] as const)(
+  "refuses unenrolled CLI %s creation before namespace reads",
+  async (kind) => {
+    const f = await fixture(false),
+      before = await state(f.db),
+      options = { db: f.db, context, x: 1, y: 2 };
+    await expect(
+      kind === "warp" ? createWarpWithActions(options) : createInventoryWithActions(options),
+    ).rejects.toThrow("Managed service writes require workspace enrollment");
+    expect(await state(f.db)).toEqual(before);
+  },
+);
+
 it("captures version 4 batch creation and version 8 namespace moves through the same host", async () => {
   const f = await fixture();
   await seedNamespaceWithActions({ db: f.db, name: "main" });
@@ -510,6 +585,8 @@ it("captures real CLI commands from fresh processes on an enrolled managed works
     ["layer", "add", "Process layer"],
     ["layer", "move", "Process layer", "down"],
     ["scope", "add", "Process scope"],
+    ["warp", "add", "--x", "10", "--y", "20"],
+    ["inventory", "add", "--x", "30", "--y", "40", "--name", "Process inventory"],
     ["inventory", "repair"],
   ]) {
     const result = spawnSync(process.execPath, ["--import", loader, entry, ...args], {
@@ -528,6 +605,8 @@ it("captures real CLI commands from fresh processes on an enrolled managed works
     ["system.compose"],
     ["system.compose"],
     ["system.compose"],
+    ["system.compose"],
+    ["system.compose"],
     ["system.repair"],
   ]);
   expect(await rows(f.db, sql`SELECT name FROM layer WHERE name='Process layer'`)).toEqual([
@@ -540,6 +619,8 @@ it("captures real CLI commands from fresh processes on an enrolled managed works
     await rows(f.db, sql`SELECT owner_kind,state FROM local_asset_manifest ORDER BY rowid`),
   ).toEqual([
     ["baseline", "retained"],
+    ["effect-set", "retained"],
+    ["effect-set", "retained"],
     ["effect-set", "retained"],
     ["effect-set", "retained"],
     ["effect-set", "retained"],
