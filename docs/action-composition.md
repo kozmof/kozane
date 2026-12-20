@@ -338,8 +338,9 @@ Portable integrations supply trusted capture through `@kozane/core/actions`.
 The scope HTTP endpoints use `services/scopes.ts` and `db/scope-actions.ts` to
 prepare one version 3 root for creation, rename, board removal, membership
 changes or area changes. The shared service boundary owns original bodies,
-card arrays, rectangles, full route IDs, context, bindings and capture hooks.
-Service results remain the HTTP replies.
+card arrays, rectangles, full route IDs and context. These helpers and services
+require a bound action host and accept no recording argument. Service results
+remain the HTTP replies.
 
 Creation remains workspace-wide and works without namespaces. Its invocation
 uses an explicit empty `namespaceId` routing argument, as the existing version 3
@@ -365,10 +366,15 @@ unrelated scopes and areas, and local authorities retain their values.
 Native and Node WASM tests cover every operation, global creation without
 namespaces, retained references, full-ID replay, owned inputs, limits and hooks,
 getter reads, no-op history and SQL, publication, commit and allocation rollback
-with fresh attempts. Separate endpoint tests verify actual captured requests,
-area replies and HTTP compatibility. The portable suite is required in browser
-CI. Request bodies do not select recording hooks. Schema and contracts remain
-unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+with fresh attempts. Allocation failure checks use the explicit portable action
+API. Portable and HTTP fixtures use production enrollment, durable capture and
+materialization verification. Native-host checks verify all eight operations,
+global creation before namespaces exist, unchanged rectangle input and retained
+manifests. Separate endpoint tests verify captured requests, area replies and
+HTTP compatibility. The portable suite is required in browser CI. Request bodies
+do not select recording hooks. Schema and contracts remain unchanged. Managed
+enrolled workspaces use [production capture](action-stamping-production-routing.md).
+Portable integrations supply trusted capture through `@kozane/core/actions`.
 
 ## Namespace administration services
 

@@ -32,3 +32,7 @@ stowing and taking cards. These helpers and services require a bound action host
 
 Remove optional recording arguments from glue creation and removal. These helpers
 and services require a bound action host.
+
+Remove optional recording arguments from scope creation, rename, board removal,
+membership changes and area changes. These helpers and services require a bound
+action host.

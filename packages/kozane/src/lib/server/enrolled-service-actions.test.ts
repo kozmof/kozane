@@ -39,6 +39,7 @@ import {
 import { create as createCard, update as updateCard } from "../../services/cards.js";
 import * as inventories from "../../services/inventories.js";
 import * as glues from "../../services/glues.js";
+import * as scopes from "../../services/scopes.js";
 import {
   create as createWarp,
   update as updateWarp,
@@ -817,6 +818,102 @@ it("protects exact-name image references and refuses changed bytes without publi
   expect(await captureHistoryWriterState(f.db as unknown as SourceDB)).toEqual(before);
   expect(await fs.readFile(join(f.root, entry.name), "utf8")).toBe("Changed image evidence");
   expect(complete).toHaveBeenCalledTimes(2);
+});
+
+it("captures global scopes, membership and area services through the native host", async () => {
+  const f = await fixture();
+  const limits = createServiceContext({ canvasWidth: 12000, canvasHeight: 9000 });
+  const scope = await scopes.create(f.db, limits, { name: " Global " });
+  expect(await rows(f.db, sql`SELECT id FROM namespace`)).toEqual([]);
+  const [[createId]] = await rows(f.db, sql`SELECT id FROM action WHERE kind='scopes.create'`);
+  const created = await readActionHistoryRoot(f.db, String(createId));
+  expect(created!.root.input).toEqual({
+    args: { namespaceId: "" },
+    body: { name: " Global " },
+  });
+  expect(await scopes.rename(f.db, limits, "missing", scope.id, { name: " Renamed " })).toEqual({
+    id: scope.id,
+    name: "Renamed",
+  });
+  const ns = await createNamespace(f.db, context, { name: "Workspace" });
+  const [[partitionId]] = await rows(
+    f.db,
+    sql`SELECT id FROM partition WHERE namespace_id=${ns.id}`,
+  );
+  const first = await createCard(f.db, context, ns.id, { partitionId, content: "First" });
+  const second = await createCard(f.db, context, ns.id, { partitionId, content: "Second" });
+  const before = await rows(f.db, sql`SELECT * FROM card ORDER BY id`);
+  expect(
+    await scopes.addMembers(f.db, limits, ns.id, scope.id, {
+      cardIds: [first.id, second.id],
+    }),
+  ).toEqual({ ok: true });
+  expect(
+    await scopes.removeMembers(f.db, limits, ns.id, scope.id, {
+      cardIds: [first.id],
+    }),
+  ).toEqual({ ok: true });
+  const area = await scopes.createArea(f.db, limits, ns.id, scope.id, {
+    posX: 12345.6,
+    posY: -40.6,
+    width: 10.4,
+    height: 200.6,
+  });
+  expect(area).toEqual({
+    id: area.id,
+    scopeId: scope.id,
+    namespaceId: ns.id,
+    posX: 11880,
+    posY: 0,
+    width: 120,
+    height: 201,
+  });
+  const body = { posX: 10.6, posY: 20.4, width: 640.5, height: 480.2 };
+  expect(await scopes.updateArea(f.db, limits, ns.id, scope.id, area.id, body)).toEqual({
+    id: area.id,
+    scopeId: scope.id,
+    namespaceId: ns.id,
+    posX: 11,
+    posY: 20,
+    width: 641,
+    height: 480,
+  });
+  const [[updateId]] = await rows(f.db, sql`SELECT id FROM action WHERE kind='scopes.updateArea'`);
+  const updated = await readActionHistoryRoot(f.db, String(updateId));
+  expect(updated!.root.input).toEqual({
+    args: { namespaceId: ns.id, scopeId: scope.id, areaId: area.id },
+    body,
+  });
+  expect(updated!.root.generated).toEqual({});
+  expect(await scopes.removeArea(f.db, limits, ns.id, scope.id, area.id)).toEqual({ ok: true });
+  expect(await scopes.remove(f.db, limits, ns.id, scope.id)).toEqual({ ok: true });
+  expect(await rows(f.db, sql`SELECT id FROM scope`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT scope_id FROM scope_rel`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT id FROM scope_area`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT * FROM card ORDER BY id`)).toEqual(before);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT kind,contract_ver FROM action WHERE kind LIKE 'scopes.%' ORDER BY seq`,
+    ),
+  ).toEqual([
+    ["scopes.create", 3],
+    ["scopes.rename", 3],
+    ["scopes.addMembers", 3],
+    ["scopes.removeMembers", 3],
+    ["scopes.createArea", 3],
+    ["scopes.updateArea", 3],
+    ["scopes.removeArea", 3],
+    ["scopes.remove", 3],
+  ]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT count(*) FROM local_asset_manifest WHERE owner_kind='effect-set' AND state='retained'
+    AND owner_id IN (SELECT id FROM action WHERE kind LIKE 'scopes.%')`,
+    ),
+  ).toEqual([[8]]);
+  expect(await rows(f.db, sql`SELECT 1 FROM action_capture_scope`)).toEqual([]);
 });
 
 it("captures glue replacement, orphan cleanup and no-effect removal through the native host", async () => {

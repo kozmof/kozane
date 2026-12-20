@@ -5,21 +5,28 @@ import {
   createActionBindings,
   createServiceActionRegistryV3,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  runActionGroup,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext } from "@kozane/core/database";
-import { createTestDB } from "../../test-utils/db.js";
 import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+  createServiceContext,
+  createDatabaseAdapter,
+  withTx,
+  withReadTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
+import { migrations } from "@kozane/core/migrations";
+import { createTestDB } from "../../test-utils/db.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
-import { prepareScopeAction, type ScopeActionRecording } from "../scope-actions.js";
+import { prepareScopeAction } from "../scope-actions.js";
 import * as service from "../../services/scopes.js";
 
 const value = createServiceContext({ canvasWidth: 12000, canvasHeight: 9000 }),
@@ -57,6 +64,21 @@ const cases = [
 ] as const;
 type Case = { kind: (typeof cases)[number]["kind"]; input: unknown };
 afterEach(() => vi.restoreAllMocks());
+async function expectSqlRefusal(attempt: Promise<unknown>, message: string) {
+  const failure = await attempt.then(
+    () => undefined,
+    (cause: unknown) => cause,
+  );
+  expect(failure).toBeInstanceOf(Error);
+  const messages: string[] = [];
+  const seen = new Set<unknown>();
+  for (let cause = failure; cause instanceof Error && !seen.has(cause); ) {
+    seen.add(cause);
+    messages.push(cause.message);
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  expect(messages.join("\n")).toContain(message);
+}
 function registry() {
   const recover = async () => {
     throw Error("Unexpected file recovery");
@@ -112,34 +134,20 @@ async function fixture(
     sql`INSERT INTO taskspace_local VALUES('attached','local/retained','absolute',9223372036854775807),('unplaced','local/global','workspace_relative',9007199254740993)`,
   );
   await beforeCapture?.(source);
-  const history = captured ? await installCapturePrototype(source) : undefined,
-    allocate = vi.fn(() => "created-entity"),
-    now = vi.fn(() => {
-      throw Error("Scope writes must not allocate clocks");
-    });
-  const persistence = (run = "scope"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(run);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): ScopeActionRecording => ({
-    id: "scope-root",
-    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-    persistence: persistence(),
-  });
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  const persistence = (id = "scope-replay") => history!.persistence(id);
   const options = (test: Case) => ({
     db,
     context: value,
     ...test,
-    recording: captured ? recording() : undefined,
   });
   const run = (test: Case) => prepareScopeAction(options(test))();
   const local = async () => {
     const result: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      // Capture advances materialization. Full rollback snapshots retain these rows.
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -156,10 +164,10 @@ async function fixture(
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
-  return { db, source, history, allocate, now, persistence, recording, options, run, local, state };
+  return { db, source, history, persistence, options, run, local, state };
 }
 it.each(cases)(
   "records one $kind root with exact retained shared rows and local authorities",
@@ -169,26 +177,27 @@ it.each(cases)(
       { group, result } = await f.run(test),
       after = await f.state();
     expect(group.invocation).toEqual({
-      id: "scope-root",
+      id: group.invocation.id,
       kind: test.kind,
       contractVersion: 3,
       input: test.input,
     });
+    expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
     expect(group.executions).toHaveLength(1);
     expect(group.result).toEqual(result);
     expect(after.local).toEqual(before.local);
-    expect(f.now).not.toHaveBeenCalled();
     expect(
       after.rows.filter((row) => !["scope", "scope_rel", "scope_area"].includes(row.table)),
     ).toEqual(
       before.rows.filter((row) => !["scope", "scope_rel", "scope_area"].includes(row.table)),
     );
+    const createdId = (result as { id?: string }).id;
     if (test.kind === "scopes.create") {
-      expect(result).toEqual({ id: "created-entity" });
+      expect(result).toEqual({ id: createdId });
       expect(
-        after.rows.filter((row) => !(row.table === "scope" && row.row.id[1] === "created-entity")),
+        after.rows.filter((row) => !(row.table === "scope" && row.row.id[1] === createdId)),
       ).toEqual(before.rows);
-      expect((await f.db.values(sql`SELECT name FROM scope WHERE id='created-entity'`))[0][0]).toBe(
+      expect((await f.db.values(sql`SELECT name FROM scope WHERE id=${createdId}`))[0][0]).toBe(
         "New",
       );
     } else if (test.kind === "scopes.rename") {
@@ -250,7 +259,7 @@ it.each(cases)(
       );
     } else if (test.kind === "scopes.createArea") {
       expect(result).toEqual({
-        id: "created-entity",
+        id: createdId,
         scopeId: "scope",
         namespaceId: "n",
         posX: 11880,
@@ -259,9 +268,7 @@ it.each(cases)(
         height: 201,
       });
       expect(
-        after.rows.filter(
-          (row) => !(row.table === "scope_area" && row.row.id[1] === "created-entity"),
-        ),
+        after.rows.filter((row) => !(row.table === "scope_area" && row.row.id[1] === createdId)),
       ).toEqual(before.rows);
     } else if (test.kind === "scopes.updateArea") {
       expect(result).toEqual({
@@ -296,13 +303,12 @@ it.each(cases)(
       );
     }
     if (test.kind === "scopes.create" || test.kind === "scopes.createArea") {
-      expect(Object.values(group.generated)).toEqual([
-        { type: "entity-id", value: "created-entity" },
-      ]);
-      expect(f.allocate).toHaveBeenCalledTimes(1);
+      expect(createdId).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      );
+      expect(Object.values(group.generated)).toEqual([{ type: "entity-id", value: createdId }]);
     } else {
       expect(group.generated).toEqual({});
-      expect(f.allocate).not.toHaveBeenCalled();
     }
     await f.history!.verify();
   },
@@ -317,7 +323,7 @@ it.each(cases)(
     await target.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
     await withActionReplayTransaction(target.db, (session) =>
       session.replay({
-        schemaVersion: 39,
+        schemaVersion: migrations.at(-1)!.idx,
         registry: registry(),
         invocation: group.invocation,
         bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -327,16 +333,18 @@ it.each(cases)(
     );
     expect((await target.state()).rows).toEqual((await origin.state()).rows);
     expect(await target.local()).toEqual(local);
-    expect(target.allocate).not.toHaveBeenCalled();
-    expect(target.now).not.toHaveBeenCalled();
     await target.history!.verify();
   },
 );
 it("creates a workspace scope with no namespaces and an explicit empty routing argument", async () => {
   const f = await fixture(true, true),
     before = await f.state();
-  await service.create(f.db, value, { name: " Global " }, f.recording());
-  expect((await f.db.values(sql`SELECT name FROM scope WHERE id='created-entity'`))[0][0]).toBe(
+  const created = await service.create(f.db, value, { name: " Global " });
+  expect(f.history!.groups[0].invocation.input).toEqual({
+    args: { namespaceId: "" },
+    body: { name: " Global " },
+  });
+  expect((await f.db.values(sql`SELECT name FROM scope WHERE id=${created.id}`))[0][0]).toBe(
     "Global",
   );
   expect(await f.db.values(sql`SELECT id FROM namespace`)).toEqual([]);
@@ -379,7 +387,7 @@ it("retains destination-context rectangle clamping during replay without rewriti
     context = createServiceContext({ canvasWidth: 5600, canvasHeight: 4000 });
   const replay = await withActionReplayTransaction(target.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: registry(),
       invocation: group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -400,20 +408,19 @@ it("retains destination-context rectangle clamping during replay without rewriti
   await target.history!.verify();
 });
 it.each(cases)(
-  "owns $kind routing, nested arrays, rectangles, limits and hooks before execution",
+  "owns $kind routing, nested arrays, rectangles and limits before execution",
   async (test) => {
     const f = await fixture(),
       other = await fixture(false),
       beforeOther = await other.state(),
-      recording = f.recording(),
       input = structuredClone(test.input) as unknown as {
         args: Record<string, string>;
         body?: { name?: string; cardIds?: string[]; posX?: number };
       },
       context = { ...value },
-      options = { ...f.options(test), context, input, recording },
+      options = { ...f.options(test), context, input },
       execute = prepareScopeAction(options);
-    Object.assign(options, { db: other.db, kind: "scopes.create", recording: undefined });
+    Object.assign(options, { db: other.db, kind: "scopes.create" });
     context.canvasWidth = 5600;
     context.canvasHeight = 4000;
     input.args.namespaceId = "other";
@@ -427,14 +434,6 @@ it.each(cases)(
         input.body.cardIds[0] = "foreign";
       }
     }
-    Object.assign(recording.persistence, {
-      enter: async () => {
-        throw Error("Changed enter");
-      },
-      complete: async () => {
-        throw Error("Changed complete");
-      },
-    });
     const { group, result } = await execute();
     expect(group.invocation.input).toEqual(test.input);
     expect(group.invocation.kind).toBe(test.kind);
@@ -459,8 +458,8 @@ it("reads caller-controlled kind and routing once", async () => {
   expect(await other.state()).toEqual(beforeOther);
   await f.history!.verify();
 });
-it.each(cases)("uses a UUIDv7 root for ordinary $kind without installing history", async (test) => {
-  const f = await fixture(false),
+it.each(cases)("uses a UUIDv7 root with mandatory host capture for $kind", async (test) => {
+  const f = await fixture(),
     { group, result } = await f.run(test);
   expect(group.invocation.id).toMatch(
     /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
@@ -469,31 +468,31 @@ it.each(cases)("uses a UUIDv7 root for ordinary $kind without installing history
     expect((result as { id: string }).id).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
     );
-  expect(await f.db.values(sql`SELECT name FROM sqlite_schema WHERE name='capture_run'`)).toEqual(
-    [],
-  );
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
 });
-it.each(["enter", "leave", "complete"] as const)(
-  "requires complete recording before entry (%s)",
-  async (hook) => {
-    const f = await fixture(),
-      before = await f.state(),
-      options = f.options(cases[0]);
-    Object.assign(options.recording!.persistence, { [hook]: undefined });
-    expect(() => prepareScopeAction(options)).toThrow(
-      "Scope recording requires enter, leave and complete hooks",
+it.each(cases)(
+  "refuses $kind without a host before changing shared or local rows",
+  async (test) => {
+    const f = await fixture(false),
+      before = await f.state();
+    await expect(prepareScopeAction(f.options(test))()).rejects.toThrow(
+      "Managed service writes require an enrolled action host",
     );
     expect(await f.state()).toEqual(before);
-    expect(f.allocate).not.toHaveBeenCalled();
   },
 );
-it.each(cases)("refuses guarded $kind without capture hooks", async (test) => {
+it("ignores the removed recording option and uses host capture", async () => {
   const f = await fixture(),
-    before = await f.state();
-  await expect(
-    prepareScopeAction({ ...f.options(test), recording: undefined })(),
-  ).rejects.toThrow();
-  expect(await f.state()).toEqual(before);
+    options = f.options(cases[0]),
+    getter = vi.fn(() => {
+      throw Error("Removed recording option was read");
+    });
+  Object.defineProperty(options, "recording", { get: getter });
+  const { group } = await prepareScopeAction(options)();
+  expect(getter).not.toHaveBeenCalled();
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
 });
 it.each(cases)("rolls back SQL failure in $kind and retries with fresh bindings", async (test) => {
   const f = await fixture(),
@@ -515,11 +514,13 @@ it.each(cases)("rolls back SQL failure in $kind and retries with fresh bindings"
       "scopes.removeArea":
         "CREATE TRIGGER refuse_scope BEFORE DELETE ON scope_area BEGIN SELECT RAISE(ABORT,'refused frame'); END",
     };
-  await f.db.run(sql.raw(triggers[test.kind]));
+  f.history!.after.enter = async (tx) => {
+    await tx.run(sql.raw(triggers[test.kind]));
+  };
   const before = await f.state();
-  await expect(f.run(test)).rejects.toThrow();
+  await expectSqlRefusal(f.run(test), "refused ");
   expect(await f.state()).toEqual(before);
-  await f.db.run(sql`DROP TRIGGER refuse_scope`);
+  f.history!.after.enter = undefined;
   await f.run(test);
   await f.history!.verify();
 });
@@ -527,25 +528,30 @@ it.each(cases.flatMap((test) => ["publication", "commit"].map((stage) => ({ test
   "rolls back $stage failure in $test.kind including local work and retries",
   async ({ test, stage }) => {
     const f = await fixture(),
-      recording = f.recording(),
-      complete = recording.persistence.complete;
-    if (stage === "commit") {
-      await f.db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-      await f.db.run(
-        sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
+      options = f.options(test);
+    if (stage === "publication")
+      f.history!.publication.run = async (tx) => {
+        await tx.run(sql`UPDATE taskspace_local SET path='changed'`);
+        throw Error("Publication refused");
+      };
+    else {
+      options.db = createDatabaseAdapter(Object.create(f.db), {
+        read: (operation) => withReadTx(f.db, (tx) => operation(tx as unknown as DatabaseHandle)),
+        write: (operation) =>
+          withTx(f.db, async (tx) => {
+            await operation(tx);
+            await tx.run(sql`UPDATE taskspace_local SET path='changed'`);
+            throw Error("Commit refused");
+          }),
+      });
+      bindCapturedServiceFixture(options.db);
     }
-    Object.assign(recording.persistence, {
-      complete: async (...args: Parameters<typeof complete>) => {
-        await complete(...args);
-        await args[0].run(sql`UPDATE taskspace_local SET path='changed'`);
-        if (stage === "publication") throw Error("Publication refused");
-        await args[0].run(sql`INSERT INTO deferred_child VALUES('missing')`);
-      },
-    });
     const before = await f.state();
-    await expect(prepareScopeAction({ ...f.options(test), recording })()).rejects.toThrow();
+    await expect(prepareScopeAction(options)()).rejects.toThrow(
+      stage === "publication" ? "Publication refused" : "Commit refused",
+    );
     expect(await f.state()).toEqual(before);
+    f.history!.publication.run = undefined;
     await f.run(test);
     await f.history!.verify();
   },
@@ -555,18 +561,13 @@ it.each(["enter", "leave", "complete"] as const)(
   async (hook) => {
     const f = await fixture(),
       before = await f.state(),
-      recording = f.recording(),
-      original = recording.persistence[hook],
       failure = Object.assign(Error("Capture unique refusal"), {
         code: "SQLITE_CONSTRAINT_UNIQUE",
       });
-    Object.assign(recording.persistence, {
-      [hook]: async (...args: never[]) => {
-        await (original as (...args: never[]) => Promise<void>)(...args);
-        throw failure;
-      },
-    });
-    await expect(prepareScopeAction({ ...f.options(cases[0]), recording })()).rejects.toBe(failure);
+    f.history!.after[hook] = async () => {
+      throw failure;
+    };
+    await expect(prepareScopeAction(f.options(cases[0]))()).rejects.toBe(failure);
     expect(await f.state()).toEqual(before);
   },
 );
@@ -585,7 +586,8 @@ it.each([
     { group } = await f.run(test);
   expect(group.executions).toHaveLength(1);
   expect((await f.state()).rows).toEqual(before.rows);
-  expect(await f.history!.effects("scope")).toEqual([]);
+  const history = await readActionHistoryRoot(f.db, group.invocation.id);
+  expect(history!.effectSets.flatMap((set) => set.effects)).toEqual([]);
   await f.history!.verify();
 });
 it.each([
@@ -603,9 +605,10 @@ it.each([
 ] as const)("retains no-change SQL effects for $kind", async (test) => {
   const f = await fixture(),
     before = await f.state();
-  await f.run(test);
+  const { group } = await f.run(test);
   expect((await f.state()).rows).toEqual(before.rows);
-  const effects = await f.history!.effects("scope");
+  const history = await readActionHistoryRoot(f.db, group.invocation.id);
+  const effects = history!.effectSets.flatMap((set) => set.effects);
   expect(effects.length).toBeGreaterThan(0);
   expect(
     effects.every((effect) => JSON.stringify(effect.before) === JSON.stringify(effect.after)),
@@ -616,10 +619,30 @@ it.each([cases[0], cases[5]])("rolls back $kind allocation failure and retries",
   const f = await fixture(),
     before = await f.state(),
     failure = Error("Allocation refused");
-  f.allocate.mockImplementationOnce(() => {
-    throw failure;
-  });
-  await expect(f.run(test)).rejects.toBe(failure);
+  await expect(
+    runActionGroup({
+      db: f.db,
+      registry: registry(),
+      schemaVersion: migrations.at(-1)!.idx,
+      invocation: {
+        id: "portable-scope-root",
+        kind: test.kind,
+        contractVersion: 3,
+        input: test.input,
+      },
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => {
+          throw failure;
+        },
+        now: () => {
+          throw Error("Unexpected clock");
+        },
+      }),
+      createContext: (actions, db) => ({ actions, db, value }),
+      ...f.persistence("portable-scope-set"),
+    }),
+  ).rejects.toBe(failure);
   expect(await f.state()).toEqual(before);
   await f.run(test);
   await f.history!.verify();
@@ -731,44 +754,35 @@ it("rejects accessors and undeclared scope methods before action entry", async (
   expect(await f.state()).toEqual(before);
 });
 it.each(cases)("routes application $kind through captured execution", async (test) => {
-  const f = await fixture(),
-    recording = f.recording();
+  const f = await fixture();
   let result: unknown;
   switch (test.kind) {
     case "scopes.create":
-      result = await service.create(f.db, value, test.input.body, recording);
+      result = await service.create(f.db, value, test.input.body);
       break;
     case "scopes.rename":
-      result = await service.rename(f.db, value, "n", "scope", test.input.body, recording);
+      result = await service.rename(f.db, value, "n", "scope", test.input.body);
       break;
     case "scopes.remove":
-      result = await service.remove(f.db, value, "n", "scope", recording);
+      result = await service.remove(f.db, value, "n", "scope");
       break;
     case "scopes.addMembers":
-      result = await service.addMembers(f.db, value, "n", "scope", test.input.body, recording);
+      result = await service.addMembers(f.db, value, "n", "scope", test.input.body);
       break;
     case "scopes.removeMembers":
-      result = await service.removeMembers(f.db, value, "n", "scope", test.input.body, recording);
+      result = await service.removeMembers(f.db, value, "n", "scope", test.input.body);
       break;
     case "scopes.createArea":
-      result = await service.createArea(f.db, value, "n", "scope", test.input.body, recording);
+      result = await service.createArea(f.db, value, "n", "scope", test.input.body);
       break;
     case "scopes.updateArea":
-      result = await service.updateArea(
-        f.db,
-        value,
-        "n",
-        "scope",
-        "area",
-        test.input.body,
-        recording,
-      );
+      result = await service.updateArea(f.db, value, "n", "scope", "area", test.input.body);
       break;
     case "scopes.removeArea":
-      result = await service.removeArea(f.db, value, "n", "scope", "area", recording);
+      result = await service.removeArea(f.db, value, "n", "scope", "area");
       break;
   }
   expect(result).toBeDefined();
-  expect(await f.history!.runs()).toHaveLength(1);
+  expect(f.history!.groups).toHaveLength(1);
   await f.history!.verify();
 });

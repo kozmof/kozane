@@ -1,8 +1,5 @@
-import { createActionBindings } from "@kozane/core/actions";
-import * as scopeService from "../../../../services/scopes.js";
-import type { ScopeActionRecording } from "../../../../db/scope-actions.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../core/src/database.js";
-import { installCapturePrototype } from "../../../../test-utils/action-capture.js";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../test-utils/service-action-capture.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getAllScopes } from "$db/api/scope.js";
 import { addNamespace } from "$db/api/namespace.js";
@@ -29,7 +26,8 @@ async function expectHttpRejection(value: unknown, status: number, message: stri
 async function setup() {
   const db = await createTestDB();
   const namespaceId = await addNamespace({ db, name: "Namespace" });
-  return { db, namespaceId };
+  const history = bindCapturedServiceFixture(db);
+  return { db, namespaceId, history };
 }
 
 describe("POST /[namespaceId]/api/scopes", () => {
@@ -71,44 +69,30 @@ describe("POST /[namespaceId]/api/scopes", () => {
 
 afterEach(() => vi.restoreAllMocks());
 
-async function capture(db: DB) {
-  const history = await installCapturePrototype(db as unknown as SourceDB),
-    hooks = history.hooks("http-scope");
-  const recording: ScopeActionRecording = {
-    id: "http-scope-root",
-    bindings: createActionBindings({
-      mode: "record",
-      allocateId: () => "http-created-entity",
-      now: () => {
-        throw Error("Unexpected scope clock");
-      },
-    }),
-    persistence: {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    },
-  };
-  return { history, recording };
-}
-
 it("records global HTTP creation even without a namespace", async () => {
   const db = await createTestDB(),
-    { history, recording } = await capture(db);
-  const original = scopeService.create;
-  vi.spyOn(scopeService, "create").mockImplementation((db, context, body) =>
-    original(db, context, body, recording),
-  );
-  const response = await POST(event(db, "missing", jsonRequest({ name: " Global " })));
+    history = bindCapturedServiceFixture(db);
+  const body = { name: " Global " };
+  const response = await POST(event(db, "missing", jsonRequest(body)));
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ id: "http-created-entity" });
-  expect(await getAllScopes({ db })).toEqual([{ id: "http-created-entity", name: "Global" }]);
-  expect(await history.runs()).toHaveLength(1);
+  const reply = await response.json();
+  expect(reply).toEqual({ id: expect.any(String) });
+  expect(await getAllScopes({ db })).toEqual([{ id: reply.id, name: "Global" }]);
+  expect(history.groups).toHaveLength(1);
+  const group = history.groups[0];
+  expect(group.invocation).toEqual({
+    id: group.invocation.id,
+    kind: "scopes.create",
+    contractVersion: 3,
+    input: { args: { namespaceId: "" }, body },
+  });
+  expect(Object.values(group.generated)).toEqual([{ type: "entity-id", value: reply.id }]);
+  expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
   await history.verify();
 });
 
-it("does not enable capture from request-supplied recording fields", async () => {
-  const { db, namespaceId } = await setup();
+it("captures requests without taking recording options from body fields", async () => {
+  const { db, namespaceId, history } = await setup();
   const response = await POST(
     event(
       db,
@@ -116,7 +100,11 @@ it("does not enable capture from request-supplied recording fields", async () =>
       jsonRequest({ name: "Global", recording: { id: "untrusted" }, contractVersion: 99 }),
     ),
   );
-  expect((await response.json()).id).toMatch(
-    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-  );
+  const reply = await response.json();
+  expect(reply.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(history.groups).toHaveLength(1);
+  const group = history.groups[0];
+  expect(group.invocation.id).not.toBe("untrusted");
+  expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+  await history.verify();
 });

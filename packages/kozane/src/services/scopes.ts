@@ -1,12 +1,11 @@
 import { scopes as service } from "@kozane/core/services";
 import type { DB, ServiceContext } from "../db/database.js";
-import { prepareScopeAction, type ScopeActionRecording } from "../db/scope-actions.js";
+import { prepareScopeAction } from "../db/scope-actions.js";
 
 export async function create(
   db: DB,
   context: ServiceContext,
   body: Record<string, unknown>,
-  recording?: ScopeActionRecording,
 ): ReturnType<typeof service.create> {
   return (
     await prepareScopeAction({
@@ -15,7 +14,6 @@ export async function create(
       kind: "scopes.create",
       // Version 3 retains this unused routing field for global scope creation.
       input: { args: { namespaceId: "" }, body },
-      recording,
     })()
   ).result;
 }
@@ -25,7 +23,6 @@ export async function rename(
   namespaceId: string,
   scopeId: string,
   body: Record<string, unknown>,
-  recording?: ScopeActionRecording,
 ): ReturnType<typeof service.rename> {
   return (
     await prepareScopeAction({
@@ -33,7 +30,6 @@ export async function rename(
       context,
       kind: "scopes.rename",
       input: { args: { namespaceId, scopeId }, body },
-      recording,
     })()
   ).result;
 }
@@ -42,7 +38,6 @@ export async function remove(
   context: ServiceContext,
   namespaceId: string,
   scopeId: string,
-  recording?: ScopeActionRecording,
 ): ReturnType<typeof service.remove> {
   return (
     await prepareScopeAction({
@@ -50,7 +45,6 @@ export async function remove(
       context,
       kind: "scopes.remove",
       input: { args: { namespaceId, scopeId } },
-      recording,
     })()
   ).result;
 }
@@ -62,7 +56,6 @@ export async function createArea(
   namespaceId: string,
   scopeId: string,
   body: Record<string, unknown>,
-  recording?: ScopeActionRecording,
 ): ReturnType<typeof service.createArea> {
   return (
     await prepareScopeAction({
@@ -70,7 +63,6 @@ export async function createArea(
       context,
       kind: "scopes.createArea",
       input: { args: { namespaceId, scopeId }, body },
-      recording,
     })()
   ).result;
 }
@@ -81,7 +73,6 @@ export async function updateArea(
   scopeId: string,
   areaId: string,
   body: Record<string, unknown>,
-  recording?: ScopeActionRecording,
 ): ReturnType<typeof service.updateArea> {
   return (
     await prepareScopeAction({
@@ -89,7 +80,6 @@ export async function updateArea(
       context,
       kind: "scopes.updateArea",
       input: { args: { namespaceId, scopeId, areaId }, body },
-      recording,
     })()
   ).result;
 }
@@ -99,7 +89,6 @@ export async function removeArea(
   namespaceId: string,
   scopeId: string,
   areaId: string,
-  recording?: ScopeActionRecording,
 ): ReturnType<typeof service.removeArea> {
   return (
     await prepareScopeAction({
@@ -107,7 +96,6 @@ export async function removeArea(
       context,
       kind: "scopes.removeArea",
       input: { args: { namespaceId, scopeId, areaId } },
-      recording,
     })()
   ).result;
 }
@@ -117,7 +105,6 @@ export async function addMembers(
   namespaceId: string,
   scopeId: string,
   body: Record<string, unknown>,
-  recording?: ScopeActionRecording,
 ): ReturnType<typeof service.addMembers> {
   return (
     await prepareScopeAction({
@@ -125,7 +112,6 @@ export async function addMembers(
       context,
       kind: "scopes.addMembers",
       input: { args: { namespaceId, scopeId }, body },
-      recording,
     })()
   ).result;
 }
@@ -135,7 +121,6 @@ export async function removeMembers(
   namespaceId: string,
   scopeId: string,
   body: Record<string, unknown>,
-  recording?: ScopeActionRecording,
 ): ReturnType<typeof service.removeMembers> {
   return (
     await prepareScopeAction({
@@ -143,7 +128,6 @@ export async function removeMembers(
       context,
       kind: "scopes.removeMembers",
       input: { args: { namespaceId, scopeId }, body },
-      recording,
     })()
   ).result;
 }

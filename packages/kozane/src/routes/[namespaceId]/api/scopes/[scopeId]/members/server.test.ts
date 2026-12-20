@@ -1,8 +1,5 @@
-import { createActionBindings } from "@kozane/core/actions";
-import * as scopeService from "../../../../../../services/scopes.js";
-import type { ScopeActionRecording } from "../../../../../../db/scope-actions.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../../../core/src/database.js";
-import { installCapturePrototype } from "../../../../../../test-utils/action-capture.js";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../../../test-utils/service-action-capture.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { addPartition } from "$db/api/partition.js";
 import { addCard } from "$db/api/card.js";
@@ -37,7 +34,8 @@ async function setup() {
   const partitionId = await addPartition({ db, namespaceId, name: "General", isDefault: true });
   const scopeId = await addScope({ db, name: "My Scope" });
   const cardId = await addCard({ db, partitionId, content: "Card" });
-  return { db, namespaceId, partitionId, scopeId, cardId };
+  const history = bindCapturedServiceFixture(db);
+  return { db, namespaceId, partitionId, scopeId, cardId, history };
 }
 
 describe("POST /[namespaceId]/api/scopes/[scopeId]/members", () => {
@@ -130,46 +128,30 @@ describe("DELETE /[namespaceId]/api/scopes/[scopeId]/members", () => {
 
 afterEach(() => vi.restoreAllMocks());
 
-async function capture(db: DB) {
-  const history = await installCapturePrototype(db as unknown as SourceDB),
-    hooks = history.hooks("http-scope");
-  const recording: ScopeActionRecording = {
-    id: "http-scope-root",
-    bindings: createActionBindings({
-      mode: "record",
-      allocateId: () => "http-created-entity",
-      now: () => {
-        throw Error("Unexpected scope clock");
-      },
-    }),
-    persistence: {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    },
-  };
-  return { history, recording };
-}
-
 it.each(["addMembers", "removeMembers"] as const)(
   "records the actual HTTP %s request",
   async (method) => {
-    const { db, namespaceId, scopeId, cardId } = await setup();
+    const { db, namespaceId, scopeId, cardId, history } = await setup();
     if (method === "removeMembers") await addScopeRel({ db, scopeId, cardId });
-    const { history, recording } = await capture(db),
-      original = method === "addMembers" ? scopeService.addMembers : scopeService.removeMembers;
-    vi.spyOn(scopeService, method).mockImplementation((db, context, namespaceId, scopeId, body) =>
-      original(db, context, namespaceId, scopeId, body, recording),
-    );
+    const body = { cardIds: [cardId] };
     const response = await (method === "addMembers" ? POST : DELETE)(
-      event(db, namespaceId, scopeId, jsonRequest({ cardIds: [cardId] })),
+      event(db, namespaceId, scopeId, jsonRequest(body)),
     );
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
     expect(await getScopeRelsByCards({ db, cardIds: [cardId] })).toEqual(
       method === "addMembers" ? [{ scopeId, cardId }] : [],
     );
-    expect(await history.runs()).toHaveLength(1);
+    expect(history.groups).toHaveLength(1);
+    const group = history.groups[0];
+    expect(group.invocation).toEqual({
+      id: group.invocation.id,
+      kind: `scopes.${method}`,
+      contractVersion: 3,
+      input: { args: { namespaceId, scopeId }, body },
+    });
+    expect(group.generated).toEqual({});
+    expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
     await history.verify();
   },
 );

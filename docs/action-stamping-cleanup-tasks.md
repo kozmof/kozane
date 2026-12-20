@@ -298,6 +298,28 @@ until the final CI evidence is recorded.
   nine native-host integration and routing checks. Type checking, lint and
   whitespace checks passed. Browser runtime checks and full CI remain required
   by CL-09.
+
+  The thirteenth batch removes `recording?` and `ScopeActionRecording` from scope
+  creation, rename, board removal, membership changes and area changes. The helper
+  and services require shared host preparation. Portable and HTTP scope suites
+  use production enrollment, durable capture and materialization verification.
+  They preserve global creation and rename, references from other namespaces and
+  taskspaces, stored-card membership, rectangle limits and no-effect history.
+  SQL refusal probes verify the intended errors and complete rollback. Allocation
+  failure checks use the explicit portable action API. A native-host check verifies
+  all eight operations, original rectangle input, unchanged card rows and retained
+  manifests. Other resource and CLI recording arguments remain open.
+
+  Evidence is in the [portable scope suite](../packages/kozane/src/db/api/scope-action.test.ts),
+  [scope creation checks](../packages/kozane/src/routes/[namespaceId]/api/scopes/server.test.ts),
+  [scope rename and removal checks](../packages/kozane/src/routes/[namespaceId]/api/scopes/[scopeId]/server.test.ts),
+  [membership checks](../packages/kozane/src/routes/[namespaceId]/api/scopes/[scopeId]/members/server.test.ts),
+  [area checks](../packages/kozane/src/routes/[namespaceId]/api/scopes/[scopeId]/areas/server.test.ts)
+  and [native-host integration checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts).
+  Thirteenth-batch validation passed with 144 source checks, 108 Node WASM checks
+  and nine native-host integration and routing checks. Type checking, lint and
+  whitespace checks passed. Browser runtime checks and full CI remain required
+  by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -316,8 +338,8 @@ until the final CI evidence is recorded.
   CL-02 also migrates the portable taskspace label, lifecycle, kept-directory
   removal, managed creation, exact-name creation and managed removal suites,
   their HTTP checks and native claim, directory and recovery fixtures to
-  production capture. The namespace, layer, partition, warp, inventory and glue
-  suites and their HTTP checks also use production capture.
+  production capture. The namespace, layer, partition, warp, inventory, glue and
+  scope suites and their HTTP checks also use production capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.

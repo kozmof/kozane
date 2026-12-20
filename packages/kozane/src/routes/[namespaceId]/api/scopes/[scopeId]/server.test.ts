@@ -1,8 +1,5 @@
-import { createActionBindings } from "@kozane/core/actions";
-import * as scopeService from "../../../../../services/scopes.js";
-import type { ScopeActionRecording } from "../../../../../db/scope-actions.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../../core/src/database.js";
-import { installCapturePrototype } from "../../../../../test-utils/action-capture.js";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../../test-utils/service-action-capture.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { addPartition } from "$db/api/partition.js";
 import { addCard } from "$db/api/card.js";
@@ -34,7 +31,8 @@ async function setup() {
   const scopeId = await addScope({ db, name: "My Scope" });
   const cardId = await addCard({ db, partitionId, content: "Card" });
   await addScopeRel({ db, scopeId, cardId });
-  return { db, namespaceId, partitionId, scopeId, cardId };
+  const history = bindCapturedServiceFixture(db);
+  return { db, namespaceId, partitionId, scopeId, cardId, history };
 }
 
 describe("DELETE /[namespaceId]/api/scopes/[scopeId]", () => {
@@ -124,44 +122,12 @@ describe("PATCH /[namespaceId]/api/scopes/[scopeId]", () => {
 
 afterEach(() => vi.restoreAllMocks());
 
-async function capture(db: DB) {
-  const history = await installCapturePrototype(db as unknown as SourceDB),
-    hooks = history.hooks("http-scope");
-  const recording: ScopeActionRecording = {
-    id: "http-scope-root",
-    bindings: createActionBindings({
-      mode: "record",
-      allocateId: () => "http-created-entity",
-      now: () => {
-        throw Error("Unexpected scope clock");
-      },
-    }),
-    persistence: {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    },
-  };
-  return { history, recording };
-}
-
 it.each(["rename", "remove"] as const)("records the actual HTTP %s request", async (method) => {
-  const { db, namespaceId, scopeId } = await setup(),
-    { history, recording } = await capture(db);
-  if (method === "rename") {
-    const original = scopeService.rename;
-    vi.spyOn(scopeService, "rename").mockImplementation((db, context, namespaceId, scopeId, body) =>
-      original(db, context, namespaceId, scopeId, body, recording),
-    );
-  } else {
-    const original = scopeService.remove;
-    vi.spyOn(scopeService, "remove").mockImplementation((db, context, namespaceId, scopeId) =>
-      original(db, context, namespaceId, scopeId, recording),
-    );
-  }
+  const { db, namespaceId, scopeId, history } = await setup();
+  const body = { name: " Renamed " };
   const response =
     method === "rename"
-      ? await PATCH(patchEvent(db, namespaceId, scopeId, { name: " Renamed " }))
+      ? await PATCH(patchEvent(db, namespaceId, scopeId, body))
       : await DELETE(event(db, namespaceId, scopeId));
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual(
@@ -170,6 +136,16 @@ it.each(["rename", "remove"] as const)("records the actual HTTP %s request", asy
   expect(await getAllScopes({ db })).toEqual(
     method === "rename" ? [{ id: scopeId, name: "Renamed" }] : [],
   );
-  expect(await history.runs()).toHaveLength(1);
+  expect(history.groups).toHaveLength(1);
+  const group = history.groups[0],
+    args = { namespaceId, scopeId };
+  expect(group.invocation).toEqual({
+    id: group.invocation.id,
+    kind: `scopes.${method}`,
+    contractVersion: 3,
+    input: method === "rename" ? { args, body } : { args },
+  });
+  expect(group.generated).toEqual({});
+  expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
   await history.verify();
 });
