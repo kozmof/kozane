@@ -622,6 +622,10 @@ identity and clock, and returns shared identity without a directory attachment.
 It preserves scope-free creation and exact labels, including blank names and
 path separators when the CLI selects a directory explicitly.
 
+The preparation helper uses shared service preparation, requires a bound action
+host and accepts no recording argument. Portable integrations supply trusted
+capture through `@kozane/core/actions`.
+
 Calls to the shared `claimRecordedTaskspace` API that omit creation options also
 use this version 7 root. They record the supplied exact name, full namespace and
 selected scope or null. The claim API has no raw shared insert or compensation
@@ -636,12 +640,14 @@ preserving concurrent edits, linked cards and partial files. Shared replay creat
 only shared identity with recorded bindings and installs no destination attachment
 or journal. Request bodies do not select handlers, clocks or filesystem policy.
 
-Version 7 supports schemas 39 and 40, inherits the earlier intents and adds public service
-and composition factories. Versions 1–6 retain their existing meanings and refuse
+Version 7 supports schemas 39–48, inherits the earlier intents and adds public
+service and composition factories. Versions 1–6 retain their existing meanings and refuse
 the new kind. Nested composition uses the root's version and binding provider.
 Native and Node WASM tests cover exact scoped and scope-free names, epoch zero,
 owned input, local authorities, shared replay, nested composition, validation and
 rollback after SQL, bindings, host work, publication and failed commit. Native
+and Node WASM fixtures use production enrollment, durable capture and shared
+materialization verification. Native
 claim and CLI tests cover real directories, captured intent before disk work,
 compensation and retained command behavior. Native claim tests cover implicit and
 explicit creation options, scoped and scope-free labels, and rollback of creation

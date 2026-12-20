@@ -496,7 +496,7 @@ it.each(["intent", "publication", "commit"] as const)(
   },
 );
 
-it("owns exact creation input and completion before automatic capture and refuses recording overrides", async () => {
+it("owns exact creation input and completion and ignores the removed recording option", async () => {
   const f = await fixture();
   const ns = await createNamespace(f.db, context, { name: "Workspace" });
   const input = { name: " Exact label ", scopeId: null };
@@ -519,31 +519,24 @@ it("owns exact creation input and completion before automatic capture and refuse
   const result = await pending;
   expect(result.result.name).toBe(" Exact label ");
   expect(complete).toHaveBeenCalledTimes(1);
-  const before = await state(f.db);
-  await expect(
-    prepareExactTaskspaceCreationAction({
-      ...options,
-      body: { name: "Explicit", scopeId: null },
-      complete,
-      recording: {
-        id: "exact-explicit",
-        bindings: createActionBindings({
-          mode: "record",
-          allocateId: () => "explicit-taskspace",
-          now: () => 1,
-        }),
-        persistence: createActionHistoryCaptureHooks({
-          ...identity,
-          id: "exact-explicit-set",
-          source: "origin",
-          schemaVersion: migrations.at(-1)!.idx,
-          hlc: "opaque-exact",
-        }),
-      },
-    })(),
-  ).rejects.toThrow("Managed service actions do not accept recording overrides");
-  expect(await state(f.db)).toEqual(before);
-  expect(complete).toHaveBeenCalledTimes(1);
+  const nextOptions = { ...options, body: { name: "Explicit", scopeId: null }, complete };
+  const getter = vi.fn(() => {
+    throw Error("Removed recording option was read");
+  });
+  Object.defineProperty(nextOptions, "recording", { get: getter });
+  const next = await prepareExactTaskspaceCreationAction(nextOptions)();
+  expect(next.result.name).toBe("Explicit");
+  expect(getter).not.toHaveBeenCalled();
+  expect(complete).toHaveBeenCalledTimes(2);
+  expect(
+    await rows(f.db, sql`SELECT id FROM action WHERE kind='taskspaces.createExact' ORDER BY seq`),
+  ).toEqual([[result.group.invocation.id], [next.group.invocation.id]]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=${next.group.invocation.id}`,
+    ),
+  ).toEqual([["retained"]]);
 });
 
 it("refuses managed unenrolled exact claims before shared or local directory work", async () => {

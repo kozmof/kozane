@@ -1,14 +1,13 @@
 import * as exactActions from "../../../db/taskspace-exact-creation-action.js";
-import { createActionBindings } from "@kozane/core/actions";
+import { readActionHistoryRoot } from "@kozane/core/actions";
 import {
   createDatabaseAdapter,
   withReadTx,
   withTx,
   type DatabaseHandle,
+  type Tx,
 } from "@kozane/core/database";
 import { bindCapturedServiceFixture } from "../../../test-utils/service-action-capture.js";
-import { installCapturePrototype } from "../../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../../core/src/database.js";
 import * as removalActions from "../../../db/managed-taskspace-removal-action.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -23,12 +22,13 @@ import {
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
+import { SQLiteAsyncDialect } from "drizzle-orm/sqlite-core";
 import { createTestDB } from "../../../test-utils/db.js";
 import type { DB } from "../../../db/database.js";
 import { addNamespace } from "../../../db/api/namespace.js";
 import { addScope } from "../../../db/api/scope.js";
-import { getAllTaskspaces, deleteTaskspace } from "../../../db/api/taskspace.js";
+import { getAllTaskspaces } from "../../../db/api/taskspace.js";
 import {
   cardTable,
   partitionTable,
@@ -46,11 +46,33 @@ let db: DB;
 let root: string;
 let namespaceId: string;
 let scopeId: string;
+let capture: ReturnType<typeof bindCapturedServiceFixture>;
+let edits: string[];
+let rejectCommit: ((tx: Tx) => Promise<boolean>) | undefined;
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "kozane-claim-journal-"));
   db = await createTestDB(join(root, "database.sqlite"));
   namespaceId = await addNamespace({ db, name: "Namespace" });
   scopeId = await addScope({ db, name: "Scope" });
+  edits = [];
+  rejectCommit = undefined;
+  const base = db;
+  db = createDatabaseAdapter(Object.create(base), {
+    read: (operation) => withReadTx(base, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: async (operation) => {
+      const pending = edits.splice(0);
+      if (pending.length)
+        await capture.record(async (tx) => {
+          for (const statement of pending) await tx.run(sql.raw(statement));
+        });
+      return withTx(base, async (tx) => {
+        const result = await operation(tx);
+        if (await rejectCommit?.(tx)) throw Error("Commit refused");
+        return result;
+      });
+    },
+  });
+  capture = bindCapturedServiceFixture(db);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -125,12 +147,12 @@ it.each([
     lastSeenAt: new Date(123000),
   });
   expect(await pendingLocalClaims(db, root)).toEqual({ total: 0, named: [] });
-  await deleteTaskspace({ db, taskspaceId: id });
+  await capture.record((tx) => tx.run(sql`DELETE FROM taskspace WHERE id=${id}`));
   expect(await operation()).toEqual(row);
 });
 
 it("rolls back shared creation and touches no disk when intent cannot commit", async () => {
-  await db.run(
+  beforeIntent(
     sql`CREATE TRIGGER reject_intent BEFORE INSERT ON local_file_operation BEGIN SELECT RAISE(ABORT,'intent failure'); END`,
   );
   await expect(claim()).rejects.toThrow();
@@ -142,15 +164,12 @@ it("rolls back shared creation and touches no disk when intent cannot commit", a
 it.each(["intent", "confirmation"])(
   "retains the correct durable boundary after %s commit failure",
   async (phase) => {
-    await db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-    await db.run(
-      sql`CREATE TABLE deferred_child(parent_id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-    );
-    await db.run(
-      sql.raw(
-        `CREATE TRIGGER fail_commit AFTER ${phase === "intent" ? "INSERT" : "UPDATE"} ON local_file_operation BEGIN INSERT INTO deferred_child VALUES('missing'); END`,
-      ),
-    );
+    rejectCommit = async (tx) =>
+      (
+        await tx.values(
+          sql`SELECT 1 FROM local_file_operation WHERE state=${phase === "intent" ? "pending" : "confirmed"} LIMIT 1`,
+        )
+      ).length > 0;
     await expect(claim()).rejects.toThrow();
     if (phase === "intent") {
       expect(await getAllTaskspaces({ db })).toEqual([]);
@@ -161,7 +180,7 @@ it.each(["intent", "confirmation"])(
       expect(await operation()).toMatchObject({ state: "pending", confirmedAt: null });
       expect(inspectLocalClaim(await operation(), root)).toBe("matching-marker");
     }
-    expect(await db.values(sql`SELECT * FROM deferred_child`)).toEqual([]);
+    expect(await capture.marker()).toEqual([]);
   },
 );
 
@@ -182,8 +201,15 @@ it("retains failed claim evidence after compensating shared creation", async () 
 });
 
 it("retains both errors and pending intent if compensation fails", async () => {
-  await db.run(
-    sql`CREATE TRIGGER reject_compensation BEFORE DELETE ON taskspace BEGIN SELECT RAISE(ABORT,'compensation failure'); END`,
+  const prepare = removalActions.prepareManagedTaskspaceRemovalAction;
+  vi.spyOn(removalActions, "prepareManagedTaskspaceRemovalAction").mockImplementation((options) =>
+    prepare({
+      ...options,
+      complete: async (tx) => {
+        await options.complete(tx);
+        throw Error("Compensation refused");
+      },
+    }),
   );
   mkdirSync(join(root, "target"));
   await expect(claim()).rejects.toMatchObject({
@@ -195,7 +221,7 @@ it("retains both errors and pending intent if compensation fails", async () => {
 });
 
 it("keeps disk and rolls back attachment when confirmation fails, and inspection never retries", async () => {
-  await db.run(
+  afterDisk(
     sql`CREATE TRIGGER reject_confirmation BEFORE UPDATE ON local_file_operation BEGIN SELECT RAISE(ABORT,'confirmation failure'); END`,
   );
   const spy = vi.spyOn(directories, "claimTaskspaceDirectory");
@@ -237,7 +263,7 @@ it("classifies missing, partial, changed and unsafe evidence without modifying d
   expect(inspectLocalClaim({ ...row, intent: "invalid" }, root)).toBe("invalid-intent");
 });
 
-function edit(statement: string) {
+function rawEdit(statement: string) {
   const writer = new DatabaseSync(join(root, "database.sqlite"));
   try {
     writer.exec("PRAGMA foreign_keys=ON");
@@ -245,6 +271,45 @@ function edit(statement: string) {
   } finally {
     writer.close();
   }
+}
+
+// Commit intervening edits before the next claim or compensation transaction begins.
+function edit(statement: string) {
+  edits.push(statement);
+}
+function beforeIntent(statement: SQL) {
+  const prepare = exactActions.prepareExactTaskspaceCreationAction;
+  vi.spyOn(exactActions, "prepareExactTaskspaceCreationAction").mockImplementation((options) =>
+    prepare({
+      ...options,
+      complete: async (tx, shared) => {
+        await tx.run(statement);
+        await options.complete(tx, shared);
+      },
+    }),
+  );
+}
+function beforeErrorRecord(statement: SQL) {
+  const prepare = removalActions.prepareManagedTaskspaceRemovalAction;
+  vi.spyOn(removalActions, "prepareManagedTaskspaceRemovalAction").mockImplementation((options) =>
+    prepare({
+      ...options,
+      complete: async (tx) => {
+        await tx.run(statement);
+        await options.complete(tx);
+      },
+    }),
+  );
+}
+function afterDisk(statement: SQL) {
+  const original = directories.claimTaskspaceDirectory;
+  vi.spyOn(directories, "claimTaskspaceDirectory").mockImplementation((request) => {
+    const result = original(request);
+    const query = new SQLiteAsyncDialect().sqlToQuery(statement);
+    if (query.params.length) throw Error("Schema probes require literal SQL");
+    rawEdit(query.sql);
+    return result;
+  });
 }
 
 it.each(["intent", "created", "error", "deleted"] as const)(
@@ -256,13 +321,13 @@ it.each(["intent", "created", "error", "deleted"] as const)(
       error: "UPDATE local_file_operation SET error='Changed' WHERE id=NEW.id",
       deleted: "DELETE FROM local_file_operation WHERE id=NEW.id",
     };
-    await db.run(
+    beforeIntent(
       sql.raw(
         `CREATE TRIGGER change_intent AFTER INSERT ON local_file_operation BEGIN ${statements[field]}; END`,
       ),
     );
     const callback = vi.spyOn(directories, "claimTaskspaceDirectory");
-    await expect(claim()).rejects.toThrow();
+    await expect(claim()).rejects.toThrow("Directory claim intent changed or is missing");
     expect(callback).not.toHaveBeenCalled();
     expect(await getAllTaskspaces({ db })).toEqual([]);
     expect(await db.select().from(localFileOperationTable)).toEqual([]);
@@ -281,7 +346,7 @@ it.each(["intent", "created", "path", "state", "time", "deleted"] as const)(
       time: "UPDATE local_file_operation SET confirmed_at=confirmed_at+1 WHERE id=NEW.id",
       deleted: "DELETE FROM local_file_operation WHERE id=NEW.id",
     };
-    await db.run(
+    afterDisk(
       sql.raw(`CREATE TRIGGER change_confirmation AFTER UPDATE ON local_file_operation
     WHEN NEW.state='confirmed' AND OLD.state='pending' BEGIN ${statements[field]}; END`),
     );
@@ -373,7 +438,7 @@ it.each(["intent", "error", "state", "deleted"] as const)(
         "UPDATE local_file_operation SET state='abandoned',abandoned_at=123,abandon_reason='Reviewed' WHERE id=NEW.id",
       deleted: "DELETE FROM local_file_operation WHERE id=NEW.id",
     };
-    await db.run(
+    beforeErrorRecord(
       sql.raw(`CREATE TRIGGER change_error AFTER UPDATE ON local_file_operation
     WHEN OLD.error IS NULL AND NEW.error IS NOT NULL BEGIN ${statements[field]}; END`),
     );
@@ -460,7 +525,7 @@ it.each(["label", "path", "observation"] as const)(
       path: "UPDATE taskspace_local SET path='different'",
       observation: "UPDATE taskspace_local SET last_seen_at=NULL",
     };
-    await db.run(
+    afterDisk(
       sql.raw(`CREATE TRIGGER change_confirmation AFTER UPDATE ON local_file_operation
     WHEN NEW.state='confirmed' AND OLD.state='pending' BEGIN ${statement[field]}; END`),
     );
@@ -473,7 +538,7 @@ it.each(["label", "path", "observation"] as const)(
 );
 
 it("rolls back compensation if error recording recreates the shared identity", async () => {
-  await db.run(sql`CREATE TRIGGER recreate_claim AFTER UPDATE ON local_file_operation
+  beforeErrorRecord(sql`CREATE TRIGGER recreate_claim AFTER UPDATE ON local_file_operation
     WHEN OLD.error IS NULL AND NEW.error IS NOT NULL BEGIN
       INSERT INTO taskspace(id,namespace_id,name,created_at,updated_at) VALUES(NEW.taskspace_id,NEW.namespace_id,'Recreated',1,2);
     END`);
@@ -532,30 +597,15 @@ it.each(["linked", "renamed", "namespace"] as const)(
       .insert(partitionTable)
       .values({ id: "p", namespaceId, name: "Inbox", isDefault: true });
     await db.insert(layerTable).values({ id: "l", namespaceId, name: "Base", isDefault: true });
-    const base = db;
-    let pendingId: string | undefined;
-    db = createDatabaseAdapter(Object.create(base), {
-      read: (operation) => withReadTx(base, (tx) => operation(tx as unknown as DatabaseHandle)),
-      write: async (operation) => {
-        const id = pendingId;
-        pendingId = undefined;
-        if (id !== undefined)
-          await capture.record(async (tx) => {
-            if (changed === "linked")
-              await tx.run(
-                sql`INSERT INTO card(id,partition_id,layer_id,content,taskspace_id,created_at,updated_at) VALUES('linked','p','l','Linked',${id},123,123)`,
-              );
-            else if (changed === "renamed")
-              await tx.run(sql`UPDATE taskspace SET name='Later label' WHERE id=${id}`);
-            else await tx.run(sql`DELETE FROM namespace WHERE id=${namespaceId}`);
-          });
-        return withTx(base, (tx) => operation(tx));
-      },
-    });
-    const capture = bindCapturedServiceFixture(db);
     const compensation = vi.spyOn(removalActions, "prepareManagedTaskspaceRemovalAction");
     vi.spyOn(directories, "claimTaskspaceDirectory").mockImplementation((request) => {
-      pendingId = request.taskspaceId;
+      if (changed === "linked")
+        edit(
+          `INSERT INTO card(id,partition_id,layer_id,content,taskspace_id,created_at,updated_at) VALUES('linked','p','l','Linked','${request.taskspaceId}',123,123)`,
+        );
+      else if (changed === "renamed")
+        edit(`UPDATE taskspace SET name='Later label' WHERE id='${request.taskspaceId}'`);
+      else edit(`DELETE FROM namespace WHERE id='${namespaceId}'`);
       throw Error("Simulated claim failure");
     });
     await expect(claim(false, true, true)).rejects.toMatchObject({ phase: "claim" });
@@ -577,7 +627,6 @@ it.each(["linked", "renamed", "namespace"] as const)(
   },
 );
 it("records local failure evidence if the identity disappears before its compensation action", async () => {
-  const capture = bindCapturedServiceFixture(db);
   const original = removalActions.prepareManagedTaskspaceRemovalAction;
   vi.spyOn(removalActions, "prepareManagedTaskspaceRemovalAction").mockImplementation((options) => {
     const execute = original(options);
@@ -603,112 +652,63 @@ it.each(
     ),
   ),
 )("captures exact claim %j before disk work", async ({ name, implicit, scoped }) => {
+  await capture.initialize();
+  vi.spyOn(Date, "now").mockReturnValue(0);
   const selectedScope = scoped ? scopeId : null;
-  const id = "01900000-0000-7000-8000-0000000000bb",
-    history = await installCapturePrototype(db as unknown as SourceDB),
-    hooks = history.hooks("exact-claim"),
-    original = exactActions.prepareExactTaskspaceCreationAction,
-    allocate = vi.fn(() => id),
-    now = vi.fn(() => 0);
-  vi.spyOn(exactActions, "prepareExactTaskspaceCreationAction").mockImplementation((options) =>
-    original({
-      ...options,
-      recording: {
-        id: "exact-claim",
-        bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-        persistence: {
-          enter: hooks.enter,
-          leave: hooks.leave,
-          complete: async (tx: SourceTx, group: Parameters<typeof hooks.complete>[1]) => {
-            expect(existsSync(join(root, "target"))).toBe(false);
-            expect((await tx.values(sql`SELECT state FROM local_file_operation`))[0][0]).toBe(
-              "pending",
-            );
-            await hooks.complete(tx, group);
-          },
-        },
-      } as unknown as exactActions.ExactTaskspaceCreationRecording,
-    }),
+  capture.publication.run = async (tx) => {
+    expect(existsSync(join(root, "target"))).toBe(false);
+    expect((await tx.values(sql`SELECT state FROM local_file_operation`))[0][0]).toBe("pending");
+  };
+  const id = await claimRecordedTaskspace(
+    {
+      db,
+      namespaceId,
+      ...(scoped ? { scopeId } : {}),
+      name,
+      path: "target",
+      pathKind: "workspace_relative",
+      lastSeenAt: new Date(123000),
+    },
+    {
+      workspaceRoot: root,
+      targetDir: join(root, "target"),
+      adoptExisting: true,
+      parentsInside: true,
+      ownIfCreated: false,
+    },
+    implicit ? undefined : { name, scopeId: selectedScope, exact: true },
   );
-  expect(
-    await claimRecordedTaskspace(
-      {
-        db,
-        namespaceId,
-        ...(scoped ? { scopeId } : {}),
-        name,
-        path: "target",
-        pathKind: "workspace_relative",
-        lastSeenAt: new Date(123000),
-      },
-      {
-        workspaceRoot: root,
-        targetDir: join(root, "target"),
-        adoptExisting: true,
-        parentsInside: true,
-        ownIfCreated: false,
-      },
-      implicit ? undefined : { name, scopeId: selectedScope, exact: true },
-    ),
-  ).toBe(id);
+  expect(id).toMatch(/^[0-9a-f-]{14}7/);
   const shared = (
     await db.values(sql`SELECT name,scope_id,created_at,updated_at FROM taskspace WHERE id=${id}`)
   )[0];
   expect([shared[0], shared[1], shared[2], shared[3]]).toEqual([name, selectedScope, 0, 0]);
-  const runs = await history.runs();
-  expect(runs).toHaveLength(1);
-  expect(JSON.parse(runs[0].invocation!)).toEqual({
-    id: "exact-claim",
+  expect(capture.groups).toHaveLength(1);
+  const group = capture.groups[0];
+  expect(group.invocation).toEqual({
+    id: group.invocation.id,
     kind: "taskspaces.createExact",
     contractVersion: 7,
     input: { args: { namespaceId }, body: { name, scopeId: selectedScope } },
   });
+  expect(Object.values(group.generated)).toEqual(
+    expect.arrayContaining([
+      { type: "entity-id", value: id },
+      { type: "clock", value: 0 },
+    ]),
+  );
+  expect(Object.values(group.generated)).toHaveLength(2);
+  expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
   expect((await operation()).state).toBe("confirmed");
   expect(
     JSON.parse(readFileSync(join(root, "target", TASKSPACE_MARKER_FILE), "utf8")).taskspaceId,
   ).toBe(id);
-  expect(allocate).toHaveBeenCalledTimes(1);
-  expect(now).toHaveBeenCalledTimes(1);
-  await history.verify();
+  await capture.verify();
 });
 it.each([false, true])(
   "captures exact creation and guarded compensation (implicit=%s)",
   async (implicit) => {
-    const id = "01900000-0000-7000-8000-0000000000cc",
-      name = " Exact ",
-      history = await installCapturePrototype(db as unknown as SourceDB),
-      createHooks = history.hooks("exact-created"),
-      removeHooks = history.hooks("exact-compensated"),
-      create = exactActions.prepareExactTaskspaceCreationAction,
-      remove = removalActions.prepareManagedTaskspaceRemovalAction;
-    vi.spyOn(exactActions, "prepareExactTaskspaceCreationAction").mockImplementation((options) =>
-      create({
-        ...options,
-        recording: {
-          id: "exact-created",
-          bindings: createActionBindings({ mode: "record", allocateId: () => id, now: () => 0 }),
-          persistence: createHooks,
-        } as unknown as exactActions.ExactTaskspaceCreationRecording,
-      }),
-    );
-    vi.spyOn(removalActions, "prepareManagedTaskspaceRemovalAction").mockImplementation((options) =>
-      remove({
-        ...options,
-        recording: {
-          id: "exact-compensated",
-          bindings: createActionBindings({
-            mode: "record",
-            allocateId: () => {
-              throw Error("Unexpected allocation");
-            },
-            now: () => {
-              throw Error("Unexpected clock");
-            },
-          }),
-          persistence: removeHooks,
-        } as unknown as removalActions.ManagedTaskspaceRemovalRecording,
-      }),
-    );
+    const name = " Exact ";
     vi.spyOn(directories, "claimTaskspaceDirectory").mockImplementation(() => {
       throw Error("Simulated exact claim failure");
     });
@@ -727,78 +727,42 @@ it.each([false, true])(
     ).rejects.toMatchObject({ phase: "claim" });
     expect(await db.values(sql`SELECT id FROM taskspace`)).toEqual([]);
     expect((await operation()).error).toContain("Simulated exact claim failure");
-    const runs = await history.runs();
-    expect(runs).toHaveLength(2);
-    expect(JSON.parse(runs[0].invocation!).contractVersion).toBe(7);
-    expect(JSON.parse(runs[1].invocation!).contractVersion).toBe(3);
-    await history.verify();
+    expect(capture.groups.map(({ invocation }) => invocation.contractVersion)).toEqual([7, 3]);
+    expect(capture.groups[1].generated).toEqual({});
+    await capture.verify();
   },
 );
-
-it.each(["creation", "compensation"])(
+it.each(["creation", "compensation"] as const)(
   "rolls back %s publication for claims without creation options",
   async (stage) => {
-    const id = "01900000-0000-7000-8000-0000000000dd",
-      history = await installCapturePrototype(db as unknown as SourceDB),
-      create = exactActions.prepareExactTaskspaceCreationAction,
-      remove = removalActions.prepareManagedTaskspaceRemovalAction,
-      disk = vi.spyOn(directories, "claimTaskspaceDirectory").mockImplementation(() => {
-        throw Error("Directory refused");
-      });
-    const persistence = (run: string) => {
-      const hooks = history.hooks(run);
-      return {
-        ...hooks,
-        complete: async (...args: Parameters<typeof hooks.complete>) => {
-          await hooks.complete(...args);
-          if (run === stage) throw Error("Capture publication refused");
-        },
-      };
+    capture.publication.run = async (tx) => {
+      const kind = (
+        await tx.values(
+          sql`SELECT kind FROM action WHERE parent_id IS NULL ORDER BY seq DESC LIMIT 1`,
+        )
+      )[0][0];
+      if ((kind === "taskspaces.createExact" ? "creation" : "compensation") === stage)
+        throw Error("Capture publication refused");
     };
-    vi.spyOn(exactActions, "prepareExactTaskspaceCreationAction").mockImplementation((options) =>
-      create({
-        ...options,
-        recording: {
-          id: "created",
-          bindings: createActionBindings({ mode: "record", allocateId: () => id, now: () => 0 }),
-          persistence: persistence("creation"),
-        } as unknown as exactActions.ExactTaskspaceCreationRecording,
-      }),
-    );
-    vi.spyOn(removalActions, "prepareManagedTaskspaceRemovalAction").mockImplementation((options) =>
-      remove({
-        ...options,
-        recording: {
-          id: "compensated",
-          bindings: createActionBindings({
-            mode: "record",
-            allocateId: () => {
-              throw Error("Unexpected compensation allocation");
-            },
-            now: () => {
-              throw Error("Unexpected compensation clock");
-            },
-          }),
-          persistence: persistence("compensation"),
-        } as unknown as removalActions.ManagedTaskspaceRemovalRecording,
-      }),
-    );
+    const disk = vi.spyOn(directories, "claimTaskspaceDirectory").mockImplementation(() => {
+      throw Error("Directory refused");
+    });
     await expect(claim()).rejects.toThrow();
-    const runs = await history.runs();
     if (stage === "creation") {
-      expect(runs).toEqual([]);
+      expect(capture.groups).toEqual([]);
       expect(await db.values(sql`SELECT id FROM taskspace`)).toEqual([]);
       expect(await db.values(sql`SELECT id FROM local_file_operation`)).toEqual([]);
       expect(disk).not.toHaveBeenCalled();
     } else {
-      expect(runs).toHaveLength(1);
-      expect(JSON.parse(runs[0].invocation!).contractVersion).toBe(7);
+      expect(capture.groups).toHaveLength(1);
+      expect(capture.groups[0].invocation.contractVersion).toBe(7);
+      const id = (capture.groups[0].result as { id: string }).id;
       expect((await db.values(sql`SELECT id FROM taskspace`))[0][0]).toBe(id);
       expect(await operation()).toMatchObject({ taskspaceId: id, state: "pending", error: null });
       expect(disk).toHaveBeenCalledTimes(1);
     }
     expect(await db.values(sql`SELECT taskspace_id FROM taskspace_local`)).toEqual([]);
     expect(existsSync(join(root, "target"))).toBe(false);
-    await history.verify();
+    await capture.verify();
   },
 );

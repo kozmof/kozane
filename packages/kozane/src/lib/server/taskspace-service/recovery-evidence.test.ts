@@ -11,6 +11,13 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { sql } from "drizzle-orm";
+import {
+  createDatabaseAdapter,
+  withReadTx,
+  withTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
+import { bindCapturedServiceFixture } from "../../../test-utils/service-action-capture.js";
 import type { DB } from "../../../db/database.js";
 import type { DB as CoreDB } from "../../../../../core/src/database.js";
 import { createTestDB } from "../../../test-utils/db.js";
@@ -42,6 +49,7 @@ let db: DB;
 let root: string;
 let namespaceId: string;
 let previousRoot: string | undefined;
+let interrupted = false;
 const path = "tasks/draft";
 beforeEach(async () => {
   db = await createTestDB();
@@ -52,6 +60,23 @@ beforeEach(async () => {
     JSON.stringify({ name: "Test", taskspace: { defaultDir: "tasks", namespaceDirs: false } }),
   );
   namespaceId = await addNamespace({ db, name: "Namespace" });
+  interrupted = false;
+  const base = db;
+  db = createDatabaseAdapter(Object.create(base), {
+    read: (operation) => withReadTx(base, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(base, async (tx) => {
+        const result = await operation(tx);
+        if (
+          interrupted &&
+          (await tx.values(sql`SELECT 1 FROM local_file_operation WHERE state='confirmed' LIMIT 1`))
+            .length
+        )
+          throw Error("Interrupted confirmation commit");
+        return result;
+      }),
+  });
+  bindCapturedServiceFixture(db);
   previousRoot = process.env.KOZANE_WORKSPACE_ROOT;
   process.env.KOZANE_WORKSPACE_ROOT = root;
   _resetWorkspaceRootForTest();
@@ -78,8 +103,7 @@ function files(dir = root): [string, string | null][] {
 }
 
 async function pending(kind: Kind) {
-  await db.run(sql`CREATE TRIGGER reject_confirmation BEFORE UPDATE ON local_file_operation
-  BEGIN SELECT RAISE(ABORT,'interrupted'); END`);
+  interrupted = true;
   if (kind === "claim") {
     await expect(
       claimRecordedTaskspace(
@@ -133,7 +157,7 @@ async function pending(kind: Kind) {
           ),
     ).rejects.toMatchObject(kind === "directory" ? { phase: "confirm" } : { status: 500 });
   }
-  await db.run(sql`DROP TRIGGER reject_confirmation`);
+  interrupted = false;
   const [operation] = await rows();
   const procedure = {
     claim: recoverLocalClaim,

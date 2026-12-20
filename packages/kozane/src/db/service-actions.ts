@@ -3,6 +3,7 @@ import { v7 as uuidv7 } from "uuid";
 import {
   createActionBindings,
   createServiceActionRegistryV3,
+  createServiceActionRegistryV7,
   createServiceActionRegistryV8,
   runActionGroup,
   type ActionBindings,
@@ -30,6 +31,7 @@ import { serviceActionHost, serviceWorkspaceFile } from "./service-action-host.j
 
 export type ServiceActionResults = {
   "taskspaces.create": Awaited<ReturnType<typeof taskspaces.create>>;
+  "taskspaces.createExact": Awaited<ReturnType<typeof taskspaces.createExact>>;
   "taskspaces.rename": Awaited<ReturnType<typeof taskspaces.rename>>;
   "taskspaces.remove": Awaited<ReturnType<typeof taskspaces.remove>>;
   "cards.remove": Awaited<ReturnType<typeof cards.remove>>;
@@ -103,6 +105,7 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
   if (
     ![
       "taskspaces.create",
+      "taskspaces.createExact",
       "taskspaces.rename",
       "taskspaces.remove",
       "cards.remove",
@@ -207,7 +210,11 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
     throw Error("Shared service actions do not perform filesystem recovery");
   };
   const serviceRegistry: ReturnType<typeof createServiceActionRegistryV3> = (
-    kind === "cards.move" ? createServiceActionRegistryV8 : createServiceActionRegistryV3
+    kind === "cards.move"
+      ? createServiceActionRegistryV8
+      : kind === "taskspaces.createExact"
+        ? createServiceActionRegistryV7
+        : createServiceActionRegistryV3
   )({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },

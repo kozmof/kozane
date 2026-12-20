@@ -2,16 +2,19 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
+import {
+  createDatabaseAdapter,
+  withReadTx,
+  withTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
+import { bindCapturedServiceFixture } from "../../../test-utils/service-action-capture.js";
 import { createTestDB } from "../../../test-utils/db.js";
 import type { DB } from "../../../db/database.js";
-import { addNamespace, deleteNamespace } from "../../../db/api/namespace.js";
+import { addNamespace } from "../../../db/api/namespace.js";
 import { getTaskspace, updateTaskspaceLocation } from "../../../db/api/taskspace.js";
-import {
-  localFileOperationTable,
-  taskspaceLocalTable,
-  taskspaceTable,
-} from "../../../db/schema.js";
+import { localFileOperationTable, taskspaceLocalTable } from "../../../db/schema.js";
 import { TASKSPACE_MARKER_FILE } from "../../taskspace-marker.js";
 import { contentHash, localClaimIntent, pendingLocalClaims } from "../local-file-operations.js";
 import * as evidence from "../local-file-operations.js";
@@ -26,13 +29,28 @@ let root: string;
 let namespaceId: string;
 let id: string;
 let taskspaceId: string;
+let capture: ReturnType<typeof bindCapturedServiceFixture>;
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "kozane-recover-claim-"));
   db = await createTestDB();
   namespaceId = await addNamespace({ db, name: "Namespace" });
-  await db.run(
-    sql`CREATE TRIGGER reject_confirmation BEFORE UPDATE ON local_file_operation BEGIN SELECT RAISE(ABORT,'interrupted'); END`,
-  );
+  let interrupted = true;
+  const base = db;
+  db = createDatabaseAdapter(Object.create(base), {
+    read: (operation) => withReadTx(base, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(base, async (tx) => {
+        const result = await operation(tx);
+        if (
+          interrupted &&
+          (await tx.values(sql`SELECT 1 FROM local_file_operation WHERE state='confirmed' LIMIT 1`))
+            .length
+        )
+          throw Error("Interrupted confirmation commit");
+        return result;
+      }),
+  });
+  capture = bindCapturedServiceFixture(db);
   await expect(
     claimRecordedTaskspace(
       { db, namespaceId, name: "Created", path: "target", pathKind: "workspace_relative" },
@@ -45,7 +63,7 @@ beforeEach(async () => {
       },
     ),
   ).rejects.toMatchObject({ phase: "attach" });
-  await db.run(sql`DROP TRIGGER reject_confirmation`);
+  interrupted = false;
   const row = (await db.select().from(localFileOperationTable))[0];
   id = row.id;
   taskspaceId = row.taskspaceId;
@@ -155,13 +173,13 @@ it.each([
       await db.update(localFileOperationTable).set({ intent: JSON.stringify(intent) });
     }
     if (change === "reassigned") {
-      const other = await addNamespace({ db, name: "Other" });
-      await db
-        .update(taskspaceTable)
-        .set({ namespaceId: other })
-        .where(eq(taskspaceTable.id, taskspaceId));
+      await capture.record(async (tx) => {
+        await tx.run(sql`INSERT INTO namespace(id,name) VALUES('other','Other')`);
+        await tx.run(sql`UPDATE taskspace SET namespace_id='other' WHERE id=${taskspaceId}`);
+      });
     }
-    if (change === "removed") await deleteNamespace({ db, namespaceId });
+    if (change === "removed")
+      await capture.record((tx) => tx.run(sql`DELETE FROM namespace WHERE id=${namespaceId}`));
     if (change === "attachment")
       await updateTaskspaceLocation({ db, taskspaceId, path: "different" });
     const rows = await journal();
@@ -255,7 +273,9 @@ it("reports inspection failure without rejecting startup or retrying external wo
 });
 
 it("recovers while preserving unsafe shared timestamps and replacing an unrelated local observation", async () => {
-  await db.run(sql`UPDATE taskspace SET created_at=9007199254740993,updated_at=9007199254740995`);
+  await capture.record((tx) =>
+    tx.run(sql`UPDATE taskspace SET created_at=9007199254740993,updated_at=9007199254740995`),
+  );
   await db.run(sql`INSERT INTO taskspace_local(taskspace_id,path,path_kind,last_seen_at)
     VALUES(${taskspaceId},NULL,'workspace_relative',9007199254740997)`);
   const shared = () =>

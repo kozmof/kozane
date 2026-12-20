@@ -144,6 +144,26 @@ until the final CI evidence is recorded.
   seven native-host integration and routing checks. Type checking, lint and
   whitespace checks passed. Browser runtime checks and full CI remain required
   by CL-09.
+
+  The fifth batch removes `recording?` and `ExactTaskspaceCreationRecording`
+  from exact-name creation and routes it through shared service preparation with
+  mandatory host admission. Version 7 exact-name semantics and atomic pending
+  claim intent remain intact. The portable exact-name suite and native claim
+  and recovery fixtures now use production enrollment and durable capture.
+  Concurrent shared edits are captured separately. Fault probes exercise the
+  intended transaction stage while preserving the canonical capture schema.
+  Managed removal and other resource and CLI recording arguments remain open.
+
+  Evidence is in the [exact-name creation suite](../packages/kozane/src/db/api/taskspace-exact-creation-action.test.ts),
+  [claim checks](../packages/kozane/src/lib/server/taskspace-service/claim.test.ts),
+  [claim recovery checks](../packages/kozane/src/lib/server/taskspace-service/recover-claim.test.ts)
+  and [recovery evidence checks](../packages/kozane/src/lib/server/taskspace-service/recovery-evidence.test.ts).
+  Fifth-batch validation passed with 28 portable source checks, 130 native claim
+  and recovery checks, 28 Node WASM checks, 15 native-host integration and routing
+  checks and one fresh-process CLI check. Focused follow-up checks verify that
+  older contracts refuse exact creation before binding allocation and that
+  changed claim intent fails before disk work. Type checking, lint and whitespace
+  checks passed. Browser runtime checks and full CI remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -160,7 +180,8 @@ until the final CI evidence is recorded.
   and browser gate coverage and update suite inventories when paths change.
 
   CL-02 also migrates the portable taskspace label, lifecycle, kept-directory
-  removal and managed creation suites and their HTTP checks to production capture.
+  removal, managed creation and exact-name creation suites, their HTTP checks
+  and native claim and recovery fixtures to production capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.

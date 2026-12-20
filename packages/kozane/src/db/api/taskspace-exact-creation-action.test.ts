@@ -3,7 +3,6 @@ import { sql } from "drizzle-orm";
 import { ValidationError } from "@kozane/core";
 import {
   createActionBindings,
-  runActionGroup,
   createServiceActionRegistryV7,
   createServiceActionRegistryV3,
   createServiceActionRegistryV4,
@@ -12,24 +11,29 @@ import {
   composeActionsV6,
   composeActionsV7,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  runActionGroup,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext, type Tx } from "@kozane/core/database";
-import { createTestDB } from "../../test-utils/db.js";
 import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+  createServiceContext,
+  createDatabaseAdapter,
+  withReadTx,
+  withTx,
+  type DatabaseHandle,
+  type Tx,
+} from "@kozane/core/database";
+import { migrations } from "@kozane/core/migrations";
+import { createTestDB } from "../../test-utils/db.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
-import {
-  prepareExactTaskspaceCreationAction,
-  type ExactTaskspaceCreationRecording,
-} from "../taskspace-exact-creation-action.js";
+import { prepareExactTaskspaceCreationAction } from "../taskspace-exact-creation-action.js";
 
 const value = createServiceContext(),
   stamp = 1700000000;
@@ -73,25 +77,16 @@ async function fixture(captured = true, path = "local/original") {
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('target',${path},'workspace_relative',9007199254740993),('foreign','local/foreign','absolute',9223372036854775807),('absent','local/keep','workspace_relative',9223372036854775807)`,
   );
-  const history = captured ? await installCapturePrototype(source) : undefined;
-  const allocate = vi.fn(() => "new-taskspace"),
-    now = vi.fn(() => stamp);
-  const persistence = (runId = "label"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(runId);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): ExactTaskspaceCreationRecording => ({
-    id: "label-root",
-    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-    persistence: persistence(),
-  });
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  const now = vi.isMockFunction(Date.now) ? vi.mocked(Date.now) : vi.spyOn(Date, "now");
+  now.mockReturnValue(stamp * 1000);
+  const persistence = (id = "replay") => history!.persistence(id);
   const local = async () => {
     const output: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      // Capture advances materialization. Full rollback snapshots still include these records.
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -108,10 +103,10 @@ async function fixture(captured = true, path = "local/original") {
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
-  return { db, source, history, allocate, now, persistence, recording, local, state };
+  return { db, source, history, now, persistence, local, state };
 }
 
 const options = (f: Awaited<ReturnType<typeof fixture>>) => ({
@@ -119,7 +114,6 @@ const options = (f: Awaited<ReturnType<typeof fixture>>) => ({
   context: value,
   namespaceId: "n",
   body: { name: " New ", scopeId: "scope" },
-  recording: f.recording(),
   complete: async (
     tx: Tx,
     shared: {
@@ -139,23 +133,17 @@ const options = (f: Awaited<ReturnType<typeof fixture>>) => ({
 it("publishes a bound shared identity with its local intent before capture completion", async () => {
   const f = await fixture(),
     before = await f.state(),
-    request = options(f),
-    complete = request.recording.persistence.complete;
-  Object.assign(request.recording.persistence, {
-    complete: async (...args: Parameters<typeof complete>) => {
-      expect(
-        (
-          await args[0].values(
-            sql`SELECT state FROM local_file_operation WHERE id='creation-journal'`,
-          )
-        )[0][0],
-      ).toBe("pending");
-      await complete(...args);
-    },
-  });
+    request = options(f);
+  f.history!.publication.run = async (tx) => {
+    expect(
+      (
+        await tx.values(sql`SELECT state FROM local_file_operation WHERE id='creation-journal'`)
+      )[0][0],
+    ).toBe("pending");
+  };
   const { result, group } = await prepareExactTaskspaceCreationAction(request)();
   expect(result).toEqual({
-    id: "new-taskspace",
+    id: result.id,
     namespaceId: "n",
     scopeId: "scope",
     name: " New ",
@@ -163,17 +151,23 @@ it("publishes a bound shared identity with its local intent before capture compl
     updatedAt: new Date(stamp * 1000),
   });
   expect(group.invocation).toEqual({
-    id: "label-root",
+    id: group.invocation.id,
     kind: "taskspaces.createExact",
     contractVersion: 7,
     input: { args: { namespaceId: "n" }, body: { name: " New ", scopeId: "scope" } },
   });
   expect(group.executions).toHaveLength(1);
-  expect(f.allocate).toHaveBeenCalledTimes(1);
-  expect(f.now).toHaveBeenCalledTimes(1);
+  expect(Object.values(group.generated)).toEqual(
+    expect.arrayContaining([
+      { type: "entity-id", value: result.id },
+      { type: "clock", value: stamp },
+    ]),
+  );
+  expect(Object.values(group.generated)).toHaveLength(2);
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
   expect(
     (await f.state()).rows.filter(
-      (row) => !(row.table === "taskspace" && row.row.id[1] === "new-taskspace"),
+      (row) => !(row.table === "taskspace" && row.row.id[1] === result.id),
     ),
   ).toEqual(before.rows);
   const local = await f.local();
@@ -190,9 +184,10 @@ it("publishes a bound shared identity with its local intent before capture compl
   const target = await fixture(),
     targetLocal = await target.local();
   await target.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
+  target.now.mockClear();
   await withActionReplayTransaction(target.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: registry(),
       invocation: group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -202,58 +197,88 @@ it("publishes a bound shared identity with its local intent before capture compl
   );
   expect((await target.state()).rows).toEqual((await f.state()).rows);
   expect(await target.local()).toEqual(targetLocal);
-  expect(target.allocate).not.toHaveBeenCalled();
   expect(target.now).not.toHaveBeenCalled();
   await target.history!.verify();
 });
-it.each(["local", "enter", "leave", "publication", "sql", "commit", "allocation", "clock"])(
+it.each(["local", "enter", "leave", "publication", "sql", "commit"] as const)(
   "rolls back %s failure and permits a fresh creation attempt",
   async (stage) => {
     const f = await fixture(),
-      before = await f.state(),
       request = options(f),
       failure = Error("SQLITE_CONSTRAINT: refused creation");
-    if (stage === "allocation")
-      f.allocate.mockImplementationOnce(() => {
-        throw failure;
-      });
-    if (stage === "clock")
-      f.now.mockImplementationOnce(() => {
-        throw failure;
-      });
     if (stage === "sql")
-      await f.db.run(
-        sql`CREATE TRIGGER refuse_create BEFORE INSERT ON taskspace BEGIN SELECT RAISE(ABORT,'refused'); END`,
-      );
-    if (stage === "commit") {
-      await f.db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-      await f.db.run(
-        sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
-    }
+      f.history!.after.leave = async (tx) => {
+        await tx.run(sql`SELECT missing_column FROM taskspace`);
+      };
     const local = request.complete;
     request.complete = async (...args) => {
       await local(...args);
       if (stage === "local") throw failure;
     };
-    const hooks = request.recording.persistence;
-    for (const key of ["enter", "leave", "complete"] as const) {
-      const original = hooks[key];
-      Object.assign(hooks, {
-        [key]: async (...args: Parameters<typeof original>) => {
-          await (original as (...args: unknown[]) => Promise<void>)(...args);
-          if (stage === (key === "complete" ? "publication" : key)) throw failure;
-          if (stage === "commit" && key === "complete")
-            await args[0].run(sql`INSERT INTO deferred_child VALUES('absent')`);
-        },
+    if (stage === "enter" || stage === "leave")
+      f.history!.after[stage] = async () => {
+        throw failure;
+      };
+    if (stage === "publication")
+      f.history!.publication.run = async () => {
+        throw failure;
+      };
+    if (stage === "commit") {
+      request.db = createDatabaseAdapter(Object.create(f.db), {
+        read: (operation) => withReadTx(f.db, (tx) => operation(tx as unknown as DatabaseHandle)),
+        write: (operation) =>
+          withTx(f.db, async (tx) => {
+            await operation(tx);
+            throw failure;
+          }),
       });
+      bindCapturedServiceFixture(request.db);
     }
+    const before = await f.state();
     const execute = prepareExactTaskspaceCreationAction(request);
     if (["local", "enter", "leave", "publication"].includes(stage))
       await expect(execute()).rejects.toBe(failure);
     else await expect(execute()).rejects.toThrow();
     expect(await f.state()).toEqual(before);
-    if (stage === "sql") await f.db.run(sql`DROP TRIGGER refuse_create`);
+    f.history!.after.enter = undefined;
+    f.history!.after.leave = undefined;
+    f.history!.publication.run = undefined;
+    await prepareExactTaskspaceCreationAction(options(f))();
+    await f.history!.verify();
+  },
+);
+it.each(["allocation", "clock"] as const)(
+  "rolls back a portable %s provider failure before a successful managed retry",
+  async (stage) => {
+    const f = await fixture(),
+      before = await f.state(),
+      failure = Error("Provider refused");
+    await expect(
+      runActionGroup({
+        db: f.db,
+        registry: registry(),
+        schemaVersion: migrations.at(-1)!.idx,
+        invocation: {
+          id: "portable-create",
+          kind: "taskspaces.createExact",
+          contractVersion: 7,
+          input: { args: { namespaceId: "n" }, body: { name: " New ", scopeId: "scope" } },
+        },
+        bindings: createActionBindings({
+          mode: "record",
+          allocateId: () => {
+            if (stage === "allocation") throw failure;
+            return "portable-created";
+          },
+          now: () => {
+            throw failure;
+          },
+        }),
+        createContext: (actions, db) => ({ actions, db, value }),
+        ...f.persistence("portable-create-set"),
+      }),
+    ).rejects.toThrow("Provider refused");
+    expect(await f.state()).toEqual(before);
     await prepareExactTaskspaceCreationAction(options(f))();
     await f.history!.verify();
   },
@@ -289,7 +314,7 @@ it.each([0, 8640000000001])(
   async (clock) => {
     const f = await fixture(),
       before = await f.state();
-    f.now.mockReturnValue(clock);
+    f.now.mockReturnValue(clock * 1000);
     const execute = prepareExactTaskspaceCreationAction(options(f));
     if (clock === 0) {
       expect((await execute()).result.createdAt).toEqual(new Date(0));
@@ -300,7 +325,7 @@ it.each([0, 8640000000001])(
     }
   },
 );
-it("refuses accessors and incomplete hooks before SQL", async () => {
+it("refuses accessors and incomplete local hooks before SQL", async () => {
   const f = await fixture(),
     get = vi.fn(() => "Hidden");
   expect(() =>
@@ -313,13 +338,17 @@ it("refuses accessors and incomplete hooks before SQL", async () => {
   expect(() =>
     prepareExactTaskspaceCreationAction({ ...options(f), complete: undefined as never }),
   ).toThrow("completion hook");
-  expect(() =>
-    prepareExactTaskspaceCreationAction({
-      ...options(f),
-      recording: { ...f.recording(), persistence: {} } as never,
-    }),
-  ).toThrow("enter, leave and complete");
 });
+
+it("refuses exact creation without a host before publishing shared identity or local intent", async () => {
+  const f = await fixture(false),
+    before = await f.state();
+  await expect(prepareExactTaskspaceCreationAction(options(f))()).rejects.toThrow(
+    "Managed service writes require an enrolled action host",
+  );
+  expect(await f.state()).toEqual(before);
+});
+
 it.each(["", "   ", " Exact name ", "a/b label"])(
   "preserves exact scope-free name %j",
   async (name) => {
@@ -349,8 +378,6 @@ it.each([
     prepareExactTaskspaceCreationAction({ ...options(f), body, complete: async () => {} })(),
   ).rejects.toThrow();
   expect(await f.state()).toEqual(before);
-  expect(f.now).not.toHaveBeenCalled();
-  expect(f.allocate).not.toHaveBeenCalled();
 });
 it("keeps versions 3 through 6 closed to exact creation", async () => {
   const recover = async () => {},
@@ -370,16 +397,24 @@ it("keeps versions 3 through 6 closed to exact creation", async () => {
     expect(() => create(handlers).assertSyncable("taskspaces.createExact" as never)).toThrow(
       "Unknown action kind",
     );
-  const f = await fixture();
+  const f = await fixture(),
+    before = await f.state(),
+    allocate = vi.fn(() => "unexpected-identity"),
+    clock = vi.fn(() => 0);
   await expect(
     composeActionsV6({
       db: f.db,
       id: "old-compose",
       registry: createServiceActionRegistryV6(handlers),
-      schemaVersion: 39,
-      bindings: f.recording().bindings,
+      schemaVersion: migrations.at(-1)!.idx,
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: allocate,
+        now: clock,
+      }),
       value,
       readers: {},
+      ...f.persistence("old-compose-set"),
       operation: async (actions) => {
         await actions.dispatch(
           ["exact"],
@@ -388,18 +423,20 @@ it("keeps versions 3 through 6 closed to exact creation", async () => {
         );
       },
     }),
-  ).rejects.toThrow();
-  expect(f.allocate).not.toHaveBeenCalled();
+  ).rejects.toThrow("Unknown action kind");
+  expect(allocate).not.toHaveBeenCalled();
+  expect(clock).not.toHaveBeenCalled();
+  expect(await f.state()).toEqual(before);
 });
 it("records and replays exact creation nested under version 7 composition", async () => {
   const f = await fixture(),
     target = await fixture(),
-    recording = f.recording();
+    id = "nested-compose";
   const group = await composeActionsV7({
     db: f.db,
-    id: recording.id,
+    id,
     registry: registry(),
-    schemaVersion: 39,
+    schemaVersion: migrations.at(-1)!.idx,
     bindings: createActionBindings({
       mode: "record",
       allocateId: (() => {
@@ -410,7 +447,7 @@ it("records and replays exact creation nested under version 7 composition", asyn
     }),
     value,
     readers: {},
-    ...recording.persistence,
+    ...f.persistence("nested-set"),
     operation: async (actions) => {
       await actions.dispatch(["exact"], "taskspaces.createExact", {
         args: { namespaceId: "n" },
@@ -423,7 +460,7 @@ it("records and replays exact creation nested under version 7 composition", asyn
   const local = await target.local();
   await withActionReplayTransaction(target.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: registry(),
       invocation: group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -453,8 +490,16 @@ it.each([{ taskspaceId: "n" }, { namespaceId: "n", path: "local" }])(
       runActionGroup({
         db: f.db,
         registry: r,
-        schemaVersion: 39,
-        bindings: f.recording().bindings,
+        schemaVersion: migrations.at(-1)!.idx,
+        bindings: createActionBindings({
+          mode: "record",
+          allocateId: () => {
+            throw Error("Unexpected identity");
+          },
+          now: () => {
+            throw Error("Unexpected clock");
+          },
+        }),
         invocation: {
           id: "invalid-envelope",
           kind: "taskspaces.createExact",
@@ -466,8 +511,5 @@ it.each([{ taskspaceId: "n" }, { namespaceId: "n", path: "local" }])(
       }),
     ).rejects.toThrow("routing arguments");
     expect(await f.state()).toEqual(before);
-    expect(f.allocate).not.toHaveBeenCalled();
-    expect(f.now).not.toHaveBeenCalled();
   },
 );
-import { migrations } from "../../../../core/src/generated/migrations.js";
