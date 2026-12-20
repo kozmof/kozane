@@ -10,11 +10,7 @@ import type { DB, ServiceContext } from "../../db/database.js";
 import { layerTable, namespaceTable } from "../../db/schema.js";
 import { pickNamespaceId } from "./namespace-selection.js";
 import { resolveLayerRef } from "./layer-ref.js";
-import {
-  runCliAction,
-  prepareCliReferenceAction,
-  type CliActionRecording,
-} from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
 
 type Request = { layer: string; direction: "up" | "down"; namespace?: string };
 type Resolution = {
@@ -67,16 +63,14 @@ export async function moveLayerWithActions(options: {
   readonly layer: string;
   readonly direction: string;
   readonly namespace?: string;
-  /** Existing capture adapters supply all hooks. Ordinary workspaces use an in-memory group. */
-  readonly recording?: CliActionRecording;
 }): Promise<Resolution & { readonly group: ActionGroupResult }> {
-  const { db, context, layer, direction, namespace, recording } = options;
+  const { db, context, layer, direction, namespace } = options;
   if (direction !== "up" && direction !== "down")
     throw Error(`Direction must be "up" or "down", not "${direction}".`);
   const request: Request = { layer, direction, ...(namespace === undefined ? {} : { namespace }) };
-  const runtime = prepareCliReferenceAction(context, recording);
+  const runtime = prepareCliReferenceAction(context);
   let resolved: Resolution | undefined;
-  const group = await runCliAction(db, runtime, (persistence) =>
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,

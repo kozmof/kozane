@@ -2,8 +2,8 @@
 
 Managed CLI and HTTP writes require enrollment and host capture. The host rejects
 caller-supplied recording overrides. Descriptions of unenrolled calls below apply
-to low-level adapters without managed workspace file bindings. These fixtures
-retain optional recording arguments while
+to CLI wrappers still being migrated from low-level adapters without managed
+workspace file bindings. These fixtures retain optional recording arguments while
 [CL-02](action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths)
 continues. Portable integrations use the explicit `@kozane/core/actions` boundary.
 
@@ -1144,15 +1144,21 @@ the layer or changing the default namespace cannot redirect the recorded move.
 Reader refusals allocate no child IDs. Failed SQL, capture completion or commit
 rolls back the reorder and its history together.
 
-Unenrolled workspaces use a fresh in-memory action group. The command preserves its
-existing output and leaves production capture enrollment separate. Existing
-capture adapters can pass a recording ID, fresh bindings and all three persistence
-hooks to the helper. The managed host supplies capture after explicit enrollment.
+The helper requires a bound action host and accepts no recording argument.
+`runHostedCliAction` admits the root through the connection's host before any
+reference reader runs. Command startup establishes enrollment before returning
+a writable connection. Missing enrollment refuses the move before reference
+resolution. The command preserves its existing output. Portable integrations
+supply trusted capture through `@kozane/core/actions`.
 Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
-Native and Node WASM tests cover reference resolution, rollback, immutable request
-and hook ownership, and replay after names and defaults change. The fixed adapter
-gate requires this suite, including browser execution in CI.
+Portable tests use production enrollment, durable capture and materialization
+verification. Native and Node WASM tests cover reference resolution, owned inputs,
+getter reads, SQL-shaped capture errors, rollback and replay after names and
+defaults change. Native-host checks verify resolved children, durable image
+manifests and refusal before host or enrollment admission. A fresh-process CLI
+check verifies captured layer movement through normal command startup. The fixed
+adapter gate requires this suite, including browser execution in CI.
 
 ## CLI layer and partition lifecycle
 

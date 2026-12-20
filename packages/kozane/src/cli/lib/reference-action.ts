@@ -46,6 +46,44 @@ const attempts = new WeakMap<
   }
 >();
 
+/** Execute migrated CLI writers with capture owned by the connection's host. */
+export function runHostedCliAction(
+  db: DB,
+  runtime: CliActionBoundary,
+  execute: (persistence: CompositionPersistence) => Promise<ActionGroupResult>,
+): Promise<ActionGroupResult> {
+  if (!serviceActionHost(db)) throw Error("Managed CLI writes require an enrolled action host");
+  const failures = new Set<unknown>();
+  const retain =
+    <Args extends unknown[]>(hook: (...args: Args) => Promise<void>) =>
+    async (...args: Args) => {
+      try {
+        await hook(...args);
+      } catch (cause) {
+        failures.add(cause);
+        throw cause;
+      }
+    };
+  return runCliAction(db, runtime, (persistence) =>
+    execute({
+      enter: persistence.enter && retain(persistence.enter),
+      leave: persistence.leave && retain(persistence.leave),
+      complete: persistence.complete && retain(persistence.complete),
+    }),
+  ).catch((cause: unknown) => {
+    // Restore hook errors after adapters normalize SQL-shaped failures during rollback.
+    const seen = new Set<unknown>();
+    let current = cause;
+    while (!seen.has(current)) {
+      if (failures.has(current)) throw current;
+      seen.add(current);
+      if (!(current instanceof Error) || !("cause" in current)) break;
+      current = current.cause;
+    }
+    throw cause;
+  });
+}
+
 /** Execute one prepared root through the connection's host. */
 export function runCliAction(
   db: DB,

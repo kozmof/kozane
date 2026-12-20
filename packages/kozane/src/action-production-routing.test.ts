@@ -248,9 +248,12 @@ it("routes application action producers through managed or explicitly trusted ca
       continue;
     producers.push(relative(repository, path));
     if (
-      ["runCliAction", "serviceActionHost", "runWithCapturedActionImages"].some((name) =>
-        calls.has(name),
-      )
+      [
+        "runCliAction",
+        "runHostedCliAction",
+        "serviceActionHost",
+        "runWithCapturedActionImages",
+      ].some((name) => calls.has(name))
     )
       continue;
     if (path === resolve("packages/kozane/src/cli/lib/db-json/import-action.ts")) {

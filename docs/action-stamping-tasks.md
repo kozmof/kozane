@@ -33,6 +33,7 @@ require a host and accept no recording argument.
 Card creation, updates, splitting, deletion, placement and namespace moves now
 require a host and accept no recording argument. Upload completion stays in the
 owning transaction, and deletion keeps file cleanup after commit.
+CLI layer movement also requires a host and accepts no recording argument.
 Their portable and HTTP tests and native claim, directory and recovery fixtures
 use production enrollment and capture. Standalone inventory repair remains for
 CL-03.

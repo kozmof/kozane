@@ -10,6 +10,7 @@ import {
   createActionBindings,
   createActionHistoryCaptureHooks,
   runActionGroup,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
 import { migrations } from "@kozane/core/migrations";
 import { createServiceContext, type DB, type Tx } from "../db/database.js";
@@ -32,6 +33,7 @@ import { deleteCardsWithActions } from "./lib/card-delete-action.js";
 import { repairInventoriesWithActions } from "./lib/inventory-repair-action.js";
 import { reattachTaskspaceWithActions } from "./lib/taskspace-reattach-action.js";
 import { pruneTaskspaceWithActions } from "./lib/taskspace-prune-action.js";
+import { moveLayerWithActions } from "./lib/layer-move-action.js";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 const identity = { workspaceId: "workspace", deviceId: "device", epochId: "epoch" };
@@ -122,6 +124,82 @@ it("captures finalized CLI compositions with ordered original children and root-
   expect(await rows(f.db, sql`SELECT complete FROM action_effect_set`)).toEqual([[1], [1], [1]]);
   expect(await rows(f.db, sql`SELECT 1 FROM action_capture_scope`)).toEqual([]);
 });
+
+it("captures CLI layer movement with resolved children and refuses edge moves atomically", async () => {
+  const f = await fixture();
+  const { namespace } = await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const draft = await changeStructureWithActions({
+    db: f.db,
+    context,
+    kind: "layer",
+    operation: "create",
+    name: "Draft",
+  });
+  const top = await changeStructureWithActions({
+    db: f.db,
+    context,
+    kind: "layer",
+    operation: "create",
+    name: "Top",
+  });
+  const original = await rows(f.db, sql`SELECT id FROM layer ORDER BY position,id`);
+  const moved = await moveLayerWithActions({
+    db: f.db,
+    context,
+    namespace: namespace.id,
+    layer: "DRAFT",
+    direction: "up",
+  });
+  expect(moved.resolvedId).toBe(draft.targetId);
+  expect(await rows(f.db, sql`SELECT id FROM layer ORDER BY position,id`)).toEqual([
+    [original[0][0]],
+    [top.targetId],
+    [draft.targetId],
+  ]);
+  const child = moved.group.executions[1];
+  expect(Object.values(moved.group.generated)).toEqual([{ type: "child-id", value: child.id }]);
+  const history = await readActionHistoryRoot(f.db, moved.group.invocation.id);
+  expect(history!.root.input).toEqual({
+    args: {},
+    body: {
+      children: [
+        {
+          id: child.id,
+          path: ["reorder"],
+          kind: "layers.reorder",
+          input: { args: { namespaceId: namespace.id }, body: { layerIds: moved.reordered } },
+        },
+      ],
+    },
+  });
+  expect(await manifest(f.db, moved.group.invocation.id)).toEqual({ version: 1, entries: [] });
+  const before = await state(f.db);
+  await expect(
+    moveLayerWithActions({ db: f.db, context, layer: "Draft", direction: "up" }),
+  ).rejects.toThrow("already at the top");
+  expect(await state(f.db)).toEqual(before);
+  await moveLayerWithActions({ db: f.db, context, layer: draft.targetId, direction: "down" });
+  expect(await rows(f.db, sql`SELECT id FROM layer ORDER BY position,id`)).toEqual(original);
+});
+
+it.each(["raw", "unenrolled"] as const)(
+  "refuses CLI layer movement through a %s connection before reference reads",
+  async (mode) => {
+    const f = await fixture(false);
+    const raw =
+      mode === "raw" ? await openRawDb(fileDbUrl(join(f.root, ".kozane", "kozane.db"))) : undefined;
+    if (raw) connections.push(raw);
+    const before = await state(f.db);
+    await expect(
+      moveLayerWithActions({ db: raw?.db ?? f.db, context, layer: "Draft", direction: "up" }),
+    ).rejects.toThrow(
+      mode === "raw"
+        ? "Managed CLI writes require an enrolled action host"
+        : "Managed service writes require workspace enrollment",
+    );
+    expect(await state(f.db)).toEqual(before);
+  },
+);
 
 it("captures version 4 batch creation and version 8 namespace moves through the same host", async () => {
   const f = await fixture();
@@ -356,6 +434,7 @@ it("captures real CLI commands from fresh processes on an enrolled managed works
   const entry = resolve("packages/kozane/src/cli/index.ts");
   for (const args of [
     ["layer", "add", "Process layer"],
+    ["layer", "move", "Process layer", "down"],
     ["inventory", "repair"],
   ]) {
     const result = spawnSync(process.execPath, ["--import", loader, entry, ...args], {
@@ -369,7 +448,7 @@ it("captures real CLI commands from fresh processes on an enrolled managed works
   }
   expect(
     await rows(f.db, sql`SELECT kind FROM action WHERE parent_id IS NULL ORDER BY seq`),
-  ).toEqual([["system.compose"], ["system.compose"], ["system.repair"]]);
+  ).toEqual([["system.compose"], ["system.compose"], ["system.compose"], ["system.repair"]]);
   expect(await rows(f.db, sql`SELECT name FROM layer WHERE name='Process layer'`)).toEqual([
     ["Process layer"],
   ]);
@@ -377,6 +456,7 @@ it("captures real CLI commands from fresh processes on an enrolled managed works
     await rows(f.db, sql`SELECT owner_kind,state FROM local_asset_manifest ORDER BY rowid`),
   ).toEqual([
     ["baseline", "retained"],
+    ["effect-set", "retained"],
     ["effect-set", "retained"],
     ["effect-set", "retained"],
     ["effect-set", "retained"],

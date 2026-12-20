@@ -433,6 +433,27 @@ until the final CI evidence is recorded.
   and eleven native-host integration and routing checks. Type checking, lint and
   whitespace checks passed. Browser runtime checks and full CI remain required
   by CL-09.
+
+  The nineteenth batch removes `recording?` from CLI layer movement and routes it
+  through the shared host-required CLI execution helper. Unbound connections
+  refuse before reference reads. Capture-hook errors retain their identity after
+  adapter normalization. The portable layer-move suite uses production enrollment,
+  durable capture and materialization verification. It preserves reference
+  resolution, resolved child inputs, position ordering, owned requests and replay
+  after names and defaults change. SQL probes enter with the reorder child and
+  verify the intended refusal. SQL, publication and commit failures retain shared
+  rows, local attachments and history. Native-host checks cover resolved children,
+  edge refusals and admission before reference reads. The fresh-process CLI check
+  now includes layer movement. Other CLI recording arguments and the shared
+  preparation fallback remain open.
+
+  Evidence is in the [portable layer-move suite](../packages/kozane/src/cli/lib/layer-move-action.test.ts),
+  [native CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts)
+  and [routing audit](../packages/kozane/src/action-production-routing.test.ts).
+  Nineteenth-batch validation passed with 25 source checks, 21 Node WASM checks
+  and eight native CLI checks, including the fresh-process command check. Type
+  checking, lint and whitespace checks passed. Browser runtime checks and full CI
+  remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -456,6 +477,7 @@ until the final CI evidence is recorded.
   The portable card creation, update, deletion, placement and namespace move
   suites and their HTTP paths use production capture. The HTTP image-deletion
   suite also uses production capture and baseline image protection.
+  The portable CLI layer-move suite also uses production enrollment and capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.

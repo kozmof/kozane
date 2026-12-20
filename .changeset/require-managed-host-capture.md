@@ -55,3 +55,7 @@ available, and file cleanup follows the committed shared deletion and history.
 Remove optional recording arguments from card position updates, layer and
 partition assignments, stacking and namespace moves. These helpers and services
 require a bound action host.
+
+Remove the optional recording argument from CLI layer movement. The helper
+requires a bound action host before resolving references. Preserve capture-hook
+errors when database adapters normalize SQL-shaped failures after rollback.

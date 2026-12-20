@@ -3,18 +3,22 @@ import { sql } from "drizzle-orm";
 import {
   createActionBindings,
   createServiceActionRegistryV3,
-  runActionGroup,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext } from "@kozane/core/database";
+import {
+  createServiceContext,
+  createDatabaseAdapter,
+  withTx,
+  withReadTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
 import { migrations } from "@kozane/core/migrations";
 import { createTestDB } from "../../test-utils/db.js";
-import {
-  installCapturePrototype,
-  captureApplicationRows,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import { namespaceTable, layerTable } from "../../db/schema.js";
 import { moveLayerWithActions } from "./layer-move-action.js";
 
@@ -32,7 +36,7 @@ const ids = [
 const foreign = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const value = createServiceContext();
 
-async function fixture(captured = true) {
+async function fixture(captured = true, beforeCapture?: (db: SourceDB) => Promise<void>) {
   const db = await createTestDB(),
     source = db as unknown as SourceDB;
   await db.insert(namespaceTable).values([
@@ -52,28 +56,16 @@ async function fixture(captured = true) {
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('absent','local/retained','workspace_relative',9007199254740993)`,
   );
-  const history = captured ? await installCapturePrototype(source) : undefined;
-  const allocate = vi.fn(() => "reorder-child");
-  const now = vi.fn(() => {
-    throw Error("Reorder must not allocate clocks");
-  });
-  const bindings = () => createActionBindings({ mode: "record", allocateId: allocate, now });
-  const persistence = (runId = "cli-move"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(runId);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parentId) => hooks.leave(tx as unknown as SourceTx, id, parentId),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = () => ({ id: "cli-root", bindings: bindings(), persistence: persistence() });
+  await beforeCapture?.(source);
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  const persistence = (id = "cli-layer-replay") => history!.persistence(id);
   const run = (overrides: Partial<Parameters<typeof moveLayerWithActions>[0]> = {}) =>
     moveLayerWithActions({
       db,
       context: value,
       layer: "Draft",
       direction: "up",
-      recording: recording(),
       ...overrides,
     });
   const state = async () => ({
@@ -81,7 +73,7 @@ async function fixture(captured = true) {
     local: await db.values(
       sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
     ),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
   const order = async () =>
@@ -106,12 +98,9 @@ async function fixture(captured = true) {
     db,
     source,
     history,
-    allocate,
-    now,
     run,
     state,
     order,
-    recording,
     persistence,
     registry,
   };
@@ -138,7 +127,7 @@ it.each(["Draft", "DRAFT", "bbbbbbb", ids[1]])(
         body: {
           children: [
             {
-              id: "reorder-child",
+              id: result.group.executions[1].id,
               path: ["reorder"],
               kind: "layers.reorder",
               input: {
@@ -160,8 +149,10 @@ it.each(["Draft", "DRAFT", "bbbbbbb", ids[1]])(
       position: 0,
       name: "Draft",
     });
-    expect(f.allocate).toHaveBeenCalledOnce();
-    expect(f.now).not.toHaveBeenCalled();
+    expect(Object.values(result.group.generated)).toEqual([
+      { type: "child-id", value: result.group.executions[1].id },
+    ]);
+    expect(await readActionHistoryRoot(f.db, result.group.invocation.id)).not.toBeNull();
     await f.history!.verify();
   },
 );
@@ -181,7 +172,6 @@ it.each([
     before = await f.state();
   await expect(f.run({ layer, direction })).rejects.toThrow(`already at the ${boundary}`);
   expect(await f.state()).toEqual(before);
-  expect(f.allocate).not.toHaveBeenCalled();
 });
 
 it.each(["direction", "namespace"])(
@@ -193,15 +183,15 @@ it.each(["direction", "namespace"])(
       f.run(field === "direction" ? { direction: "sideways" } : { namespace: "missing" }),
     ).rejects.toThrow();
     expect(await f.state()).toEqual(before);
-    expect(f.allocate).not.toHaveBeenCalled();
   },
 );
 
 it("preserves ambiguous case-folded layer names", async () => {
-  const f = await fixture(false);
-  await f.db
-    .insert(layerTable)
-    .values({ id: "ambiguous", namespaceId: namespace, name: "dRaFt", position: 3 });
+  const f = await fixture(true, async (db) => {
+    await db.run(
+      sql`INSERT INTO layer(id,namespace_id,name,position) VALUES('ambiguous',${namespace},'dRaFt',3)`,
+    );
+  });
   const before = await f.state();
   await expect(
     moveLayerWithActions({ db: f.db, context: value, layer: "draft", direction: "up" }),
@@ -213,35 +203,53 @@ it.each(["SQL", "capture", "commit"] as const)(
   "rolls back rows and history after %s failure and retries fresh",
   async (failure) => {
     const f = await fixture();
+    const options = { db: f.db, context: value, layer: "Draft", direction: "up" };
     if (failure === "SQL")
-      await f.db.run(
-        sql`CREATE TRIGGER fail_layer_move BEFORE UPDATE OF position ON layer BEGIN SELECT RAISE(ABORT,'Reorder refused'); END`,
-      );
+      f.history!.after.enter = async (tx, entry) => {
+        if (entry.parentId !== null)
+          await tx.run(
+            sql`CREATE TRIGGER fail_layer_move BEFORE UPDATE OF position ON layer BEGIN SELECT RAISE(ABORT,'Reorder refused'); END`,
+          );
+      };
+    if (failure === "capture")
+      f.history!.publication.run = async () => {
+        throw Error("Capture refused");
+      };
     if (failure === "commit") {
-      await f.db.run(sql`CREATE TABLE layer_move_parent(id TEXT PRIMARY KEY)`);
-      await f.db.run(
-        sql`CREATE TABLE layer_move_child(id TEXT REFERENCES layer_move_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
-      await f.db.run(
-        sql`CREATE TRIGGER fail_layer_move AFTER UPDATE OF position ON layer BEGIN INSERT INTO layer_move_child VALUES('missing'); END`,
-      );
+      options.db = createDatabaseAdapter(Object.create(f.db), {
+        read: (operation) => withReadTx(f.db, (tx) => operation(tx as unknown as DatabaseHandle)),
+        write: (operation) =>
+          withTx(f.db, async (tx) => {
+            await operation(tx);
+            throw Error("Commit refused");
+          }),
+      });
+      bindCapturedServiceFixture(options.db);
     }
     const before = await f.state(),
-      recording = f.recording();
-    if (failure === "capture") {
-      const complete = recording.persistence.complete;
-      Object.assign(recording.persistence, {
-        complete: async (...args: Parameters<typeof complete>) => {
-          await complete(...args);
-          throw Error("Capture refused");
-        },
-      });
-    }
-    await expect(f.run({ recording })).rejects.toThrow();
+      attempt = moveLayerWithActions(options);
+    if (failure === "SQL") {
+      const cause = await attempt.then(
+          () => undefined,
+          (error: unknown) => error,
+        ),
+        messages: string[] = [],
+        seen = new Set<unknown>();
+      for (let error = cause; error instanceof Error && !seen.has(error); ) {
+        seen.add(error);
+        messages.push(error.message);
+        error = "cause" in error ? error.cause : undefined;
+      }
+      expect(messages.join("\n")).toContain("Reorder refused");
+    } else
+      await expect(attempt).rejects.toThrow(
+        failure === "capture" ? "Capture refused" : "Commit refused",
+      );
     expect(await f.state()).toEqual(before);
-    if (failure !== "capture") await f.db.run(sql`DROP TRIGGER fail_layer_move`);
+    f.history!.after.enter = undefined;
+    f.history!.publication.run = undefined;
     await f.run();
-    expect(await f.history!.runs()).toHaveLength(1);
+    expect(f.history!.groups).toHaveLength(1);
     await f.history!.verify();
   },
 );
@@ -249,103 +257,104 @@ it.each(["SQL", "capture", "commit"] as const)(
 it("replays full resolved IDs without repeating CLI name and default resolution", async () => {
   const f = await fixture();
   const { group } = await f.run();
-  await f.history!.restore(async () => (await createTestDB()) as unknown as SourceDB, []);
-  for (const [runId, invocation] of [
-    [
-      "rename",
-      {
-        id: "rename-root",
-        kind: "layers.rename",
-        contractVersion: 3,
-        input: { args: { namespaceId: namespace, layerId: ids[1] }, body: { name: "Renamed" } },
-      },
-    ],
-    [
-      "default",
-      {
-        id: "default-root",
-        kind: "namespaces.setDefault",
-        contractVersion: 3,
-        input: { args: { namespaceId: other } },
-      },
-    ],
-  ] as const)
-    await runActionGroup({
-      db: f.db,
-      registry: f.registry,
-      schemaVersion: migrations.at(-1)!.idx,
-      invocation,
-      bindings: createActionBindings({
-        mode: "record",
-        allocateId: () => {
-          throw Error("Unexpected ID");
-        },
-        now: () => {
-          throw Error("Unexpected clock");
-        },
-      }),
-      createContext: (actions, db) => ({ actions, db, value }),
-      ...f.persistence(runId),
-    });
-  await withActionReplayTransaction(f.db, async (session) => {
+  const target = await fixture(true, async (db) => {
+    await db.run(sql`UPDATE layer SET name='Renamed' WHERE id=${ids[1]}`);
+    await db.run(sql`UPDATE namespace SET is_default=CASE WHEN id=${other} THEN 1 ELSE 0 END`);
+  });
+  await withActionReplayTransaction(target.db, async (session) => {
     await session.replay({
-      registry: f.registry,
+      registry: target.registry,
       schemaVersion: migrations.at(-1)!.idx,
       invocation: group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
       createContext: (actions, db) => ({ actions, db, value }),
-      ...f.persistence("replayed-move"),
+      ...target.persistence("replayed-move"),
     });
   });
-  expect(await f.order()).toEqual([ids[0], ids[2], ids[1]]);
-  expect(f.allocate).toHaveBeenCalledOnce();
-  expect(f.now).not.toHaveBeenCalled();
-  await f.history!.verify();
+  expect(await target.order()).toEqual([ids[0], ids[2], ids[1]]);
+  expect((await target.db.values(sql`SELECT name FROM layer WHERE id=${ids[1]}`))[0][0]).toBe(
+    "Renamed",
+  );
+  await target.history!.verify();
 });
 
-it("owns request fields and persistence hooks before entering the boundary", async () => {
+it("owns request fields and context before host admission yields", async () => {
   const f = await fixture(),
-    recording = f.recording();
-  const request = { db: f.db, context: value, layer: "Draft", direction: "up", recording };
-  const enter = recording.persistence.enter;
-  Object.assign(recording.persistence, {
-    enter: async (...args: Parameters<typeof enter>) => {
-      await enter(...args);
+    context = { ...value },
+    request = { db: f.db, context, layer: "Draft", direction: "up" };
+  f.history!.after.enter = async (_tx, entry) => {
+    if (entry.parentId === null) {
       request.layer = "Base";
       request.direction = "down";
-      Object.assign(recording.persistence, {
-        complete: async () => {
-          throw Error("Changed hooks");
-        },
-      });
-    },
-  });
+      context.canvasWidth = 1;
+    }
+  };
   expect((await moveLayerWithActions(request)).resolvedId).toBe(ids[1]);
   expect(await f.order()).toEqual([ids[0], ids[2], ids[1]]);
   await f.history!.verify();
 });
 
-it("requires capture hooks when persistent guards are installed", async () => {
-  const f = await fixture(),
+it("refuses layer movement without a host before resolving references", async () => {
+  const f = await fixture(false),
     before = await f.state();
-  await expect(f.run({ recording: undefined })).rejects.toThrow();
+  await expect(f.run()).rejects.toThrow("Managed CLI writes require an enrolled action host");
   expect(await f.state()).toEqual(before);
 });
 
-it("runs ordinary workspaces through the action boundary without installing capture", async () => {
-  const f = await fixture(false);
-  const result = await moveLayerWithActions({
-    db: f.db,
-    context: value,
-    layer: "Draft",
-    direction: "up",
-  });
-  expect(result.group.executions.map(({ kind }) => kind)).toEqual([
-    "system.compose",
-    "layers.reorder",
+it("uses distinct UUIDv7 root and child identities with durable capture", async () => {
+  const f = await fixture(),
+    result = await f.run(),
+    identities = [result.group.invocation.id, result.group.executions[1].id];
+  expect(new Set(identities).size).toBe(2);
+  for (const id of identities)
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(Object.values(result.group.generated)).toEqual([
+    { type: "child-id", value: identities[1] },
   ]);
-  expect(await f.order()).toEqual([ids[0], ids[2], ids[1]]);
-  expect(await f.db.values(sql`SELECT name FROM sqlite_schema WHERE name='capture_run'`)).toEqual(
-    [],
-  );
+  expect(await readActionHistoryRoot(f.db, result.group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
 });
+
+it("reads request fields once and ignores the removed recording option", async () => {
+  const f = await fixture(),
+    options = { db: f.db, context: value, layer: "Draft", direction: "up", namespace: "1111111" },
+    reads = {
+      db: vi.fn(() => f.db),
+      context: vi.fn(() => value),
+      layer: vi.fn(() => "Draft"),
+      direction: vi.fn(() => "up"),
+      namespace: vi.fn(() => "1111111"),
+    },
+    removed = vi.fn(() => {
+      throw Error("Removed recording option was read");
+    });
+  Object.defineProperties(
+    options,
+    Object.fromEntries(Object.entries(reads).map(([key, get]) => [key, { get }])),
+  );
+  Object.defineProperty(options, "recording", { get: removed });
+  await moveLayerWithActions(options);
+  for (const get of Object.values(reads)) expect(get).toHaveBeenCalledTimes(1);
+  expect(removed).not.toHaveBeenCalled();
+  expect(f.history!.groups).toHaveLength(1);
+  await f.history!.verify();
+});
+
+it.each(["enter", "leave", "complete"] as const)(
+  "preserves SQL-shaped %s capture errors after rollback",
+  async (hook) => {
+    const f = await fixture(),
+      before = await f.state(),
+      failure = Object.assign(Error("Capture unique refusal"), {
+        code: "SQLITE_CONSTRAINT_UNIQUE",
+      });
+    f.history!.after[hook] = async () => {
+      throw failure;
+    };
+    await expect(f.run()).rejects.toBe(failure);
+    expect(await f.state()).toEqual(before);
+    f.history!.after[hook] = undefined;
+    await f.run();
+    await f.history!.verify();
+  },
+);
