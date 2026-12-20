@@ -728,6 +728,8 @@ Applying reviewed recovery for a completed managed directory removal uses one
 prepared version 3 `taskspaces.remove` root. The shared invocation contains only
 full namespace and taskspace IDs. The journal, original snapshot, attachment and
 disk evidence remain host-local. Recovery never repeats directory deletion.
+The preparation helper requires a bound action host and accepts no recording
+argument.
 
 Read-only preflight checks the reviewed receipt and disk state before action
 preparation. The owning writer transaction repeats those checks before the shared
@@ -744,8 +746,9 @@ without publishing twice. Changed reviewed evidence remains a refusal. Shared
 replay performs only shared removal and leaves destination journals, attachments
 and files untouched.
 
-Native recovery tests verify captured success, read-only retries, exact retained
-rows and large local observations, changed disk evidence, publication and commit
+Native recovery tests use production enrollment and durable capture. They verify
+captured success, read-only retries, exact retained rows and large local
+observations, changed disk evidence, publication and commit
 rollback, fresh attempts and concurrent confirmation. Existing portable managed
 removal tests cover the shared action and callback boundary on native and Node
 WASM and remain required in browser CI. Completed moves use
@@ -761,6 +764,9 @@ a pending intent before removing the directory. After disk work, it uses
 `taskspaces.remove` root with full namespace and taskspace IDs. The journal ID,
 paths, directory identity and callbacks stay outside the shared invocation.
 Removal allocates no entity IDs or shared clocks.
+
+This helper requires a bound action host and accepts no recording argument.
+Portable integrations supply trusted capture through `@kozane/core/actions`.
 
 The journal confirmation runner checks pending evidence, the original shared
 snapshot and the absent directory under the writer lock before the shared
@@ -779,8 +785,9 @@ journals.
 
 Portable native and Node WASM tests verify callback ordering, complete capture,
 owned routing and callbacks, exact retained rows, shared replay and rollback with
-fresh attempts. Native endpoint tests capture success, publication failure and
-failed commit after real disk deletion and verify read-only recovery inspection.
+fresh attempts through production enrollment and capture. Native endpoint tests
+capture success, publication failure and failed commit after real disk deletion
+and verify read-only recovery inspection.
 Existing journal, directory, recovery and layout suites cover retained host
 behavior. The portable suite is required in browser CI. Removal confirmation also supports [reviewed recovery](#reviewed-taskspace-removal-recovery).
 Label changes use the [label endpoint](#http-taskspace-labels).

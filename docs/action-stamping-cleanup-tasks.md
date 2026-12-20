@@ -164,6 +164,23 @@ until the final CI evidence is recorded.
   older contracts refuse exact creation before binding allocation and that
   changed claim intent fails before disk work. Type checking, lint and whitespace
   checks passed. Browser runtime checks and full CI remain required by CL-09.
+
+  The sixth batch removes `recording?` and `ManagedTaskspaceRemovalRecording`
+  from managed removal. The helper requires the shared host preparation path.
+  Its portable suite and native directory and removal recovery fixtures use
+  production enrollment and capture. Fault probes run at shared deletion or local
+  confirmation, and rejected commits preserve the canonical schema, shared rows,
+  history and pending journal evidence. Reviewed recovery still confirms once
+  without repeating deletion, including after a competing confirmation.
+  Other resource and CLI recording arguments remain open.
+
+  Evidence is in the [managed removal suite](../packages/kozane/src/db/api/managed-taskspace-removal-action.test.ts),
+  [directory journal checks](../packages/kozane/src/lib/server/taskspace-service/directory-operation.test.ts)
+  and [directory recovery checks](../packages/kozane/src/lib/server/taskspace-service/recover-directory.test.ts).
+  Sixth-batch validation passed with 12 portable source checks, 210 native claim,
+  directory, recovery and endpoint checks, 12 Node WASM checks and nine native-host
+  integration and routing checks. Type checking, lint and whitespace checks
+  passed. Browser runtime checks and full CI remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -180,8 +197,9 @@ until the final CI evidence is recorded.
   and browser gate coverage and update suite inventories when paths change.
 
   CL-02 also migrates the portable taskspace label, lifecycle, kept-directory
-  removal, managed creation and exact-name creation suites, their HTTP checks
-  and native claim and recovery fixtures to production capture.
+  removal, managed creation, exact-name creation and managed removal suites,
+  their HTTP checks and native claim, directory and recovery fixtures to
+  production capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.

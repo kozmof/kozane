@@ -1,10 +1,16 @@
-import { createActionBindings } from "@kozane/core/actions";
-import * as removalActions from "../../../db/managed-taskspace-removal-action.js";
+import { readActionHistoryRoot } from "@kozane/core/actions";
 import {
-  installCapturePrototype,
-  captureApplicationRows,
-} from "../../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../../core/src/database.js";
+  createDatabaseAdapter,
+  withReadTx,
+  withTx,
+  type DatabaseHandle,
+  type Tx,
+} from "@kozane/core/database";
+import { bindCapturedServiceFixture } from "../../../test-utils/service-action-capture.js";
+import { captureHistoryWriterState } from "../../../test-utils/action-history-writer.js";
+import * as removalActions from "../../../db/managed-taskspace-removal-action.js";
+import { captureApplicationRows } from "../../../test-utils/action-tables.js";
+import type { DB as SourceDB } from "../../../../../core/src/database.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   existsSync,
@@ -52,6 +58,10 @@ let root: string;
 let taskspaceId: string;
 let namespaceId: string;
 let previousRoot: string | undefined;
+let history: ReturnType<typeof bindCapturedServiceFixture>;
+let rejectConfirmation: boolean;
+let removalProbe: ((tx: Tx) => Promise<void>) | undefined;
+let removalEntryProbe: ((tx: Tx) => Promise<void>) | undefined;
 const path = join("tasks", "draft");
 const target = join("tasks", "final");
 beforeEach(async () => {
@@ -81,6 +91,39 @@ beforeEach(async () => {
   await db
     .insert(cardTable)
     .values({ id: "card", partitionId: "p", layerId: "l", taskspaceId, content: "Linked" });
+  const base = db;
+  rejectConfirmation = false;
+  removalProbe = undefined;
+  removalEntryProbe = undefined;
+  db = createDatabaseAdapter(Object.create(base), {
+    read: (operation) => withReadTx(base, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(base, async (tx) => {
+        const result = await operation(tx);
+        if (
+          rejectConfirmation &&
+          (await tx.values(sql`SELECT 1 FROM local_file_operation WHERE state='confirmed' LIMIT 1`))
+            .length
+        )
+          throw Error("Interrupted confirmation commit");
+        return result;
+      }),
+  });
+  history = bindCapturedServiceFixture(db);
+  const original = removalActions.prepareManagedTaskspaceRemovalAction;
+  vi.spyOn(removalActions, "prepareManagedTaskspaceRemovalAction").mockImplementation((options) =>
+    original({
+      ...options,
+      before: async (tx) => {
+        await options.before(tx);
+        await removalEntryProbe?.(tx);
+      },
+      complete: async (tx) => {
+        await removalProbe?.(tx);
+        await options.complete(tx);
+      },
+    }),
+  );
   previousRoot = process.env.KOZANE_WORKSPACE_ROOT;
   process.env.KOZANE_WORKSPACE_ROOT = root;
   _resetWorkspaceRootForTest();
@@ -161,9 +204,7 @@ it.each(
   },
 );
 async function interrupted(operation: "remove" | "layout" = "layout") {
-  await db.run(
-    sql`CREATE TRIGGER reject_confirmation BEFORE UPDATE ON local_file_operation BEGIN SELECT RAISE(ABORT,'interrupted'); END`,
-  );
+  rejectConfirmation = true;
   const params = { namespaceId, taskspaceId };
   await expect(
     operation === "layout"
@@ -187,7 +228,7 @@ async function interrupted(operation: "remove" | "layout" = "layout") {
         )
       : removeTaskspace({ db }, params),
   ).rejects.toMatchObject(operation === "layout" ? { phase: "confirm" } : { status: 500 });
-  await db.run(sql`DROP TRIGGER reject_confirmation`);
+  rejectConfirmation = false;
   const [row] = await rows();
   expect(row).toMatchObject({ state: "pending", error: null });
   return row;
@@ -244,18 +285,12 @@ it.each(["remove", "layout"] as const)(
   async (operation) => {
     const pending = await interrupted(operation);
     const original = await record();
-    await db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-    await db.run(
-      sql`CREATE TABLE deferred_child(parent_id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-    );
-    await db.run(
-      sql`CREATE TRIGGER reject_recovery AFTER UPDATE ON local_file_operation BEGIN INSERT INTO deferred_child VALUES('missing'); END`,
-    );
-    await expect(recover(pending.id, true)).rejects.toThrow();
+    rejectConfirmation = true;
+    await expect(recover(pending.id, true)).rejects.toThrow("Interrupted confirmation commit");
     expect(await record()).toEqual(original);
     expect((await db.select().from(cardTable))[0].taskspaceId).toBe(taskspaceId);
     expect(await rows()).toEqual([pending]);
-    await db.run(sql`DROP TRIGGER reject_recovery`);
+    rejectConfirmation = false;
     expect((await recover(pending.id, true)).status).toBe("confirmed");
   },
 );
@@ -461,13 +496,15 @@ it("rolls back layout publication when a confirmation trigger changes shared fie
 
 it("rolls back removal when a trigger relinks a card to the deleted identity", async () => {
   const pending = await interrupted("remove");
-  await db.run(
-    sql.raw(`CREATE TRIGGER change_confirmed AFTER UPDATE ON local_file_operation
+  removalProbe = async (tx) => {
+    await tx.run(
+      sql.raw(`CREATE TRIGGER change_confirmed AFTER UPDATE ON local_file_operation
     WHEN NEW.state='confirmed' BEGIN
       INSERT INTO taskspace(id,namespace_id,name,created_at,updated_at) VALUES('${taskspaceId}','${namespaceId}','resurrected',123,456);
       UPDATE card SET taskspace_id='${taskspaceId}';
     END`),
-  );
+    );
+  };
   const original = await record();
   await expect(recover(pending.id, true)).rejects.toThrow();
   expect(await record()).toEqual(original);
@@ -529,74 +566,47 @@ async function capturedRemovalRecovery(
   await db.run(
     sql`UPDATE taskspace_local SET last_seen_at=9007199254740993 WHERE taskspace_id=${taskspaceId}`,
   );
-  if (stage === "commit") {
-    await db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-    await db.run(
-      sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-    );
-  }
+  if (stage === "publication")
+    history.publication.run = async () => {
+      throw Error("Refused recovery publication");
+    };
+  if (stage === "commit") rejectConfirmation = true;
   if (stage === "sql")
-    await db.run(
-      sql`CREATE TRIGGER refuse_recovery BEFORE DELETE ON taskspace BEGIN SELECT RAISE(ABORT,'refused'); END`,
-    );
+    removalEntryProbe = async (tx) => {
+      await tx.run(
+        sql`CREATE TRIGGER refuse_recovery BEFORE DELETE ON taskspace BEGIN SELECT RAISE(ABORT,'refused'); END`,
+      );
+    };
   if (stage === "attachment")
-    await db.run(
-      sql`CREATE TRIGGER refuse_recovery AFTER UPDATE ON local_file_operation BEGIN UPDATE taskspace_local SET path='changed' WHERE taskspace_id=NEW.taskspace_id; END`,
-    );
+    removalProbe = async (tx) => {
+      await tx.run(
+        sql`CREATE TRIGGER refuse_recovery AFTER UPDATE ON local_file_operation BEGIN UPDATE taskspace_local SET path='changed' WHERE taskspace_id=NEW.taskspace_id; END`,
+      );
+    };
   const source = db as unknown as SourceDB,
-    history = await installCapturePrototype(source),
-    hooks = history.hooks("recovery"),
-    original = removalActions.prepareManagedTaskspaceRemovalAction;
-  const allocate = vi.fn(() => {
-      throw Error("Unexpected allocation");
-    }),
-    now = vi.fn(() => {
-      throw Error("Unexpected clock");
-    });
-  const recording = {
-    id: "recovery-root",
-    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-    persistence: {
-      enter: (tx: SourceTx, entry: Parameters<typeof hooks.enter>[1]) => hooks.enter(tx, entry),
-      leave: hooks.leave,
-      complete: async (tx: SourceTx, group: Parameters<typeof hooks.complete>[1]) => {
-        expect(
-          (
-            await tx.values(sql`SELECT state FROM local_file_operation WHERE id=${pending.id}`)
-          )[0][0],
-        ).toBe("confirmed");
-        await hooks.complete(tx, group);
-        if (stage === "publication") throw Error("Refused recovery publication");
-        if (stage === "commit") await tx.run(sql`INSERT INTO deferred_child VALUES('absent')`);
-      },
-    },
-  };
-  const spy = vi
-    .spyOn(removalActions, "prepareManagedTaskspaceRemovalAction")
-    .mockImplementation((options) =>
-      original({
-        ...options,
-        recording: recording as unknown as removalActions.ManagedTaskspaceRemovalRecording,
-      }),
-    );
+    original = vi
+      .mocked(removalActions.prepareManagedTaskspaceRemovalAction)
+      .getMockImplementation()!,
+    spy = vi.mocked(removalActions.prepareManagedTaskspaceRemovalAction);
+  spy.mockClear();
   const callbacks = [
     vi.spyOn(disk, "removeTaskspaceDirectory"),
     vi.spyOn(disk, "renameTaskspaceDirectory"),
     vi.spyOn(disk, "moveTaskspaceDirectory"),
   ];
-  return { pending, source, history, hooks, original, spy, callbacks, allocate, now };
+  return { pending, source, history, original, spy, callbacks };
 }
 it("captures reviewed removal once and keeps preview and confirmed retries read-only", async () => {
   const f = await capturedRemovalRecovery(),
     before = await captureApplicationRows(f.source);
   expect((await recover(f.pending.id)).status).toBe("confirmable");
   expect(f.spy).not.toHaveBeenCalled();
-  expect(await f.history.runs()).toEqual([]);
+  expect(f.history.groups).toEqual([]);
   expect((await recover(f.pending.id, true)).status).toBe("confirmed");
-  const runs = await f.history.runs();
+  const runs = [...f.history.groups];
   expect(runs).toHaveLength(1);
-  expect(JSON.parse(runs[0].invocation!)).toEqual({
-    id: "recovery-root",
+  expect(runs[0].invocation).toEqual({
+    id: runs[0].invocation.id,
     kind: "taskspaces.remove",
     contractVersion: 3,
     input: { args: { namespaceId, taskspaceId } },
@@ -620,21 +630,35 @@ it("captures reviewed removal once and keeps preview and confirmed retries read-
   f.spy.mockClear();
   expect((await recover(f.pending.id, true)).status).toBe("already-confirmed");
   expect(f.spy).not.toHaveBeenCalled();
-  expect(await f.history.runs()).toEqual(runs);
+  expect(f.history.groups).toEqual(runs);
   f.callbacks.forEach((callback) => expect(callback).not.toHaveBeenCalled());
-  expect(f.allocate).not.toHaveBeenCalled();
-  expect(f.now).not.toHaveBeenCalled();
+  expect(runs[0].generated).toEqual({});
+  expect(await readActionHistoryRoot(db, runs[0].invocation.id)).not.toBeNull();
   await f.history.verify();
 });
 it.each(["publication", "commit", "sql", "attachment"] as const)(
   "preserves reviewed pending evidence after captured %s failure",
   async (stage) => {
     const f = await capturedRemovalRecovery(stage),
-      before = await captureApplicationRows(f.source);
-    await expect(recover(f.pending.id, true)).rejects.toThrow();
+      before = await captureApplicationRows(f.source),
+      writer = await captureHistoryWriterState(f.source);
+    const attempt = recover(f.pending.id, true);
+    if (stage === "sql")
+      await expect(attempt).rejects.toMatchObject({
+        cause: expect.objectContaining({ message: expect.stringContaining("refused") }),
+      });
+    else
+      await expect(attempt).rejects.toThrow(
+        stage === "publication"
+          ? "Refused recovery publication"
+          : stage === "commit"
+            ? "Interrupted confirmation commit"
+            : "attachment changed",
+      );
+    expect(await captureHistoryWriterState(f.source)).toEqual(writer);
     expect(await captureApplicationRows(f.source)).toEqual(before);
     expect(await rows()).toEqual([f.pending]);
-    expect(await f.history.runs()).toEqual([]);
+    expect(f.history.groups).toEqual([]);
     expect(existsSync(join(root, path))).toBe(false);
     expect(
       (
@@ -651,17 +675,10 @@ it.each(["publication", "commit", "sql", "attachment"] as const)(
       )[0][0],
     ).toBe("9007199254740993");
     f.callbacks.forEach((callback) => expect(callback).not.toHaveBeenCalled());
-    if (stage === "sql" || stage === "attachment") await db.run(sql`DROP TRIGGER refuse_recovery`);
-    f.spy.mockImplementation((options) =>
-      f.original({
-        ...options,
-        recording: {
-          id: "recovery-retry",
-          bindings: createActionBindings({ mode: "record", allocateId: f.allocate, now: f.now }),
-          persistence: f.history.hooks("retry"),
-        } as unknown as removalActions.ManagedTaskspaceRemovalRecording,
-      }),
-    );
+    removalProbe = undefined;
+    removalEntryProbe = undefined;
+    rejectConfirmation = false;
+    f.history.publication.run = undefined;
     expect((await recover(f.pending.id, true)).status).toBe("confirmed");
     await f.history.verify();
   },
@@ -682,24 +699,15 @@ it("refuses changed disk evidence after preflight without repeating removal", as
   expect(await rows()).toEqual([f.pending]);
   expect(await db.values(sql`SELECT id FROM taskspace WHERE id=${taskspaceId}`)).toHaveLength(1);
   expect(readFileSync(join(root, path, "newer.txt"), "utf8")).toBe("Newer bytes");
-  expect(await f.history.runs()).toEqual([]);
+  expect(f.history.groups).toEqual([]);
   f.callbacks.forEach((callback) => expect(callback).not.toHaveBeenCalled());
   await f.history.verify();
 });
 it("returns an identical concurrent confirmation without publishing a second root", async () => {
-  const f = await capturedRemovalRecovery(),
-    outerHooks = f.history.hooks("outer"),
-    otherHooks = f.history.hooks("other");
+  const f = await capturedRemovalRecovery();
   let competing = false;
   f.spy.mockImplementation((options) => {
-    const outer = f.original({
-      ...options,
-      recording: {
-        id: "outer",
-        bindings: createActionBindings({ mode: "record", allocateId: f.allocate, now: f.now }),
-        persistence: outerHooks,
-      } as unknown as removalActions.ManagedTaskspaceRemovalRecording,
-    });
+    const outer = f.original(options);
     return async () => {
       if (!competing) {
         competing = true;
@@ -714,20 +722,16 @@ it("returns an identical concurrent confirmation without publishing a second roo
               sql`UPDATE local_file_operation SET state='confirmed',confirmed_at=123 WHERE id=${f.pending.id}`,
             );
           },
-          recording: {
-            id: "other",
-            bindings: createActionBindings({ mode: "record", allocateId: f.allocate, now: f.now }),
-            persistence: otherHooks,
-          } as unknown as removalActions.ManagedTaskspaceRemovalRecording,
         })();
       }
       return outer();
     };
   });
   expect((await recover(f.pending.id, true)).status).toBe("already-confirmed");
-  const runs = await f.history.runs();
+  const runs = f.history.groups;
   expect(runs).toHaveLength(1);
-  expect(JSON.parse(runs[0].invocation!).id).toBe("other");
+  expect(runs[0].invocation.kind).toBe("taskspaces.remove");
+  expect(await readActionHistoryRoot(db, runs[0].invocation.id)).not.toBeNull();
   f.callbacks.forEach((callback) => expect(callback).not.toHaveBeenCalled());
   await f.history.verify();
 });

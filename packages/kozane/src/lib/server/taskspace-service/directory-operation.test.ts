@@ -1,3 +1,12 @@
+import {
+  createDatabaseAdapter,
+  withReadTx,
+  withTx,
+  type DatabaseHandle,
+  type Tx,
+} from "@kozane/core/database";
+import { bindCapturedServiceFixture } from "../../../test-utils/service-action-capture.js";
+import * as removalActions from "../../../db/managed-taskspace-removal-action.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   existsSync,
@@ -51,6 +60,9 @@ let db: DB;
 let root: string;
 let params: { namespaceId: string; taskspaceId: string };
 let previousRoot: string | undefined;
+let rejectCommit: "pending" | "confirmed" | undefined;
+let removalProbe: ((tx: Tx) => Promise<void>) | undefined;
+let capture: ReturnType<typeof bindCapturedServiceFixture>;
 const path = join("tasks", "draft");
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "kozane-directory-journal-"));
@@ -80,6 +92,37 @@ beforeEach(async () => {
   await db
     .insert(cardTable)
     .values({ id: "card", partitionId: "p", layerId: "l", taskspaceId, content: "Linked" });
+  const base = db;
+  rejectCommit = undefined;
+  removalProbe = undefined;
+  db = createDatabaseAdapter(Object.create(base), {
+    read: (operation) => withReadTx(base, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(base, async (tx) => {
+        const result = await operation(tx);
+        if (
+          rejectCommit &&
+          (
+            await tx.values(
+              sql`SELECT 1 FROM local_file_operation WHERE state=${rejectCommit} LIMIT 1`,
+            )
+          ).length
+        )
+          throw Error("Commit refused");
+        return result;
+      }),
+  });
+  capture = bindCapturedServiceFixture(db);
+  const original = removalActions.prepareManagedTaskspaceRemovalAction;
+  vi.spyOn(removalActions, "prepareManagedTaskspaceRemovalAction").mockImplementation((options) =>
+    original({
+      ...options,
+      complete: async (tx) => {
+        await removalProbe?.(tx);
+        await options.complete(tx);
+      },
+    }),
+  );
   previousRoot = process.env.KOZANE_WORKSPACE_ROOT;
   process.env.KOZANE_WORKSPACE_ROOT = root;
   _resetWorkspaceRootForTest();
@@ -119,6 +162,16 @@ it("refuses combined rename requests before recording intent or touching disk", 
   expect(await record()).toEqual(original);
   expect(readFileSync(join(root, path, "notes", "a.md"), "utf8")).toBe("Retained content");
 });
+async function confirmationProbe(
+  operation: "layout" | "remove",
+  statement: Parameters<DB["run"]>[0],
+) {
+  if (operation === "layout") await db.run(statement);
+  else
+    removalProbe = async (tx) => {
+      await tx.run(statement);
+    };
+}
 async function change(operation: "layout" | "remove") {
   if (operation === "remove") return removeTaskspace({ db }, params);
   return journalTaskspaceDirectoryChange(
@@ -211,9 +264,12 @@ it.each(["layout", "remove"] as const)(
       ).map((row) => Array.from(row));
     const before = await shared();
     const originalAttachment = await attachment();
-    await db.run(sql`CREATE TRIGGER change_observation AFTER UPDATE ON local_file_operation
+    await confirmationProbe(
+      operation,
+      sql`CREATE TRIGGER change_observation AFTER UPDATE ON local_file_operation
     WHEN NEW.state='confirmed' AND OLD.state='pending'
-    BEGIN UPDATE taskspace_local SET last_seen_at=9007199254740995; END`);
+    BEGIN UPDATE taskspace_local SET last_seen_at=9007199254740995; END`,
+    );
     const callback = vi.spyOn(
       disk,
       operation === "layout" ? "moveTaskspaceDirectory" : "removeTaskspaceDirectory",
@@ -233,7 +289,8 @@ it.each(["layout", "remove"] as const)(
     expect(inspectTaskspaceDirectoryOperation(pending, root)).toBe(
       operation === "layout" ? "target-only" : "source-absent",
     );
-    await db.run(sql`DROP TRIGGER change_observation`);
+    if (operation === "layout") await db.run(sql`DROP TRIGGER change_observation`);
+    else removalProbe = undefined;
     expect((await recoverDirectoryOperation(db, root, pending.id, true)).status).toBe("confirmed");
     expect((await recoverDirectoryOperation(db, root, pending.id, true)).status).toBe(
       "already-confirmed",
@@ -243,11 +300,13 @@ it.each(["layout", "remove"] as const)(
     if (operation === "layout") expectedAttachment[0][0] = "tasks/final";
     expect(await attachment()).toEqual(expectedAttachment);
     expect(await rows()).toMatchObject([{ state: "confirmed", error: null }]);
+    if (operation === "remove") await capture.verify();
   },
 );
 
 it("rolls back removal if confirmation recreates the shared identity and card link", async () => {
-  await db.run(
+  await confirmationProbe(
+    "remove",
     sql.raw(`CREATE TRIGGER change_publication AFTER UPDATE ON local_file_operation
     WHEN NEW.state='confirmed' AND OLD.state='pending' BEGIN
       INSERT INTO taskspace(id,namespace_id,name,created_at,updated_at) VALUES('${params.taskspaceId}','${params.namespaceId}','Recreated',1,2);
@@ -394,9 +453,12 @@ it("does not expose mutable marker identity to the filesystem callback", async (
 it.each(["layout", "remove"] as const)(
   "rolls back %s publication if a trigger rewrites its receipt",
   async (operation) => {
-    await db.run(sql`CREATE TRIGGER change_confirmation AFTER UPDATE ON local_file_operation
+    await confirmationProbe(
+      operation,
+      sql`CREATE TRIGGER change_confirmation AFTER UPDATE ON local_file_operation
     WHEN NEW.state='confirmed' AND OLD.state='pending'
-    BEGIN UPDATE local_file_operation SET created_at=created_at+1 WHERE id=NEW.id; END`);
+    BEGIN UPDATE local_file_operation SET created_at=created_at+1 WHERE id=NEW.id; END`,
+    );
     const before = await shared();
     const original = await record();
     const callback = vi.spyOn(
@@ -435,6 +497,7 @@ it.each(["layout", "remove"] as const)(
   async (operation) => {
     const original = (await record())!;
     await change(operation);
+    if (operation === "remove") await capture.verify();
     const [row] = await rows();
     expect(row).toMatchObject({
       kind: "taskspace.directory",
@@ -490,15 +553,8 @@ it.each([
   ["layout", true],
   ["remove", true],
 ] as const)("leaves disk untouched when %s intent fails (commit=%s)", async (operation, commit) => {
-  if (commit) {
-    await db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-    await db.run(
-      sql`CREATE TABLE deferred_child(parent_id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-    );
-    await db.run(
-      sql`CREATE TRIGGER reject_intent AFTER INSERT ON local_file_operation BEGIN INSERT INTO deferred_child VALUES('missing'); END`,
-    );
-  } else
+  if (commit) rejectCommit = "pending";
+  else
     await db.run(
       sql`CREATE TRIGGER reject_intent BEFORE INSERT ON local_file_operation BEGIN SELECT RAISE(ABORT,'intent refused'); END`,
     );
@@ -522,16 +578,10 @@ it.each([
 ] as const)(
   "retains %s after confirmation failure and rolls back all shared changes (commit=%s)",
   async (operation, commit) => {
-    if (commit) {
-      await db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-      await db.run(
-        sql`CREATE TABLE deferred_child(parent_id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
-      await db.run(
-        sql`CREATE TRIGGER reject_confirmation AFTER UPDATE ON local_file_operation BEGIN INSERT INTO deferred_child VALUES('missing'); END`,
-      );
-    } else
-      await db.run(
+    if (commit) rejectCommit = "confirmed";
+    else
+      await confirmationProbe(
+        operation,
         sql`CREATE TRIGGER reject_confirmation BEFORE UPDATE ON local_file_operation BEGIN SELECT RAISE(ABORT,'confirmation refused'); END`,
       );
     const before = await shared();

@@ -4,27 +4,30 @@ import {
   createActionBindings,
   createServiceActionRegistryV3,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext, type Tx } from "@kozane/core/database";
-import { createTestDB } from "../../test-utils/db.js";
 import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+  createServiceContext,
+  createDatabaseAdapter,
+  withReadTx,
+  withTx,
+  type DatabaseHandle,
+  type Tx,
+} from "@kozane/core/database";
+import { migrations } from "@kozane/core/migrations";
+import { createTestDB } from "../../test-utils/db.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
-import {
-  prepareManagedTaskspaceRemovalAction,
-  type ManagedTaskspaceRemovalRecording,
-} from "../managed-taskspace-removal-action.js";
+import { prepareManagedTaskspaceRemovalAction } from "../managed-taskspace-removal-action.js";
 
-const value = createServiceContext(),
-  stamp = 1700000000;
+const value = createServiceContext();
 afterEach(() => vi.restoreAllMocks());
 const registry = () => {
   const recover = async () => {
@@ -68,25 +71,14 @@ async function fixture(captured = true, path = "local/original") {
   await db.run(
     sql`INSERT INTO local_file_operation(id,kind,version,taskspace_id,namespace_id,path,path_kind,state,intent,created_at) VALUES('journal','taskspace.directory',1,'target','n','local/original','workspace_relative','pending','retained evidence',9007199254740993)`,
   );
-  const history = captured ? await installCapturePrototype(source) : undefined;
-  const allocate = vi.fn(() => "new-taskspace"),
-    now = vi.fn(() => stamp);
-  const persistence = (runId = "label"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(runId);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): ManagedTaskspaceRemovalRecording => ({
-    id: "label-root",
-    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-    persistence: persistence(),
-  });
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  const persistence = (id = "replay") => history!.persistence(id);
   const local = async () => {
     const output: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      // Capture advances materialization. Full rollback snapshots retain these rows.
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -103,10 +95,10 @@ async function fixture(captured = true, path = "local/original") {
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
-  return { db, source, history, allocate, now, persistence, recording, local, state };
+  return { db, source, history, persistence, local, state };
 }
 
 const options = (f: Awaited<ReturnType<typeof fixture>>) => ({
@@ -114,7 +106,6 @@ const options = (f: Awaited<ReturnType<typeof fixture>>) => ({
   context: value,
   namespaceId: "n",
   taskspaceId: "target",
-  recording: f.recording(),
   before: async (tx: Tx) => {
     expect(
       (await tx.values(sql`SELECT state FROM local_file_operation WHERE id='journal'`))[0][0],
@@ -131,29 +122,23 @@ const options = (f: Awaited<ReturnType<typeof fixture>>) => ({
 it("publishes shared removal and the local journal together before capture completion", async () => {
   const f = await fixture(),
     before = await f.state(),
-    request = options(f),
-    complete = request.recording.persistence.complete;
-  Object.assign(request.recording.persistence, {
-    complete: async (...args: Parameters<typeof complete>) => {
-      expect(
-        (
-          await args[0].values(sql`SELECT state FROM local_file_operation WHERE id='journal'`)
-        )[0][0],
-      ).toBe("confirmed");
-      await complete(...args);
-    },
-  });
+    request = options(f);
+  f.history!.publication.run = async (tx) => {
+    expect(
+      (await tx.values(sql`SELECT state FROM local_file_operation WHERE id='journal'`))[0][0],
+    ).toBe("confirmed");
+  };
   const { result, group } = await prepareManagedTaskspaceRemovalAction(request)();
   expect(result).toEqual({ ok: true });
   expect(group.invocation).toEqual({
-    id: "label-root",
+    id: group.invocation.id,
     kind: "taskspaces.remove",
     contractVersion: 3,
     input: { args: { namespaceId: "n", taskspaceId: "target" } },
   });
   expect(group.executions).toHaveLength(1);
-  expect(f.allocate).not.toHaveBeenCalled();
-  expect(f.now).not.toHaveBeenCalled();
+  expect(group.generated).toEqual({});
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
   expect((await f.state()).rows).toEqual(
     before.rows
       .filter((row) => !(row.table === "taskspace" && row.row.id[1] === "target"))
@@ -183,7 +168,7 @@ it("publishes shared removal and the local journal together before capture compl
   await target.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
   await withActionReplayTransaction(target.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: registry(),
       invocation: group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -203,15 +188,9 @@ it.each(["before", "complete", "enter", "leave", "publication", "sql", "commit"]
       request = options(f),
       failure = Error("SQLITE_CONSTRAINT: refused managed removal");
     if (stage === "sql")
-      await f.db.run(
-        sql`CREATE TRIGGER refuse_remove BEFORE DELETE ON taskspace BEGIN SELECT RAISE(ABORT,'refused'); END`,
-      );
-    if (stage === "commit") {
-      await f.db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-      await f.db.run(
-        sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
-    }
+      f.history!.after.leave = async (tx) => {
+        await tx.run(sql`SELECT missing_column FROM taskspace`);
+      };
     for (const key of ["before", "complete"] as const) {
       const original = request[key];
       request[key] = async (tx) => {
@@ -219,24 +198,33 @@ it.each(["before", "complete", "enter", "leave", "publication", "sql", "commit"]
         if (stage === key) throw failure;
       };
     }
-    const hooks = request.recording.persistence;
-    for (const key of ["enter", "leave", "complete"] as const) {
-      const original = hooks[key];
-      Object.assign(hooks, {
-        [key]: async (...args: Parameters<typeof original>) => {
-          await (original as (...args: unknown[]) => Promise<void>)(...args);
-          if (stage === (key === "complete" ? "publication" : key)) throw failure;
-          if (stage === "commit" && key === "complete")
-            await args[0].run(sql`INSERT INTO deferred_child VALUES('absent')`);
-        },
+    if (stage === "enter" || stage === "leave")
+      f.history!.after[stage] = async () => {
+        throw failure;
+      };
+    if (stage === "publication")
+      f.history!.publication.run = async () => {
+        throw failure;
+      };
+    if (stage === "commit") {
+      request.db = createDatabaseAdapter(Object.create(f.db), {
+        read: (operation) => withReadTx(f.db, (tx) => operation(tx as unknown as DatabaseHandle)),
+        write: (operation) =>
+          withTx(f.db, async (tx) => {
+            await operation(tx);
+            throw failure;
+          }),
       });
+      bindCapturedServiceFixture(request.db);
     }
     const execute = prepareManagedTaskspaceRemovalAction(request);
     if (["before", "complete", "enter", "leave", "publication"].includes(stage))
       await expect(execute()).rejects.toBe(failure);
     else await expect(execute()).rejects.toThrow();
     expect(await f.state()).toEqual(before);
-    if (stage === "sql") await f.db.run(sql`DROP TRIGGER refuse_remove`);
+    f.history!.after.enter = undefined;
+    f.history!.after.leave = undefined;
+    f.history!.publication.run = undefined;
     await prepareManagedTaskspaceRemovalAction(options(f))();
     await f.history!.verify();
   },
@@ -255,17 +243,36 @@ it("owns full routing and host callbacks before execution", async () => {
   expect(request.complete).not.toHaveBeenCalled();
   await f.history!.verify();
 });
-it("requires both local hooks and complete capture hooks before SQL", async () => {
+it("requires both local hooks before SQL", async () => {
   const f = await fixture(),
     before = await f.state();
   expect(() =>
     prepareManagedTaskspaceRemovalAction({ ...options(f), complete: undefined as never }),
   ).toThrow("before and complete");
   expect(() =>
-    prepareManagedTaskspaceRemovalAction({
-      ...options(f),
-      recording: { ...f.recording(), persistence: {} } as never,
-    }),
-  ).toThrow("enter, leave and complete");
+    prepareManagedTaskspaceRemovalAction({ ...options(f), before: undefined as never }),
+  ).toThrow("before and complete");
   expect(await f.state()).toEqual(before);
+});
+
+it("refuses managed removal without a host before changing shared identity or local evidence", async () => {
+  const f = await fixture(false),
+    before = await f.state();
+  await expect(prepareManagedTaskspaceRemovalAction(options(f))()).rejects.toThrow(
+    "Managed service writes require an enrolled action host",
+  );
+  expect(await f.state()).toEqual(before);
+});
+
+it("ignores the removed recording option and uses host capture", async () => {
+  const f = await fixture(),
+    request = options(f),
+    getter = vi.fn(() => {
+      throw Error("Removed recording option was read");
+    });
+  Object.defineProperty(request, "recording", { get: getter });
+  const { group } = await prepareManagedTaskspaceRemovalAction(request)();
+  expect(getter).not.toHaveBeenCalled();
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
 });
