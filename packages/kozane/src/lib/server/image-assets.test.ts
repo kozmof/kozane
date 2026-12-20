@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { deleteNamespaceInTx } from "../../db/api/namespace.js";
 import { createNamespace } from "../../db/api/namespace.js";
 import { getDefaultPartition } from "../../db/api/partition.js";
-import { removeOne, removeInTx } from "../../services/cards.js";
+import { removeInTx } from "../../services/cards.js";
+import { withTx } from "../../db/database.js";
 import { seedCard } from "../../test-utils/card-fixture.js";
 import { createServiceContext } from "../../services/context.js";
 import { describe, expect, it, vi } from "vitest";
@@ -60,7 +61,9 @@ describe("image assets", () => {
       });
       await collectUnusedImages(root, db);
       expect(await readdir(imageDirectory(root))).toHaveLength(1);
-      await removeOne(db, createServiceContext(), namespaceId, card.id);
+      await withTx(db, (tx) =>
+        removeInTx(tx, createServiceContext(), namespaceId, { cardIds: [card.id] }),
+      );
       await collectUnusedImages(root, db);
       expect(await readdir(imageDirectory(root))).toEqual([".retained"]);
       // A reference created after the collector's snapshot still resolves the bytes.

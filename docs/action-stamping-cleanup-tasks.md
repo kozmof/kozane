@@ -384,6 +384,31 @@ until the final CI evidence is recorded.
   and eleven native-host integration and routing checks. Type checking, lint and
   whitespace checks passed. Browser runtime checks and full CI remain required
   by CL-09.
+
+  The seventeenth batch removes `recording?` and `CardDeletionActionRecording`
+  from single-card and batch card deletion. The helper and services require
+  shared host preparation. HTTP routes pass their cleanup callbacks directly.
+  Portable, HTTP and image-deletion suites use production enrollment, durable
+  capture and materialization verification. They retain replies, full-ID replay,
+  scope and orphan-glue cleanup, opaque timestamps and local authority. SQL,
+  entry, completion, publication and commit failures roll back shared rows and
+  history while harmless filesystem retry requests remain safe. Image fixtures
+  supply their catalog and physical reader through baseline activation and retain
+  baseline protection after the final live reference is deleted. A native-host
+  check verifies single and batch roots, queue-publication rollback and retained
+  effect-set manifests. Local storage tests still cover physical cleanup without
+  retained history through the existing `removeInTx` boundary until CL-03 removes
+  that boundary. Card placement and CLI recording arguments remain open.
+
+  Evidence is in the [portable deletion suite](../packages/kozane/src/db/api/card-deletion-action.test.ts),
+  [batch endpoint checks](../packages/kozane/src/routes/[namespaceId]/api/cards/server.test.ts),
+  [single-card endpoint checks](../packages/kozane/src/routes/[namespaceId]/api/cards/[cardId]/server.test.ts),
+  [image-deletion checks](../packages/kozane/src/cli/lib/http-card-delete-images.test.ts)
+  and [native-host integration checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts).
+  Seventeenth-batch validation passed with 106 source checks, 27 Node WASM checks
+  and eleven native-host integration and routing checks. Type checking, lint and
+  whitespace checks passed. Browser runtime checks and full CI remain required
+  by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -404,8 +429,9 @@ until the final CI evidence is recorded.
   their HTTP checks and native claim, directory and recovery fixtures to
   production capture. The namespace, layer, partition, warp, inventory, glue and
   scope and card splitting suites and their HTTP checks also use production capture.
-  The portable card creation and update suites and their HTTP paths use production
-  capture.
+  The portable card creation, update and deletion suites and their HTTP paths use
+  production capture. The HTTP image-deletion suite also uses production capture
+  and baseline image protection.
   Position checks in the mixed card endpoint suite still use the prototype.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these

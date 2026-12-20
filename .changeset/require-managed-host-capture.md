@@ -47,3 +47,7 @@ the same transaction as shared creation and history publication.
 Remove the optional recording argument from card updates (`cards.update`). Its
 helper and service require a bound action host. Upload-pin completion remains in
 the same transaction as shared edits and history publication.
+
+Remove optional recording arguments from single-card and batch card deletion.
+These helpers and services require a bound action host. Cleanup callbacks remain
+available, and file cleanup follows the committed shared deletion and history.

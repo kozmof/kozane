@@ -4,29 +4,30 @@ import {
   createActionBindings,
   createServiceActionRegistryV3,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext } from "@kozane/core/database";
-import { createTestDB } from "../../test-utils/db.js";
 import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+  createServiceContext,
+  createDatabaseAdapter,
+  withTx,
+  withReadTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
+import { migrations } from "@kozane/core/migrations";
+import { createTestDB } from "../../test-utils/db.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
-import {
-  prepareCardDeletionAction,
-  type CardDeletionActionRecording,
-  type CardDeletionLocalWork,
-} from "../card-deletion-actions.js";
+import { prepareCardDeletionAction, type CardDeletionLocalWork } from "../card-deletion-actions.js";
 import * as service from "../../services/cards.js";
 
 const value = createServiceContext({ contentMax: 100, canvasWidth: 12000, canvasHeight: 9000 }),
-  clock = 1700000000,
   filename = "01900000-0000-7000-8000-000000000001.svg",
   input = { args: { namespaceId: "n" }, body: { cardIds: ["member"] } };
 afterEach(() => vi.restoreAllMocks());
@@ -94,46 +95,22 @@ async function fixture(captured = true, beforeCapture?: (db: SourceDB) => Promis
     sql`INSERT INTO card(id,partition_id,layer_id,content,z_index,inventory_id,inventory_slot,pos_x,pos_y,created_at,updated_at) VALUES('neighbor','p','layer','Neighbor',6,'tray',6,10,20,9007199254740993,9223372036854775807)`,
   );
   await beforeCapture?.(source);
-  const history = captured
-      ? await installCapturePrototype(source, {
-          version: 1,
-          entries: [
-            { name: `.kozane/assets/images/${filename}`, byteLength: 3, sha256: "a".repeat(64) },
-          ],
-        })
-      : undefined,
-    allocate = vi.fn(() => {
-      throw Error("Deletes must not allocate entities");
-    }),
-    now = vi.fn(() => clock);
-  const persistence = (run = "update"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(run);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): CardDeletionActionRecording => {
-    return {
-      id: "delete-root",
-      bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-      persistence: persistence(),
-    };
-  };
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  const persistence = (id = "delete-replay") => history!.persistence(id);
   const completeLocal = vi.fn(async (_tx: unknown) => {});
   const options = (request: unknown = input) => ({
     db,
     context: value,
     kind: "cards.remove" as const,
     input: request,
-    recording: captured ? recording() : undefined,
     local: { before: async () => {}, complete: completeLocal } as CardDeletionLocalWork,
   });
   const run = (request: unknown = input) => prepareCardDeletionAction(options(request))();
   const local = async () => {
     const result: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -150,17 +127,14 @@ async function fixture(captured = true, beforeCapture?: (db: SourceDB) => Promis
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
   return {
     db,
     source,
     history,
-    allocate,
-    now,
     persistence,
-    recording,
     options,
     run,
     local,
@@ -179,11 +153,12 @@ it.each(selections.map((cardIds) => ({ cardIds })))(
   async ({ cardIds }) => {
     const f = await fixture(),
       target = await fixture(),
-      before = await f.state();
+      before = await f.state(),
+      targetLocal = await target.local();
     const { result, group } = await f.run({ args: { namespaceId: "n" }, body: { cardIds } });
     expect(result).toEqual({ ok: true });
-    expect(f.now).not.toHaveBeenCalled();
-    expect(f.allocate).not.toHaveBeenCalled();
+    expect(group.generated).toEqual({});
+    expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
     expect((await f.state()).local).toEqual(before.local);
     const rows = (await f.state()).rows;
     for (const table of [
@@ -215,7 +190,7 @@ it.each(selections.map((cardIds) => ({ cardIds })))(
     await target.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
     await withActionReplayTransaction(target.db, (session) =>
       session.replay({
-        schemaVersion: 39,
+        schemaVersion: migrations.at(-1)!.idx,
         registry: registry(),
         invocation: group.invocation,
         bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -224,7 +199,7 @@ it.each(selections.map((cardIds) => ({ cardIds })))(
       }),
     );
     expect((await target.state()).rows).toEqual(rows);
-    expect(await target.local()).toEqual(before.local);
+    expect(await target.local()).toEqual(targetLocal);
     expect(target.completeLocal).not.toHaveBeenCalled();
     await f.history!.verify();
     await target.history!.verify();
@@ -232,9 +207,11 @@ it.each(selections.map((cardIds) => ({ cardIds })))(
 );
 it("records a single-card root and keeps its reply", async () => {
   const f = await fixture();
-  expect(await service.removeOne(f.db, value, "n", "member", f.recording())).toEqual({ ok: true });
-  const runs = await f.history!.runs();
-  expect(JSON.parse(runs[0].invocation!)).toMatchObject({
+  expect(await service.removeOne(f.db, value, "n", "member")).toEqual({ ok: true });
+  const runs = f.history!.groups;
+  expect(runs).toHaveLength(1);
+  expect(runs[0].generated).toEqual({});
+  expect(runs[0].invocation).toMatchObject({
     kind: "cards.removeOne",
     input: { args: { namespaceId: "n", cardId: "member" } },
   });
@@ -271,16 +248,27 @@ it.each(["before", "complete", "publication", "commit", "sql"])(
     const f = await fixture(),
       before = await f.state(),
       options = f.options(),
-      failure = Error("SQLITE_CONSTRAINT: local refusal");
+      failure = Object.assign(Error("Local refusal"), { code: "SQLITE_CONSTRAINT_UNIQUE" });
     if (stage === "sql")
-      await f.db.run(
-        sql`CREATE TRIGGER refuse_delete BEFORE DELETE ON card WHEN OLD.id='new-member' BEGIN SELECT RAISE(ABORT,'refused'); END`,
-      );
+      f.history!.after.enter = async (tx) => {
+        await tx.run(
+          sql`CREATE TRIGGER refuse_delete BEFORE DELETE ON card WHEN OLD.id='new-member' BEGIN SELECT RAISE(ABORT,'refused'); END`,
+        );
+      };
+    if (stage === "publication")
+      f.history!.publication.run = async () => {
+        throw failure;
+      };
     if (stage === "commit") {
-      await f.db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-      await f.db.run(
-        sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
+      options.db = createDatabaseAdapter(Object.create(f.db), {
+        read: (operation) => withReadTx(f.db, (tx) => operation(tx as unknown as DatabaseHandle)),
+        write: (operation) =>
+          withTx(f.db, async (tx) => {
+            await operation(tx);
+            throw Error("Commit refused");
+          }),
+      });
+      bindCapturedServiceFixture(options.db);
     }
     options.input = { args: { namespaceId: "n" }, body: { cardIds: ["member", "new-member"] } };
     options.local = {
@@ -292,20 +280,27 @@ it.each(["before", "complete", "publication", "commit", "sql"])(
         if (stage === "complete") throw failure;
       },
     };
-    const complete = options.recording!.persistence.complete;
-    Object.assign(options.recording!.persistence, {
-      complete: async (...args: Parameters<typeof complete>) => {
-        await complete(...args);
-        if (stage === "publication") throw failure;
-        if (stage === "commit") await args[0].run(sql`INSERT INTO deferred_child VALUES('absent')`);
-      },
-    });
     const operation = prepareCardDeletionAction(options);
     if (["before", "complete", "publication"].includes(stage))
       await expect(operation()).rejects.toBe(failure);
-    else await expect(operation()).rejects.toThrow();
+    else if (stage === "commit") await expect(operation()).rejects.toThrow("Commit refused");
+    else {
+      const cause = await operation().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      const messages: string[] = [],
+        seen = new Set<unknown>();
+      for (let error = cause; error instanceof Error && !seen.has(error); ) {
+        seen.add(error);
+        messages.push(error.message);
+        error = "cause" in error ? error.cause : undefined;
+      }
+      expect(messages.join("\n")).toContain("refused");
+    }
     expect(await f.state()).toEqual(before);
-    if (stage === "sql") await f.db.run(sql`DROP TRIGGER refuse_delete`);
+    f.history!.after.enter = undefined;
+    f.history!.publication.run = undefined;
     await f.run();
     await f.history!.verify();
   },
@@ -339,27 +334,97 @@ it("refuses incomplete trusted hooks before SQL", async () => {
   expect(() =>
     prepareCardDeletionAction({ ...f.options(), local: { before: async () => {} } as never }),
   ).toThrow("before and complete");
-  expect(() =>
-    prepareCardDeletionAction({
-      ...f.options(),
-      recording: { ...f.recording(), persistence: {} } as never,
-    }),
-  ).toThrow("enter, leave and complete");
 });
 
-it("rejects an empty batch without effects or providers", async () => {
+it("rejects an empty batch without rows or capture", async () => {
   const f = await fixture(),
     before = await f.state();
   await expect(f.run({ args: { namespaceId: "n" }, body: { cardIds: [] } })).rejects.toThrow(
     "at least 1",
   );
   expect(await f.state()).toEqual(before);
-  expect(f.now).not.toHaveBeenCalled();
-  expect(f.allocate).not.toHaveBeenCalled();
 });
 it.each(["missing", "foreign"])("keeps single-card not-found behavior for %s", async (cardId) => {
   const f = await fixture(),
     before = await f.state();
-  await expect(service.removeOne(f.db, value, "n", cardId, f.recording())).rejects.toThrow();
+  await expect(service.removeOne(f.db, value, "n", cardId)).rejects.toThrow();
   expect(await f.state()).toEqual(before);
+});
+
+it.each(["cards.remove", "cards.removeOne"] as const)(
+  "requires a host for %s before local work",
+  async (kind) => {
+    const f = await fixture(false),
+      before = await f.state(),
+      local = { before: vi.fn(async () => {}), complete: vi.fn(async () => {}) };
+    await expect(
+      prepareCardDeletionAction({
+        ...f.options(),
+        kind,
+        input:
+          kind === "cards.removeOne" ? { args: { namespaceId: "n", cardId: "member" } } : input,
+        local,
+      })(),
+    ).rejects.toThrow("Managed service writes require an enrolled action host");
+    expect(await f.state()).toEqual(before);
+    expect(local.before).not.toHaveBeenCalled();
+    expect(local.complete).not.toHaveBeenCalled();
+  },
+);
+it("ignores the removed recording option and uses host capture", async () => {
+  const f = await fixture(),
+    options = f.options(),
+    getter = vi.fn(() => {
+      throw Error("Removed recording option was read");
+    });
+  Object.defineProperty(options, "recording", { get: getter });
+  const { group } = await prepareCardDeletionAction(options)();
+  expect(getter).not.toHaveBeenCalled();
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
+});
+it.each(["enter", "leave", "complete"] as const)(
+  "preserves SQL-shaped %s capture errors",
+  async (hook) => {
+    const f = await fixture(),
+      before = await f.state(),
+      failure = Object.assign(Error("Capture refusal"), { code: "SQLITE_CONSTRAINT_UNIQUE" });
+    f.history!.after[hook] = async () => {
+      throw failure;
+    };
+    await expect(f.run()).rejects.toBe(failure);
+    expect(await f.state()).toEqual(before);
+  },
+);
+it("reads routing and local hooks once and rejects unrelated methods", async () => {
+  const f = await fixture(),
+    options = f.options(),
+    before = vi.fn(async () => {}),
+    complete = vi.fn(async () => {}),
+    localReads = { before: vi.fn(() => before), complete: vi.fn(() => complete) },
+    local = {};
+  Object.defineProperties(
+    local,
+    Object.fromEntries(Object.entries(localReads).map(([key, get]) => [key, { get }])),
+  );
+  const reads = {
+    db: vi.fn(() => f.db),
+    context: vi.fn(() => value),
+    kind: vi.fn(() => "cards.remove"),
+    input: vi.fn(() => input),
+    local: vi.fn(() => local),
+  };
+  Object.defineProperties(
+    options,
+    Object.fromEntries(Object.entries(reads).map(([key, get]) => [key, { get }])),
+  );
+  await prepareCardDeletionAction(options)();
+  for (const get of [...Object.values(reads), ...Object.values(localReads)])
+    expect(get).toHaveBeenCalledTimes(1);
+  expect(before).toHaveBeenCalledTimes(1);
+  expect(complete).toHaveBeenCalledTimes(1);
+  expect(() =>
+    prepareCardDeletionAction({ ...f.options(), kind: "cards.create" as never }),
+  ).toThrow("Invalid card deletion action kind");
+  await f.history!.verify();
 });

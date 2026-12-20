@@ -281,7 +281,7 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
 
 describe("DELETE /[namespaceId]/api/cards/[cardId]", () => {
   it("deletes a card in the namespace", async () => {
-    const { db, namespaceId, partitionId, cardId } = await setup();
+    const { db, namespaceId, partitionId, cardId } = await setupUpdate();
 
     const response = await DELETE(event(db, namespaceId, cardId, new Request("http://localhost/")));
 
@@ -290,7 +290,7 @@ describe("DELETE /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("rejects a card that does not belong to the namespace", async () => {
-    const { db, namespaceId } = await setup();
+    const { db, namespaceId } = await setupUpdate();
     const otherId = await addNamespace({ db, name: "Other" });
     await addLayer({ db, namespaceId: otherId, name: "Base", isDefault: true });
     const otherPartition = await addPartition({ db, namespaceId: otherId, name: "X" });

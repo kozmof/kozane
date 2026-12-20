@@ -29,14 +29,10 @@ export const PATCH: RequestHandler = apiHandler(async ({ locals, params, request
 export const DELETE: RequestHandler = apiHandler(async ({ locals, params, request }) => {
   const body = await readJsonObject(request);
   const images = prepareImageDeletion(getWorkspaceRoot(), locals.db);
-  const result = await remove(
-    locals.db,
-    workspaceServiceContext(),
-    params.namespaceId,
-    body,
-    undefined,
-    { before: images.capture, complete: images.complete },
-  );
+  const result = await remove(locals.db, workspaceServiceContext(), params.namespaceId, body, {
+    before: images.capture,
+    complete: images.complete,
+  });
   await images.committed();
   return json(result);
 });

@@ -1,12 +1,7 @@
 /** Prepare shared deletions while keeping host cleanup outside replay. */
 import { prepareInput } from "@kozane/core/services";
-import {
-  prepareServiceAction,
-  type ServiceActionRecording,
-  type ServiceActionResults,
-} from "./service-actions.js";
+import { prepareHostedServiceAction, type ServiceActionResults } from "./service-actions.js";
 import type { DB, Tx, ServiceContext } from "./database.js";
-export type CardDeletionActionRecording = ServiceActionRecording;
 export type CardDeletionLocalWork = {
   readonly before: (tx: Tx, scope: { namespaceId: string; cardIds: unknown }) => Promise<void>;
   readonly complete: (tx: Tx) => Promise<void>;
@@ -17,10 +12,9 @@ export function prepareCardDeletionAction<K extends Kind>(options: {
   readonly context: ServiceContext;
   readonly kind: K;
   readonly input: unknown;
-  readonly recording?: CardDeletionActionRecording;
   readonly local?: CardDeletionLocalWork;
-}): ReturnType<typeof prepareServiceAction<K>> {
-  const { db, context, kind, input, recording, local } = options;
+}): ReturnType<typeof prepareHostedServiceAction<K>> {
+  const { db, context, kind, input, local } = options;
   if (kind !== "cards.remove" && kind !== "cards.removeOne")
     throw Error("Invalid card deletion action kind");
   const before = local?.before,
@@ -31,12 +25,11 @@ export function prepareCardDeletionAction<K extends Kind>(options: {
     args: { namespaceId: string; cardId?: string };
     body?: { cardIds?: unknown };
   };
-  return prepareServiceAction({
+  return prepareHostedServiceAction({
     db,
     context,
     kind,
     input: request,
-    recording,
     beforeLocal:
       before &&
       ((tx) =>

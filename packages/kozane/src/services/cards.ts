@@ -1,6 +1,5 @@
 import {
   prepareCardDeletionAction,
-  type CardDeletionActionRecording,
   type CardDeletionLocalWork,
 } from "../db/card-deletion-actions.js";
 import { cards as service } from "@kozane/core/services";
@@ -83,7 +82,6 @@ export async function removeOne(
   context: ServiceContext,
   namespaceId: string,
   cardId: string,
-  recording?: CardDeletionActionRecording,
   local?: CardDeletionLocalWork,
 ): ReturnType<typeof service.removeOne> {
   return (
@@ -92,7 +90,6 @@ export async function removeOne(
       context,
       kind: "cards.removeOne",
       input: { args: { namespaceId, cardId } },
-      recording,
       local,
     })()
   ).result;
@@ -151,7 +148,6 @@ export async function remove(
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: CardDeletionActionRecording,
   local?: CardDeletionLocalWork,
 ): ReturnType<typeof service.remove> {
   return (
@@ -160,7 +156,6 @@ export async function remove(
       context,
       kind: "cards.remove",
       input: { args: { namespaceId }, body },
-      recording,
       local,
     })()
   ).result;

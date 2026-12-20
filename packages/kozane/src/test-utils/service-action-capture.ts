@@ -1,5 +1,6 @@
 /** Exercise service adapters with production enrollment and capture on every database adapter. */
 import { sql } from "drizzle-orm";
+import { parseAssetManifest, type AssetManifest } from "@kozane/core";
 import {
   createActionHistoryCaptureHooks,
   createActionBindings,
@@ -24,7 +25,15 @@ import { createTestDB } from "../test-utils/db.js";
 const identity = { workspaceId: "workspace", deviceId: "device", epochId: "epoch" };
 
 /** Initialize lazily so HTTP fixtures can finish seeding before their first request. */
-export function bindCapturedServiceFixture(db: DB) {
+export function bindCapturedServiceFixture(
+  db: DB,
+  options?: {
+    readonly assets: AssetManifest;
+    readonly readAsset: (name: string) => Promise<Uint8Array>;
+  },
+) {
+  const assets = parseAssetManifest(options?.assets ?? { version: 1, entries: [] }),
+    readAsset = options?.readAsset;
   let initialization: Promise<void> | undefined;
   const initialize = () =>
     (initialization ??= (async () => {
@@ -38,9 +47,13 @@ export function bindCapturedServiceFixture(db: DB) {
           throw Error("Unexpected service fixture enrollment");
         return;
       }
-      const staged = await stageActionWorkspaceInitialization(db, { id: "initialize", identity });
-      await prepareActionWorkspaceBaseline(db, staged.request, createTestDB);
-      await activateActionWorkspaceBaseline(db, staged.request);
+      const staged = await stageActionWorkspaceInitialization(
+        db,
+        { id: "initialize", identity },
+        assets,
+      );
+      await prepareActionWorkspaceBaseline(db, staged.request, createTestDB, assets, readAsset);
+      await activateActionWorkspaceBaseline(db, staged.request, readAsset);
     })());
   const after: { -readonly [K in keyof CompositionPersistence]: CompositionPersistence[K] } = {};
   const publication = { run: undefined as ((tx: Tx) => Promise<void>) | undefined };

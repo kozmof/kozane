@@ -35,6 +35,8 @@ Card creation also requires a host and accepts no recording argument, with uploa
 completion in the same transaction as shared creation and history publication.
 Card updates also require a host and accept no recording argument, preserving
 text clocks, field-only edits and atomic upload completion.
+Single-card and batch deletion also require a host and accept no recording
+argument, preserving cleanup callbacks and file work after commit.
 Their portable and HTTP tests and native claim, directory and recovery fixtures
 use production enrollment and capture. Standalone inventory repair remains for
 CL-03.

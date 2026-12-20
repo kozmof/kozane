@@ -24,7 +24,6 @@ export const DELETE: RequestHandler = apiHandler(async ({ locals, params }) => {
     workspaceServiceContext(),
     params.namespaceId,
     params.cardId,
-    undefined,
     { before: images.capture, complete: images.complete },
   );
   await images.committed();

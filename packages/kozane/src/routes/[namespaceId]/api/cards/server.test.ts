@@ -378,7 +378,7 @@ describe("PATCH /[namespaceId]/api/cards", () => {
 
 describe("DELETE /[namespaceId]/api/cards", () => {
   it("deletes cards belonging to the namespace", async () => {
-    const { db, namespaceId, partitionId } = await setup();
+    const { db, namespaceId, partitionId } = await setupCreation();
     const cardId = await addCard({ db, partitionId, content: "Gone" });
 
     const response = await DELETE(event(db, namespaceId, jsonRequest({ cardIds: [cardId] })));
@@ -388,7 +388,7 @@ describe("DELETE /[namespaceId]/api/cards", () => {
   });
 
   it("rejects cards outside the namespace", async () => {
-    const { db, namespaceId } = await setup();
+    const { db, namespaceId } = await setupCreation();
     const otherId = await addNamespace({ db, name: "Other" });
     await addLayer({ db, namespaceId: otherId, name: "Base", isDefault: true });
     const otherPartition = await addPartition({ db, namespaceId: otherId, name: "X" });
@@ -402,7 +402,7 @@ describe("DELETE /[namespaceId]/api/cards", () => {
   });
 
   it("rejects an empty cardIds array", async () => {
-    const { db, namespaceId } = await setup();
+    const { db, namespaceId } = await setupCreation();
 
     await expectHttpRejection(
       DELETE(event(db, namespaceId, jsonRequest({ cardIds: [] }))),

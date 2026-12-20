@@ -40,6 +40,8 @@ import {
   create as createCard,
   update as updateCard,
   squash as squashCard,
+  removeOne as removeOneCard,
+  remove as removeCards,
 } from "../../services/cards.js";
 import * as inventories from "../../services/inventories.js";
 import * as glues from "../../services/glues.js";
@@ -62,7 +64,12 @@ import { _resetWorkspaceRootForTest } from "../../db/internal/config.js";
 import { TASKSPACE_MARKER_FILE } from "../taskspace-marker.js";
 import { fileDbUrl } from "../db-url.js";
 import { bindEnrolledServiceActions } from "./enrolled-service-actions.js";
-import { storeImage, imageDirectory, collectUnusedImages } from "./image-assets.js";
+import {
+  storeImage,
+  imageDirectory,
+  collectUnusedImages,
+  prepareImageDeletion,
+} from "./image-assets.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import type { DB as SourceDB } from "../../../../core/src/database.js";
 import { withMigration } from "../../db/database.js";
@@ -1399,6 +1406,79 @@ it("captures card edits and pending upload completion through the native host", 
   await updateCard(f.db, context, ns.id, card.id, { content: "Removed" });
   await collectUnusedImages(f.root, f.db);
   expect(await fs.readFile(join(imageDirectory(f.root), filename))).toEqual(bytes);
+  await readActionWorkspaceMaterialization(f.db, identity);
+});
+
+it("captures single and batch card deletion with durable image cleanup through the native host", async () => {
+  const f = await fixture();
+  const ns = await createNamespace(f.db, context, { name: "Card deletion" });
+  const partitionId = String(
+    (await f.db.values(sql`SELECT id FROM partition WHERE namespace_id=${ns.id}`))[0][0],
+  );
+  const bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="3"></svg>');
+  const url = await storeImage(f.root, f.db, "retained.svg", bytes);
+  const name = url.split("/").pop()!;
+  const first = await createCard(f.db, context, ns.id, {
+    partitionId,
+    content: `kozane-image:${url}`,
+  });
+  const second = await createCard(f.db, context, ns.id, {
+    partitionId,
+    content: `kozane-image:${url}`,
+  });
+  const pending = join(imageDirectory(f.root), ".pending-delete");
+  const single = async () => {
+    const images = prepareImageDeletion(f.root, f.db);
+    const result = await removeOneCard(f.db, context, ns.id, first.id, {
+      before: images.capture,
+      complete: images.complete,
+    });
+    await images.committed();
+    return result;
+  };
+  await fs.writeFile(pending, "blocked");
+  const before = await state(f.db);
+  await expect(single()).rejects.toThrow("Image cleanup directory is unsafe");
+  expect(await state(f.db)).toEqual(before);
+  expect(await fs.readFile(pending, "utf8")).toBe("blocked");
+  await fs.rm(pending);
+  expect(await single()).toEqual({ ok: true });
+  const images = prepareImageDeletion(f.root, f.db);
+  const body = { cardIds: [second.id] };
+  expect(
+    await removeCards(f.db, context, ns.id, body, {
+      before: images.capture,
+      complete: images.complete,
+    }),
+  ).toEqual({ ok: true });
+  await images.committed();
+  expect(await rows(f.db, sql`SELECT id FROM card`)).toEqual([]);
+  expect(await fs.readdir(pending)).toEqual([name]);
+  expect(await fs.readFile(join(imageDirectory(f.root), name))).toEqual(bytes);
+  const roots = await rows(
+    f.db,
+    sql`SELECT id,kind FROM action WHERE kind IN ('cards.removeOne','cards.remove') ORDER BY seq`,
+  );
+  expect(roots.map((row) => row[1])).toEqual(["cards.removeOne", "cards.remove"]);
+  for (const [id, kind] of roots) {
+    const history = await readActionHistoryRoot(f.db, String(id));
+    expect(history!.root.generated).toEqual({});
+    expect(history!.root.input).toEqual(
+      kind === "cards.removeOne"
+        ? { args: { namespaceId: ns.id, cardId: first.id } }
+        : { args: { namespaceId: ns.id }, body },
+    );
+    const [[manifestState, manifest]] = await rows(
+      f.db,
+      sql`SELECT state,manifest FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=${String(id)}`,
+    );
+    expect(manifestState).toBe("retained");
+    expect(
+      JSON.parse(String(manifest)).entries.map((entry: { name: string }) => entry.name),
+    ).toEqual([`.kozane/assets/images/${name}`]);
+  }
+  await collectUnusedImages(f.root, f.db);
+  expect(await fs.readFile(join(imageDirectory(f.root), name))).toEqual(bytes);
   await readActionWorkspaceMaterialization(f.db, identity);
 });
 
