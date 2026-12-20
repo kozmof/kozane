@@ -1,5 +1,12 @@
 import * as exactActions from "../../../db/taskspace-exact-creation-action.js";
 import { createActionBindings } from "@kozane/core/actions";
+import {
+  createDatabaseAdapter,
+  withReadTx,
+  withTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
+import { bindCapturedServiceFixture } from "../../../test-utils/service-action-capture.js";
 import { installCapturePrototype } from "../../../test-utils/action-capture.js";
 import type { DB as SourceDB, Tx as SourceTx } from "../../../../../core/src/database.js";
 import * as removalActions from "../../../db/managed-taskspace-removal-action.js";
@@ -525,25 +532,30 @@ it.each(["linked", "renamed", "namespace"] as const)(
       .insert(partitionTable)
       .values({ id: "p", namespaceId, name: "Inbox", isDefault: true });
     await db.insert(layerTable).values({ id: "l", namespaceId, name: "Base", isDefault: true });
+    const base = db;
+    let pendingId: string | undefined;
+    db = createDatabaseAdapter(Object.create(base), {
+      read: (operation) => withReadTx(base, (tx) => operation(tx as unknown as DatabaseHandle)),
+      write: async (operation) => {
+        const id = pendingId;
+        pendingId = undefined;
+        if (id !== undefined)
+          await capture.record(async (tx) => {
+            if (changed === "linked")
+              await tx.run(
+                sql`INSERT INTO card(id,partition_id,layer_id,content,taskspace_id,created_at,updated_at) VALUES('linked','p','l','Linked',${id},123,123)`,
+              );
+            else if (changed === "renamed")
+              await tx.run(sql`UPDATE taskspace SET name='Later label' WHERE id=${id}`);
+            else await tx.run(sql`DELETE FROM namespace WHERE id=${namespaceId}`);
+          });
+        return withTx(base, (tx) => operation(tx));
+      },
+    });
+    const capture = bindCapturedServiceFixture(db);
     const compensation = vi.spyOn(removalActions, "prepareManagedTaskspaceRemovalAction");
     vi.spyOn(directories, "claimTaskspaceDirectory").mockImplementation((request) => {
-      const writer = new DatabaseSync(join(root, "database.sqlite"));
-      try {
-        writer.exec("PRAGMA foreign_keys=ON");
-        if (changed === "linked")
-          writer
-            .prepare(
-              "INSERT INTO card(id,partition_id,layer_id,content,taskspace_id,created_at,updated_at) VALUES(?,?,?,?,?,123,123)",
-            )
-            .run("linked", "p", "l", "Linked", request.taskspaceId);
-        else if (changed === "renamed")
-          writer
-            .prepare("UPDATE taskspace SET name=? WHERE id=?")
-            .run("Later label", request.taskspaceId);
-        else writer.prepare("DELETE FROM namespace WHERE id=?").run(namespaceId);
-      } finally {
-        writer.close();
-      }
+      pendingId = request.taskspaceId;
       throw Error("Simulated claim failure");
     });
     await expect(claim(false, true, true)).rejects.toMatchObject({ phase: "claim" });
@@ -561,20 +573,18 @@ it.each(["linked", "renamed", "namespace"] as const)(
         expect((await db.select().from(cardTable))[0].taskspaceId).toBe(journal.taskspaceId);
       else expect((await db.values(sql`SELECT name FROM taskspace`))[0][0]).toBe("Later label");
     }
+    await capture.verify();
   },
 );
 it("records local failure evidence if the identity disappears before its compensation action", async () => {
+  const capture = bindCapturedServiceFixture(db);
   const original = removalActions.prepareManagedTaskspaceRemovalAction;
   vi.spyOn(removalActions, "prepareManagedTaskspaceRemovalAction").mockImplementation((options) => {
     const execute = original(options);
     return async () => {
-      const writer = new DatabaseSync(join(root, "database.sqlite"));
-      try {
-        writer.exec("PRAGMA foreign_keys=ON");
-        writer.prepare("DELETE FROM taskspace WHERE id=?").run(options.taskspaceId);
-      } finally {
-        writer.close();
-      }
+      await capture.record((tx) =>
+        tx.run(sql`DELETE FROM taskspace WHERE id=${options.taskspaceId}`),
+      );
       return execute();
     };
   });
@@ -584,6 +594,7 @@ it("records local failure evidence if the identity disappears before its compens
   await expect(claim(false, true, true)).rejects.toMatchObject({ phase: "claim" });
   expect(await db.values(sql`SELECT id FROM taskspace`)).toEqual([]);
   expect((await operation()).error).toContain("Simulated claim failure");
+  await capture.verify();
 });
 it.each(
   [" Exact label ", "", "label/only"].flatMap((name) =>

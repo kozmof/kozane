@@ -1,10 +1,15 @@
-import { createActionBindings } from "@kozane/core/actions";
+import { readActionHistoryRoot } from "@kozane/core/actions";
 import * as creationActions from "../../../../db/managed-taskspace-creation-action.js";
 import * as removalActions from "../../../../db/managed-taskspace-removal-action.js";
+import {
+  createDatabaseAdapter,
+  withReadTx,
+  withTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
+import { bindCapturedServiceFixture } from "../../../../test-utils/service-action-capture.js";
 import * as directories from "../../../../lib/server/taskspace-directory.js";
 import { TaskspaceFilesError } from "../../../../lib/server/taskspace-files.js";
-import { installCapturePrototype } from "../../../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../core/src/database.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdirSync, existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -40,6 +45,7 @@ async function expectHttpRejection(value: unknown, status: number, message: stri
 
 describe("POST /[namespaceId]/api/taskspaces", () => {
   let db: DB;
+  let capture: ReturnType<typeof bindCapturedServiceFixture>;
   let namespaceId: string;
   let scopeId: string;
   let tmpRoot: string;
@@ -57,6 +63,7 @@ describe("POST /[namespaceId]/api/taskspaces", () => {
     prevEnv = process.env.KOZANE_WORKSPACE_ROOT;
     process.env.KOZANE_WORKSPACE_ROOT = tmpRoot;
     _resetWorkspaceRootForTest();
+    capture = bindCapturedServiceFixture(db);
   });
 
   afterEach(() => {
@@ -339,8 +346,16 @@ describe("POST /[namespaceId]/api/taskspaces", () => {
   it("directs callers to recovery if failed creation cannot remove its shared identity", async () => {
     mkdirSync(join(tmpRoot, "taskspaces", "Test-Namespace", "blocked"), { recursive: true });
     writeFileSync(join(tmpRoot, "taskspaces", "Test-Namespace", "blocked", "user.txt"), "Keep");
-    await db.run(sql`CREATE TRIGGER reject_compensation BEFORE DELETE ON taskspace
-      BEGIN SELECT RAISE(ABORT,'compensation refused'); END`);
+    const original = removalActions.prepareManagedTaskspaceRemovalAction;
+    vi.spyOn(removalActions, "prepareManagedTaskspaceRemovalAction").mockImplementation((options) =>
+      original({
+        ...options,
+        complete: async (tx) => {
+          await options.complete(tx);
+          throw Error("Compensation refused");
+        },
+      }),
+    );
     await expectHttpRejection(
       POST(event(db, namespaceId, jsonRequest({ name: "blocked", scopeId }))),
       500,
@@ -353,57 +368,64 @@ describe("POST /[namespaceId]/api/taskspaces", () => {
     expect(
       readFileSync(join(tmpRoot, "taskspaces", "Test-Namespace", "blocked", "user.txt"), "utf8"),
     ).toBe("Keep");
+    await capture.verify();
   });
   async function capturedCreation(
     stage: "success" | "publication" | "commit" | "intent" | "clock" = "success",
   ) {
-    const id = "01900000-0000-7000-8000-0000000000aa",
-      path = join("taskspaces", "Test-Namespace", "draft");
+    const path = join("taskspaces", "Test-Namespace", "draft");
     if (stage === "commit") {
-      await db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-      await db.run(
-        sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+      const base = db;
+      db = createDatabaseAdapter(Object.create(base), {
+        read: (operation) => withReadTx(base, (tx) => operation(tx as unknown as DatabaseHandle)),
+        write: (operation) =>
+          withTx(base, async (tx) => {
+            const result = await operation(tx);
+            if ((await tx.values(sql`SELECT 1 FROM action_effect_set LIMIT 1`)).length)
+              throw Error("Refused claim commit");
+            return result;
+          }),
+      });
+      capture = bindCapturedServiceFixture(db);
+    }
+    await capture.initialize();
+    if (stage === "intent") {
+      const original = creationActions.prepareManagedTaskspaceCreationAction;
+      vi.spyOn(creationActions, "prepareManagedTaskspaceCreationAction").mockImplementation(
+        (options) =>
+          original({
+            ...options,
+            complete: async (...args) => {
+              await options.complete(...args);
+              throw Error("Refused intent");
+            },
+          }),
       );
     }
-    if (stage === "intent")
-      await db.run(
-        sql`CREATE TRIGGER refuse_intent BEFORE INSERT ON local_file_operation BEGIN SELECT RAISE(ABORT,'refused intent'); END`,
-      );
-    const history = await installCapturePrototype(db as unknown as SourceDB),
-      hooks = history.hooks("http-create-claim"),
-      original = creationActions.prepareManagedTaskspaceCreationAction;
-    const allocate = vi.fn(() => id),
-      now = vi.fn(() => 1700000000);
-    if (stage === "clock") now.mockReturnValue(8640000000001);
-    const recording = {
-      id: "http-create-claim",
-      bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-      persistence: {
-        enter: hooks.enter,
-        leave: hooks.leave,
-        complete: async (tx: SourceTx, group: Parameters<typeof hooks.complete>[1]) => {
-          expect(existsSync(join(tmpRoot, path))).toBe(false);
-          expect((await tx.values(sql`SELECT state FROM local_file_operation`))[0][0]).toBe(
-            "pending",
-          );
-          expect(await tx.values(sql`SELECT taskspace_id FROM taskspace_local`)).toHaveLength(0);
-          await hooks.complete(tx, group);
-          if (stage === "publication") throw Error("Refused claim publication");
-          if (stage === "commit") await tx.run(sql`INSERT INTO deferred_child VALUES('absent')`);
-        },
-      },
+    const now = vi.spyOn(Date, "now").mockReturnValue(1700000000000);
+    if (stage === "clock") now.mockReturnValue(8640000000001000);
+    capture.publication.run = async (tx) => {
+      const kind = (
+        await tx.values(
+          sql`SELECT kind FROM action WHERE parent_id IS NULL ORDER BY seq DESC LIMIT 1`,
+        )
+      )[0][0];
+      if (kind !== "taskspaces.create") return;
+      expect(existsSync(join(tmpRoot, path))).toBe(false);
+      expect((await tx.values(sql`SELECT state FROM local_file_operation`))[0][0]).toBe("pending");
+      expect(await tx.values(sql`SELECT taskspace_id FROM taskspace_local`)).toHaveLength(0);
+      if (stage === "publication") throw Error("Refused claim publication");
     };
-    const spy = vi
-      .spyOn(creationActions, "prepareManagedTaskspaceCreationAction")
-      .mockImplementation((options) =>
-        original({
-          ...options,
-          recording: recording as unknown as creationActions.ManagedTaskspaceCreationRecording,
-        }),
-      );
     const disk = vi.spyOn(directories, "claimTaskspaceDirectory");
     vi.spyOn(console, "error").mockImplementation(() => {});
-    return { id, path, history, spy, disk, allocate, now };
+    return {
+      get id() {
+        return (capture.groups[0]?.result as { id: string } | undefined)?.id;
+      },
+      path,
+      history: capture,
+      disk,
+    };
   }
   it("captures HTTP identity and pending intent before disk work, then confirms the attachment", async () => {
     const f = await capturedCreation(),
@@ -420,29 +442,33 @@ describe("POST /[namespaceId]/api/taskspaces", () => {
           }),
         ),
       );
-    expect(await response.json()).toEqual({
-      id: f.id,
-      path: f.path,
-      pathKind: "workspace_relative",
-    });
+    const reply = await response.json();
+    expect(reply).toEqual({ id: f.id, path: f.path, pathKind: "workspace_relative" });
+    expect(f.id).toMatch(/^[0-9a-f-]{14}7/);
     expect(f.disk).toHaveBeenCalledTimes(1);
-    expect(f.allocate).toHaveBeenCalledTimes(1);
-    expect(f.now).toHaveBeenCalledTimes(1);
-    const runs = await f.history.runs();
-    expect(runs).toHaveLength(1);
-    expect(JSON.parse(runs[0].invocation!)).toEqual({
-      id: "http-create-claim",
+    expect(f.history.groups).toHaveLength(1);
+    const group = f.history.groups[0];
+    expect(group.invocation).toEqual({
+      id: group.invocation.id,
       kind: "taskspaces.create",
       contractVersion: 3,
       input: { args: { namespaceId }, body: { name: " draft ", scopeId } },
     });
+    expect(Object.values(group.generated)).toEqual(
+      expect.arrayContaining([
+        { type: "entity-id", value: f.id },
+        { type: "clock", value: 1700000000 },
+      ]),
+    );
+    expect(Object.values(group.generated)).toHaveLength(2);
+    expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
     expect(
       JSON.parse(readFileSync(join(tmpRoot, f.path, TASKSPACE_MARKER_FILE), "utf8")).taskspaceId,
     ).toBe(f.id);
     const journal = (await db.values(sql`SELECT taskspace_id,state FROM local_file_operation`))[0];
     expect([journal[0], journal[1]]).toEqual([f.id, "confirmed"]);
     const timestamps = (
-      await db.values(sql`SELECT created_at,updated_at FROM taskspace WHERE id=${f.id}`)
+      await db.values(sql`SELECT created_at,updated_at FROM taskspace WHERE id=${f.id!}`)
     )[0];
     expect([timestamps[0], timestamps[1]]).toEqual([1700000000, 1700000000]);
     await f.history.verify();
@@ -458,7 +484,9 @@ describe("POST /[namespaceId]/api/taskspaces", () => {
       expect(existsSync(join(tmpRoot, f.path))).toBe(false);
       expect(await db.values(sql`SELECT id FROM taskspace`)).toEqual([]);
       expect(await db.values(sql`SELECT id FROM local_file_operation`)).toEqual([]);
-      expect(await f.history.runs()).toEqual([]);
+      expect(await db.values(sql`SELECT 1 FROM action`)).toEqual([]);
+      expect(f.history.groups).toEqual([]);
+      expect(await f.history.marker()).toEqual([]);
       await f.history.verify();
     },
   );
@@ -466,35 +494,18 @@ describe("POST /[namespaceId]/api/taskspaces", () => {
     "captures guarded HTTP compensation with %s",
     async (stage) => {
       const f = await capturedCreation(),
-        original = removalActions.prepareManagedTaskspaceRemovalAction,
-        hooks = f.history.hooks("claim-compensation"),
-        allocate = vi.fn(() => {
-          throw Error("Unexpected compensation allocation");
-        }),
-        now = vi.fn(() => {
-          throw Error("Unexpected compensation clock");
-        });
-      vi.spyOn(removalActions, "prepareManagedTaskspaceRemovalAction").mockImplementation(
-        (options) =>
-          original({
-            ...options,
-            recording: {
-              id: "claim-compensation",
-              bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-              persistence: {
-                enter: hooks.enter,
-                leave: hooks.leave,
-                complete: async (tx: SourceTx, group: Parameters<typeof hooks.complete>[1]) => {
-                  expect(
-                    (await tx.values(sql`SELECT error FROM local_file_operation`))[0][0],
-                  ).not.toBeNull();
-                  await hooks.complete(tx, group);
-                  if (stage === "publication") throw Error("Refused compensation publication");
-                },
-              },
-            } as unknown as removalActions.ManagedTaskspaceRemovalRecording,
-          }),
-      );
+        creationPublication = f.history.publication.run!;
+      f.history.publication.run = async (tx) => {
+        await creationPublication(tx);
+        const kind = (
+          await tx.values(
+            sql`SELECT kind FROM action WHERE parent_id IS NULL ORDER BY seq DESC LIMIT 1`,
+          )
+        )[0][0];
+        if (kind !== "taskspaces.remove") return;
+        expect((await tx.values(sql`SELECT error FROM local_file_operation`))[0][0]).not.toBeNull();
+        if (stage === "publication") throw Error("Refused compensation publication");
+      };
       f.disk.mockImplementation((request) => {
         mkdirSync(request.targetDir, { recursive: true });
         writeFileSync(join(request.targetDir, "retained.txt"), "Retained bytes");
@@ -503,13 +514,16 @@ describe("POST /[namespaceId]/api/taskspaces", () => {
       await expect(
         POST(event(db, namespaceId, jsonRequest({ name: "draft", scopeId }))),
       ).rejects.toMatchObject({ status: stage === "success" ? 409 : 500 });
-      const runs = await f.history.runs();
-      expect(runs).toHaveLength(stage === "success" ? 2 : 1);
-      if (stage === "success")
-        expect(JSON.parse(runs[1].invocation!)).toMatchObject({
+      expect(f.history.groups).toHaveLength(stage === "success" ? 2 : 1);
+      if (stage === "success") {
+        const compensation = f.history.groups[1];
+        expect(compensation.invocation).toMatchObject({
           kind: "taskspaces.remove",
           input: { args: { namespaceId, taskspaceId: f.id } },
         });
+        expect(compensation.generated).toEqual({});
+        expect(await readActionHistoryRoot(db, compensation.invocation.id)).not.toBeNull();
+      }
       expect(await db.values(sql`SELECT id FROM taskspace`)).toHaveLength(
         stage === "success" ? 0 : 1,
       );
@@ -518,8 +532,7 @@ describe("POST /[namespaceId]/api/taskspaces", () => {
       if (stage === "success") expect(journal[1]).toContain("Directory already exists");
       else expect(journal[1]).toBeNull();
       expect(readFileSync(join(tmpRoot, f.path, "retained.txt"), "utf8")).toBe("Retained bytes");
-      expect(allocate).not.toHaveBeenCalled();
-      expect(now).not.toHaveBeenCalled();
+      expect(await f.history.marker()).toEqual([]);
       await f.history.verify();
     },
   );

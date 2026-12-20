@@ -2,6 +2,8 @@
 import { sql } from "drizzle-orm";
 import {
   createActionHistoryCaptureHooks,
+  createActionBindings,
+  runActionGroup,
   readActionWorkspaceEnrollment,
   type ActionGroupResult,
   type CompositionPersistence,
@@ -13,6 +15,7 @@ import {
   readActionWorkspaceMaterialization,
 } from "@kozane/core/recovery";
 import { migrations } from "@kozane/core/migrations";
+import { defineActionRegistry } from "../../../core/src/actions/registry.js";
 import type { DB, Tx } from "../db/database.js";
 import { bindServiceActionHost } from "../db/service-action-host.js";
 // Parity configurations resolve this fixture path to the native, WASM or browser adapter.
@@ -42,6 +45,7 @@ export function bindCapturedServiceFixture(db: DB) {
   const after: { -readonly [K in keyof CompositionPersistence]: CompositionPersistence[K] } = {};
   const publication = { run: undefined as ((tx: Tx) => Promise<void>) | undefined };
   const groups: ActionGroupResult[] = [];
+  let changes = 0;
   const persistence = (id: string): Required<CompositionPersistence> => {
     const hooks = createActionHistoryCaptureHooks(
       {
@@ -96,6 +100,39 @@ export function bindCapturedServiceFixture(db: DB) {
     publication,
     groups,
     persistence,
+    /** Record a trusted fixture edit between service roots without bypassing enrollment guards. */
+    record: async (operation: (tx: Tx) => Promise<unknown>) => {
+      await initialize();
+      const id = `fixture-change-${++changes}`;
+      const registry = defineActionRegistry<{ "fixture.change": null }, { db: Tx }>({
+        contractVersion: 1,
+        schemaVersions: [migrations.at(-1)!.idx],
+        definitions: {
+          "fixture.change": {
+            eligibility: "syncable",
+            prepare: () => null,
+            replay: (_input, { context }) => operation(context.db),
+          },
+        },
+      });
+      return runActionGroup({
+        db,
+        registry,
+        schemaVersion: migrations.at(-1)!.idx,
+        invocation: { id, kind: "fixture.change", contractVersion: 1, input: null },
+        bindings: createActionBindings({
+          mode: "record",
+          allocateId: () => {
+            throw Error("Fixture edits do not allocate identities");
+          },
+          now: () => {
+            throw Error("Fixture edits do not allocate clocks");
+          },
+        }),
+        createContext: (_actions, db) => ({ db }),
+        ...persistence(id),
+      });
+    },
     verify: () => readActionWorkspaceMaterialization(db, identity),
     marker: () => db.values(sql`SELECT root_id,action_id,effect_set_id FROM action_capture_scope`),
   };

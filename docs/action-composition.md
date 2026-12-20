@@ -657,6 +657,10 @@ ID, original name field and selected full scope ID. Creation binds one taskspace
 ID and one clock for both shared timestamps. The host owns request values before
 its first asynchronous read. Other body fields retain their compatibility behavior.
 
+The creation helper requires a bound action host and accepts no recording
+argument. The host owns enrollment and capture. Portable integrations supply
+trusted capture through `@kozane/core/actions`.
+
 Local completion receives a detached copy of the shared result and commits the
 pending directory-claim intent before capture publication. It verifies the shared
 identity, complete intent and absence of an attachment after journal triggers.
@@ -677,15 +681,19 @@ pending evidence with the existing recovery response.
 Failures during initial SQL, local intent, publication or commit leave no shared
 identity or pending intent and touch no disk. Failed directory work retains any
 partial files. Shared replay performs only the recorded creation or removal and
-leaves destination journals, paths and attachments untouched. Unenrolled calls use
-in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+leaves destination journals, paths and attachments untouched. Managed creation
+uses [production capture](action-stamping-production-routing.md) and refuses
+unbound adapters before publishing identity or intent.
 
 Native and Node WASM tests cover exact rows, local authorities, owned input and
 callbacks, detached result dates, epoch-zero clocks, replay and rollback with fresh
-attempts. Native HTTP tests capture creation and compensation, check disk ordering
-and verify retained evidence after failed compensation. Native claim tests cover
-concurrent edits, linked cards and an already-deleted namespace. The portable suite
-is required in browser CI. CLI scope-free and exact-name creation uses its
+attempts. The creation suite uses production enrollment, durable history and
+materialization verification. Native HTTP tests capture creation and compensation,
+check disk ordering and verify retained evidence after failed compensation.
+Concurrent-edit claim checks record the intervening writes through capture while
+preserving linked cards, changed labels and deleted identities or namespaces.
+The portable suite keeps its existing path in all three adapter gates.
+CLI scope-free and exact-name creation uses its
 [version 7 boundary](#cli-taskspace-creation-with-exact-names). Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## Reviewed taskspace move recovery

@@ -9,6 +9,6 @@ falling back to legacy replacement. Normal CLI and server startup establish
 enrollment before returning writable connections.
 
 Remove optional recording arguments from taskspace label helpers, shared taskspace
-create, rename and remove services and kept-directory removal. These writes
-require a bound action host, including on low-level unbound adapters. Portable
-integrations supply trusted capture through `@kozane/core/actions`.
+create, rename and remove services, kept-directory removal and managed creation.
+These writes require a bound action host, including on low-level unbound
+adapters. Portable integrations supply trusted capture through `@kozane/core/actions`.

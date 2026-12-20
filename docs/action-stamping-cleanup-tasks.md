@@ -126,6 +126,24 @@ until the final CI evidence is recorded.
   116 endpoint, journal and recovery checks, 61 Node WASM checks and seven
   native-host integration and routing checks. Type checking, lint and whitespace
   checks passed. Browser runtime checks and full CI remain required by CL-09.
+
+  The fourth batch removes `recording?` and `ManagedTaskspaceCreationRecording`
+  from managed creation. The wrapper requires the shared host preparation path.
+  Its portable suite and HTTP creation and compensation checks use production
+  enrollment and capture. Failure checks keep the canonical schema intact and
+  exercise SQL or owned callback errors inside the captured transaction.
+  Four concurrent-edit claim checks now record intervening edits through capture
+  rather than bypassing enrollment guards. Other claim fixtures still use the
+  prototype. Exact-name creation, managed removal and other resource and CLI
+  recording arguments remain open.
+
+  Evidence is in the [managed creation suite](../packages/kozane/src/db/api/managed-taskspace-creation-action.test.ts),
+  [creation endpoint checks](../packages/kozane/src/routes/[namespaceId]/api/taskspaces/server.test.ts)
+  and [claim checks](../packages/kozane/src/lib/server/taskspace-service/claim.test.ts).
+  Fourth-batch validation passed with 109 source checks, 15 Node WASM checks and
+  seven native-host integration and routing checks. Type checking, lint and
+  whitespace checks passed. Browser runtime checks and full CI remain required
+  by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -141,8 +159,8 @@ until the final CI evidence is recorded.
   removing the persistent-capture prototype. Preserve the fixed native, Node WASM
   and browser gate coverage and update suite inventories when paths change.
 
-  CL-02 also migrates the portable taskspace label, lifecycle and kept-directory
-  removal suites and their HTTP checks to production enrollment and capture.
+  CL-02 also migrates the portable taskspace label, lifecycle, kept-directory
+  removal and managed creation suites and their HTTP checks to production capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.
