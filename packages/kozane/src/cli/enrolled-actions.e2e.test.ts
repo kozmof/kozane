@@ -39,6 +39,7 @@ import { createWarpWithActions, createInventoryWithActions } from "./lib/resourc
 import { deleteWarpWithActions } from "./lib/warp-delete-action.js";
 import { changeInventoryWithActions } from "./lib/inventory-action.js";
 import { transferInventoryWithActions } from "./lib/inventory-transfer-action.js";
+import { glueCardsWithActions } from "./lib/card-glue-action.js";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 const identity = { workspaceId: "workspace", deviceId: "device", epochId: "epoch" };
@@ -505,6 +506,186 @@ it("captures managed CLI resource changes from fresh processes", async () => {
     "inventories.remove",
     "inventories.update",
     "warps.remove",
+  ]);
+  for (const [rootId] of actions)
+    expect(await manifest(f.db, String(rootId))).toEqual({ version: 1, entries: [] });
+});
+
+it("captures CLI inventory transfers with displacement, glue cleanup and retained timestamps", async () => {
+  const f = await fixture();
+  const { namespace } = await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const { inventory } = await createInventoryWithActions({ db: f.db, context, x: 30, y: 40 });
+  const first = await createCardWithActions({ db: f.db, context, content: "First", x: 50, y: 60 });
+  const second = await createCardWithActions({
+    db: f.db,
+    context,
+    content: "Second",
+    x: 70,
+    y: 80,
+  });
+  const partner = await createCardWithActions({
+    db: f.db,
+    context,
+    content: "Partner",
+    x: 90,
+    y: 100,
+  });
+  await glueCardsWithActions({ db: f.db, context, cards: [first.id, partner.id] });
+  await transferInventoryWithActions({
+    db: f.db,
+    context,
+    operation: "put",
+    inventory: inventory.id,
+    cards: [second.id],
+  });
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('absent','local/retained','workspace_relative',9223372036854775807)`,
+  );
+  const local = await rows(
+    f.db,
+    sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+  );
+  const before = await rows(
+    f.db,
+    sql`SELECT id,pos_x,pos_y,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+  );
+  const stowed = await transferInventoryWithActions({
+    db: f.db,
+    context,
+    operation: "put",
+    inventory: inventory.id,
+    cards: [first.id],
+    slot: 0,
+  });
+  expect(stowed.result.placements).toEqual(
+    expect.arrayContaining([
+      { cardId: first.id, inventoryId: inventory.id, slot: 0 },
+      { cardId: second.id, inventoryId: inventory.id, slot: 1 },
+    ]),
+  );
+  expect(new Set(stowed.result.clearedCardIds)).toEqual(new Set([first.id, partner.id]));
+  expect(await rows(f.db, sql`SELECT * FROM glue`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT * FROM glue_rel`)).toEqual([]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT id,pos_x,pos_y,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+    ),
+  ).toEqual(before);
+  const returned = await transferInventoryWithActions({
+    db: f.db,
+    context,
+    operation: "take",
+    cards: [first.id],
+  });
+  const limits = createServiceContext({ canvasWidth: 800, canvasHeight: 600 });
+  const positioned = await transferInventoryWithActions({
+    db: f.db,
+    context: limits,
+    operation: "take",
+    cards: [second.id],
+    x: -10.5,
+    y: 900,
+  });
+  expect(positioned.position).toEqual({ posX: 0, posY: 600 });
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT id,pos_x,pos_y,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+    ),
+  ).toEqual(before.map((row) => (row[0] === second.id ? [row[0], 0, 600, ...row.slice(3)] : row)));
+  expect(await rows(f.db, sql`SELECT inventory_id,inventory_slot FROM card`)).toEqual([
+    [null, null],
+    [null, null],
+    [null, null],
+  ]);
+  expect(
+    await rows(f.db, sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`),
+  ).toEqual(local);
+  const groups = [stowed.group, returned.group, positioned.group];
+  expect(groups.map((group) => group.executions[1].kind)).toEqual([
+    "inventories.stow",
+    "inventories.take",
+    "inventories.take",
+  ]);
+  for (const group of groups) {
+    const child = group.executions[1];
+    expect(child.input).toMatchObject({ args: { namespaceId: namespace.id } });
+    expect(Object.values(group.generated)).toEqual([{ type: "child-id", value: child.id }]);
+    expect((await readActionHistoryRoot(f.db, group.invocation.id))!.root.input).toEqual(
+      group.invocation.input,
+    );
+    expect(await manifest(f.db, group.invocation.id)).toEqual({ version: 1, entries: [] });
+  }
+});
+
+it.each(["put", "take"] as const)(
+  "refuses unenrolled CLI inventory %s before reference reads",
+  async (mode) => {
+    const f = await fixture(false),
+      before = await state(f.db);
+    const common = { db: f.db, context, cards: ["missing"] };
+    const attempt =
+      mode === "put"
+        ? transferInventoryWithActions({ ...common, operation: "put", inventory: "missing" })
+        : transferInventoryWithActions({ ...common, operation: "take" });
+    await expect(attempt).rejects.toThrow("Managed service writes require workspace enrollment");
+    expect(await state(f.db)).toEqual(before);
+  },
+);
+
+it("captures CLI inventory put and take from fresh processes", async () => {
+  const f = await fixture();
+  await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const { inventory } = await createInventoryWithActions({ db: f.db, context, x: 30, y: 40 });
+  const first = await createCardWithActions({ db: f.db, context, content: "First", x: 50, y: 60 });
+  const second = await createCardWithActions({
+    db: f.db,
+    context,
+    content: "Second",
+    x: 70,
+    y: 80,
+  });
+  const before = await rows(
+    f.db,
+    sql`SELECT id,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+  );
+  const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
+  const entry = resolve("packages/kozane/src/cli/index.ts");
+  for (const args of [
+    ["inventory", "put", inventory.id, first.id, second.id, "--slot", "0"],
+    ["inventory", "take", first.id],
+    ["inventory", "take", second.id, "--x", "-10", "--y", "900"],
+  ]) {
+    const result = spawnSync(process.execPath, ["--import", loader, entry, ...args], {
+      cwd: f.root,
+      encoding: "utf8",
+      timeout: 20_000,
+      env: { ...process.env, TMPDIR: tmpdir(), NO_COLOR: "1" },
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+  }
+  expect(
+    await rows(f.db, sql`SELECT id,inventory_id,inventory_slot,pos_x,pos_y FROM card ORDER BY id`),
+  ).toEqual([
+    [first.id, null, null, 50, 60],
+    [second.id, null, null, 0, 900],
+  ]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT id,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+    ),
+  ).toEqual(before);
+  const actions = await rows(
+    f.db,
+    sql`SELECT root_id,kind FROM action WHERE parent_id IS NOT NULL ORDER BY seq DESC LIMIT 3`,
+  );
+  expect(actions.map((row) => row[1])).toEqual([
+    "inventories.take",
+    "inventories.take",
+    "inventories.stow",
   ]);
   for (const [rootId] of actions)
     expect(await manifest(f.db, String(rootId))).toEqual({ version: 1, entries: [] });

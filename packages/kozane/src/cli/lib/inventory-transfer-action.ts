@@ -13,11 +13,7 @@ import { BatchValidationError } from "../../services/rejection.js";
 import { cardTable, partitionTable, inventoryTable } from "../../db/schema.js";
 import { clamp } from "../../lib/constants.js";
 import { findById, resolveShortId } from "./short-id.js";
-import {
-  runCliAction,
-  prepareCliReferenceAction,
-  type CliActionRecording,
-} from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
 import { ownCardReferences } from "./card-reference-input.js";
 
 type PutRequest = { operation: "put"; inventory: string; slot?: number };
@@ -26,7 +22,6 @@ type CommonOptions = {
   readonly db: DB;
   readonly context: ServiceContext;
   readonly cards: readonly string[];
-  readonly recording?: CliActionRecording;
 };
 type CardTargets = { allIds: string[]; cardIds: string[]; namespaceId: string };
 type InventoryTarget = { inventory: Inventory; ids: string[] };
@@ -116,12 +111,12 @@ export function transferInventoryWithActions(
 export async function transferInventoryWithActions(
   options: CommonOptions & (PutRequest | TakeRequest),
 ) {
-  const { db, context, recording } = options;
+  const { db, context } = options;
   const request = ownRequest(options);
-  const runtime = prepareCliReferenceAction(context, recording);
+  const runtime = prepareCliReferenceAction(context);
   let output: PutOutput | TakeOutput | undefined;
   let dispatchedError: BatchValidationError | undefined;
-  const group = await runCliAction(db, runtime, (persistence) =>
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,

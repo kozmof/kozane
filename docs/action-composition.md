@@ -1310,17 +1310,25 @@ retains glue cleanup in the same child. Take records `inventories.take` at
 the workspace bounds before recording. Without coordinates, cards retain their
 previous canvas positions. Transfers preserve both shared card timestamps.
 
+The helper requires a bound action host before resolving references and accepts
+no recording argument. Managed workspaces require enrollment before these writes.
 Replay uses the recorded IDs without repeating CLI reference lookup. The helper
-copies card arrays, options, context and capture hooks before entering the root.
+copies card arrays, options and context before entering the root.
 Malformed card arrays, unresolved IDs and invalid coordinate combinations refuse
 without child allocation. Service refusals retain the existing CLI messages
 after rollback.
-SQL, capture completion and deferred commit failures leave shared rows, local
-metadata and captured history unchanged.
+SQL, history publication, capture completion and commit failures leave shared
+rows, local metadata and captured history unchanged. Capture-hook errors retain
+their identity after database error normalization and are not translated into
+service refusals.
 
-Native and Node WASM tests cover these paths, no-op storage, ambiguous replay
-references, glue cleanup and placement results. The fixed capture gate includes
-this portable suite in browser CI. Unenrolled workspaces use in-memory groups.
+Portable fixtures use production enrollment, durable capture and materialization
+verification. Native and Node WASM tests cover these paths, no-op storage and
+replay into an independent enrolled destination with ambiguous references and
+changed defaults. Native-host checks verify slot displacement, glue cleanup,
+stored and explicit positions, retained timestamps, local metadata and enrollment
+refusal. Fresh-process checks cover put and both forms of take. The fixed capture
+gate includes this portable suite in browser CI.
 Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## CLI JSON import

@@ -72,3 +72,7 @@ Remove optional recording arguments from CLI warp deletion and inventory rename
 and deletion. These helpers require a bound action host before resolving
 references. Preserve name validation order and release stored cards without
 changing their canvas positions or timestamps.
+
+Remove the optional recording argument from CLI inventory put and take. The
+helper requires a bound action host before resolving references. Preserve slot
+displacement, glue cleanup, coordinate limits and shared card timestamps.

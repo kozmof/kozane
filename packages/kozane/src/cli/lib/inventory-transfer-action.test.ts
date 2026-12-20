@@ -4,16 +4,22 @@ import {
   createActionBindings,
   runActionGroup,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext } from "@kozane/core/database";
+import {
+  createServiceContext,
+  createDatabaseAdapter,
+  withTx,
+  withReadTx,
+  type DatabaseHandle,
+  type DB,
+} from "@kozane/core/database";
 import { migrations } from "@kozane/core/migrations";
 import { createTestDB } from "../../test-utils/db.js";
-import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -21,7 +27,7 @@ import {
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
 import { INVENTORY_SLOT_MAX } from "../../lib/constants.js";
 import { BatchValidationError } from "../../services/rejection.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import { prepareCliReferenceAction } from "./reference-action.js";
 import { transferInventoryWithActions } from "./inventory-transfer-action.js";
 
 afterEach(() => {
@@ -43,6 +49,30 @@ const cards = [
 const value = createServiceContext({ canvasWidth: 800, canvasHeight: 600 });
 type Mode = "put" | "take" | "position";
 
+function commitRefusal(db: Awaited<ReturnType<typeof createTestDB>>) {
+  return createDatabaseAdapter(Object.create(db), {
+    read: (operation) => withReadTx(db, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(db, async (tx) => {
+        await operation(tx);
+        throw Error("Commit refused");
+      }),
+  });
+}
+async function expectSqlRefusal(attempt: Promise<unknown>, message: string) {
+  const failure = await attempt.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    ),
+    messages: string[] = [],
+    seen = new Set<unknown>();
+  for (let cause = failure; cause instanceof Error && !seen.has(cause); ) {
+    seen.add(cause);
+    messages.push(cause.message);
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  expect(messages.join("\n")).toContain(message);
+}
 async function fixture(captured = true, long = false) {
   const db = await createTestDB(),
     source = db as unknown as SourceDB;
@@ -80,24 +110,9 @@ async function fixture(captured = true, long = false) {
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('absent','local/keep','workspace_relative',9223372036854775807)`,
   );
-  const history = captured ? await installCapturePrototype(source) : undefined;
-  const allocate = vi.fn(() => "transfer-child"),
-    now = vi.fn(() => {
-      throw Error("Unexpected clock");
-    });
-  const persistence = (runId = "transfer"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(runId);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): CliActionRecording => ({
-    id: "transfer-root",
-    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-    persistence: persistence(),
-  });
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  const persistence = (id = "transfer-replay") => history!.persistence(id);
   const run = (
     mode: Mode,
     options: {
@@ -106,13 +121,12 @@ async function fixture(captured = true, long = false) {
       slot?: number;
       x?: number;
       y?: number;
-      recording?: CliActionRecording;
+      db?: DB;
     } = {},
   ) => {
     const common = {
       db,
       context: value,
-      recording: captured ? recording() : undefined,
       ...options,
     };
     return mode === "put"
@@ -132,6 +146,7 @@ async function fixture(captured = true, long = false) {
   const local = async () => {
     const result: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -148,7 +163,7 @@ async function fixture(captured = true, long = false) {
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
   const stored = async () =>
@@ -157,8 +172,8 @@ async function fixture(captured = true, long = false) {
         sql`SELECT id,inventory_id,inventory_slot,pos_x,pos_y,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
       )
     ).map((row) => Array.from({ length: 7 }, (_, index) => row[index]));
-  const registry = () => prepareCliReferenceAction(value, recording()).registry;
-  return { db, history, recording, persistence, registry, run, state, stored, allocate, now };
+  const registry = () => prepareCliReferenceAction(value).registry;
+  return { db, history, persistence, registry, run, state, stored };
 }
 
 it.each(["short", "full"])(
@@ -182,7 +197,7 @@ it.each(["short", "full"])(
         body: {
           children: [
             {
-              id: "transfer-child",
+              id: result.group.executions[1].id,
               path: ["stow"],
               kind: "inventories.stow",
               input: {
@@ -205,8 +220,9 @@ it.each(["short", "full"])(
       stored.map((row) => [row[0], ...row.slice(3)]),
     );
     expect((await f.state()).local).toEqual(before.local);
-    expect(f.allocate).toHaveBeenCalledOnce();
-    expect(f.now).not.toHaveBeenCalled();
+    expect(Object.values(result.group.generated)).toEqual([
+      { type: "child-id", value: result.group.executions[1].id },
+    ]);
     await f.history!.verify();
   },
 );
@@ -275,8 +291,9 @@ it.each(["take", "position"] as const)(
       ),
     );
     expect((await f.state()).local).toEqual(before.local);
-    expect(f.allocate).toHaveBeenCalledOnce();
-    expect(f.now).not.toHaveBeenCalled();
+    expect(Object.values(result.group.generated)).toEqual([
+      { type: "child-id", value: result.group.executions[1].id },
+    ]);
     await f.history!.verify();
   },
 );
@@ -296,7 +313,6 @@ for (const mode of ["put", "take"] as const) {
     const f = await fixture(),
       before = await f.state();
     await expect(f.run(mode, { cards: ["missing"] })).rejects.toThrow("Card not found");
-    expect(f.allocate).not.toHaveBeenCalled();
     expect(await f.state()).toEqual(before);
   });
   it(`preserves the CLI error for mixed namespace ${mode} selections`, async () => {
@@ -315,31 +331,63 @@ for (const mode of ["put", "take"] as const) {
     await expect(f.run(mode, { cards: [cards[1], "fffffff"] })).rejects.toThrow("must be unique");
     expect(await f.state()).toEqual(before);
   });
-  it(`refuses ${mode} without capture hooks through installed guards`, async () => {
-    const f = await fixture(),
+  it(`requires a host for ${mode} before reference reads`, async () => {
+    const f = await fixture(false),
       before = await f.state();
-    await expect(f.run(mode, { recording: undefined })).rejects.toThrow();
+    await expect(f.run(mode)).rejects.toThrow("Managed CLI writes require an enrolled action host");
     expect(await f.state()).toEqual(before);
   });
-  it(`runs ordinary ${mode} as an in-memory group`, async () => {
-    const f = await fixture(false),
+  it(`captures ordinary ${mode} with distinct root and child identities`, async () => {
+    const f = await fixture(),
       { group } = await f.run(mode);
     expect(group.executions).toHaveLength(2);
-    expect(await f.db.values(sql`SELECT name FROM sqlite_schema WHERE name='capture_run'`)).toEqual(
-      [],
-    );
+    const ids = [group.invocation.id, group.executions[1].id];
+    expect(new Set(ids).size).toBe(2);
+    for (const id of ids)
+      expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(Object.values(group.generated)).toEqual([{ type: "child-id", value: ids[1] }]);
+    expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+    await f.history!.verify();
   });
+  it(`ignores the removed recording option for ${mode}`, async () => {
+    const f = await fixture(),
+      getter = vi.fn(() => {
+        throw Error("Removed recording option was read");
+      });
+    const common = { db: f.db, context: value, cards: [mode === "put" ? "eeeeeee" : "fffffff"] };
+    const request =
+      mode === "put"
+        ? { ...common, operation: "put" as const, inventory: "bbbbbbb" }
+        : { ...common, operation: "take" as const };
+    Object.defineProperty(request, "recording", { get: getter });
+    if (request.operation === "put") await transferInventoryWithActions(request);
+    else await transferInventoryWithActions(request);
+    expect(getter).not.toHaveBeenCalled();
+    await f.history!.verify();
+  });
+  it.each(["enter", "leave", "complete"] as const)(
+    `preserves SQL-shaped %s capture errors for ${mode}`,
+    async (hook) => {
+      const f = await fixture(),
+        before = await f.state();
+      const failure = Object.assign(Error("Capture unique refusal"), {
+        code: "SQLITE_CONSTRAINT_UNIQUE",
+      });
+      f.history!.after[hook] = async () => {
+        throw failure;
+      };
+      await expect(f.run(mode)).rejects.toBe(failure);
+      expect(await f.state()).toEqual(before);
+    },
+  );
   it(`preserves capture batch errors instead of translating them as ${mode} refusals`, async () => {
     const f = await fixture(),
       before = await f.state(),
-      recording = f.recording(),
       refused = new BatchValidationError("foreign-cards");
-    Object.assign(recording.persistence, {
-      complete: async () => {
-        throw refused;
-      },
-    });
-    await expect(f.run(mode, { recording })).rejects.toBe(refused);
+    f.history!.after.complete = async () => {
+      throw refused;
+    };
+    await expect(f.run(mode)).rejects.toBe(refused);
     expect(await f.state()).toEqual(before);
   });
 }
@@ -350,7 +398,6 @@ it.each(["missing", foreignInventory])(
     const f = await fixture(),
       before = await f.state();
     await expect(f.run("put", { inventory: ref })).rejects.toThrow("Inventory not found");
-    expect(f.allocate).not.toHaveBeenCalled();
     expect(await f.state()).toEqual(before);
   },
 );
@@ -391,7 +438,6 @@ it.each([{ x: 1 }, { y: 2 }, { x: 1, y: 2, cards: [cards[1], cards[2]] }])(
         ? "--x and --y place one card."
         : "inventory take needs both --x and --y",
     );
-    expect(f.allocate).not.toHaveBeenCalled();
     expect(await f.state()).toEqual(before);
   },
 );
@@ -408,7 +454,6 @@ it.each(["accessor", "sparse", "extra"])(
       "Invalid inventory card references",
     );
     expect(getter).not.toHaveBeenCalled();
-    expect(f.allocate).not.toHaveBeenCalled();
     expect(await f.state()).toEqual(before);
   },
 );
@@ -417,12 +462,12 @@ for (const mode of ["put", "take", "position"] as const) {
   it(`replays ${mode} with recorded IDs after ambiguous references and changed defaults`, async () => {
     const f = await fixture(),
       { group } = await f.run(mode);
-    await f.history!.restore(async () => (await createTestDB()) as unknown as SourceDB, []);
+    const destination = await fixture();
     const collision =
       mode === "put"
         ? "eeeeeeee-0000-4000-8000-eeeeeeefffff"
         : "ffffffff-0000-4000-8000-fffffffaaaaa";
-    const registry = f.registry();
+    const registry = destination.registry();
     for (const [runId, invocation] of [
       [
         "collision",
@@ -459,7 +504,7 @@ for (const mode of ["put", "take", "position"] as const) {
       ],
     ] as const)
       await runActionGroup({
-        db: f.db,
+        db: destination.db,
         registry,
         schemaVersion: migrations.at(-1)!.idx,
         invocation,
@@ -469,82 +514,79 @@ for (const mode of ["put", "take", "position"] as const) {
           now: () => 1600000000,
         }),
         createContext: (actions, db) => ({ actions, db, value }),
-        ...f.persistence(runId),
+        ...destination.persistence(runId),
       });
-    await expect(
-      f.run(mode, {
-        recording: { ...f.recording(), id: "probe-root", persistence: f.persistence("probe") },
-      }),
-    ).rejects.toThrow("Ambiguous card ID");
-    await withActionReplayTransaction(f.db, async (session) => {
+    const beforeAmbiguity = await destination.state();
+    await expect(destination.run(mode)).rejects.toThrow("Ambiguous card ID");
+    expect(await destination.state()).toEqual(beforeAmbiguity);
+    await withActionReplayTransaction(destination.db, async (session) => {
       await session.replay({
         registry,
         schemaVersion: migrations.at(-1)!.idx,
         invocation: group.invocation,
         bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
         createContext: (actions, db) => ({ actions, db, value }),
-        ...f.persistence("replay"),
+        ...destination.persistence("replay"),
       });
     });
     const selected = mode === "put" ? cards[0] : cards[1];
-    const row = (await f.stored()).find((row) => row[0] === selected)!;
+    const row = (await destination.stored()).find((row) => row[0] === selected)!;
     expect(row.slice(1, 3)).toEqual(mode === "put" ? [inventory, 1] : [null, null]);
     expect(row.slice(3, 5)).toEqual(
       mode === "position" ? [0, 600] : mode === "put" ? [50, 60] : [51, 61],
     );
-    const collisionRow = (await f.stored()).find((row) => row[0] === collision)!;
+    const collisionRow = (await destination.stored()).find((row) => row[0] === collision)!;
     expect(collisionRow.slice(1, 3)).toEqual([null, null]);
-    expect(f.allocate).toHaveBeenCalledOnce();
-    expect(f.now).not.toHaveBeenCalled();
-    await f.history!.verify();
+    expect(Object.values(group.generated)).toEqual([
+      { type: "child-id", value: group.executions[1].id },
+    ]);
+    await destination.history!.verify();
   });
 
-  it(`rolls back ${mode} after SQL, capture and deferred commit failures with fresh retries`, async () => {
+  it(`rolls back ${mode} after SQL, publication and commit failures with fresh retries`, async () => {
     const f = await fixture();
     for (const failure of ["SQL", "capture", "commit"] as const) {
+      let connection = f.db;
       if (failure === "SQL")
-        await f.db.run(
-          sql.raw(
-            mode === "put"
-              ? "CREATE TRIGGER fail_transfer BEFORE DELETE ON glue_rel BEGIN SELECT RAISE(ABORT,'Refused'); END"
-              : "CREATE TRIGGER fail_transfer AFTER UPDATE ON card BEGIN SELECT RAISE(ABORT,'Refused'); END",
-          ),
-        );
+        f.history!.after.enter = async (tx, entry) => {
+          if (entry.parentId !== null)
+            await tx.run(
+              sql.raw(
+                mode === "put"
+                  ? "CREATE TRIGGER fail_transfer BEFORE DELETE ON glue_rel BEGIN SELECT RAISE(ABORT,'Refused transfer'); END"
+                  : "CREATE TRIGGER fail_transfer AFTER UPDATE ON card BEGIN SELECT RAISE(ABORT,'Refused transfer'); END",
+              ),
+            );
+        };
+      if (failure === "capture")
+        f.history!.publication.run = async () => {
+          throw Error("Capture refused");
+        };
       if (failure === "commit") {
-        await f.db.run(sql`CREATE TABLE transfer_parent(id TEXT PRIMARY KEY)`);
-        await f.db.run(
-          sql`CREATE TABLE transfer_child(id TEXT REFERENCES transfer_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-        );
-        await f.db.run(
-          sql`CREATE TRIGGER fail_transfer AFTER UPDATE ON card BEGIN INSERT INTO transfer_child VALUES('missing'); END`,
-        );
+        connection = commitRefusal(f.db);
+        bindCapturedServiceFixture(connection);
       }
       const before = await f.state(),
-        recording = f.recording();
-      if (failure === "capture") {
-        const complete = recording.persistence.complete;
-        Object.assign(recording.persistence, {
-          complete: async (...args: Parameters<typeof complete>) => {
-            await complete(...args);
-            throw Error("Capture refused");
-          },
-        });
-      }
-      await expect(f.run(mode, { recording })).rejects.toThrow();
+        attempt = f.run(mode, { db: connection });
+      if (failure === "SQL") await expectSqlRefusal(attempt, "Refused transfer");
+      else
+        await expect(attempt).rejects.toThrow(
+          failure === "capture" ? "Capture refused" : "Commit refused",
+        );
       expect(await f.state()).toEqual(before);
-      if (failure !== "capture") await f.db.run(sql`DROP TRIGGER fail_transfer`);
+      f.history!.after.enter = undefined;
+      f.history!.publication.run = undefined;
     }
     await f.run(mode);
-    expect(await f.history!.runs()).toHaveLength(1);
+    expect(f.history!.groups).toHaveLength(1);
     await f.history!.verify();
   });
 
-  it(`owns ${mode} references, options, context and hooks before entering the root`, async () => {
+  it(`owns ${mode} references, options and context before entering the root`, async () => {
     const f = await fixture(),
-      recording = f.recording(),
       refs = [mode === "put" ? "eeeeeee" : "fffffff"];
     const limits = { ...value };
-    const common = { db: f.db, context: limits, cards: refs, recording };
+    const common = { db: f.db, context: limits, cards: refs };
     const request =
       mode === "put"
         ? ({ ...common, operation: "put", inventory: "bbbbbbb", slot: 1 } as const)
@@ -553,21 +595,13 @@ for (const mode of ["put", "take", "position"] as const) {
             operation: "take",
             ...(mode === "position" ? { x: -10, y: 900 } : {}),
           } as const);
-    const enter = recording.persistence.enter;
-    Object.assign(recording.persistence, {
-      enter: async (...args: Parameters<typeof enter>) => {
-        await enter(...args);
-        refs[0] = cards[4];
-        refs.push(cards[3]);
-        Object.assign(request, { inventory: foreignInventory, slot: 8, x: 40, y: 40 });
-        limits.canvasHeight = 1200;
-        Object.assign(recording.persistence, {
-          complete: async () => {
-            throw Error("Changed hooks");
-          },
-        });
-      },
-    });
+    f.history!.after.enter = async (_tx, entry) => {
+      if (entry.parentId !== null) return;
+      refs[0] = cards[4];
+      refs.push(cards[3]);
+      Object.assign(request, { inventory: foreignInventory, slot: 8, x: 40, y: 40 });
+      limits.canvasHeight = 1200;
+    };
     const result =
       request.operation === "put"
         ? await transferInventoryWithActions(request)
