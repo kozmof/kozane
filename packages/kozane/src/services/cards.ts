@@ -11,10 +11,7 @@ import {
 } from "../db/card-placement-actions.js";
 import { prepareCardSquashAction } from "../db/card-squash-actions.js";
 import { prepareCardCreationAction } from "../db/card-creation-actions.js";
-import {
-  prepareCardUpdateAction,
-  type CardUpdateActionRecording,
-} from "../db/card-update-actions.js";
+import { prepareCardUpdateAction } from "../db/card-update-actions.js";
 import { completeImageUploadsInTx } from "../db/api/image-upload.js";
 export const createInTx: typeof service.createInTx = async (tx, ...args) => {
   const result = await service.createInTx(tx, ...args);
@@ -70,7 +67,6 @@ export async function update(
   namespaceId: string,
   cardId: string,
   body: Record<string, unknown>,
-  recording?: CardUpdateActionRecording,
 ): ReturnType<typeof service.update> {
   return (
     await prepareCardUpdateAction({
@@ -78,7 +74,6 @@ export async function update(
       context,
       kind: "cards.update",
       input: { args: { namespaceId, cardId }, body },
-      recording,
       completeLocal: completeImageUploadsInTx,
     })()
   ).result;

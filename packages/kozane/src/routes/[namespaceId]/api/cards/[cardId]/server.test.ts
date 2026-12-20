@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
-import { createActionBindings } from "@kozane/core/actions";
-import * as cardService from "../../../../../services/cards.js";
-import type { CardUpdateActionRecording } from "../../../../../db/card-update-actions.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../../core/src/database.js";
-import { installCapturePrototype } from "../../../../../test-utils/action-capture.js";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../../test-utils/service-action-capture.js";
+import type { Tx } from "../../../../../db/database.js";
 import { addInventory, stowCards } from "$db/api/inventory.js";
 import { addPartition } from "$db/api/partition.js";
 import { addCard, getCard } from "$db/api/card.js";
@@ -39,9 +37,15 @@ async function setup() {
   return { db, namespaceId, partitionId, cardId };
 }
 
+async function setupUpdate() {
+  const fixture = await setup();
+  const history = bindCapturedServiceFixture(fixture.db);
+  return { ...fixture, history };
+}
+
 describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   it("updates card content", async () => {
-    const { db, namespaceId, partitionId, cardId } = await setup();
+    const { db, namespaceId, partitionId, cardId } = await setupUpdate();
 
     const response = await PATCH(
       event(db, namespaceId, cardId, jsonRequest({ content: "  Updated  " })),
@@ -56,7 +60,7 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("updates card position", async () => {
-    const { db, namespaceId, partitionId, cardId } = await setup();
+    const { db, namespaceId, partitionId, cardId } = await setupUpdate();
 
     await PATCH(event(db, namespaceId, cardId, jsonRequest({ posX: 48, posY: 72 })));
 
@@ -67,7 +71,7 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("rounds a fractional position before storing it", async () => {
-    const { db, namespaceId, partitionId, cardId } = await setup();
+    const { db, namespaceId, partitionId, cardId } = await setupUpdate();
 
     await PATCH(event(db, namespaceId, cardId, jsonRequest({ posX: 48.6, posY: 72.2 })));
 
@@ -78,7 +82,7 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("leaves the card untouched when a later check in the request fails", async () => {
-    const { db, namespaceId, partitionId, cardId } = await setup();
+    const { db, namespaceId, partitionId, cardId } = await setupUpdate();
 
     await expectHttpRejection(
       PATCH(event(db, namespaceId, cardId, jsonRequest({ content: "Changed", layerId: "nope" }))),
@@ -91,13 +95,13 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("updates card stacking order", async () => {
-    const { db, namespaceId, partitionId, cardId } = await setup();
+    const { db, namespaceId, partitionId, cardId } = await setupUpdate();
     await PATCH(event(db, namespaceId, cardId, jsonRequest({ zIndex: 42 })));
     await expect(getCard({ db, partitionId, cardId })).resolves.toMatchObject({ zIndex: 42 });
   });
 
   it("rejects a non-integer card stacking order", async () => {
-    const { db, namespaceId, cardId } = await setup();
+    const { db, namespaceId, cardId } = await setupUpdate();
     await expectHttpRejection(
       PATCH(event(db, namespaceId, cardId, jsonRequest({ zIndex: 1.5 }))),
       400,
@@ -106,13 +110,13 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("updates card width", async () => {
-    const { db, namespaceId, partitionId, cardId } = await setup();
+    const { db, namespaceId, partitionId, cardId } = await setupUpdate();
     await PATCH(event(db, namespaceId, cardId, jsonRequest({ width: 360 })));
     await expect(getCard({ db, partitionId, cardId })).resolves.toMatchObject({ width: 360 });
   });
 
   it("clears card width when it is sent as null", async () => {
-    const { db, namespaceId, partitionId, cardId } = await setup();
+    const { db, namespaceId, partitionId, cardId } = await setupUpdate();
     await PATCH(event(db, namespaceId, cardId, jsonRequest({ width: 360 })));
 
     await PATCH(event(db, namespaceId, cardId, jsonRequest({ width: null })));
@@ -122,7 +126,7 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("rejects a non-integer card width", async () => {
-    const { db, namespaceId, cardId } = await setup();
+    const { db, namespaceId, cardId } = await setupUpdate();
     await expectHttpRejection(
       PATCH(event(db, namespaceId, cardId, jsonRequest({ width: 210.5 }))),
       400,
@@ -131,7 +135,7 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("rejects a card width outside the allowed range", async () => {
-    const { db, namespaceId, cardId } = await setup();
+    const { db, namespaceId, cardId } = await setupUpdate();
     await expectHttpRejection(
       PATCH(event(db, namespaceId, cardId, jsonRequest({ width: 39 }))),
       400,
@@ -145,7 +149,7 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("moves card to another partition in the same namespace", async () => {
-    const { db, namespaceId, cardId } = await setup();
+    const { db, namespaceId, cardId } = await setupUpdate();
     const otherPartitionId = await addPartition({ db, namespaceId, name: "Other" });
 
     await PATCH(event(db, namespaceId, cardId, jsonRequest({ partitionId: otherPartitionId })));
@@ -155,7 +159,7 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("rejects blank content", async () => {
-    const { db, namespaceId, cardId } = await setup();
+    const { db, namespaceId, cardId } = await setupUpdate();
 
     await expectHttpRejection(
       PATCH(event(db, namespaceId, cardId, jsonRequest({ content: "   " }))),
@@ -165,7 +169,7 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("rejects a partition from another namespace", async () => {
-    const { db, namespaceId, cardId } = await setup();
+    const { db, namespaceId, cardId } = await setupUpdate();
     const otherId = await addNamespace({ db, name: "Other" });
     await addLayer({ db, namespaceId: otherId, name: "Base", isDefault: true });
     const otherPartition = await addPartition({ db, namespaceId: otherId, name: "X" });
@@ -178,7 +182,7 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("rejects a card that does not belong to the namespace", async () => {
-    const { db, namespaceId } = await setup();
+    const { db, namespaceId } = await setupUpdate();
     const otherId = await addNamespace({ db, name: "Other" });
     await addLayer({ db, namespaceId: otherId, name: "Base", isDefault: true });
     const otherPartition = await addPartition({ db, namespaceId: otherId, name: "X" });
@@ -192,7 +196,7 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("moves the card to another layer of the namespace", async () => {
-    const { db, namespaceId, partitionId, cardId } = await setup();
+    const { db, namespaceId, partitionId, cardId } = await setupUpdate();
     const { id: layerId } = await addLayer({ db, namespaceId, name: "Draft" });
 
     const response = await PATCH(event(db, namespaceId, cardId, jsonRequest({ layerId })));
@@ -202,7 +206,7 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("restacks a card moved to another layer above that layer's cards", async () => {
-    const { db, namespaceId, partitionId, cardId } = await setup();
+    const { db, namespaceId, partitionId, cardId } = await setupUpdate();
     const { id: layerId } = await addLayer({ db, namespaceId, name: "Draft" });
     await addCard({ db, partitionId, layerId, content: "Resident", zIndex: 7 });
 
@@ -219,7 +223,7 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("applies an explicit zIndex after the layer restack", async () => {
-    const { db, namespaceId, partitionId, cardId } = await setup();
+    const { db, namespaceId, partitionId, cardId } = await setupUpdate();
     const { id: layerId } = await addLayer({ db, namespaceId, name: "Draft" });
     await addCard({ db, partitionId, layerId, content: "Resident", zIndex: 7 });
 
@@ -236,7 +240,7 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("answers an empty stacking list when the layer is unchanged", async () => {
-    const { db, namespaceId, cardId } = await setup();
+    const { db, namespaceId, cardId } = await setupUpdate();
 
     const response = await PATCH(event(db, namespaceId, cardId, jsonRequest({ posX: 10 })));
 
@@ -244,7 +248,7 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("rejects a layer from another namespace", async () => {
-    const { db, namespaceId, partitionId, cardId } = await setup();
+    const { db, namespaceId, partitionId, cardId } = await setupUpdate();
     const before = await getCard({ db, partitionId, cardId });
     const otherNamespaceId = await addNamespace({ db, name: "Other" });
     const { id: foreignLayer } = await addLayer({
@@ -265,7 +269,7 @@ describe("PATCH /[namespaceId]/api/cards/[cardId]", () => {
   });
 
   it("rejects a request with no updatable fields", async () => {
-    const { db, namespaceId, cardId } = await setup();
+    const { db, namespaceId, cardId } = await setupUpdate();
 
     await expectHttpRejection(
       PATCH(event(db, namespaceId, cardId, jsonRequest({}))),
@@ -301,31 +305,11 @@ describe("DELETE /[namespaceId]/api/cards/[cardId]", () => {
 });
 
 afterEach(() => vi.restoreAllMocks());
-async function updateCapture(db: DB, filename?: string) {
-  const history = await installCapturePrototype(db as unknown as SourceDB, {
-      version: 1,
-      entries: filename
-        ? [{ name: `.kozane/assets/images/${filename}`, byteLength: 3, sha256: "a".repeat(64) }]
-        : [],
-    }),
-    hooks = history.hooks("http-update"),
-    now = vi.fn(() => 1700000000);
-  const recording: CardUpdateActionRecording = {
-    id: "http-update-root",
-    bindings: createActionBindings({
-      mode: "record",
-      allocateId: () => {
-        throw Error("Unexpected entity allocation");
-      },
-      now,
-    }),
-    persistence: {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    },
-  };
-  return { history, recording, now };
+async function updateCapture(db: DB) {
+  const history = bindCapturedServiceFixture(db);
+  await history.initialize();
+  vi.spyOn(Date, "now").mockReturnValue(1700000000 * 1000);
+  return { history };
 }
 it.each(["text", "fields", "refit"] as const)(
   "records the actual HTTP %s edit and complete reply",
@@ -340,11 +324,7 @@ it.each(["text", "fields", "refit"] as const)(
       await stowCards({ db, namespaceId, inventoryId: inventory.id, cardIds: [cardId], slot: 0 });
       await stowCards({ db, namespaceId, inventoryId: inventory.id, cardIds: [neighbor], slot: 6 });
     }
-    const { history, recording, now } = await updateCapture(db),
-      original = cardService.update;
-    vi.spyOn(cardService, "update").mockImplementation((db, context, namespaceId, cardId, body) =>
-      original(db, context, namespaceId, cardId, body, recording),
-    );
+    const { history } = await updateCapture(db);
     const long = "Line\n".repeat(10).trim(),
       body =
         kind === "text"
@@ -374,7 +354,6 @@ it.each(["text", "fields", "refit"] as const)(
             };
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(expected);
-    expect(now).toHaveBeenCalledTimes(kind === "fields" ? 0 : 1);
     if (kind === "fields")
       expect(await getCard({ db, partitionId: targetPartition, cardId })).toMatchObject({
         layerId: targetLayer,
@@ -383,15 +362,15 @@ it.each(["text", "fields", "refit"] as const)(
         posX: 5600,
         posY: 0,
       });
-    const runs = await history.runs();
+    const runs = history.groups;
     expect(runs).toHaveLength(1);
-    expect(JSON.parse(runs[0].invocation!)).toEqual({
-      id: "http-update-root",
+    expect(runs[0].invocation).toEqual({
+      id: expect.any(String),
       kind: "cards.update",
       contractVersion: 3,
       input: { args: { namespaceId, cardId }, body },
     });
-    expect(Object.values(JSON.parse(runs[0].generated!))).toEqual(
+    expect(Object.values(runs[0].generated)).toEqual(
       kind === "fields" ? [] : [{ type: "clock", value: 1700000000 }],
     );
     await history.verify();
@@ -403,25 +382,17 @@ it("completes an edited image upload before capture publication", async () => {
   await db.run(
     sql`INSERT INTO local_image_upload(filename,byte_length,sha256,state,created_at,installed_at) VALUES(${filename},3,${"a".repeat(64)},'installed',9007199254740993,9223372036854775807)`,
   );
-  const { history, recording } = await updateCapture(db, filename),
-    complete = recording.persistence.complete;
-  Object.assign(recording.persistence, {
-    complete: async (...args: Parameters<typeof complete>) => {
-      expect(
-        (
-          await args[0].values(sql`SELECT state FROM local_image_upload WHERE filename=${filename}`)
-        )[0][0],
-      ).toBe("completed");
-      await complete(...args);
-    },
+  const { history } = await updateCapture(db);
+  const publication = vi.fn(async (tx: Tx) => {
+    expect(
+      (await tx.values(sql`SELECT state FROM local_image_upload WHERE filename=${filename}`))[0][0],
+    ).toBe("completed");
   });
-  const original = cardService.update;
-  vi.spyOn(cardService, "update").mockImplementation((db, context, namespaceId, cardId, body) =>
-    original(db, context, namespaceId, cardId, body, recording),
-  );
+  history.publication.run = publication;
   const content = "kozane-image:/api/images/" + filename,
     response = await PATCH(event(db, namespaceId, cardId, jsonRequest({ content })));
   expect(await response.json()).toEqual({ ok: true, stacking: [], content });
+  expect(publication).toHaveBeenCalledTimes(1);
   const pin = (
     await db.values(
       sql`SELECT state,CAST(created_at AS TEXT),CAST(installed_at AS TEXT),typeof(completed_at) FROM local_image_upload WHERE filename=${filename}`,
@@ -436,7 +407,7 @@ it("completes an edited image upload before capture publication", async () => {
   await history.verify();
 });
 it("does not select update recording or clocks from request fields", async () => {
-  const { db, namespaceId, partitionId, cardId } = await setup(),
+  const { db, namespaceId, partitionId, cardId, history } = await setupUpdate(),
     response = await PATCH(
       event(
         db,
@@ -452,23 +423,23 @@ it("does not select update recording or clocks from request fields", async () =>
     );
   expect(await response.json()).toEqual({ ok: true, stacking: [], content: "Changed" });
   expect(await getCard({ db, partitionId, cardId })).toMatchObject({ content: "Changed" });
+  expect(history.groups).toHaveLength(1);
+  expect(history.groups[0].invocation.id).not.toBe("untrusted");
+  expect(await readActionHistoryRoot(db, history.groups[0].invocation.id)).not.toBeNull();
+  await history.verify();
 });
 it("records the actual HTTP single-card deletion", async () => {
   const { db, namespaceId, cardId } = await setup(),
-    { history, recording, now } = await updateCapture(db),
-    original = cardService.removeOne;
-  vi.spyOn(cardService, "removeOne").mockImplementation(
-    (db, context, namespaceId, cardId, _recording, local) =>
-      original(db, context, namespaceId, cardId, recording, local),
-  );
+    { history } = await updateCapture(db);
   const response = await DELETE(
     event(db, namespaceId, cardId, new Request("http://localhost", { method: "DELETE" })),
   );
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ ok: true });
-  expect(now).not.toHaveBeenCalled();
-  const runs = await history.runs();
-  expect(JSON.parse(runs[0].invocation!)).toMatchObject({
+  const runs = history.groups;
+  expect(runs).toHaveLength(1);
+  expect(runs[0].generated).toEqual({});
+  expect(runs[0].invocation).toMatchObject({
     kind: "cards.removeOne",
     contractVersion: 3,
     input: { args: { namespaceId, cardId } },

@@ -77,6 +77,7 @@ import {
   inspectActionWorkspaceTransition,
   beginActionWorkspaceEpochTransition,
   runActionWorkspaceMigrationBatch,
+  readActionWorkspaceMaterialization,
 } from "@kozane/core/recovery";
 import { createTestDB } from "../../test-utils/db.js";
 import {
@@ -1333,6 +1334,72 @@ it("retains image history in the same transaction that completes a pending uploa
     );
   await collectUnusedImages(f.root, f.db);
   expect(await fs.readFile(join(imageDirectory(f.root), String(upload[0])))).toEqual(bytes);
+});
+
+it("captures card edits and pending upload completion through the native host", async () => {
+  const f = await fixture();
+  const ns = await createNamespace(f.db, context, { name: "Card edits" });
+  const partitionId = String(
+    (await f.db.values(sql`SELECT id FROM partition WHERE namespace_id=${ns.id}`))[0][0],
+  );
+  const card = await createCard(f.db, context, ns.id, { partitionId, content: "Original" });
+  const before = await rows(
+    f.db,
+    sql`SELECT CAST(created_at AS TEXT) FROM card WHERE id=${card.id}`,
+  );
+  const bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"></svg>');
+  const url = await storeImage(f.root, f.db, "edited.svg", bytes);
+  const filename = url.split("/").pop()!;
+  expect(await rows(f.db, sql`SELECT state FROM local_image_upload`)).toEqual([["installed"]]);
+  const clock = 1700000000;
+  vi.spyOn(Date, "now").mockReturnValue(clock * 1000);
+  const body = { content: `kozane-image:${url}`, posX: 99999.6, posY: -30.6, width: 360 };
+  expect(await updateCard(f.db, context, ns.id, card.id, body)).toEqual({
+    ok: true,
+    stacking: [],
+    content: body.content,
+  });
+  expect(await rows(f.db, sql`SELECT state FROM local_image_upload`)).toEqual([["completed"]]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT CAST(created_at AS TEXT),updated_at,pos_x,pos_y,width FROM card WHERE id=${card.id}`,
+    ),
+  ).toEqual([[before[0][0], clock, 5600, 0, 360]]);
+  const [[rootId]] = await rows(f.db, sql`SELECT id FROM action WHERE kind='cards.update'`);
+  const history = await readActionHistoryRoot(f.db, String(rootId));
+  expect(history!.root.input).toEqual({ args: { namespaceId: ns.id, cardId: card.id }, body });
+  expect(Object.values(history!.root.generated)).toEqual([{ type: "clock", value: clock }]);
+  const [[manifestState, manifest]] = await rows(
+    f.db,
+    sql`SELECT state,manifest FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=${String(rootId)}`,
+  );
+  expect(manifestState).toBe("retained");
+  expect(JSON.parse(String(manifest)).entries.map((entry: { name: string }) => entry.name)).toEqual(
+    [`.kozane/assets/images/${filename}`],
+  );
+
+  // Field-only edits allocate no clock and preserve timestamps, including a no-effect root.
+  await updateCard(f.db, context, ns.id, card.id, { layerId: card.layerId });
+  const [[noopId]] = await rows(
+    f.db,
+    sql`SELECT id FROM action WHERE kind='cards.update' ORDER BY seq DESC LIMIT 1`,
+  );
+  const noop = await readActionHistoryRoot(f.db, String(noopId));
+  expect(noop!.root.generated).toEqual({});
+  expect(noop!.effectSets.flatMap((set) => set.effects)).toEqual([]);
+  const beforeFailure = await state(f.db);
+  await fs.writeFile(join(imageDirectory(f.root), filename), "changed bytes");
+  await expect(updateCard(f.db, context, ns.id, card.id, { content: "Removed" })).rejects.toThrow(
+    "Conflicting asset bytes",
+  );
+  expect(await state(f.db)).toEqual(beforeFailure);
+  expect(await fs.readFile(join(imageDirectory(f.root), filename), "utf8")).toBe("changed bytes");
+  await fs.writeFile(join(imageDirectory(f.root), filename), bytes);
+  await updateCard(f.db, context, ns.id, card.id, { content: "Removed" });
+  await collectUnusedImages(f.root, f.db);
+  expect(await fs.readFile(join(imageDirectory(f.root), filename))).toEqual(bytes);
+  await readActionWorkspaceMaterialization(f.db, identity);
 });
 
 it("rolls back rows, history, sequence and manifests after local completion fails and permits retry", async () => {

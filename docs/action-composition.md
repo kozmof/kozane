@@ -580,9 +580,10 @@ Managed enrolled workspaces use [production capture](action-stamping-production-
 
 The card update endpoint uses `services/cards.ts` and
 `db/card-update-actions.ts` to prepare one version 3 `cards.update` root.
-It owns the full namespace and card IDs, original body, context, bindings, capture
-hooks and local completion callback before execution. The complete content,
-stacking, inventory and placement reply remains the HTTP result.
+Preparation owns the full namespace and card IDs, original body, context and local
+completion callback. The helper and service require a bound action host and accept
+no recording argument. The complete content, stacking, inventory and placement
+reply remains the HTTP result.
 
 Text requests bind one nonzero clock. Only changed normalized text replaces
 `updated_at`. Repeating the same text keeps the stored timestamp and still
@@ -608,12 +609,19 @@ Native and Node WASM tests cover exact retained rows, complete replies, text and
 field clocks, no-change effects, no-effect layer history, storage refits, replay,
 owned inputs and callbacks, getter reads and validation. SQL refusals after an
 earlier restack or text update roll back partial work. Clock, local completion,
-publication and deferred commit failures permit fresh attempts after rollback.
+publication and commit failures permit fresh attempts after rollback.
 Native endpoint tests separately verify captured requests, field edits, refit
 replies, real upload-pin completion and HTTP compatibility. The portable suite is
 required in browser CI. Request bodies do not select recording hooks, local
-callbacks or clocks. Schema and contracts remain unchanged. Unenrolled requests
-use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+callbacks or clocks. Schema and contracts remain unchanged. Portable and HTTP
+update fixtures use production enrollment, durable capture and materialization
+verification. Custom clock failure checks use the explicit portable action API.
+Native-host checks verify pending upload completion, retained image manifests,
+field-only no-effect roots and rollback after changed-byte refusal. Local upload
+storage tests use the existing `updateInTx` boundary in an explicit owning fixture
+transaction until CL-03 removes that boundary. Managed enrolled workspaces use
+[production capture](action-stamping-production-routing.md). Portable integrations
+supply trusted capture through `@kozane/core/actions`.
 
 ## HTTP card splitting
 

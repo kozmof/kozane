@@ -11,8 +11,7 @@ import { openDb } from "../../db/client.js";
 import { cardTable, localImageUploadTable } from "../../db/schema.js";
 import { createNamespace } from "../../db/api/namespace.js";
 import { getDefaultPartition } from "../../db/api/partition.js";
-import { update } from "../../services/cards.js";
-import { seedCard } from "../../test-utils/card-fixture.js";
+import { seedCard, updateFixtureCard } from "../../test-utils/card-fixture.js";
 import { createServiceContext } from "../../services/context.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import type { DB as CoreDB } from "../../../../core/src/database.js";
@@ -278,7 +277,7 @@ it.each(
     );
     await expect(
       card
-        ? update(db, createServiceContext(), namespaceId, card.id, {
+        ? updateFixtureCard(db, createServiceContext(), namespaceId, card.id, {
             content: "kozane-image:" + url,
           })
         : createCard(url),
@@ -391,7 +390,7 @@ it.each([false, true])(
 it("completes a staged upload when an existing card receives its reference", async () => {
   const card = await createCard("/api/images/00000000-0000-4000-8000-000000000000.svg");
   const url = await store();
-  await update(db, createServiceContext(), namespaceId, card.id, {
+  await updateFixtureCard(db, createServiceContext(), namespaceId, card.id, {
     content: "kozane-image:" + url,
   });
   expect((await uploads())[0].state).toBe("completed");
