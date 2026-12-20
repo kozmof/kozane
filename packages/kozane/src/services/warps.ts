@@ -1,6 +1,6 @@
 import { warps as service } from "@kozane/core/services";
 import type { DB, ServiceContext } from "../db/database.js";
-import { prepareWarpAction, type WarpActionRecording } from "../db/warp-actions.js";
+import { prepareWarpAction } from "../db/warp-actions.js";
 export const createInTx: typeof service.createInTx = service.createInTx;
 export const updateInTx: typeof service.updateInTx = service.updateInTx;
 export const removeInTx: typeof service.removeInTx = service.removeInTx;
@@ -9,7 +9,6 @@ export async function create(
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: WarpActionRecording,
 ): ReturnType<typeof service.create> {
   return (
     await prepareWarpAction({
@@ -17,7 +16,6 @@ export async function create(
       context,
       kind: "warps.create",
       input: { args: { namespaceId }, body },
-      recording,
     })()
   ).result;
 }
@@ -27,7 +25,6 @@ export async function update(
   namespaceId: string,
   warpId: string,
   body: Record<string, unknown>,
-  recording?: WarpActionRecording,
 ): ReturnType<typeof service.update> {
   return (
     await prepareWarpAction({
@@ -35,7 +32,6 @@ export async function update(
       context,
       kind: "warps.update",
       input: { args: { namespaceId, warpId }, body },
-      recording,
     })()
   ).result;
 }
@@ -44,7 +40,6 @@ export async function remove(
   context: ServiceContext,
   namespaceId: string,
   warpId: string,
-  recording?: WarpActionRecording,
 ): ReturnType<typeof service.remove> {
   return (
     await prepareWarpAction({
@@ -52,7 +47,6 @@ export async function remove(
       context,
       kind: "warps.remove",
       input: { args: { namespaceId, warpId } },
-      recording,
     })()
   ).result;
 }

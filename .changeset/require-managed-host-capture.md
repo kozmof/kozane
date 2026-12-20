@@ -23,3 +23,6 @@ reordering. These helpers and services require a bound action host.
 
 Remove optional recording arguments from partition creation, rename and removal.
 These helpers and services require a bound action host.
+
+Remove optional recording arguments from warp creation, position updates and
+removal. These helpers and services require a bound action host.

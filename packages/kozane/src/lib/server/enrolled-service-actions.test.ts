@@ -37,6 +37,11 @@ import {
   remove as removePartition,
 } from "../../services/partitions.js";
 import { create as createCard, update as updateCard } from "../../services/cards.js";
+import {
+  create as createWarp,
+  update as updateWarp,
+  remove as removeWarp,
+} from "../../services/warps.js";
 import { prepareServiceAction } from "../../db/service-actions.js";
 import { prepareExactTaskspaceCreationAction } from "../../db/taskspace-exact-creation-action.js";
 import { prepareTaskspaceLabelAction } from "../../db/taskspace-label-action.js";
@@ -810,6 +815,42 @@ it("protects exact-name image references and refuses changed bytes without publi
   expect(await captureHistoryWriterState(f.db as unknown as SourceDB)).toEqual(before);
   expect(await fs.readFile(join(f.root, entry.name), "utf8")).toBe("Changed image evidence");
   expect(complete).toHaveBeenCalledTimes(2);
+});
+
+it("captures warp services with original coordinates and configured limits through the native host", async () => {
+  const f = await fixture();
+  const ns = await createNamespace(f.db, context, { name: "Workspace" });
+  const limits = createServiceContext({ canvasWidth: 12000, canvasHeight: 9000 });
+  const created = await createWarp(f.db, limits, ns.id, { posX: 12345.6, posY: -40.6 });
+  expect(created).toEqual({ id: created.id, namespaceId: ns.id, posX: 12000, posY: 0 });
+  const body = { posX: 9000.4, posY: 7000.6 };
+  expect(await updateWarp(f.db, limits, ns.id, created.id, body)).toEqual({
+    id: created.id,
+    namespaceId: ns.id,
+    posX: 9000,
+    posY: 7001,
+  });
+  const [[rootId]] = await rows(f.db, sql`SELECT id FROM action WHERE kind='warps.update'`);
+  const history = await readActionHistoryRoot(f.db, String(rootId));
+  expect(history).not.toBeNull();
+  expect(history!.root.input).toEqual({ args: { namespaceId: ns.id, warpId: created.id }, body });
+  expect(history!.root.generated).toEqual({});
+  expect(await removeWarp(f.db, limits, ns.id, created.id)).toEqual({ ok: true });
+  expect(await rows(f.db, sql`SELECT id FROM warp`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT kind,contract_ver FROM action ORDER BY seq`)).toEqual([
+    ["namespaces.create", 3],
+    ["warps.create", 3],
+    ["warps.update", 3],
+    ["warps.remove", 3],
+  ]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT count(*) FROM local_asset_manifest WHERE owner_kind='effect-set' AND state='retained'
+        AND owner_id IN (SELECT id FROM action WHERE kind LIKE 'warps.%')`,
+    ),
+  ).toEqual([[3]]);
+  expect(await rows(f.db, sql`SELECT 1 FROM action_capture_scope`)).toEqual([]);
 });
 
 it("captures partition services and card reassignment through the native host", async () => {

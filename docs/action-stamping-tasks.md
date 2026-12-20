@@ -25,8 +25,8 @@ rejects capture overrides and requires the host for managed imports. Removing
 optional wrapper arguments and migrating their fixtures remain open.
 The label-only helpers, shared taskspace lifecycle services, kept-directory
 removal, managed creation, exact-name creation and managed removal now require a
-host and accept no recording argument. Namespace, layer and partition writes also
-require a host and accept no recording argument. Their portable and HTTP tests
+host and accept no recording argument. Namespace, layer, partition and warp writes
+also require a host and accept no recording argument. Their portable and HTTP tests
 and native claim, directory and recovery fixtures use production enrollment and
 capture.
 

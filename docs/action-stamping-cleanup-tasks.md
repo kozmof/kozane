@@ -239,6 +239,26 @@ until the final CI evidence is recorded.
   nine native-host integration and routing checks. Type checking, lint and
   whitespace checks passed. Browser runtime checks and full CI remain required
   by CL-09.
+
+  The tenth batch removes `recording?` and `WarpActionRecording` from warp
+  creation, position updates and removal. The helper and services require shared
+  host preparation. Portable and HTTP warp suites use production enrollment,
+  durable capture and materialization verification. They preserve rounding,
+  configured canvas limits, owned context and replay using destination limits
+  without changing the recorded coordinates. SQL refusal and identity collision
+  probes run inside captured transactions and verify the intended SQL errors.
+  Allocation failure checks use the explicit portable action API. A native-host
+  check verifies all three roots, original coordinates and retained manifests.
+  Other resource and CLI recording arguments remain open.
+
+  Evidence is in the [portable warp suite](../packages/kozane/src/db/api/warp-action.test.ts),
+  [warp creation checks](../packages/kozane/src/routes/[namespaceId]/api/warps/server.test.ts),
+  [warp movement and removal checks](../packages/kozane/src/routes/[namespaceId]/api/warps/[warpId]/server.test.ts)
+  and [native-host integration checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts).
+  Tenth-batch validation passed with 65 source checks, 47 Node WASM checks and
+  nine native-host integration and routing checks. Type checking, lint and
+  whitespace checks passed. Browser runtime checks and full CI remain required
+  by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -257,7 +277,7 @@ until the final CI evidence is recorded.
   CL-02 also migrates the portable taskspace label, lifecycle, kept-directory
   removal, managed creation, exact-name creation and managed removal suites,
   their HTTP checks and native claim, directory and recovery fixtures to
-  production capture. The namespace, layer and partition suites and their HTTP
+  production capture. The namespace, layer, partition and warp suites and their HTTP
   checks also use production capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
