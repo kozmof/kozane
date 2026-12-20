@@ -13,3 +13,7 @@ create, rename and remove services, kept-directory removal, managed creation,
 exact-name creation and managed removal.
 These writes require a bound action host, including on low-level unbound
 adapters. Portable integrations supply trusted capture through `@kozane/core/actions`.
+
+Remove optional recording arguments from namespace creation, rename, removal and
+default selection. These helpers and services require a bound action host.
+Preserve original capture-hook errors when native adapters normalize SQL failures.

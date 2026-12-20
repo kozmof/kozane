@@ -1058,11 +1058,12 @@ it("refuses service recording overrides before allocating shared identities or p
   const allocate = vi.fn(() => "allocated");
   const enter = vi.fn(async () => {});
   await expect(
-    createNamespace(
-      f.db,
+    prepareServiceAction({
+      db: f.db,
       context,
-      { name: "Explicit" },
-      {
+      kind: "namespaces.create",
+      input: { args: {}, body: { name: "Explicit" } },
+      recording: {
         id,
         bindings: createActionBindings({
           mode: "record",
@@ -1071,7 +1072,7 @@ it("refuses service recording overrides before allocating shared identities or p
         }),
         persistence: { enter, leave: vi.fn(async () => {}), complete: vi.fn(async () => {}) },
       },
-    ),
+    })(),
   ).rejects.toThrow("Managed service actions do not accept recording overrides");
   expect(allocate).not.toHaveBeenCalled();
   expect(enter).not.toHaveBeenCalled();

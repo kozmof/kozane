@@ -1,12 +1,11 @@
 import { namespaces as service } from "@kozane/core/services";
 import type { DB, ServiceContext } from "../db/database.js";
-import { prepareNamespaceAction, type NamespaceActionRecording } from "../db/namespace-actions.js";
+import { prepareNamespaceAction } from "../db/namespace-actions.js";
 
 export async function create(
   db: DB,
   context: ServiceContext,
   body: Record<string, unknown>,
-  recording?: NamespaceActionRecording,
 ): ReturnType<typeof service.create> {
   return (
     await prepareNamespaceAction({
@@ -14,7 +13,6 @@ export async function create(
       context,
       kind: "namespaces.create",
       input: { args: {}, body },
-      recording,
     })()
   ).result;
 }
@@ -24,7 +22,6 @@ export async function remove(
   db: DB,
   context: ServiceContext,
   namespaceId: string,
-  recording?: NamespaceActionRecording,
 ): ReturnType<typeof service.remove> {
   return (
     await prepareNamespaceAction({
@@ -32,7 +29,6 @@ export async function remove(
       context,
       kind: "namespaces.remove",
       input: { args: { namespaceId } },
-      recording,
     })()
   ).result;
 }
@@ -40,7 +36,6 @@ export async function setDefault(
   db: DB,
   context: ServiceContext,
   namespaceId: string,
-  recording?: NamespaceActionRecording,
 ): ReturnType<typeof service.setDefault> {
   return (
     await prepareNamespaceAction({
@@ -48,7 +43,6 @@ export async function setDefault(
       context,
       kind: "namespaces.setDefault",
       input: { args: { namespaceId } },
-      recording,
     })()
   ).result;
 }
@@ -59,7 +53,6 @@ export async function rename(
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: NamespaceActionRecording,
 ): ReturnType<typeof service.rename> {
   return (
     await prepareNamespaceAction({
@@ -67,7 +60,6 @@ export async function rename(
       context,
       kind: "namespaces.rename",
       input: { args: { namespaceId }, body },
-      recording,
     })()
   ).result;
 }

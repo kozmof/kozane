@@ -51,7 +51,10 @@ it("advances once per outer commit and for standalone writes, preserving read/ro
 
 import { composeWrite } from "../database.js";
 import { createServiceContext } from "../../services/context.js";
-import * as namespaces from "../../services/namespaces.js";
+// Legacy composition fixtures use core setup until CL-03 removes that boundary.
+import { namespaces } from "@kozane/core/services";
+import { create as createManagedNamespace } from "../../services/namespaces.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
 import { createInTx } from "../../services/cards.js";
 import { cardTable, layerTable, partitionTable } from "../schema.js";
 
@@ -96,4 +99,15 @@ it("keeps the revision unchanged when a composed service write rolls back", asyn
   ).rejects.toThrow("Partition not found in namespace");
   expect(nodeCommitRevision(db)).toEqual(before);
   expect(await db.select().from(cardTable)).toEqual([]);
+});
+
+it("counts a captured namespace root once after enrollment", async () => {
+  const db = await createTestDB(),
+    capture = bindCapturedServiceFixture(db);
+  await capture.initialize();
+  const before = nodeCommitRevision(db).revision;
+  await createManagedNamespace(db, createServiceContext(), { name: "Captured" });
+  expect(nodeCommitRevision(db).revision).toBe(before + 1);
+  expect(capture.groups).toHaveLength(1);
+  await capture.verify();
 });

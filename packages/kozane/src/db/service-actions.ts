@@ -266,7 +266,9 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
       schemaVersion,
       invocation: { id, kind, contractVersion: serviceRegistry.contractVersion, input: request },
       createContext: (actions, db) => ({ actions, db, value }),
-      ...persistence,
+      enter: persistence.enter && retainHookFailure(persistence.enter),
+      leave: persistence.leave && retainHookFailure(persistence.leave),
+      complete: persistence.complete && retainHookFailure(persistence.complete),
     });
   return async () => {
     const host = serviceActionHost(db);

@@ -351,10 +351,10 @@ unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces
 
 The outer rename, removal and default-selection methods in
 `services/namespaces.ts` use prepared version 3 roots through
-`db/namespace-actions.ts`. Preparation owns full namespace IDs, original input,
-context, bindings and recording hooks. These operations allocate no entity IDs
-or clocks. Read methods and transaction-bound variants retain their existing
-interfaces.
+`db/namespace-actions.ts`. Preparation owns full namespace IDs, original input
+and context. The methods require a bound action host and accept no recording
+argument. These operations allocate no entity IDs or clocks. Read methods and
+transaction-bound variants retain their existing interfaces.
 
 Renaming keeps trimming, name limits, duplicate names and the complete reply.
 Default selection retains the requested full ID and records repeated selections.
@@ -367,18 +367,20 @@ destination rows while retaining the recorded invocation.
 
 The portable namespace suite covers all three outer methods, exact retained
 rows, full-ID replay after reversed reads, owned requests, unchanged values,
-missing targets and SQL, capture-hook, publication and deferred commit rollback
+missing targets and SQL, capture-hook, publication and commit rollback
 with fresh attempts on native and Node WASM. It remains required in browser CI.
-Unenrolled calls use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md). The CLI namespace deletion
+The fixtures use production enrollment, capture and materialization verification.
+Managed enrolled workspaces use [production capture](action-stamping-production-routing.md). The CLI namespace deletion
 workflow continues to own its separate image callbacks and post-commit cleanup.
 
 ## HTTP namespace creation
 
 The namespace creation endpoint uses `services/namespaces.ts` and
 `db/namespace-actions.ts` to prepare one version 3 `namespaces.create` root.
-The shared service boundary owns the original body, database, context, binding
-provider and capture hooks before execution. Its invocation uses empty routing
-arguments. The complete service result remains the HTTP reply.
+Preparation owns the original body, database and context. Execution requires a
+bound action host and uses its capture hooks. The helper and service accept no
+recording argument. Its invocation uses empty routing arguments. The complete
+service result remains the HTTP reply.
 
 Creation binds three distinct entity IDs for the namespace, default partition
 and default layer. All three rows commit with capture publication in the same
@@ -391,15 +393,17 @@ preserves unrelated shared rows, exact historical timestamps and local authoriti
 Native and Node WASM tests cover populated workspaces and workspaces without
 namespaces, original input ownership, getter reads, bound-ID replay, absent replay
 bindings, identity collisions and SQL failure at each insert. Allocation,
-publication and deferred commit failures restore earlier inserts and local work.
+publication and commit failures restore earlier inserts and local work.
 Fresh attempts use new binding providers. Capture-hook errors retain their
 identity. Namespace identity conflicts do not receive duplicate-name wording.
 Native endpoint tests separately verify captured requests, all three IDs,
 complete replies, duplicate names, invalid input and ordinary requests.
 
-The portable suite is required in browser CI. Schema and contracts remain
-unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md). Other namespace service aliases retain their existing
-boundaries, and namespace listing and lookup remain reads.
+Portable and HTTP fixtures use production enrollment and durable capture. The
+portable suite is required in browser CI. Schema and contracts remain unchanged.
+Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+Portable integrations supply trusted capture through `@kozane/core/actions`.
+Namespace listing and lookup remain reads.
 
 ## HTTP card positions, assignments and stacking
 

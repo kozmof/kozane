@@ -181,6 +181,26 @@ until the final CI evidence is recorded.
   directory, recovery and endpoint checks, 12 Node WASM checks and nine native-host
   integration and routing checks. Type checking, lint and whitespace checks
   passed. Browser runtime checks and full CI remain required by CL-09.
+
+  The seventh batch removes `recording?` and `NamespaceActionRecording` from
+  namespace creation, rename, removal and default selection. The helper and
+  services require shared host preparation. Portable and HTTP namespace suites
+  now use production enrollment, durable capture and materialization verification.
+  Allocation and identity collision checks use the explicit portable action API.
+  Replay preserves each destination's existing local metadata. Managed service
+  execution preserves original capture-hook errors when native adapters would
+  otherwise normalize SQL-shaped errors into domain conflicts.
+  Other resource and CLI recording arguments remain open.
+
+  Evidence is in the [portable namespace suite](../packages/kozane/src/db/api/namespace-action.test.ts),
+  [HTTP creation checks](../packages/kozane/src/routes/api/namespaces/server.test.ts),
+  [namespace service checks](../packages/kozane/src/services/namespaces.test.ts)
+  and [commit revision checks](../packages/kozane/src/db/internal/commit-revision.test.ts).
+  Seventh-batch validation passed with 87 source checks, 70 Node WASM checks and
+  ten native-host integration and routing checks. The source checks include three
+  capture-error compatibility checks for shared service preparation. Type checking,
+  lint and whitespace checks passed. Browser runtime checks and full CI remain
+  required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -199,7 +219,8 @@ until the final CI evidence is recorded.
   CL-02 also migrates the portable taskspace label, lifecycle, kept-directory
   removal, managed creation, exact-name creation and managed removal suites,
   their HTTP checks and native claim, directory and recovery fixtures to
-  production capture.
+  production capture. Namespace creation and administration suites and their
+  HTTP checks also use production capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.
