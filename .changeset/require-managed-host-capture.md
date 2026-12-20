@@ -17,3 +17,6 @@ adapters. Portable integrations supply trusted capture through `@kozane/core/act
 Remove optional recording arguments from namespace creation, rename, removal and
 default selection. These helpers and services require a bound action host.
 Preserve original capture-hook errors when native adapters normalize SQL failures.
+
+Remove optional recording arguments from layer creation, rename, removal and
+reordering. These helpers and services require a bound action host.

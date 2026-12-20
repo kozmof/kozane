@@ -145,8 +145,8 @@ The layer HTTP endpoints use `services/layers.ts` and
 in `db/service-actions.ts` serves the HTTP resource adapters.
 Creation, rename, removal and reordering dispatch their existing `layers.*` kinds with
 the original body and full route IDs. Preparation owns database routing,
-context, input arrays, binding providers and capture hooks before execution.
-Service results remain the HTTP replies.
+context and input arrays. Helpers and services require a bound action host and
+accept no recording argument. Service results remain the HTTP replies.
 
 Creation binds its layer ID and appends above the namespace's current maximum
 position. Rename preserves trimming and duplicate-name errors. Removal refuses
@@ -160,16 +160,18 @@ the final rows do not change.
 The application boundary restores duplicate-name wording after rollback only
 when the layer handler failed with a matching unique constraint. Capture-hook
 failures retain their original identity through adapter normalization. A failed
-rollback retains its unavailable-connection error. SQL, capture, entity allocation
-and deferred commit failures roll back shared changes and publication together.
-Each retry requires fresh bindings.
+rollback retains its unavailable-connection error. SQL, capture and commit failures
+roll back shared changes and publication together. Portable allocation failure
+checks use `@kozane/core/actions` with trusted capture. Each retry requires fresh
+bindings.
 
 Native and Node WASM tests cover all four operations, shared replay, no-change
 history, exact timestamps, local authorities, owned preparation and failure
 rollback. The portable suite is required in browser CI. Separate endpoint tests
-exercise trusted recording hooks and the existing response and error contracts.
-Request body fields cannot supply recording hooks. Unenrolled requests use UUIDv7
-roots and in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+exercise captured requests and the existing response and error contracts.
+Portable and HTTP fixtures use production enrollment, durable capture and
+materialization verification. Request body fields cannot supply recording hooks.
+Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP partition writes
 

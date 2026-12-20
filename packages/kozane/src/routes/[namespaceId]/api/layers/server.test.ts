@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createActionBindings } from "@kozane/core/actions";
-import * as layerService from "../../../../services/layers.js";
-import type { LayerActionRecording } from "../../../../db/layer-actions.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../core/src/database.js";
-import { installCapturePrototype } from "../../../../test-utils/action-capture.js";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../test-utils/service-action-capture.js";
 import { addLayer, getAllLayers } from "$db/api/layer.js";
 import { addNamespace } from "$db/api/namespace.js";
 import type { DB } from "$db/tx.js";
@@ -32,60 +29,45 @@ async function setup() {
   const db = await createTestDB();
   const namespaceId = await addNamespace({ db, name: "Namespace" });
   await addLayer({ db, namespaceId, name: "Base", isDefault: true });
-  return { db, namespaceId };
+  const history = bindCapturedServiceFixture(db);
+  return { db, namespaceId, history };
 }
 
 it.each(["create", "reorder"] as const)(
-  "records the actual HTTP %s request through trusted service hooks",
+  "records the actual HTTP %s request through the bound host",
   async (operation) => {
-    const { db, namespaceId } = await setup();
+    const { db, namespaceId, history } = await setup();
     const { id: draft } = await addLayer({ db, namespaceId, name: "Draft" });
     const [base] = await getAllLayers({ db, namespaceId });
-    const history = await installCapturePrototype(db as unknown as SourceDB),
-      hooks = history.hooks("http-layer");
-    const recording: LayerActionRecording = {
-      id: "http-layer-root",
-      bindings: createActionBindings({
-        mode: "record",
-        allocateId: () => "http-created-layer",
-        now: () => {
-          throw Error("Unexpected clock");
-        },
-      }),
-      persistence: {
-        enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-        leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-        complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-      },
-    };
-    if (operation === "create") {
-      const original = layerService.create;
-      vi.spyOn(layerService, "create").mockImplementation((db, context, namespaceId, body) =>
-        original(db, context, namespaceId, body, recording),
-      );
-    } else {
-      const original = layerService.reorder;
-      vi.spyOn(layerService, "reorder").mockImplementation((db, context, namespaceId, body) =>
-        original(db, context, namespaceId, body, recording),
-      );
-    }
     const body = operation === "create" ? { name: "  Recorded  " } : { layerIds: [draft, base.id] };
     const response = await (operation === "create" ? POST : PATCH)(
       event(db, namespaceId, jsonRequest(body)),
     );
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject(
+    const reply = await response.json();
+    expect(reply).toMatchObject(
       operation === "create"
-        ? { id: "http-created-layer", name: "Recorded", position: 2, isDefault: false }
+        ? { id: reply.id, name: "Recorded", position: 2, isDefault: false }
         : { ok: true },
     );
-    expect(await history.runs()).toHaveLength(1);
+    expect(history.groups).toHaveLength(1);
+    const group = history.groups[0];
+    expect(group.invocation).toEqual({
+      id: group.invocation.id,
+      kind: `layers.${operation}`,
+      contractVersion: 3,
+      input: { args: { namespaceId }, body },
+    });
+    expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+    expect(Object.values(group.generated)).toEqual(
+      operation === "create" ? [{ type: "entity-id", value: reply.id }] : [],
+    );
     await history.verify();
   },
 );
 
-it("keeps request-supplied recording fields in the body without enabling capture", async () => {
-  const { db, namespaceId } = await setup();
+it("captures requests without taking recording options from body fields", async () => {
+  const { db, namespaceId, history } = await setup();
   const response = await POST(
     event(
       db,
@@ -93,9 +75,13 @@ it("keeps request-supplied recording fields in the body without enabling capture
       jsonRequest({ name: "Ordinary", recording: { id: "untrusted" }, contractVersion: 99 }),
     ),
   );
-  expect((await response.json()).id).toMatch(
-    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-  );
+  const reply = await response.json();
+  expect(reply.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(history.groups).toHaveLength(1);
+  const group = history.groups[0];
+  expect(group.invocation.id).not.toBe("untrusted");
+  expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+  await history.verify();
 });
 
 describe("POST /[namespaceId]/api/layers", () => {

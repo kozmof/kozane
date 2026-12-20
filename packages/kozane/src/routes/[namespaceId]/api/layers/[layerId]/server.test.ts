@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createActionBindings } from "@kozane/core/actions";
-import * as layerService from "../../../../../services/layers.js";
-import type { LayerActionRecording } from "../../../../../db/layer-actions.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../../core/src/database.js";
-import { installCapturePrototype } from "../../../../../test-utils/action-capture.js";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../../test-utils/service-action-capture.js";
 import { addPartition } from "$db/api/partition.js";
 import { addCard, getCard } from "$db/api/card.js";
 import { addLayer, getAllLayers } from "$db/api/layer.js";
@@ -41,45 +38,15 @@ async function setup() {
   });
   const { id: layerId } = await addLayer({ db, namespaceId, name: "Draft" });
   const partitionId = await addPartition({ db, namespaceId, name: "General", isDefault: true });
-  return { db, namespaceId, defaultLayerId, layerId, partitionId };
+  const history = bindCapturedServiceFixture(db);
+  return { db, namespaceId, defaultLayerId, layerId, partitionId, history };
 }
 
 it.each(["rename", "remove"] as const)(
-  "records the actual HTTP %s request through trusted service hooks",
+  "records the actual HTTP %s request through the bound host",
   async (operation) => {
-    const { db, namespaceId, layerId, defaultLayerId, partitionId } = await setup();
+    const { db, namespaceId, layerId, defaultLayerId, partitionId, history } = await setup();
     const cardId = await addCard({ db, partitionId, layerId, content: "Keep me" });
-    const history = await installCapturePrototype(db as unknown as SourceDB),
-      hooks = history.hooks("http-layer");
-    const recording: LayerActionRecording = {
-      id: "http-layer-root",
-      bindings: createActionBindings({
-        mode: "record",
-        allocateId: () => {
-          throw Error("Unexpected identity");
-        },
-        now: () => {
-          throw Error("Unexpected clock");
-        },
-      }),
-      persistence: {
-        enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-        leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-        complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-      },
-    };
-    if (operation === "rename") {
-      const original = layerService.rename;
-      vi.spyOn(layerService, "rename").mockImplementation(
-        (db, context, namespaceId, layerId, body) =>
-          original(db, context, namespaceId, layerId, body, recording),
-      );
-    } else {
-      const original = layerService.remove;
-      vi.spyOn(layerService, "remove").mockImplementation((db, context, namespaceId, layerId) =>
-        original(db, context, namespaceId, layerId, recording),
-      );
-    }
     const response = await (operation === "rename" ? PATCH : DELETE)(
       event(db, namespaceId, layerId, jsonRequest({ name: "  Recorded  " })),
     );
@@ -89,7 +56,19 @@ it.each(["rename", "remove"] as const)(
         ? { ok: true }
         : { ok: true, defaultLayerId, stacking: [{ cardId, zIndex: 1 }] },
     );
-    expect(await history.runs()).toHaveLength(1);
+    expect(history.groups).toHaveLength(1);
+    const group = history.groups[0];
+    expect(group.invocation).toEqual({
+      id: group.invocation.id,
+      kind: `layers.${operation}`,
+      contractVersion: 3,
+      input:
+        operation === "rename"
+          ? { args: { namespaceId, layerId }, body: { name: "  Recorded  " } }
+          : { args: { namespaceId, layerId } },
+    });
+    expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+    expect(group.generated).toEqual({});
     await history.verify();
   },
 );

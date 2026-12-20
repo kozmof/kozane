@@ -1,13 +1,12 @@
 import { layers as service } from "@kozane/core/services";
 import type { DB, ServiceContext } from "../db/database.js";
-import { prepareLayerAction, type LayerActionRecording } from "../db/layer-actions.js";
+import { prepareLayerAction } from "../db/layer-actions.js";
 
 export async function create(
   db: DB,
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: LayerActionRecording,
 ): ReturnType<typeof service.create> {
   return (
     await prepareLayerAction({
@@ -15,7 +14,6 @@ export async function create(
       context,
       kind: "layers.create",
       input: { args: { namespaceId }, body },
-      recording,
     })()
   ).result;
 }
@@ -25,7 +23,6 @@ export async function rename(
   namespaceId: string,
   layerId: string,
   body: Record<string, unknown>,
-  recording?: LayerActionRecording,
 ): ReturnType<typeof service.rename> {
   return (
     await prepareLayerAction({
@@ -33,7 +30,6 @@ export async function rename(
       context,
       kind: "layers.rename",
       input: { args: { namespaceId, layerId }, body },
-      recording,
     })()
   ).result;
 }
@@ -42,7 +38,6 @@ export async function remove(
   context: ServiceContext,
   namespaceId: string,
   layerId: string,
-  recording?: LayerActionRecording,
 ): ReturnType<typeof service.remove> {
   return (
     await prepareLayerAction({
@@ -50,7 +45,6 @@ export async function remove(
       context,
       kind: "layers.remove",
       input: { args: { namespaceId, layerId } },
-      recording,
     })()
   ).result;
 }
@@ -60,7 +54,6 @@ export async function reorder(
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: LayerActionRecording,
 ): ReturnType<typeof service.reorder> {
   return (
     await prepareLayerAction({
@@ -68,7 +61,6 @@ export async function reorder(
       context,
       kind: "layers.reorder",
       input: { args: { namespaceId }, body },
-      recording,
     })()
   ).result;
 }

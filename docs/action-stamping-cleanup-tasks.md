@@ -201,6 +201,24 @@ until the final CI evidence is recorded.
   capture-error compatibility checks for shared service preparation. Type checking,
   lint and whitespace checks passed. Browser runtime checks and full CI remain
   required by CL-09.
+
+  The eighth batch removes `recording?` and `LayerActionRecording` from layer
+  creation, rename, removal and reordering. The helper and services require
+  shared host preparation. Portable and HTTP layer suites use production
+  enrollment, durable capture and materialization verification. They preserve
+  default-layer protection, duplicate-name errors, card movement and stacking
+  replies, exact timestamps and SQL update effects for unchanged values.
+  Allocation failure checks use the explicit portable action API. SQL, capture,
+  publication and rejected commit checks restore shared rows, local metadata and
+  durable capture state. Other resource and CLI recording arguments remain open.
+
+  Evidence is in the [portable layer suite](../packages/kozane/src/db/api/layer-action.test.ts),
+  [layer creation and ordering checks](../packages/kozane/src/routes/[namespaceId]/api/layers/server.test.ts)
+  and [layer rename and removal checks](../packages/kozane/src/routes/[namespaceId]/api/layers/[layerId]/server.test.ts).
+  Eighth-batch validation passed with 81 source checks, 62 Node WASM checks and
+  nine native-host integration and routing checks. Type checking, lint and
+  whitespace checks passed. Browser runtime checks and full CI remain required
+  by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -219,8 +237,8 @@ until the final CI evidence is recorded.
   CL-02 also migrates the portable taskspace label, lifecycle, kept-directory
   removal, managed creation, exact-name creation and managed removal suites,
   their HTTP checks and native claim, directory and recovery fixtures to
-  production capture. Namespace creation and administration suites and their
-  HTTP checks also use production capture.
+  production capture. The namespace and layer suites and their HTTP checks also
+  use production capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.
