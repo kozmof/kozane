@@ -259,6 +259,26 @@ until the final CI evidence is recorded.
   nine native-host integration and routing checks. Type checking, lint and
   whitespace checks passed. Browser runtime checks and full CI remain required
   by CL-09.
+
+  The eleventh batch removes `recording?` and `InventoryActionRecording` from
+  inventory creation, updates, removal, stow and take. The helper and services
+  require shared host preparation. Portable and HTTP inventory suites use
+  production enrollment, durable capture and materialization verification.
+  They preserve slot planning, displaced cards, glue cleanup, timestamp values,
+  canvas limits and no-effect same-slot stow history. SQL refusal checks verify
+  the intended trigger errors and complete rollback. Allocation failure checks
+  use the explicit portable action API. A native-host check verifies all five
+  roots, stored card release, retained timestamps and effect-set manifests.
+  Standalone inventory repair remains for CL-03. Other resource and CLI recording
+  arguments remain open.
+
+  Evidence is in the [portable inventory suite](../packages/kozane/src/db/api/inventory-action.test.ts),
+  [inventory endpoint checks](../packages/kozane/src/routes/[namespaceId]/api/inventories/server.test.ts)
+  and [native-host integration checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts).
+  Eleventh-batch validation passed with 92 source checks, 77 Node WASM checks and
+  nine native-host integration and routing checks. Type checking, lint and
+  whitespace checks passed. Browser runtime checks and full CI remain required
+  by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -277,8 +297,8 @@ until the final CI evidence is recorded.
   CL-02 also migrates the portable taskspace label, lifecycle, kept-directory
   removal, managed creation, exact-name creation and managed removal suites,
   their HTTP checks and native claim, directory and recovery fixtures to
-  production capture. The namespace, layer, partition and warp suites and their HTTP
-  checks also use production capture.
+  production capture. The namespace, layer, partition, warp and inventory suites
+  and their HTTP checks also use production capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.

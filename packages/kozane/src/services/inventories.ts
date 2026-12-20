@@ -1,6 +1,6 @@
 import { inventories as service } from "@kozane/core/services";
 import type { DB, ServiceContext } from "../db/database.js";
-import { prepareInventoryAction, type InventoryActionRecording } from "../db/inventory-actions.js";
+import { prepareInventoryAction } from "../db/inventory-actions.js";
 export const createInTx: typeof service.createInTx = service.createInTx;
 export const updateInTx: typeof service.updateInTx = service.updateInTx;
 export const removeInTx: typeof service.removeInTx = service.removeInTx;
@@ -11,7 +11,6 @@ export async function create(
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: InventoryActionRecording,
 ): ReturnType<typeof service.create> {
   return (
     await prepareInventoryAction({
@@ -19,7 +18,6 @@ export async function create(
       context,
       kind: "inventories.create",
       input: { args: { namespaceId }, body },
-      recording,
     })()
   ).result;
 }
@@ -29,7 +27,6 @@ export async function update(
   namespaceId: string,
   inventoryId: string,
   body: Record<string, unknown>,
-  recording?: InventoryActionRecording,
 ): ReturnType<typeof service.update> {
   return (
     await prepareInventoryAction({
@@ -37,7 +34,6 @@ export async function update(
       context,
       kind: "inventories.update",
       input: { args: { namespaceId, inventoryId }, body },
-      recording,
     })()
   ).result;
 }
@@ -46,7 +42,6 @@ export async function remove(
   context: ServiceContext,
   namespaceId: string,
   inventoryId: string,
-  recording?: InventoryActionRecording,
 ): ReturnType<typeof service.remove> {
   return (
     await prepareInventoryAction({
@@ -54,7 +49,6 @@ export async function remove(
       context,
       kind: "inventories.remove",
       input: { args: { namespaceId, inventoryId } },
-      recording,
     })()
   ).result;
 }
@@ -64,7 +58,6 @@ export async function stow(
   namespaceId: string,
   inventoryId: string,
   body: Record<string, unknown>,
-  recording?: InventoryActionRecording,
 ): ReturnType<typeof service.stow> {
   return (
     await prepareInventoryAction({
@@ -72,7 +65,6 @@ export async function stow(
       context,
       kind: "inventories.stow",
       input: { args: { namespaceId, inventoryId }, body },
-      recording,
     })()
   ).result;
 }
@@ -81,7 +73,6 @@ export async function take(
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: InventoryActionRecording,
 ): ReturnType<typeof service.take> {
   return (
     await prepareInventoryAction({
@@ -89,7 +80,6 @@ export async function take(
       context,
       kind: "inventories.take",
       input: { args: { namespaceId }, body },
-      recording,
     })()
   ).result;
 }

@@ -37,6 +37,7 @@ import {
   remove as removePartition,
 } from "../../services/partitions.js";
 import { create as createCard, update as updateCard } from "../../services/cards.js";
+import * as inventories from "../../services/inventories.js";
 import {
   create as createWarp,
   update as updateWarp,
@@ -815,6 +816,102 @@ it("protects exact-name image references and refuses changed bytes without publi
   expect(await captureHistoryWriterState(f.db as unknown as SourceDB)).toEqual(before);
   expect(await fs.readFile(join(f.root, entry.name), "utf8")).toBe("Changed image evidence");
   expect(complete).toHaveBeenCalledTimes(2);
+});
+
+it("captures inventory services and card storage through the native host", async () => {
+  const f = await fixture();
+  const ns = await createNamespace(f.db, context, { name: "Workspace" });
+  const [[partitionId]] = await rows(
+    f.db,
+    sql`SELECT id FROM partition WHERE namespace_id=${ns.id}`,
+  );
+  const first = await createCard(f.db, context, ns.id, {
+    partitionId,
+    content: "First",
+    posX: 40,
+    posY: 80,
+  });
+  const second = await createCard(f.db, context, ns.id, {
+    partitionId,
+    content: "Second",
+    posX: 60,
+    posY: 100,
+  });
+  const timestamps = () =>
+    rows(
+      f.db,
+      sql`SELECT id,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+    );
+  const before = await timestamps();
+  const limits = createServiceContext({ canvasWidth: 12000, canvasHeight: 9000 });
+  const tray = await inventories.create(f.db, limits, ns.id, {
+    name: " Tools ",
+    posX: 12345.6,
+    posY: -40.6,
+  });
+  expect(tray).toEqual({ id: tray.id, namespaceId: ns.id, name: "Tools", posX: 12000, posY: 0 });
+  expect(
+    await inventories.update(f.db, limits, ns.id, tray.id, {
+      name: " Later ",
+      posX: 9000.4,
+      posY: 7000.6,
+    }),
+  ).toEqual({ id: tray.id, namespaceId: ns.id, name: "Later", posX: 9000, posY: 7001 });
+  const body = { cardIds: [first.id, second.id], slot: 0 };
+  expect(await inventories.stow(f.db, limits, ns.id, tray.id, body)).toEqual({
+    placements: [
+      { cardId: first.id, inventoryId: tray.id, slot: 0 },
+      { cardId: second.id, inventoryId: tray.id, slot: 1 },
+    ],
+    clearedCardIds: [first.id, second.id],
+  });
+  const [[rootId]] = await rows(f.db, sql`SELECT id FROM action WHERE kind='inventories.stow'`);
+  const history = await readActionHistoryRoot(f.db, String(rootId));
+  expect(history).not.toBeNull();
+  expect(history!.root.input).toEqual({ args: { namespaceId: ns.id, inventoryId: tray.id }, body });
+  expect(history!.root.generated).toEqual({});
+  expect(
+    await inventories.take(f.db, limits, ns.id, {
+      cards: [{ cardId: first.id, posX: 12345.6, posY: -40.6 }],
+    }),
+  ).toEqual({ cards: [{ cardId: first.id, posX: 12000, posY: 0 }] });
+  expect(await inventories.remove(f.db, limits, ns.id, tray.id)).toEqual({
+    releasedCardIds: [second.id],
+  });
+  expect(await timestamps()).toEqual(before);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT inventory_id,inventory_slot,pos_x,pos_y FROM card WHERE id=${first.id}`,
+    ),
+  ).toEqual([[null, null, 12000, 0]]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT inventory_id,inventory_slot,pos_x,pos_y FROM card WHERE id=${second.id}`,
+    ),
+  ).toEqual([[null, null, 60, 100]]);
+  expect(await rows(f.db, sql`SELECT id FROM inventory`)).toEqual([]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT kind,contract_ver FROM action WHERE kind LIKE 'inventories.%' ORDER BY seq`,
+    ),
+  ).toEqual([
+    ["inventories.create", 3],
+    ["inventories.update", 3],
+    ["inventories.stow", 3],
+    ["inventories.take", 3],
+    ["inventories.remove", 3],
+  ]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT count(*) FROM local_asset_manifest WHERE owner_kind='effect-set' AND state='retained'
+      AND owner_id IN (SELECT id FROM action WHERE kind LIKE 'inventories.%')`,
+    ),
+  ).toEqual([[5]]);
+  expect(await rows(f.db, sql`SELECT 1 FROM action_capture_scope`)).toEqual([]);
 });
 
 it("captures warp services with original coordinates and configured limits through the native host", async () => {

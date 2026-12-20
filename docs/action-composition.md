@@ -255,11 +255,12 @@ The inventory HTTP endpoints use `services/inventories.ts` and
 the existing `inventories.create`, `inventories.update`, `inventories.remove`,
 `inventories.stow` and `inventories.take` kinds through shared service preparation.
 The original body, nested card arrays and full route IDs remain in the invocation.
-Preparation owns those inputs, database routing, context, bindings and capture
-hooks before entry. Service results remain the HTTP replies.
+Preparation owns those inputs, database routing and context. Helpers and services
+require a bound action host and accept no recording argument. Service results
+remain the HTTP replies.
 
-Creation binds one inventory ID. Unenrolled calls use UUIDv7 IDs and retain
-creation-based ordering. Names keep their existing trimming and length checks.
+Creation binds one UUIDv7 inventory ID and retains creation-based ordering.
+Names keep their existing trimming and length checks.
 Empty and duplicate inventory names remain valid. Creation and updates return
 the whole stored inventory row. Position changes keep configured canvas limits
 and whole-pixel rounding. Version 3 replay applies the destination service context
@@ -283,12 +284,17 @@ wording reserved for layers and partitions.
 
 Native and Node WASM tests cover all five operations, full-ID replay, destination
 context, owned nested inputs and hooks, getter reads, exact historical rows,
-local metadata, no-change history and rollback with fresh attempts. Separate
-endpoint tests verify actual captured requests, replies and HTTP errors. Existing
-resource and storage suites verify the shared preparation change. The portable
-suite is required in browser CI. Request bodies do not select recording hooks.
-Schema and contracts remain unchanged. Unenrolled requests use in-memory groups.
-Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+local metadata, no-change history and rollback with fresh attempts. Allocation
+failure checks use the explicit portable action API. Portable and HTTP fixtures
+use production enrollment, durable capture and materialization verification.
+Native-host checks cover all five roots, card storage and release, clamping,
+retained timestamps and effect-set manifests. Separate endpoint tests verify
+captured requests, replies and HTTP errors. The portable suite is required in
+browser CI. Request bodies do not select recording hooks. Schema and contracts
+remain unchanged. Managed enrolled workspaces use
+[production capture](action-stamping-production-routing.md). Portable integrations
+supply trusted capture through `@kozane/core/actions`. Standalone inventory repair
+remains for CL-03.
 
 ## HTTP glue writes
 

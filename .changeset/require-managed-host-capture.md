@@ -26,3 +26,6 @@ These helpers and services require a bound action host.
 
 Remove optional recording arguments from warp creation, position updates and
 removal. These helpers and services require a bound action host.
+
+Remove optional recording arguments from inventory creation, updates, removal,
+stowing and taking cards. These helpers and services require a bound action host.

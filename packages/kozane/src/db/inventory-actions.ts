@@ -1,12 +1,7 @@
 /** Prepare HTTP inventory writes through the shared service action boundary. */
-import {
-  prepareServiceAction,
-  type ServiceActionRecording,
-  type ServiceActionResults,
-} from "./service-actions.js";
+import { prepareHostedServiceAction, type ServiceActionResults } from "./service-actions.js";
 import type { DB, ServiceContext } from "./database.js";
 
-export type InventoryActionRecording = ServiceActionRecording;
 type InventoryActionKind = Extract<keyof ServiceActionResults, `inventories.${string}`>;
 
 export function prepareInventoryAction<K extends InventoryActionKind>(options: {
@@ -14,9 +9,8 @@ export function prepareInventoryAction<K extends InventoryActionKind>(options: {
   readonly context: ServiceContext;
   readonly kind: K;
   readonly input: unknown;
-  readonly recording?: InventoryActionRecording;
-}): ReturnType<typeof prepareServiceAction<K>> {
-  const { db, context, kind, input, recording } = options;
+}): ReturnType<typeof prepareHostedServiceAction<K>> {
+  const { db, context, kind, input } = options;
   if (
     ![
       "inventories.create",
@@ -27,5 +21,5 @@ export function prepareInventoryAction<K extends InventoryActionKind>(options: {
     ].includes(kind)
   )
     throw Error("Invalid inventory action kind");
-  return prepareServiceAction({ db, context, kind, input, recording });
+  return prepareHostedServiceAction({ db, context, kind, input });
 }

@@ -5,21 +5,28 @@ import {
   createActionBindings,
   createServiceActionRegistryV3,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  runActionGroup,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext } from "@kozane/core/database";
-import { createTestDB } from "../../test-utils/db.js";
 import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+  createServiceContext,
+  createDatabaseAdapter,
+  withTx,
+  withReadTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
+import { migrations } from "@kozane/core/migrations";
+import { createTestDB } from "../../test-utils/db.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
-import { prepareInventoryAction, type InventoryActionRecording } from "../inventory-actions.js";
+import { prepareInventoryAction } from "../inventory-actions.js";
 import * as service from "../../services/inventories.js";
 
 const value = createServiceContext({ canvasWidth: 12000, canvasHeight: 9000 });
@@ -53,6 +60,21 @@ const cases = [
 ] as const;
 type Case = { kind: (typeof cases)[number]["kind"]; input: unknown };
 afterEach(() => vi.restoreAllMocks());
+async function expectSqlRefusal(attempt: Promise<unknown>, message: string) {
+  const failure = await attempt.then(
+    () => undefined,
+    (cause: unknown) => cause,
+  );
+  expect(failure).toBeInstanceOf(Error);
+  const messages: string[] = [];
+  const seen = new Set<unknown>();
+  for (let cause = failure; cause instanceof Error && !seen.has(cause); ) {
+    seen.add(cause);
+    messages.push(cause.message);
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  expect(messages.join("\n")).toContain(message);
+}
 function registry() {
   const recover = async () => {
     throw Error("Unexpected file recovery");
@@ -97,34 +119,20 @@ async function fixture(captured = true) {
   await db.run(sql`INSERT INTO glue VALUES('pair')`);
   await db.run(sql`INSERT INTO glue_rel VALUES('pair','incoming'),('pair','sibling')`);
   await db.run(sql`INSERT INTO warp(id,namespace_id,pos_x,pos_y) VALUES('warp','n',1,2)`);
-  const history = captured ? await installCapturePrototype(source) : undefined,
-    allocate = vi.fn(() => "created-inventory"),
-    now = vi.fn(() => {
-      throw Error("Inventory writes must not allocate clocks");
-    });
-  const persistence = (run = "inventory"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(run);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): InventoryActionRecording => ({
-    id: "inventory-root",
-    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-    persistence: persistence(),
-  });
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  const persistence = (id = "inventory-replay") => history!.persistence(id);
   const options = (test: Case) => ({
     db,
     context: value,
     ...test,
-    recording: captured ? recording() : undefined,
   });
   const run = (test: Case) => prepareInventoryAction(options(test))();
   const local = async () => {
     const result: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      // Capture advances materialization. Full rollback snapshots retain these rows.
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -141,10 +149,10 @@ async function fixture(captured = true) {
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
-  return { db, source, history, allocate, now, persistence, recording, options, run, local, state };
+  return { db, source, history, persistence, options, run, local, state };
 }
 it.each(cases)(
   "records one $kind root and preserves exact retained card fields and local authorities",
@@ -154,31 +162,30 @@ it.each(cases)(
       { group, result } = await f.run(test),
       after = await f.state();
     expect(group.invocation).toEqual({
-      id: "inventory-root",
+      id: group.invocation.id,
       kind: test.kind,
       contractVersion: 3,
       input: test.input,
     });
+    expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
     expect(group.executions).toHaveLength(1);
     expect(group.result).toEqual(result);
     expect(after.local).toEqual(before.local);
-    expect(f.now).not.toHaveBeenCalled();
     if (test.kind === "inventories.create") {
+      const created = result as { id: string };
+      expect(created.id).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      );
       expect(result).toEqual({
-        id: "created-inventory",
+        id: created.id,
         namespaceId: "n",
         name: "Tools",
         posX: 12000,
         posY: 0,
       });
-      expect(Object.values(group.generated)).toEqual([
-        { type: "entity-id", value: "created-inventory" },
-      ]);
-      expect(f.allocate).toHaveBeenCalledTimes(1);
+      expect(Object.values(group.generated)).toEqual([{ type: "entity-id", value: created.id }]);
       expect(
-        after.rows.filter(
-          (row) => !(row.table === "inventory" && row.row.id[1] === "created-inventory"),
-        ),
+        after.rows.filter((row) => !(row.table === "inventory" && row.row.id[1] === created.id)),
       ).toEqual(before.rows);
     } else if (test.kind === "inventories.update") {
       expect(result).toEqual({
@@ -264,7 +271,6 @@ it.each(cases)(
     }
     if (test.kind !== "inventories.create") {
       expect(group.generated).toEqual({});
-      expect(f.allocate).not.toHaveBeenCalled();
     }
     await f.history!.verify();
   },
@@ -279,7 +285,7 @@ it.each(cases)(
     await target.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
     await withActionReplayTransaction(target.db, (session) =>
       session.replay({
-        schemaVersion: 39,
+        schemaVersion: migrations.at(-1)!.idx,
         registry: registry(),
         invocation: group.invocation,
         bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -289,8 +295,6 @@ it.each(cases)(
     );
     expect((await target.state()).rows).toEqual((await origin.state()).rows);
     expect(await target.local()).toEqual(local);
-    expect(target.allocate).not.toHaveBeenCalled();
-    expect(target.now).not.toHaveBeenCalled();
     await target.history!.verify();
   },
 );
@@ -301,7 +305,7 @@ it("keeps destination-context clamping for take replay without rewriting origina
     context = createServiceContext({ canvasWidth: 5600, canvasHeight: 4000 });
   const replay = await withActionReplayTransaction(target.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: registry(),
       invocation: group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -315,59 +319,47 @@ it("keeps destination-context clamping for take replay without rewriting origina
   });
   await target.history!.verify();
 });
-it.each(cases)(
-  "owns $kind nested requests, limits, routing and hooks before execution",
-  async (test) => {
-    const f = await fixture(),
-      other = await fixture(false),
-      beforeOther = await other.state(),
-      recording = f.recording(),
-      input = structuredClone(test.input) as {
-        args: Record<string, string>;
-        body?: {
-          name?: string;
-          posX?: number;
-          posY?: number;
-          cardIds?: string[];
-          cards?: { cardId: string; posX?: number; posY?: number }[];
-        };
-      },
-      context = { ...value };
-    const options = { ...f.options(test), input, context, recording },
-      execute = prepareInventoryAction(options);
-    Object.assign(options, { db: other.db, kind: "inventories.create", recording: undefined });
-    context.canvasWidth = 5600;
-    context.canvasHeight = 4000;
-    input.args.namespaceId = "other";
-    if (input.args.inventoryId) input.args.inventoryId = "foreign-tray";
-    if (input.body) {
-      input.body.name = "Changed";
-      if (input.body.cardIds) input.body.cardIds.reverse();
-      if (input.body.cards) {
-        input.body.cards[0].cardId = "foreign-card";
-        input.body.cards[0].posX = 10;
-      }
+it.each(cases)("owns $kind nested requests, limits and routing before execution", async (test) => {
+  const f = await fixture(),
+    other = await fixture(false),
+    beforeOther = await other.state(),
+    input = structuredClone(test.input) as {
+      args: Record<string, string>;
+      body?: {
+        name?: string;
+        posX?: number;
+        posY?: number;
+        cardIds?: string[];
+        cards?: { cardId: string; posX?: number; posY?: number }[];
+      };
+    },
+    context = { ...value };
+  const options = { ...f.options(test), input, context },
+    execute = prepareInventoryAction(options);
+  Object.assign(options, { db: other.db, kind: "inventories.create" });
+  context.canvasWidth = 5600;
+  context.canvasHeight = 4000;
+  input.args.namespaceId = "other";
+  if (input.args.inventoryId) input.args.inventoryId = "foreign-tray";
+  if (input.body) {
+    input.body.name = "Changed";
+    if (input.body.cardIds) input.body.cardIds.reverse();
+    if (input.body.cards) {
+      input.body.cards[0].cardId = "foreign-card";
+      input.body.cards[0].posX = 10;
     }
-    Object.assign(recording.persistence, {
-      enter: async () => {
-        throw Error("Changed enter");
-      },
-      complete: async () => {
-        throw Error("Changed complete");
-      },
+  }
+  const { group, result } = await execute();
+  expect(group.invocation.input).toEqual(test.input);
+  expect(group.invocation.kind).toBe(test.kind);
+  if (test.kind === "inventories.create") expect(result).toMatchObject({ posX: 12000, posY: 0 });
+  if (test.kind === "inventories.take")
+    expect(result).toMatchObject({
+      cards: [{ cardId: "stored-a", posX: 12000, posY: 0 }, { cardId: "stored-b" }],
     });
-    const { group, result } = await execute();
-    expect(group.invocation.input).toEqual(test.input);
-    expect(group.invocation.kind).toBe(test.kind);
-    if (test.kind === "inventories.create") expect(result).toMatchObject({ posX: 12000, posY: 0 });
-    if (test.kind === "inventories.take")
-      expect(result).toMatchObject({
-        cards: [{ cardId: "stored-a", posX: 12000, posY: 0 }, { cardId: "stored-b" }],
-      });
-    expect(await other.state()).toEqual(beforeOther);
-    await f.history!.verify();
-  },
-);
+  expect(await other.state()).toEqual(beforeOther);
+  await f.history!.verify();
+});
 it("reads caller-controlled kind and routing once", async () => {
   const f = await fixture(),
     other = await fixture(false),
@@ -383,67 +375,72 @@ it("reads caller-controlled kind and routing once", async () => {
   expect(await other.state()).toEqual(beforeOther);
   await f.history!.verify();
 });
-it.each(cases)(
-  "uses UUIDv7 identity for ordinary $kind without installing history",
-  async (test) => {
-    const f = await fixture(false),
-      { group, result } = await f.run(test);
-    expect(group.invocation.id).toMatch(
+it.each(cases)("uses UUIDv7 identity with mandatory host capture for $kind", async (test) => {
+  const f = await fixture(),
+    { group, result } = await f.run(test);
+  expect(group.invocation.id).toMatch(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
+  if (test.kind === "inventories.create")
+    expect((result as { id: string }).id).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
     );
-    if (test.kind === "inventories.create")
-      expect((result as { id: string }).id).toMatch(
-        /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-      );
-    expect(await f.db.values(sql`SELECT name FROM sqlite_schema WHERE name='capture_run'`)).toEqual(
-      [],
-    );
-  },
-);
-it.each(["enter", "leave", "complete"] as const)(
-  "requires complete recording before entry (%s)",
-  async (hook) => {
-    const f = await fixture(),
-      before = await f.state(),
-      options = f.options(cases[0]);
-    Object.assign(options.recording!.persistence, { [hook]: undefined });
-    expect(() => prepareInventoryAction(options)).toThrow(
-      "Inventory recording requires enter, leave and complete hooks",
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
+});
+it.each(cases)(
+  "refuses $kind without a host before changing shared or local rows",
+  async (test) => {
+    const f = await fixture(false),
+      before = await f.state();
+    await expect(prepareInventoryAction(f.options(test))()).rejects.toThrow(
+      "Managed service writes require an enrolled action host",
     );
     expect(await f.state()).toEqual(before);
-    expect(f.allocate).not.toHaveBeenCalled();
   },
 );
-it.each(cases)("refuses guarded $kind without capture hooks", async (test) => {
+it("ignores the removed recording option and uses host capture", async () => {
   const f = await fixture(),
-    before = await f.state();
-  await expect(
-    prepareInventoryAction({ ...f.options(test), recording: undefined })(),
-  ).rejects.toThrow();
-  expect(await f.state()).toEqual(before);
+    options = f.options(cases[0]),
+    getter = vi.fn(() => {
+      throw Error("Removed recording option was read");
+    });
+  Object.defineProperty(options, "recording", { get: getter });
+  const { group } = await prepareInventoryAction(options)();
+  expect(getter).not.toHaveBeenCalled();
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
 });
 it.each(cases)("rolls back SQL failure in $kind and retries with fresh bindings", async (test) => {
   const f = await fixture();
-  if (test.kind === "inventories.create")
-    await f.db.run(
-      sql`CREATE TRIGGER refuse_inventory BEFORE INSERT ON inventory BEGIN SELECT RAISE(ABORT,'refused inventory'); END`,
-    );
-  else if (test.kind === "inventories.update")
-    await f.db.run(
-      sql`CREATE TRIGGER refuse_inventory BEFORE UPDATE ON inventory BEGIN SELECT RAISE(ABORT,'refused inventory'); END`,
-    );
-  else if (test.kind === "inventories.stow")
-    await f.db.run(
-      sql`CREATE TRIGGER refuse_inventory BEFORE UPDATE ON card WHEN OLD.id='external' BEGIN SELECT RAISE(ABORT,'refused stow'); END`,
-    );
-  else
-    await f.db.run(
-      sql`CREATE TRIGGER refuse_inventory BEFORE UPDATE ON card WHEN OLD.id='stored-b' BEGIN SELECT RAISE(ABORT,'refused release'); END`,
-    );
+  f.history!.after.enter = async (tx) => {
+    if (test.kind === "inventories.create")
+      await tx.run(
+        sql`CREATE TRIGGER refuse_inventory BEFORE INSERT ON inventory BEGIN SELECT RAISE(ABORT,'refused inventory'); END`,
+      );
+    else if (test.kind === "inventories.update")
+      await tx.run(
+        sql`CREATE TRIGGER refuse_inventory BEFORE UPDATE ON inventory BEGIN SELECT RAISE(ABORT,'refused inventory'); END`,
+      );
+    else if (test.kind === "inventories.stow")
+      await tx.run(
+        sql`CREATE TRIGGER refuse_inventory BEFORE UPDATE ON card WHEN OLD.id='external' BEGIN SELECT RAISE(ABORT,'refused stow'); END`,
+      );
+    else
+      await tx.run(
+        sql`CREATE TRIGGER refuse_inventory BEFORE UPDATE ON card WHEN OLD.id='stored-b' BEGIN SELECT RAISE(ABORT,'refused release'); END`,
+      );
+  };
   const before = await f.state();
-  await expect(f.run(test)).rejects.toThrow();
+  const message =
+    test.kind === "inventories.stow"
+      ? "refused stow"
+      : ["inventories.remove", "inventories.take"].includes(test.kind)
+        ? "refused release"
+        : "refused inventory";
+  await expectSqlRefusal(f.run(test), message);
   expect(await f.state()).toEqual(before);
-  await f.db.run(sql`DROP TRIGGER refuse_inventory`);
+  f.history!.after.enter = undefined;
   await f.run(test);
   await f.history!.verify();
 });
@@ -451,25 +448,30 @@ it.each(cases.flatMap((test) => ["publication", "commit"].map((stage) => ({ test
   "rolls back $stage failure in $test.kind including local work and retries",
   async ({ test, stage }) => {
     const f = await fixture(),
-      recording = f.recording(),
-      complete = recording.persistence.complete;
-    if (stage === "commit") {
-      await f.db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-      await f.db.run(
-        sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
+      options = f.options(test);
+    if (stage === "publication")
+      f.history!.publication.run = async (tx) => {
+        await tx.run(sql`UPDATE taskspace_local SET path='changed'`);
+        throw Error("Publication refused");
+      };
+    else {
+      options.db = createDatabaseAdapter(Object.create(f.db), {
+        read: (operation) => withReadTx(f.db, (tx) => operation(tx as unknown as DatabaseHandle)),
+        write: (operation) =>
+          withTx(f.db, async (tx) => {
+            await operation(tx);
+            await tx.run(sql`UPDATE taskspace_local SET path='changed'`);
+            throw Error("Commit refused");
+          }),
+      });
+      bindCapturedServiceFixture(options.db);
     }
-    Object.assign(recording.persistence, {
-      complete: async (...args: Parameters<typeof complete>) => {
-        await complete(...args);
-        await args[0].run(sql`UPDATE taskspace_local SET path='changed'`);
-        if (stage === "publication") throw Error("Publication refused");
-        await args[0].run(sql`INSERT INTO deferred_child VALUES('missing')`);
-      },
-    });
     const before = await f.state();
-    await expect(prepareInventoryAction({ ...f.options(test), recording })()).rejects.toThrow();
+    await expect(prepareInventoryAction(options)()).rejects.toThrow(
+      stage === "publication" ? "Publication refused" : "Commit refused",
+    );
     expect(await f.state()).toEqual(before);
+    f.history!.publication.run = undefined;
     await f.run(test);
     await f.history!.verify();
   },
@@ -479,32 +481,26 @@ it.each(["enter", "leave", "complete"] as const)(
   async (hook) => {
     const f = await fixture(),
       before = await f.state(),
-      recording = f.recording(),
-      original = recording.persistence[hook],
       failure = Object.assign(Error("Capture unique refusal"), {
         code: "SQLITE_CONSTRAINT_UNIQUE",
       });
-    Object.assign(recording.persistence, {
-      [hook]: async (...args: never[]) => {
-        await (original as (...args: never[]) => Promise<void>)(...args);
-        throw failure;
-      },
-    });
-    await expect(prepareInventoryAction({ ...f.options(cases[0]), recording })()).rejects.toBe(
-      failure,
-    );
+    f.history!.after[hook] = async () => {
+      throw failure;
+    };
+    await expect(prepareInventoryAction(f.options(cases[0]))()).rejects.toBe(failure);
     expect(await f.state()).toEqual(before);
   },
 );
 it("records no-change updates without altering final rows", async () => {
   const f = await fixture(),
     before = await f.state();
-  await f.run({
+  const { group } = await f.run({
     kind: "inventories.update",
     input: { args: { namespaceId: "n", inventoryId: "tray" }, body: { name: " Tools " } },
   });
   expect((await f.state()).rows).toEqual(before.rows);
-  const effects = await f.history!.effects("inventory");
+  const history = await readActionHistoryRoot(f.db, group.invocation.id);
+  const effects = history!.effectSets.flatMap((set) => set.effects);
   expect(effects.length).toBeGreaterThan(0);
   expect(
     effects.every((effect) => JSON.stringify(effect.before) === JSON.stringify(effect.after)),
@@ -524,7 +520,8 @@ it("records a same-slot stow as one execution with no row effects", async () => 
   expect(result).toEqual({ placements: [], clearedCardIds: [] });
   expect(group.executions).toHaveLength(1);
   expect((await f.state()).rows).toEqual(before.rows);
-  expect(await f.history!.effects("inventory")).toEqual([]);
+  const history = await readActionHistoryRoot(f.db, group.invocation.id);
+  expect(history!.effectSets.flatMap((set) => set.effects)).toEqual([]);
   await f.history!.verify();
 });
 it("retains automatic slot planning when the slot is omitted", async () => {
@@ -575,7 +572,6 @@ it("permits empty trimmed names and preserves duplicate inventory names", async 
       kind: "inventories.update",
       input: { args: { namespaceId: "n", inventoryId: "tray" }, body: { name: "  " } },
     }),
-    recording: { ...f.recording(), id: "rename-root", persistence: f.persistence("rename") },
   })();
   expect((await f.db.values(sql`SELECT name FROM inventory WHERE id='tray'`))[0][0]).toBe("");
   await f.history!.verify();
@@ -584,10 +580,30 @@ it("rolls back allocation errors and retries with fresh bindings", async () => {
   const f = await fixture(),
     before = await f.state(),
     failure = Error("Allocation refused");
-  f.allocate.mockImplementationOnce(() => {
-    throw failure;
-  });
-  await expect(f.run(cases[0])).rejects.toBe(failure);
+  await expect(
+    runActionGroup({
+      db: f.db,
+      registry: registry(),
+      schemaVersion: migrations.at(-1)!.idx,
+      invocation: {
+        id: "portable-inventory-root",
+        kind: "inventories.create",
+        contractVersion: 3,
+        input: cases[0].input,
+      },
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => {
+          throw failure;
+        },
+        now: () => {
+          throw Error("Unexpected clock");
+        },
+      }),
+      createContext: (actions, db) => ({ actions, db, value }),
+      ...f.persistence("portable-inventory-set"),
+    }),
+  ).rejects.toBe(failure);
   expect(await f.state()).toEqual(before);
   await f.run(cases[0]);
   await f.history!.verify();
@@ -709,20 +725,19 @@ it("rejects accessors and undeclared resource kinds before action entry", async 
 it.each(cases)(
   "routes the application $kind adapter through captured execution and returns the existing reply",
   async (test) => {
-    const f = await fixture(),
-      recording = f.recording();
+    const f = await fixture();
     let result: unknown;
     if (test.kind === "inventories.create")
-      result = await service.create(f.db, value, "n", test.input.body, recording);
+      result = await service.create(f.db, value, "n", test.input.body);
     else if (test.kind === "inventories.update")
-      result = await service.update(f.db, value, "n", "tray", test.input.body, recording);
+      result = await service.update(f.db, value, "n", "tray", test.input.body);
     else if (test.kind === "inventories.remove")
-      result = await service.remove(f.db, value, "n", "tray", recording);
+      result = await service.remove(f.db, value, "n", "tray");
     else if (test.kind === "inventories.stow")
-      result = await service.stow(f.db, value, "n", "tray", test.input.body, recording);
-    else result = await service.take(f.db, value, "n", test.input.body, recording);
+      result = await service.stow(f.db, value, "n", "tray", test.input.body);
+    else result = await service.take(f.db, value, "n", test.input.body);
     expect(result).toBeDefined();
-    expect(await f.history!.runs()).toHaveLength(1);
+    expect(f.history!.groups).toHaveLength(1);
     await f.history!.verify();
   },
 );
