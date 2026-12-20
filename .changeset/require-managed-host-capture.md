@@ -80,3 +80,7 @@ displacement, glue cleanup, coordinate limits and shared card timestamps.
 Remove the optional recording argument from CLI inventory repair. The helper
 requires a bound action host and records no-op repairs as durable roots. Preserve
 workspace-wide repair, exact timestamps and rollback when image publication fails.
+
+Remove the optional recording argument from CLI taskspace pruning. The helper
+requires a bound action host and records already-absent targets as durable
+no-ops. Preserve full taskspace IDs, linked-card cleanup and local attachments.

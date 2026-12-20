@@ -567,6 +567,32 @@ until the final CI evidence is recorded.
   and eight native CLI checks, including fresh-process command checks. Type
   checking, lint and whitespace checks passed. Browser runtime checks and full CI
   remain required by CL-09.
+
+  The twenty-fifth batch removes `recording?` from CLI taskspace pruning. The
+  helper requires a host and records durable roots for changed and already-absent
+  targets. Its portable suite uses production enrollment, durable capture and
+  materialization verification. It preserves full historical IDs, workspace-wide
+  pruning without namespaces, linked-card cleanup, exact shared timestamps and
+  local attachment evidence. Replay uses independent enrolled destinations and
+  the current schema, including an already-absent target. Contract checks and
+  nested compositions use explicit portable action boundaries with production
+  capture. SQL fault probes verify taskspace deletion and card unlinking
+  refusals. SQL, publication, capture-hook and commit failures roll back shared
+  rows, local edits and history. Native checks verify durable changed and no-op
+  roots and host and enrollment refusal. Fresh-process scan checks cover durable
+  history, retained directories and local observations, card links and exact
+  timestamps, and refusal under unregistered triggers with a successful retry.
+  Reattachment and other CLI recording arguments and shared preparation
+  fallbacks remain open.
+
+  Evidence is in the [portable taskspace-pruning suite](../packages/kozane/src/cli/lib/taskspace-prune-action.test.ts),
+  [native CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts),
+  [scan command checks](../packages/kozane/src/cli/taskspace.e2e.test.ts)
+  and [routing audit](../packages/kozane/src/action-production-routing.test.ts).
+  Validation for this batch passed with 42 source checks, 38 Node WASM checks
+  and eight native CLI checks, including fresh-process scan checks. Type
+  checking, lint and whitespace checks passed. Browser runtime checks and full CI
+  remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -596,6 +622,7 @@ until the final CI evidence is recorded.
   The portable CLI record-management suite also uses production enrollment and capture.
   The portable CLI inventory-transfer suite also uses production enrollment and capture.
   The portable CLI inventory-repair suite also uses production enrollment and capture.
+  The portable CLI taskspace-pruning suite also uses production enrollment and capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.

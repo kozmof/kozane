@@ -15,27 +15,31 @@ import {
   runActionGroup,
   withActionReplayTransaction,
   ActionScopeRequiredError,
-  type CompositionPersistence,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext, withTx } from "@kozane/core/database";
+import {
+  createServiceContext,
+  withTx,
+  withReadTx,
+  createDatabaseAdapter,
+  type DatabaseHandle,
+} from "@kozane/core/database";
 import { createActionRegistryCatalog } from "../../../../core/src/actions/registry.js";
 import {
   createServiceActionRegistryV1,
   createServiceActionRegistryV2,
 } from "../../../../core/src/actions/service-registry.js";
 import { createTestDB } from "../../test-utils/db.js";
-import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
 import { pruneTaskspaceWithActions } from "./taskspace-prune-action.js";
-import { prepareCliReferenceActionV5, type CliActionRecording } from "./reference-action.js";
 
 const value = createServiceContext();
 afterEach(() => vi.restoreAllMocks());
@@ -51,6 +55,30 @@ const recovery = () => {
     "taskspaces.removeEntry": { recover },
   };
 };
+function commitRefusal(db: Awaited<ReturnType<typeof createTestDB>>) {
+  return createDatabaseAdapter(Object.create(db), {
+    read: (operation) => withReadTx(db, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(db, async (tx) => {
+        await operation(tx);
+        throw Error("Commit refused");
+      }),
+  });
+}
+async function expectSqlRefusal(attempt: Promise<unknown>, message: string) {
+  const failure = await attempt.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    ),
+    messages: string[] = [],
+    seen = new Set<unknown>();
+  for (let cause = failure; cause instanceof Error && !seen.has(cause); ) {
+    seen.add(cause);
+    messages.push(cause.message);
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  expect(messages.join("\n")).toContain(message);
+}
 async function fixture(captured = true, noNamespaces = false) {
   const db = await createTestDB(),
     source = db as unknown as SourceDB;
@@ -84,23 +112,18 @@ async function fixture(captured = true, noNamespaces = false) {
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('target','local/target','workspace_relative',9007199254740993),('unplaced','local/unplaced','absolute',9223372036854775807),('absent','local/absent','workspace_relative',9223372036854775807)`,
   );
-  const history = captured ? await installCapturePrototype(source) : undefined;
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  // Explicit portable boundaries retain providers for contract and composition checks.
   const allocate = vi.fn(() => {
-      throw Error("Pruning must not allocate IDs");
-    }),
-    now = vi.fn(() => {
-      throw Error("Pruning must not allocate clocks");
-    });
-  const persistence = (runId = "prune"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(runId);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): CliActionRecording => ({
-    id: "prune-root",
+    throw Error("Pruning must not allocate IDs");
+  });
+  const now = vi.fn(() => {
+    throw Error("Pruning must not allocate clocks");
+  });
+  const persistence = (id = "prune-portable") => history!.persistence(id);
+  const portable = () => ({
+    id: "prune-portable-root",
     bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
     persistence: persistence(),
   });
@@ -109,12 +132,12 @@ async function fixture(captured = true, noNamespaces = false) {
       db,
       context: value,
       taskspaceId: "target",
-      recording: captured ? recording() : undefined,
       ...overrides,
     });
   const local = async () => {
     const output: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -131,28 +154,28 @@ async function fixture(captured = true, noNamespaces = false) {
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
   const registry = () => createServiceActionRegistryV5(recovery());
-  const root = (input: unknown, version = 5, schemaVersion = 39) =>
+  const root = (input: unknown, version = 5, schemaVersion = migrations.at(-1)!.idx) =>
     runActionGroup({
       db,
       registry: registry(),
       schemaVersion,
       invocation: { id: "prune-root", kind: "taskspaces.prune", contractVersion: version, input },
-      bindings: recording().bindings,
+      bindings: portable().bindings,
       createContext: (actions, db) => ({ actions, db, value }),
       ...persistence(),
     });
-  return { db, source, history, allocate, now, persistence, recording, run, state, registry, root };
+  return { db, source, history, allocate, now, persistence, portable, run, state, registry, root };
 }
 it("records one prune root, clears card links and preserves all other shared rows and local authorities", async () => {
   const f = await fixture(),
     before = await f.state(),
     group = await f.run();
   expect(group.invocation).toEqual({
-    id: "prune-root",
+    id: group.invocation.id,
     kind: "taskspaces.prune",
     contractVersion: 5,
     input: { args: { taskspaceId: "target" } },
@@ -171,8 +194,6 @@ it("records one prune root, clears card links and preserves all other shared row
       ),
   );
   expect(after.local).toEqual(before.local);
-  expect(f.allocate).not.toHaveBeenCalled();
-  expect(f.now).not.toHaveBeenCalled();
   await f.history!.verify();
 });
 it.each([false, true])(
@@ -197,7 +218,9 @@ it("records an already-absent taskspace as a successful no-op while retaining lo
   expect(group.result).toEqual({ ok: true });
   expect(group.executions).toHaveLength(1);
   expect(group.generated).toEqual({});
-  expect(await f.history!.effects("prune")).toEqual([]);
+  expect(
+    await f.db.values(sql`SELECT 1 FROM action_effect WHERE effect_set_id=${group.invocation.id}`),
+  ).toEqual([]);
   const after = await f.state();
   expect(after.rows).toEqual(before.rows);
   expect(after.local).toEqual(before.local);
@@ -224,7 +247,7 @@ it("replays full IDs and clears current links while retaining destination local 
   await destination.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
   await withActionReplayTransaction(destination.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: destination.registry(),
       invocation: original.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: original.generated }),
@@ -235,75 +258,59 @@ it("replays full IDs and clears current links while retaining destination local 
   const after = await destination.state();
   expect(after.rows).toEqual((await origin.state()).rows);
   expect(after.local).toEqual(before.local);
-  expect(destination.allocate).not.toHaveBeenCalled();
-  expect(destination.now).not.toHaveBeenCalled();
   await destination.history!.verify();
 });
 it("permits a replay whose selected record is already absent", async () => {
-  const f = await fixture(),
-    group = await f.run(),
-    before = await f.state();
-  await withActionReplayTransaction(f.db, (session) =>
+  const origin = await fixture(),
+    group = await origin.run(),
+    destination = await fixture();
+  await destination.run();
+  const before = await destination.state();
+  await withActionReplayTransaction(destination.db, (session) =>
     session.replay({
-      schemaVersion: 39,
-      registry: f.registry(),
+      schemaVersion: migrations.at(-1)!.idx,
+      registry: destination.registry(),
       invocation: group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
       createContext: (actions, db) => ({ actions, db, value }),
-      ...f.persistence("repeat"),
+      ...destination.persistence("repeat"),
     }),
   );
-  const after = await f.state();
+  const after = await destination.state();
   expect(after.rows).toEqual(before.rows);
   expect(after.local).toEqual(before.local);
-  expect(await f.history!.effects("repeat")).toEqual([]);
-  await f.history!.verify();
+  expect(
+    await destination.db.values(sql`SELECT 1 FROM action_effect WHERE effect_set_id='repeat'`),
+  ).toEqual([]);
+  await destination.history!.verify();
 });
-it("owns taskspace identity, database routing and capture hooks before entry", async () => {
+it("owns taskspace identity, database routing and context before entry", async () => {
   const f = await fixture(),
     other = await fixture(false),
-    otherBefore = await other.state(),
-    recording = f.recording(),
-    options = { db: f.db, context: { ...value }, taskspaceId: "target", recording },
-    enter = recording.persistence.enter;
-  Object.assign(recording.persistence, {
-    enter: async (...args: Parameters<typeof enter>) => {
-      await enter(...args);
-      Object.assign(options, {
-        db: other.db,
-        taskspaceId: "foreign",
-        context: { ...value, contentMax: 0 },
-        recording: undefined,
-      });
-      Object.assign(recording.persistence, {
-        enter: async () => {
-          throw Error("Changed enter");
-        },
-        leave: async () => {
-          throw Error("Changed leave");
-        },
-        complete: async () => {
-          throw Error("Changed complete");
-        },
-      });
-    },
-  });
+    otherBefore = await other.state();
+  const options = { db: f.db, context: { ...value }, taskspaceId: "target" };
+  f.history!.after.enter = async () => {
+    Object.assign(options, {
+      db: other.db,
+      taskspaceId: "foreign",
+      context: { ...value, contentMax: 0 },
+    });
+  };
   const group = await pruneTaskspaceWithActions(options);
   expect(group.invocation.input).toEqual({ args: { taskspaceId: "target" } });
   expect(await other.state()).toEqual(otherBefore);
   await f.history!.verify();
 });
-it("uses a UUIDv7 in-memory root without allocations for ordinary cleanup", async () => {
-  const f = await fixture(false),
+it("captures ordinary cleanup with a UUIDv7 root and no binding allocations", async () => {
+  const f = await fixture(),
     group = await f.run();
   expect(group.invocation.id).toMatch(
     /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   );
   expect(group.generated).toEqual({});
   expect(group.executions).toHaveLength(1);
-  expect(await f.db.values(sql`SELECT name FROM sqlite_schema WHERE name='capture_run'`)).toEqual(
-    [],
-  );
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
 });
 it.each(["", null, 17])(
   "refuses invalid helper taskspace ID %s before entry",
@@ -314,69 +321,83 @@ it.each(["", null, 17])(
       "Taskspace ID is required",
     );
     expect(await f.state()).toEqual(before);
-    expect(f.allocate).not.toHaveBeenCalled();
-    expect(f.now).not.toHaveBeenCalled();
   },
 );
-it("refuses writes through installed guards without capture hooks", async () => {
-  const f = await fixture(),
+it("requires a host for pruning before changing shared or local rows", async () => {
+  const f = await fixture(false),
     before = await f.state();
-  await expect(f.run({ recording: undefined })).rejects.toThrow();
+  await expect(f.run()).rejects.toThrow("Managed CLI writes require an enrolled action host");
   expect(await f.state()).toEqual(before);
 });
+it("ignores the removed recording option for pruning", async () => {
+  const f = await fixture(),
+    getter = vi.fn(() => {
+      throw Error("Removed recording option was read");
+    });
+  const options = { db: f.db, context: value, taskspaceId: "target" };
+  Object.defineProperty(options, "recording", { get: getter });
+  const group = await pruneTaskspaceWithActions(options);
+  expect(getter).not.toHaveBeenCalled();
+  expect(group.generated).toEqual({});
+  await f.history!.verify();
+});
 it.each(["enter", "leave", "complete"] as const)(
-  "requires capture %s before action entry",
+  "preserves SQL-shaped %s capture errors for pruning",
   async (hook) => {
     const f = await fixture(),
-      before = await f.state(),
-      recording = f.recording();
-    Object.assign(recording.persistence, { [hook]: undefined });
-    await expect(f.run({ recording })).rejects.toThrow(
-      "CLI recording requires enter, leave and complete hooks",
-    );
+      before = await f.state();
+    const failure = Object.assign(Error("Capture unique refusal"), {
+      code: "SQLITE_CONSTRAINT_UNIQUE",
+    });
+    f.history!.after[hook] = async () => {
+      throw failure;
+    };
+    await expect(f.run()).rejects.toBe(failure);
     expect(await f.state()).toEqual(before);
-    expect(f.allocate).not.toHaveBeenCalled();
   },
 );
 it.each(["taskspace", "links", "publication", "commit"])(
-  "rolls back %s failure and retries with a fresh provider",
+  "rolls back %s failure and retries with a fresh root",
   async (stage) => {
-    const f = await fixture(),
-      recording = f.recording();
-    if (stage === "taskspace")
-      await f.db.run(
-        sql`CREATE TRIGGER refuse_prune BEFORE DELETE ON taskspace BEGIN SELECT RAISE(ABORT,'refused prune'); END`,
-      );
-    if (stage === "links")
-      await f.db.run(
-        sql`CREATE TRIGGER refuse_prune BEFORE UPDATE ON card WHEN NEW.taskspace_id IS NULL BEGIN SELECT RAISE(ABORT,'refused card unlink'); END`,
-      );
-    if (stage === "publication" || stage === "commit") {
-      if (stage === "commit") {
-        await f.db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-        await f.db.run(
-          sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+    const f = await fixture();
+    let connection = f.db;
+    if (stage === "taskspace" || stage === "links")
+      f.history!.after.enter = async (tx) => {
+        await tx.run(
+          stage === "taskspace"
+            ? sql`CREATE TRIGGER refuse_prune BEFORE DELETE ON taskspace BEGIN SELECT RAISE(ABORT,'refused prune'); END`
+            : sql`CREATE TRIGGER refuse_prune BEFORE UPDATE ON card WHEN NEW.taskspace_id IS NULL BEGIN SELECT RAISE(ABORT,'refused card unlink'); END`,
         );
-      }
-      const complete = recording.persistence.complete;
-      Object.assign(recording.persistence, {
-        complete: async (...args: Parameters<typeof complete>) => {
-          await complete(...args);
-          await args[0].run(
-            sql`UPDATE taskspace_local SET path='changed' WHERE taskspace_id='target'`,
-          );
-          if (stage === "publication") throw Error("Publication refused");
-          await args[0].run(sql`INSERT INTO deferred_child VALUES('missing')`);
-        },
-      });
+      };
+    if (stage === "publication")
+      f.history!.publication.run = async (tx) => {
+        await tx.run(sql`UPDATE taskspace_local SET path='changed' WHERE taskspace_id='target'`);
+        throw Error("Publication refused");
+      };
+    if (stage === "commit") {
+      connection = commitRefusal(f.db);
+      const captured = bindCapturedServiceFixture(connection);
+      captured.after.complete = async (tx) => {
+        await tx.run(sql`UPDATE taskspace_local SET path='changed' WHERE taskspace_id='target'`);
+      };
     }
-    const before = await f.state();
-    await expect(f.run({ recording })).rejects.toThrow();
+    const before = await f.state(),
+      attempt = f.run({ db: connection });
+    if (stage === "taskspace" || stage === "links")
+      await expectSqlRefusal(
+        attempt,
+        stage === "taskspace" ? "refused prune" : "refused card unlink",
+      );
+    else
+      await expect(attempt).rejects.toThrow(
+        stage === "publication" ? "Publication refused" : "Commit refused",
+      );
     expect(await f.state()).toEqual(before);
-    if (stage === "taskspace" || stage === "links") await f.db.run(sql`DROP TRIGGER refuse_prune`);
-    await f.run();
-    expect(f.allocate).not.toHaveBeenCalled();
-    expect(f.now).not.toHaveBeenCalled();
+    f.history!.after.enter = undefined;
+    f.history!.publication.run = undefined;
+    const group = await f.run();
+    expect(group.generated).toEqual({});
+    expect(f.history!.groups).toHaveLength(1);
     await f.history!.verify();
   },
 );
@@ -385,20 +406,15 @@ it.each(["enter", "leave", "complete"] as const)(
   async (hook) => {
     const f = await fixture(),
       before = await f.state(),
-      recording = f.recording(),
-      failure = new ValidationError("Capture refused"),
-      original = recording.persistence[hook];
-    Object.assign(recording.persistence, {
-      [hook]: async (...args: never[]) => {
-        await (original as (...args: never[]) => Promise<void>)(...args);
-        throw failure;
-      },
-    });
-    await expect(f.run({ recording })).rejects.toBe(failure);
+      failure = new ValidationError("Capture refused");
+    f.history!.after[hook] = async () => {
+      throw failure;
+    };
+    await expect(f.run()).rejects.toBe(failure);
     expect(await f.state()).toEqual(before);
   },
 );
-it("keeps contracts 1–4 pinned and selects version 5 only on schema 39", () => {
+it("keeps contracts 1–4 pinned and selects version 5 from schema 39", () => {
   const handlers = recovery();
   const older = [
       createServiceActionRegistryV1(handlers),
@@ -475,13 +491,13 @@ it("rejects version 4 roots and composition children without allocating IDs", as
   const f = await fixture(),
     before = await f.state();
   await expect(f.root({ args: { taskspaceId: "target" } }, 4)).rejects.toThrow();
-  const options = f.recording();
+  const options = f.portable();
   await expect(
     composeActionsV4({
       db: f.db,
       id: options.id,
       registry: createServiceActionRegistryV4(recovery()),
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       bindings: options.bindings,
       value,
       readers: {},
@@ -505,14 +521,16 @@ it("latches a caught later child failure and rolls back earlier pruning", async 
   await expect(
     composeActionsV5({
       db: f.db,
-      ...prepareCliReferenceActionV5(value, {
-        ...f.recording(),
-        bindings: createActionBindings({
-          mode: "record",
-          allocateId: () => `child-${++index}`,
-          now: f.now,
-        }),
+      id: "prune-compose-root",
+      registry: f.registry(),
+      schemaVersion: migrations.at(-1)!.idx,
+      value,
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => `child-${++index}`,
+        now: f.now,
       }),
+      ...f.persistence("compose-failure"),
       readers: {},
       operation: async (actions) => {
         await actions.dispatch(["first"], "taskspaces.prune", { args: { taskspaceId: "target" } });
@@ -534,14 +552,16 @@ it("records and replays nested version 5 prune children", async () => {
   let index = 0;
   const group = await composeActionsV5({
     db: origin.db,
-    ...prepareCliReferenceActionV5(value, {
-      ...origin.recording(),
-      bindings: createActionBindings({
-        mode: "record",
-        allocateId: () => `nested-${++index}`,
-        now: origin.now,
-      }),
+    id: "prune-nested-root",
+    registry: origin.registry(),
+    schemaVersion: migrations.at(-1)!.idx,
+    value,
+    bindings: createActionBindings({
+      mode: "record",
+      allocateId: () => `nested-${++index}`,
+      now: origin.now,
     }),
+    ...origin.persistence("nested"),
     readers: {},
     operation: async (actions) => {
       await actions.dispatch(["nested"], "system.compose", {
@@ -567,7 +587,7 @@ it("records and replays nested version 5 prune children", async () => {
   const destination = await fixture();
   await withActionReplayTransaction(destination.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: destination.registry(),
       invocation: group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: group.generated }),

@@ -980,31 +980,40 @@ decision. The recorded envelope contains only the full taskspace ID. Replay
 uses that decision without reading paths, scanning directories or selecting a
 default namespace.
 
-Version 5 initially supports schema 39. Contracts 1–4 retain their existing
-meanings and reject the new kind. The public action entry exposes the version 5
-service and composition factories and their types. The database schema and dump
-format remain unchanged.
+Version 5 supports schema 39 and later supported schemas. Contracts 1–4 retain
+their existing meanings and reject the new kind. The public action entry exposes
+the version 5 service and composition factories and their types. The database
+schema and dump format remain unchanged.
 
 Pruning is workspace-wide, including unplaced taskspaces and workspaces with no
 namespaces. The shared service removes the selected record and clears linked
 cards through foreign keys without reading historical timestamps. Local
 attachments, observations, files, scopes and other shared rows remain. An
 already-absent taskspace succeeds and still records one execution. Pruning binds
-no entity IDs, child IDs or clocks. Unenrolled calls use a UUIDv7 root and an
-in-memory group.
+no entity IDs, child IDs or clocks. The helper requires a bound action host and
+accepts no recording argument. Managed workspaces require enrollment before
+pruning. Both changed and no-op executions record durable UUIDv7 roots.
 
 Each prune commits separately, preserving the scan's existing partial-progress
-behavior. A later failure leaves earlier cleanup commits in place. SQL, capture
-and commit failures roll back the failed record and its card-link changes.
+behavior. A later failure leaves earlier cleanup commits in place. SQL, history
+publication, capture-hook and commit failures roll back the failed record and its
+card-link changes together with local edits and history. Capture-hook errors
+retain their identity after database error normalization.
 Scan observations and directory creation retain their existing host workflows
 and still need separate integration. Reattachment uses the boundary below.
 
-Native and Node WASM tests cover exact shared timestamps and local authorities,
-no-op history, replay, nested composition, contract compatibility, owned inputs
-and hooks, and SQL, capture and deferred commit rollback with fresh attempts.
-The portable suite is required in browser CI. CLI subprocess tests verify
+Portable fixtures use production enrollment, durable capture and materialization
+verification. Native and Node WASM tests cover exact shared timestamps and local
+authorities, no-op history, replay into independent enrolled destinations, owned
+inputs and context, and rollback with fresh attempts. Contract and nested
+composition checks use explicit portable action boundaries with production
+capture. The portable suite is required in browser CI. Native-host checks verify
+changed and no-op roots, retained local evidence and enrollment refusal.
+CLI subprocess tests verify durable history,
 unplaced cleanup without namespaces, retained directories and observations,
-card-link cleanup, partial progress and reattachment. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+card-link cleanup, refusal under unregistered triggers and retry after schema
+repair. Managed enrolled workspaces use
+[production capture](action-stamping-production-routing.md).
 
 ## CLI taskspace scan reattachment
 

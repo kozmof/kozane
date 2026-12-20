@@ -187,6 +187,28 @@ describe("taskspace CLI flow", () => {
     const after = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
     try {
       expect(after.prepare("SELECT id FROM taskspace").all()).toEqual([]);
+      const prunes = after
+        .prepare(
+          "SELECT id,input,generated FROM action WHERE kind='taskspaces.prune' AND parent_id IS NULL",
+        )
+        .all();
+      expect(prunes).toHaveLength(1);
+      expect(JSON.parse(String(prunes[0].input))).toEqual({
+        args: { taskspaceId: "unplaced-cleanup" },
+      });
+      expect(JSON.parse(String(prunes[0].generated))).toEqual({});
+      expect(
+        after
+          .prepare("SELECT complete FROM action_effect_set WHERE id=?")
+          .get(String(prunes[0].id)),
+      ).toEqual({ complete: 1 });
+      expect(
+        after
+          .prepare(
+            "SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=?",
+          )
+          .get(String(prunes[0].id)),
+      ).toEqual({ state: "retained" });
       expect(
         after
           .prepare(

@@ -835,8 +835,25 @@ it("retains unrelated local metadata while capturing version 6 reattachment and 
     sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local ORDER BY taskspace_id`,
   );
   const pruned = await pruneTaskspaceWithActions({ db: f.db, context, taskspaceId: "attached" });
+  const repeated = await pruneTaskspaceWithActions({ db: f.db, context, taskspaceId: "attached" });
   expect(attached.invocation.contractVersion).toBe(6);
   expect(pruned.invocation.contractVersion).toBe(5);
+  for (const group of [pruned, repeated]) {
+    expect(group.invocation.input).toEqual({ args: { taskspaceId: "attached" } });
+    expect(group.executions).toHaveLength(1);
+    expect(group.generated).toEqual({});
+    expect(group.result).toEqual({ ok: true });
+    expect((await readActionHistoryRoot(f.db, group.invocation.id))!.root.input).toEqual(
+      group.invocation.input,
+    );
+    expect(await manifest(f.db, group.invocation.id)).toEqual({ version: 1, entries: [] });
+  }
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT 1 FROM action_effect WHERE effect_set_id=${repeated.invocation.id}`,
+    ),
+  ).toEqual([]);
   expect(await rows(f.db, sql`SELECT 1 FROM taskspace`)).toEqual([]);
   expect(
     await rows(
@@ -846,7 +863,15 @@ it("retains unrelated local metadata while capturing version 6 reattachment and 
   ).toEqual(local);
   expect(local).toContainEqual(["orphan", "local/keep", "9223372036854775807"]);
   await manifest(f.db, attached.invocation.id);
-  await manifest(f.db, pruned.invocation.id);
+});
+
+it("refuses unenrolled CLI pruning without changing shared or local evidence", async () => {
+  const f = await fixture(false),
+    before = await state(f.db);
+  await expect(
+    pruneTaskspaceWithActions({ db: f.db, context, taskspaceId: "missing" }),
+  ).rejects.toThrow("Managed service writes require workspace enrollment");
+  expect(await state(f.db)).toEqual(before);
 });
 
 it("refuses unenrolled CLI seeding and repair without changing shared or local evidence", async () => {
@@ -873,6 +898,9 @@ it("refuses a raw managed CLI write before a host is installed", async () => {
   await expect(repairInventoriesWithActions({ db: raw.db, context })).rejects.toThrow(
     "Managed CLI writes require an enrolled action host",
   );
+  await expect(
+    pruneTaskspaceWithActions({ db: raw.db, context, taskspaceId: "missing" }),
+  ).rejects.toThrow("Managed CLI writes require an enrolled action host");
   expect(await state(f.db)).toEqual(before);
 });
 
