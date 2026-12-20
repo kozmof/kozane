@@ -1373,27 +1373,32 @@ and uses the existing repair service. It clears legacy half placements, moves
 overlapping cards and removes stored cards from glue groups while preserving
 card timestamps and local metadata.
 
-The root allocates no entity IDs, child IDs or clock bindings. Unenrolled calls
-use a UUIDv7 root and return an in-memory group. A no-op still executes the root
-with the same request and an empty generated map. Trusted adapters can supply
-fresh bindings and all capture hooks. Replay runs the explicit repair against
-current rows, so it may repair a different set or find nothing to change.
+The helper requires a bound action host and accepts no recording argument.
+Managed workspaces require enrollment before repair. The UUIDv7 root allocates
+no entity IDs, child IDs or clock bindings. A no-op still records a durable root
+with the same request and an empty generated map. Replay runs the explicit
+repair against current rows, so it may repair a different set or find nothing
+to change.
 
-Unenrolled post-import repair uses the same helper in its own transaction after
-the JSON import commits. A failed repair rolls back its changes while preserving
-the committed import and backup. Enrolled CLI imports record repair as the second
-child of their captured composition, so failure rolls back the import as well.
+Managed CLI imports record repair as the second child of their captured
+composition, so failure rolls back the import as well.
 
-Native and Node WASM tests cover global repair, no-op execution, reversed-read
-replay, legacy half placements, exact signed 64-bit timestamps, retained local
-authorities, owned routing and hooks, and SQL, publication and deferred commit
-rollback with fresh attempts. The portable suite is required in browser CI.
-CLI subprocess tests cover repair output, no-op output and imported rows after
-failed post-import repair. [Managed Node routing](action-workspace-enrollment.md#capture-cli-action-roots)
-now publishes durable history and retained image protection automatically after
-explicit enrollment. The separate
+Portable fixtures use production enrollment, durable capture and materialization
+verification. Native and Node WASM tests cover global repair, no-op execution,
+reversed-read replay, exact signed 64-bit timestamps, retained local authorities
+and owned routing and context. The legacy half-placement fixture injects malformed
+pairs at root entry after enrolling a valid baseline. SQL, publication,
+capture-hook and commit failures roll back shared rows, local metadata and history.
+Capture-hook errors retain their identity after database error normalization.
+The portable suite is required in browser CI.
+
+Native-host checks cover missing-image rollback, successful retries, retained
+image protection and preserved timestamps and local metadata. Fresh-process
+checks cover dirty and no-op repair output and their durable roots.
+[Managed Node routing](action-workspace-enrollment.md#capture-cli-action-roots)
+publishes durable history and retained image protection after enrollment. The separate
 [captured repair runner](action-execution-scopes.md#run-standalone-inventory-repair-through-capture)
-continues to require trusted image publication.
+continues to require trusted image publication and remains for CL-03 consolidation.
 
 ## CLI card creation
 

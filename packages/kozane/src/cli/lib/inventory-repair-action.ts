@@ -2,21 +2,16 @@
 import { runActionGroup, type ActionGroupResult } from "@kozane/core/actions";
 import type { InventoryRepair } from "../../db/api/inventory.js";
 import type { DB, ServiceContext } from "../../db/database.js";
-import {
-  runCliAction,
-  prepareCliReferenceAction,
-  type CliActionRecording,
-} from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
 
 export async function repairInventoriesWithActions(options: {
   readonly db: DB;
   readonly context: ServiceContext;
-  readonly recording?: CliActionRecording;
 }): Promise<{ readonly repair: InventoryRepair; readonly group: ActionGroupResult }> {
-  const { db, context, recording } = options;
-  const runtime = prepareCliReferenceAction(context, recording);
+  const { db, context } = options;
+  const runtime = prepareCliReferenceAction(context);
   const { id, registry, schemaVersion, bindings, value } = runtime;
-  const group = await runCliAction(db, runtime, (persistence) =>
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     runActionGroup({
       db,
       registry,

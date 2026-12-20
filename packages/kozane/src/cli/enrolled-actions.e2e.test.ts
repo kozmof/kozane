@@ -90,6 +90,42 @@ async function manifest(db: DB, id: string) {
   return JSON.parse(String(record[1])) as { entries: { name: string }[] };
 }
 
+async function overlapStoredCard(db: DB, cardId: string) {
+  const registry = defineActionRegistry<{ root: {} }, { db: Tx }>({
+    contractVersion: 1,
+    schemaVersions: [migrations.at(-1)!.idx],
+    definitions: {
+      root: {
+        eligibility: "syncable",
+        prepare: () => ({}),
+        replay: (_input, { context }) =>
+          context.db.run(sql`UPDATE card SET inventory_slot=6 WHERE id=${cardId}`),
+      },
+    },
+  });
+  await runActionGroup({
+    db,
+    schemaVersion: migrations.at(-1)!.idx,
+    registry,
+    invocation: { id: "repair-fixture", kind: "root", contractVersion: 1, input: {} },
+    bindings: createActionBindings({
+      mode: "record",
+      allocateId: () => {
+        throw Error("Unexpected allocation");
+      },
+      now: () => 1,
+    }),
+    createContext: (_actions, db) => ({ db }),
+    ...createActionHistoryCaptureHooks({
+      ...identity,
+      id: "repair-fixture-set",
+      source: "origin",
+      schemaVersion: migrations.at(-1)!.idx,
+      hlc: "fixture-clock",
+    }),
+  });
+}
+
 it("captures finalized CLI compositions with ordered original children and root-owned effects", async () => {
   const f = await fixture();
   const seeded = await seedNamespaceWithActions({ db: f.db, name: "main" });
@@ -834,6 +870,9 @@ it("refuses a raw managed CLI write before a host is installed", async () => {
   await expect(seedNamespaceWithActions({ db: raw.db, name: "main" })).rejects.toThrow(
     "Managed CLI writes require an enrolled action host",
   );
+  await expect(repairInventoriesWithActions({ db: raw.db, context })).rejects.toThrow(
+    "Managed CLI writes require an enrolled action host",
+  );
   expect(await state(f.db)).toEqual(before);
 });
 
@@ -871,39 +910,18 @@ it("rolls back a repair after missing image bytes and retains exact evidence for
     context,
     contents: ["word ".repeat(40), image.content],
   });
-  const registry = defineActionRegistry<{ root: {} }, { db: Tx }>({
-    contractVersion: 1,
-    schemaVersions: [migrations.at(-1)!.idx],
-    definitions: {
-      root: {
-        eligibility: "syncable",
-        prepare: () => ({}),
-        replay: (_input, { context }) =>
-          context.db.run(sql`UPDATE card SET inventory_slot=6 WHERE id=${batch.ids[1]}`),
-      },
-    },
-  });
-  await runActionGroup({
-    db: f.db,
-    schemaVersion: migrations.at(-1)!.idx,
-    registry,
-    invocation: { id: "repair-fixture", kind: "root", contractVersion: 1, input: {} },
-    bindings: createActionBindings({
-      mode: "record",
-      allocateId: () => {
-        throw Error("Unexpected allocation");
-      },
-      now: () => 1,
-    }),
-    createContext: (_actions, db) => ({ db }),
-    ...createActionHistoryCaptureHooks({
-      ...identity,
-      id: "repair-fixture-set",
-      source: "origin",
-      schemaVersion: migrations.at(-1)!.idx,
-      hlc: "fixture-clock",
-    }),
-  });
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('absent','local/repair','workspace_relative',9223372036854775807)`,
+  );
+  const timestamps = await rows(
+    f.db,
+    sql`SELECT id,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+  );
+  const local = await rows(
+    f.db,
+    sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+  );
+  await overlapStoredCard(f.db, batch.ids[1]);
   await fs.unlink(image.path);
   const before = await state(f.db);
   await expect(repairInventoriesWithActions({ db: f.db, context })).rejects.toThrow();
@@ -912,9 +930,87 @@ it("rolls back a repair after missing image bytes and retains exact evidence for
   const repaired = await repairInventoriesWithActions({ db: f.db, context });
   expect(repaired.repair.moved.map((entry) => entry.cardId)).toEqual([batch.ids[1]]);
   expect(repaired.group.generated).toEqual({});
+  expect(repaired.group.executions).toHaveLength(1);
+  expect((await readActionHistoryRoot(f.db, repaired.group.invocation.id))!.root.input).toEqual({
+    args: {},
+    body: { target: "inventories" },
+  });
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT id,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+    ),
+  ).toEqual(timestamps);
+  expect(
+    await rows(f.db, sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`),
+  ).toEqual(local);
+
   expect(
     (await manifest(f.db, repaired.group.invocation.id)).entries.map((entry) => entry.name),
   ).toEqual([`.kozane/assets/images/${image.filename}`]);
+});
+
+it("captures dirty and no-op CLI inventory repair from fresh processes", async () => {
+  const f = await fixture();
+  await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const batch = await createCardBatchWithActions({
+    db: f.db,
+    context,
+    contents: ["word ".repeat(40), "Below"],
+  });
+  await overlapStoredCard(f.db, batch.ids[1]);
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('absent','local/repair','workspace_relative',9223372036854775807)`,
+  );
+  const timestamps = await rows(
+    f.db,
+    sql`SELECT id,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+  );
+  const local = await rows(
+    f.db,
+    sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+  );
+  const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
+  const entry = resolve("packages/kozane/src/cli/index.ts");
+  for (const output of ["Inventories repaired.", "Inventories already consistent."]) {
+    const result = spawnSync(process.execPath, ["--import", loader, entry, "inventory", "repair"], {
+      cwd: f.root,
+      encoding: "utf8",
+      timeout: 20_000,
+      env: { ...process.env, TMPDIR: tmpdir(), NO_COLOR: "1" },
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain(output);
+  }
+  expect(
+    (await rows(f.db, sql`SELECT inventory_slot FROM card WHERE id=${batch.ids[1]}`))[0][0],
+  ).toBeGreaterThan(6);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT id,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+    ),
+  ).toEqual(timestamps);
+  expect(
+    await rows(f.db, sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`),
+  ).toEqual(local);
+  const repairs = await rows(
+    f.db,
+    sql`SELECT id,input,generated FROM action WHERE kind='system.repair' AND parent_id IS NULL ORDER BY seq`,
+  );
+  expect(repairs).toHaveLength(2);
+  for (const [id, input, generated] of repairs) {
+    expect(JSON.parse(String(input))).toEqual({ args: {}, body: { target: "inventories" } });
+    expect(JSON.parse(String(generated))).toEqual({});
+    expect(await manifest(f.db, String(id))).toEqual({ version: 1, entries: [] });
+  }
+  expect(
+    await rows(f.db, sql`SELECT 1 FROM action_effect WHERE effect_set_id=${String(repairs[0][0])}`),
+  ).not.toEqual([]);
+  expect(
+    await rows(f.db, sql`SELECT 1 FROM action_effect WHERE effect_set_id=${String(repairs[1][0])}`),
+  ).toEqual([]);
 });
 
 it("captures real CLI commands from fresh processes on an enrolled managed workspace", async () => {
