@@ -10,7 +10,7 @@ export type ImportDbJsonOptions = {
    * on this machine to the board.
    */
   allowAbsolutePaths?: boolean;
-  /** Compose repair with enrolled imports. Legacy CLI imports retain separate repair. */
+  /** Commit requested repair in the same captured action group as the import. */
   repair?: "inventories";
 };
 

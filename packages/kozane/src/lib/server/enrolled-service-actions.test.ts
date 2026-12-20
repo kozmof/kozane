@@ -7,7 +7,7 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { sql } from "drizzle-orm";
-import { type OpenedDb, resetDb } from "../../db/client.js";
+import { openDb as openRawDb, type OpenedDb, resetDb } from "../../db/client.js";
 import { openServiceFixtureDb as openDb } from "../../test-utils/service-database.js";
 import { getServiceDb } from "./service-database.js";
 import { serviceWorkspaceFile } from "../../db/service-action-host.js";
@@ -102,7 +102,7 @@ async function fixture(enroll = true, managed = true) {
 const rows = async (db: OpenedDb["db"], query: ReturnType<typeof sql>) =>
   (await db.values(query)).map((row) => Array.from(row));
 
-function claim(f: Awaited<ReturnType<typeof fixture>>, namespaceId: string, scoped = false) {
+function claim(f: Awaited<ReturnType<typeof fixture>>, namespaceId: string, scopeId?: string) {
   return claimRecordedTaskspace(
     {
       db: f.db,
@@ -110,7 +110,7 @@ function claim(f: Awaited<ReturnType<typeof fixture>>, namespaceId: string, scop
       name: "Exact label",
       path: "claimed",
       pathKind: "workspace_relative",
-      ...(scoped && { scopeId: "scope" }),
+      ...(scopeId && { scopeId }),
     },
     {
       workspaceRoot: f.root,
@@ -119,7 +119,7 @@ function claim(f: Awaited<ReturnType<typeof fixture>>, namespaceId: string, scop
       parentsInside: true,
       ownIfCreated: true,
     },
-    scoped ? { name: "Exact label", scopeId: "scope" } : undefined,
+    scopeId ? { name: "Exact label", scopeId } : undefined,
   );
 }
 
@@ -380,29 +380,16 @@ it.each([false, true])(
   async (scoped) => {
     const f = await fixture();
     const ns = await createNamespace(f.db, context, { name: "Workspace" });
-    if (scoped)
-      await prepareServiceAction({
-        db: f.db,
-        context,
-        kind: "scopes.create",
-        input: { args: { namespaceId: ns.id }, body: { name: "Scope" } },
-        recording: {
-          id: "scope-root",
-          bindings: createActionBindings({
-            mode: "record",
-            allocateId: () => "scope",
-            now: () => 1,
-          }),
-          persistence: createActionHistoryCaptureHooks({
-            ...identity,
-            id: "scope-set",
-            source: "origin",
-            schemaVersion: migrations.at(-1)!.idx,
-            hlc: "opaque-scope",
-          }),
-        },
-      })();
-    const id = await claim(f, ns.id, scoped);
+    const scope = scoped
+      ? await prepareServiceAction({
+          db: f.db,
+          context,
+          kind: "scopes.create",
+          input: { args: { namespaceId: ns.id }, body: { name: "Scope" } },
+        })()
+      : undefined;
+    const scopeId = scope?.result.id;
+    const id = await claim(f, ns.id, scopeId);
     const [[actionId, kind, version, input]] = await rows(
       f.db,
       sql`SELECT id,kind,contract_ver,input FROM action WHERE kind LIKE 'taskspaces.%'`,
@@ -412,7 +399,7 @@ it.each([false, true])(
       scoped ? 3 : 7,
       {
         args: { namespaceId: ns.id },
-        body: { name: "Exact label", scopeId: scoped ? "scope" : null },
+        body: { name: "Exact label", scopeId: scopeId ?? null },
       },
     ]);
     expect(await rows(f.db, sql`SELECT state,error FROM local_file_operation`)).toEqual([
@@ -509,7 +496,7 @@ it.each(["intent", "publication", "commit"] as const)(
   },
 );
 
-it("owns exact creation input and completion before automatic capture and preserves explicit recording", async () => {
+it("owns exact creation input and completion before automatic capture and refuses recording overrides", async () => {
   const f = await fixture();
   const ns = await createNamespace(f.db, context, { name: "Workspace" });
   const input = { name: " Exact label ", scopeId: null };
@@ -532,44 +519,43 @@ it("owns exact creation input and completion before automatic capture and preser
   const result = await pending;
   expect(result.result.name).toBe(" Exact label ");
   expect(complete).toHaveBeenCalledTimes(1);
-  await prepareExactTaskspaceCreationAction({
-    ...options,
-    body: { name: "Explicit", scopeId: null },
-    complete,
-    recording: {
-      id: "exact-explicit",
-      bindings: createActionBindings({
-        mode: "record",
-        allocateId: () => "explicit-taskspace",
-        now: () => 1,
-      }),
-      persistence: createActionHistoryCaptureHooks({
-        ...identity,
-        id: "exact-explicit-set",
-        source: "origin",
-        schemaVersion: migrations.at(-1)!.idx,
-        hlc: "opaque-exact",
-      }),
-    },
-  })();
-  expect(await rows(f.db, sql`SELECT id,hlc FROM action WHERE id='exact-explicit'`)).toEqual([
-    ["exact-explicit", "opaque-exact"],
-  ]);
-  expect(
-    await rows(f.db, sql`SELECT id FROM action_effect_set WHERE root_id='exact-explicit'`),
-  ).toEqual([["exact-explicit-set"]]);
-  expect(
-    await rows(f.db, sql`SELECT 1 FROM local_asset_manifest WHERE owner_id='exact-explicit-set'`),
-  ).toEqual([]);
+  const before = await state(f.db);
+  await expect(
+    prepareExactTaskspaceCreationAction({
+      ...options,
+      body: { name: "Explicit", scopeId: null },
+      complete,
+      recording: {
+        id: "exact-explicit",
+        bindings: createActionBindings({
+          mode: "record",
+          allocateId: () => "explicit-taskspace",
+          now: () => 1,
+        }),
+        persistence: createActionHistoryCaptureHooks({
+          ...identity,
+          id: "exact-explicit-set",
+          source: "origin",
+          schemaVersion: migrations.at(-1)!.idx,
+          hlc: "opaque-exact",
+        }),
+      },
+    })(),
+  ).rejects.toThrow("Managed service actions do not accept recording overrides");
+  expect(await state(f.db)).toEqual(before);
+  expect(complete).toHaveBeenCalledTimes(1);
 });
 
-it("keeps managed unenrolled exact claims unrecorded", async () => {
+it("refuses managed unenrolled exact claims before shared or local directory work", async () => {
   const f = await fixture(false);
-  const ns = await createNamespace(f.db, context, { name: "Ordinary" });
-  await claim(f, ns.id);
+  await f.db.run(sql`INSERT INTO namespace VALUES('namespace','Ordinary',0)`);
+  const before = await state(f.db);
+  await expect(claim(f, "namespace")).rejects.toThrow("require workspace enrollment");
+  expect(await state(f.db)).toEqual(before);
+  expect(await fs.readdir(f.root)).toEqual([".kozane"]);
   expect(await rows(f.db, sql`SELECT 1 FROM action`)).toEqual([]);
   expect(await rows(f.db, sql`SELECT 1 FROM local_asset_manifest`)).toEqual([]);
-  expect(await rows(f.db, sql`SELECT state FROM local_file_operation`)).toEqual([["confirmed"]]);
+  expect(await rows(f.db, sql`SELECT state FROM local_file_operation`)).toEqual([]);
 });
 
 it("captures the HTTP label-only path, preserves its attachment and rolls back reply-read failure", async () => {
@@ -914,21 +900,77 @@ it("installs capture on the server's cached connection once and preserves its da
   expect(await rows(f.db, sql`SELECT kind FROM action`)).toEqual([["namespaces.create"]]);
 });
 
-it.each([true, false])("keeps unenrolled service behavior (managed=%s)", async (managed) => {
-  const f = await fixture(false, managed);
-  const ns = await createNamespace(f.db, context, { name: "Ordinary" });
-  await createLayer(f.db, context, ns.id, { name: "Layer" });
+it("refuses unenrolled service writes without changing shared rows or capture evidence", async () => {
+  const f = await fixture(false);
+  const before = await state(f.db);
+  await expect(createNamespace(f.db, context, { name: "Ordinary" })).rejects.toThrow(
+    "Managed service writes require workspace enrollment",
+  );
+  expect(await state(f.db)).toEqual(before);
   expect(await rows(f.db, sql`SELECT 1 FROM action`)).toEqual([]);
   expect(await rows(f.db, sql`SELECT 1 FROM local_asset_manifest`)).toEqual([]);
 });
 
-it("keeps historical unenrolled managed databases writable before the enrollment migration", async () => {
+it.each(["service", "exact"])(
+  "refuses a raw managed %s write before a host is installed",
+  async (kind) => {
+    const f = await fixture(false);
+    await f.db.run(sql`INSERT INTO namespace VALUES('namespace','Ordinary',0)`);
+    const raw = await openRawDb(fileDbUrl(f.path));
+    connections.add(raw);
+    const before = await state(f.db);
+    const execute =
+      kind === "service"
+        ? prepareServiceAction({
+            db: raw.db,
+            context,
+            kind: "namespaces.create",
+            input: { args: {}, body: { name: "Uncaptured" } },
+          })
+        : prepareExactTaskspaceCreationAction({
+            db: raw.db,
+            context,
+            namespaceId: "namespace",
+            body: { name: "Uncaptured", scopeId: null },
+            complete: async () => {
+              throw Error("Unexpected local completion");
+            },
+          });
+    await expect(execute()).rejects.toThrow(
+      "Managed service writes require an enrolled action host",
+    );
+    expect(await state(f.db)).toEqual(before);
+  },
+);
+
+it("uses the managed host installed after preparing a service action", async () => {
+  const f = await fixture();
+  const raw = await openRawDb(fileDbUrl(f.path));
+  connections.add(raw);
+  const execute = prepareServiceAction({
+    db: raw.db,
+    context,
+    kind: "namespaces.create",
+    input: { args: {}, body: { name: "Prepared before host installation" } },
+  });
+  bindEnrolledServiceActions(raw.db, serviceWorkspaceFile(raw.db)!);
+  await execute();
+  expect(await rows(f.db, sql`SELECT kind FROM action`)).toEqual([["namespaces.create"]]);
+  expect(
+    await rows(f.db, sql`SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set'`),
+  ).toEqual([["retained"]]);
+});
+
+it("refuses managed writes before the enrollment migration without changing historical rows", async () => {
   const f = await fixture(false);
   await withMigration(f.db, async () => [
     ...UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL.map((text) => ({ sql: text, args: [] })),
     { sql: "DELETE FROM __drizzle_migrations WHERE created_at=?", args: [migrations.at(-1)!.when] },
   ]);
-  await createNamespace(f.db, context, { name: "Historical" });
+  await expect(createNamespace(f.db, context, { name: "Historical" })).rejects.toThrow(
+    "Managed service writes require workspace enrollment migrations",
+  );
+  expect(await rows(f.db, sql`SELECT 1 FROM namespace`)).toEqual([]);
   expect(await rows(f.db, sql`SELECT 1 FROM action`)).toEqual([]);
 });
 
@@ -968,35 +1010,31 @@ it("rolls back a rejected outer commit without advancing history or the host clo
   expect(await rows(f.db, sql`SELECT 1 FROM action`)).toHaveLength(1);
 });
 
-it("keeps explicitly supplied capture hooks authoritative without automatic double publication", async () => {
+it("refuses service recording overrides before allocating shared identities or publishing capture", async () => {
   const f = await fixture();
   const id = "explicit";
-  let allocation = 0;
-  await createNamespace(
-    f.db,
-    context,
-    { name: "Explicit" },
-    {
-      id,
-      bindings: createActionBindings({
-        mode: "record",
-        allocateId: () => `allocated-${++allocation}`,
-        now: () => 1,
-      }),
-      persistence: createActionHistoryCaptureHooks({
-        ...identity,
-        id: "explicit-set",
-        source: "origin",
-        schemaVersion: migrations.at(-1)!.idx,
-        hlc: "opaque-host-clock",
-      }),
-    },
-  );
-  expect(await rows(f.db, sql`SELECT id,hlc FROM action`)).toEqual([[id, "opaque-host-clock"]]);
-  expect(await rows(f.db, sql`SELECT id FROM action_effect_set`)).toEqual([["explicit-set"]]);
-  expect(
-    await rows(f.db, sql`SELECT 1 FROM local_asset_manifest WHERE owner_kind='effect-set'`),
-  ).toEqual([]);
+  const before = await state(f.db);
+  const allocate = vi.fn(() => "allocated");
+  const enter = vi.fn(async () => {});
+  await expect(
+    createNamespace(
+      f.db,
+      context,
+      { name: "Explicit" },
+      {
+        id,
+        bindings: createActionBindings({
+          mode: "record",
+          allocateId: allocate,
+          now: () => 1,
+        }),
+        persistence: { enter, leave: vi.fn(async () => {}), complete: vi.fn(async () => {}) },
+      },
+    ),
+  ).rejects.toThrow("Managed service actions do not accept recording overrides");
+  expect(allocate).not.toHaveBeenCalled();
+  expect(enter).not.toHaveBeenCalled();
+  expect(await state(f.db)).toEqual(before);
 });
 
 it("preserves installed upload pins and changed image evidence after capture refuses bytes", async () => {

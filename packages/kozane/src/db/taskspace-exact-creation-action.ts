@@ -11,7 +11,7 @@ import { migrations } from "@kozane/core/migrations";
 import { prepareInput, taskspaces } from "@kozane/core/services";
 import { createServiceContext, type DB, type Tx, type ServiceContext } from "./database.js";
 import type { ServiceActionRecording } from "./service-actions.js";
-import { serviceActionHost } from "./service-action-host.js";
+import { serviceActionHost, serviceWorkspaceFile } from "./service-action-host.js";
 export type ExactTaskspaceCreationRecording = ServiceActionRecording;
 type Shared = Awaited<ReturnType<typeof taskspaces.createExact>>;
 export function prepareExactTaskspaceCreationAction(options: {
@@ -85,7 +85,6 @@ export function prepareExactTaskspaceCreationAction(options: {
       await publish?.(tx, group);
     },
   };
-  const host = recording ? undefined : serviceActionHost(db);
   const execute = (persistence: CompositionPersistence) =>
     runActionGroup({
       db,
@@ -102,21 +101,23 @@ export function prepareExactTaskspaceCreationAction(options: {
       ...persistence,
     });
   return async () => {
-    const group = await (
-      host
-        ? host({ id, completeLocal, execute, withoutCapture: () => execute(persistence) })
-        : execute(persistence)
-    ).catch((cause: unknown) => {
-      const seen = new Set<unknown>();
-      let current = cause;
-      while (!seen.has(current)) {
-        if (failures.has(current)) throw current;
-        seen.add(current);
-        if (!(current instanceof Error) || !("cause" in current)) break;
-        current = current.cause;
-      }
-      throw cause;
-    });
+    const host = serviceActionHost(db);
+    if (!host && serviceWorkspaceFile(db))
+      throw Error("Managed service writes require an enrolled action host");
+    if (host && recording) throw Error("Managed service actions do not accept recording overrides");
+    const group = await (host ? host({ id, completeLocal, execute }) : execute(persistence)).catch(
+      (cause: unknown) => {
+        const seen = new Set<unknown>();
+        let current = cause;
+        while (!seen.has(current)) {
+          if (failures.has(current)) throw current;
+          seen.add(current);
+          if (!(current instanceof Error) || !("cause" in current)) break;
+          current = current.cause;
+        }
+        throw cause;
+      },
+    );
     return { group, result: group.result as Shared };
   };
 }

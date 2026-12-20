@@ -6,12 +6,12 @@ take stamping and restoration through a PR, then start
 The [implementation history](action-stamping-progress.md) preserves earlier work
 and maps every original open requirement to a task below.
 
-| Stage      | Status                      | Completion gate           |
-| ---------- | --------------------------- | ------------------------- |
-| Phases 1–5 | CI pass confirmed by user   | Passed after `d4e3dcff`   |
-| Cleanup    | CL-01 done, CL-02–CL-09 open | Complete before PR-02     |
-| PR         | Brief prepared locally      | Open PR, review and merge |
-| Phases 6–9 | Deferred until after the PR | Separate sync checklist   |
+| Stage      | Status                        | Completion gate           |
+| ---------- | ----------------------------- | ------------------------- |
+| Phases 1–5 | CI pass confirmed by user     | Passed after `d4e3dcff`   |
+| Cleanup    | CL-01 done, CL-02 in progress | Complete before PR-02     |
+| PR         | Brief prepared locally        | Open PR, review and merge |
+| Phases 6–9 | Deferred until after the PR   | Separate sync checklist   |
 
 The [current cleanup plan](action-stamping-merge-plan.en.md) keeps migrations
 0020–0048 and the compatibility corpus unchanged. CL-06 removes intermediate-epoch
@@ -19,6 +19,10 @@ support code. CL-07 keeps JSON formats 7–9 and 26 and removes readers for 10�
 The user will run full CI after implementation and focused local checks are
 complete. Keep CL-09 open until that evidence is recorded. The separate
 [CI time proposals](action-stamping-cleanup-tasks.md#ci-time-proposals) are optional.
+
+CL-02 is in progress. Its first batch removes managed-host unenrolled fallbacks,
+rejects capture overrides and requires the host for managed imports. Removing
+optional wrapper arguments and migrating their fixtures remain open.
 
 Existing opt-in primitives are evidence for these tasks, not completion of a
 whole phase. Close each task only when its production path and acceptance checks

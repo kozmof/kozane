@@ -33,10 +33,21 @@ resource services. Low-level historical and unenrolled adapters remain available
 for explicit integrations. Normal application service openers require current
 migrations and validated enrollment.
 
+Managed hosts refuse writes when the enrollment migration or workspace identity
+is missing. Managed service and CLI adapters reject caller-supplied recording
+overrides. A raw connection with a managed workspace file binding also refuses
+these writes until its host is installed. Prepared service actions resolve the
+host when executed, including when installation follows preparation.
+
+Managed JSON imports require both the workspace file binding and its capture host.
+They preserve destination-local rows and never fall back to local replacement.
+Normal service openers establish enrollment before admitting imports.
+
 The legacy JSON helper refuses local replacement after enrollment, including
 requests with explicit capture hooks. It checks under the root writer lock so
 enrollment cannot change between admission and the replacement transaction.
-Enrolled imports use the managed staging boundary instead.
+Conversion fixtures call this helper directly. Removing the helper remains part
+of [CL-03](action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths).
 
 Image uploads, cleanup, manifests, local journals and recovery catalogs also write
 SQL. Those writes maintain local evidence rather than shared application rows.

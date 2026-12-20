@@ -19,6 +19,9 @@ local database paths. Both establish enrollment and bind the native capture host
 before returning the database. Explicit memory sessions also capture their shared
 writes. Their existing memory controls prevent image cleanup from changing the
 persistent workspace.
+Managed adapters refuse writes without a capture host or enrollment and reject
+caller-supplied recording overrides. Managed JSON imports require the same host
+and preserve destination-local rows. They never fall back to local replacement.
 Read-only diagnostics and static prerendering use their separate readers and do
 not create enrollment in the source database.
 

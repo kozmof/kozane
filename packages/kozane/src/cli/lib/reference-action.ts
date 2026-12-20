@@ -19,7 +19,7 @@ import {
 } from "@kozane/core/actions";
 import { migrations } from "@kozane/core/migrations";
 import { createServiceContext, type DB, type ServiceContext, type Tx } from "../../db/database.js";
-import { serviceActionHost } from "../../db/service-action-host.js";
+import { serviceActionHost, serviceWorkspaceFile } from "../../db/service-action-host.js";
 import { completeImageUploadsInTx } from "../../db/api/image-upload.js";
 
 export type CliActionRecording = {
@@ -46,7 +46,7 @@ const attempts = new WeakMap<
   }
 >();
 
-/** Execute one prepared root through the connection's host, preserving explicit capture. */
+/** Execute one prepared root through the connection's host. */
 export function runCliAction(
   db: DB,
   runtime: CliActionBoundary,
@@ -54,12 +54,15 @@ export function runCliAction(
 ): Promise<ActionGroupResult> {
   const attempt = attempts.get(runtime);
   if (!attempt) throw Error("CLI execution requires its prepared action runtime");
-  const host = attempt.explicit ? undefined : serviceActionHost(db);
-  if (!host) return execute(attempt.persistence);
+  const host = serviceActionHost(db);
+  if (!host) {
+    if (serviceWorkspaceFile(db)) throw Error("Managed CLI writes require an enrolled action host");
+    return execute(attempt.persistence);
+  }
+  if (attempt.explicit) throw Error("Managed CLI actions do not accept recording overrides");
   return host({
     id: runtime.id,
     execute,
-    withoutCapture: () => execute(attempt.persistence),
     completeLocal: async (tx) => {
       await attempt.completeLocal?.(tx);
       if (attempt.completeLocal !== completeImageUploadsInTx) await completeImageUploadsInTx(tx);

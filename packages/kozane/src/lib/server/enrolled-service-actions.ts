@@ -70,13 +70,14 @@ export function bindEnrolledServiceActions(db: DB, workspace: ServiceWorkspaceFi
   };
   bindServiceActionHost(
     db,
-    async ({ id, execute, withoutCapture, prepare, beforeLocal, completeLocal, publishImages }) => {
+    async ({ id, execute, prepare, beforeLocal, completeLocal, publishImages }) => {
       const hasEnrollment = await withReadTx(db, (tx) =>
         tx.values(
           sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_workspace_enrollment'`,
         ),
       );
-      if (!hasEnrollment.length) return withoutCapture();
+      if (!hasEnrollment.length)
+        throw Error("Managed service writes require workspace enrollment migrations");
       const blocked = await withReadTx(db, async (tx) => {
         if (
           !(
@@ -108,7 +109,7 @@ export function bindEnrolledServiceActions(db: DB, workspace: ServiceWorkspaceFi
           ).length
         )
           throw Error("Recovery writes are blocked");
-        return withoutCapture();
+        throw Error("Managed service writes require workspace enrollment");
       }
       await assertFiles();
       if (prepare) {

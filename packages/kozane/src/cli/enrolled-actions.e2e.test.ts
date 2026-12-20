@@ -16,7 +16,7 @@ import { createServiceContext, type DB, type Tx } from "../db/database.js";
 import type { DB as SourceDB } from "../../../core/src/database.js";
 import { defineActionRegistry } from "../../../core/src/actions/registry.js";
 import { openServiceFixtureDb as openServiceDb } from "../test-utils/service-database.js";
-import type { OpenedDb } from "../db/client.js";
+import { openDb as openRawDb, type OpenedDb } from "../db/client.js";
 import { migrateNodeDatabase } from "../db/tx.js";
 import { fileDbUrl } from "../lib/db-url.js";
 import { storeImage, imageDirectory, prepareImageDeletion } from "../lib/server/image-assets.js";
@@ -245,38 +245,53 @@ it("retains unrelated local metadata while capturing version 6 reattachment and 
   await manifest(f.db, pruned.invocation.id);
 });
 
-it("keeps unenrolled CLI behavior and respects explicitly supplied capture without double publication", async () => {
+it("refuses unenrolled CLI seeding and repair without changing shared or local evidence", async () => {
   const ordinary = await fixture(false);
-  await seedNamespaceWithActions({ db: ordinary.db, name: "main" });
-  await repairInventoriesWithActions({ db: ordinary.db, context });
+  const before = await state(ordinary.db);
+  await expect(seedNamespaceWithActions({ db: ordinary.db, name: "main" })).rejects.toThrow(
+    "Managed service writes require workspace enrollment",
+  );
+  await expect(repairInventoriesWithActions({ db: ordinary.db, context })).rejects.toThrow(
+    "Managed service writes require workspace enrollment",
+  );
+  expect(await state(ordinary.db)).toEqual(before);
   expect(await rows(ordinary.db, sql`SELECT 1 FROM action`)).toEqual([]);
+});
+
+it("refuses a raw managed CLI write before a host is installed", async () => {
+  const f = await fixture(false);
+  const raw = await openRawDb(fileDbUrl(join(f.root, ".kozane", "kozane.db")));
+  connections.push(raw);
+  const before = await state(f.db);
+  await expect(seedNamespaceWithActions({ db: raw.db, name: "main" })).rejects.toThrow(
+    "Managed CLI writes require an enrolled action host",
+  );
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("refuses a CLI recording override without allocating identities or changing capture evidence", async () => {
   const f = await fixture();
-  let next = 0;
-  const result = await seedNamespaceWithActions({
-    db: f.db,
-    name: "main",
-    recording: {
-      id: "explicit-cli",
-      bindings: createActionBindings({
-        mode: "record",
-        allocateId: () => `id-${++next}`,
-        now: () => 1,
-      }),
-      persistence: createActionHistoryCaptureHooks({
-        ...identity,
-        id: "explicit-set",
-        source: "origin",
-        schemaVersion: migrations.at(-1)!.idx,
-        hlc: "explicit-clock",
-      }),
-    },
-  });
-  expect(result.group.invocation.id).toBe("explicit-cli");
-  expect(await rows(f.db, sql`SELECT DISTINCT hlc FROM action`)).toEqual([["explicit-clock"]]);
-  expect(await rows(f.db, sql`SELECT id FROM action_effect_set`)).toEqual([["explicit-set"]]);
-  expect(await rows(f.db, sql`SELECT owner_kind,state FROM local_asset_manifest`)).toEqual([
-    ["baseline", "retained"],
-  ]);
+  const before = await state(f.db);
+  const allocateId = vi.fn(() => "override-child");
+  const enter = vi.fn(async () => {});
+  await expect(
+    seedNamespaceWithActions({
+      db: f.db,
+      name: "main",
+      recording: {
+        id: "explicit-cli",
+        bindings: createActionBindings({
+          mode: "record",
+          allocateId,
+          now: () => 1,
+        }),
+        persistence: { enter, leave: vi.fn(async () => {}), complete: vi.fn(async () => {}) },
+      },
+    }),
+  ).rejects.toThrow("Managed CLI actions do not accept recording overrides");
+  expect(allocateId).not.toHaveBeenCalled();
+  expect(enter).not.toHaveBeenCalled();
+  expect(await state(f.db)).toEqual(before);
 });
 
 it("rolls back a repair after missing image bytes and retains exact evidence for a successful retry", async () => {

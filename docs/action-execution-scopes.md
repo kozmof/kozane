@@ -64,10 +64,13 @@ dispatch.
 Pass a registered adapter, service context and trusted capture hooks to the
 boundary. Allocate a fresh binding provider for each root attempt.
 
-Application layer services now use prepared version 3 roots for the existing
-HTTP endpoints. Trusted hosts can supply complete capture hooks through the
-service adapter's optional recording argument. Request body fields do not select
-the recording provider. See [HTTP layer writes](action-composition.md#http-layer-writes)
+Application layer services use prepared version 3 roots for the existing
+HTTP endpoints. The managed host owns capture and rejects optional recording
+overrides. Portable embeddings supply trusted hooks through `@kozane/core/actions`.
+Optional wrapper arguments remain temporarily for low-level fixtures while
+[CL-02](action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths)
+continues. Request body fields do not select the recording provider.
+See [HTTP layer writes](action-composition.md#http-layer-writes)
 for response compatibility, capture errors and replay behavior.
 
 Application partition services use the same prepared boundary for version 3

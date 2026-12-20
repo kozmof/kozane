@@ -1,4 +1,4 @@
-/** Native hosts can supply durable capture without adding filesystem imports to services. */
+/** Native hosts own durable capture without adding filesystem imports to services. */
 import type { ActionGroupResult, CompositionPersistence } from "@kozane/core/actions";
 import type { AssetManifest } from "@kozane/core";
 import type { AssetManifestRecord } from "./api/asset-manifest-state.js";
@@ -15,7 +15,6 @@ export type ServiceActionHost = (request: {
     publication: { readonly id: string; readonly manifest: AssetManifest },
   ) => Promise<readonly AssetManifestRecord[]>;
   readonly execute: (persistence: Required<CompositionPersistence>) => Promise<ActionGroupResult>;
-  readonly withoutCapture: () => Promise<ActionGroupResult>;
 }) => Promise<ActionGroupResult>;
 
 const hosts = new WeakMap<DB, ServiceActionHost>();

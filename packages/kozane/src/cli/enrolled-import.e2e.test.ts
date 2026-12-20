@@ -15,6 +15,8 @@ import {
   type DatabaseHandle,
 } from "../db/database.js";
 import type { OpenedDb } from "../db/client.js";
+import { openDb as openRawDb } from "../db/client.js";
+import { namespaces } from "@kozane/core/services";
 import { migrateNodeDatabase } from "../db/tx.js";
 import { serviceWorkspaceFile, rememberServiceWorkspaceFile } from "../db/service-action-host.js";
 import { openServiceFixtureDb as openServiceDb } from "../test-utils/service-database.js";
@@ -74,7 +76,11 @@ async function fixture(enrolled = true) {
       deviceId: "device",
       epochId: "epoch",
     });
-  await seedNamespaceWithActions({ db, name: "main" });
+  if (enrolled) await seedNamespaceWithActions({ db, name: "main" });
+  else {
+    const namespace = await namespaces.create(db, context, { name: "main" });
+    await namespaces.setDefault(db, context, namespace.id);
+  }
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('orphan','destination/private','workspace_relative',9007199254740993)`,
   );
@@ -388,6 +394,28 @@ it("checks opened workspace identity again after staging before executing shared
   expect(
     await rows(f.db, sql`SELECT state FROM local_asset_manifest WHERE owner_kind='pending-work'`),
   ).toEqual([["retained"]]);
+});
+
+it("refuses an unenrolled bound import before staging or replacing shared and local rows", async () => {
+  const f = await fixture(false);
+  const before = await state(f.db);
+  const files = await fs.readdir(join(f.root, ".kozane"));
+  await expect(prepareManagedDbJsonImport(dump())(f.db)).rejects.toThrow(
+    "Managed service writes require workspace enrollment",
+  );
+  expect(await state(f.db)).toEqual(before);
+  expect(await fs.readdir(join(f.root, ".kozane"))).toEqual(files);
+});
+
+it("refuses managed import on a raw connection without a host instead of replacing local rows", async () => {
+  const f = await fixture(false);
+  const raw = await openRawDb(f.url);
+  connections.push(raw);
+  const before = await state(f.db);
+  await expect(prepareManagedDbJsonImport(dump())(raw.db)).rejects.toThrow(
+    "Managed imports require an enrolled workspace action host",
+  );
+  expect(await state(f.db)).toEqual(before);
 });
 
 it("enrolls a previously unstamped managed destination before importing and preserves its local evidence", async () => {

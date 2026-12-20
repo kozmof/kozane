@@ -73,6 +73,30 @@ until the final CI evidence is recorded.
   `@kozane/core/actions` boundary for portable embeddings that supply trusted
   capture and recovery. Verify normal CLI and server startup still establish
   mandatory enrollment and capture.
+
+  The first batch removes the managed host's `withoutCapture` callback and both
+  unenrolled fallback branches. Managed service, exact-creation and CLI writes
+  reject recording overrides. Raw connections with managed workspace file
+  bindings refuse these writes until a host is installed. Service actions resolve
+  the host at execution time. Managed imports require that host and never fall
+  back to the legacy local replacement helper. Conversion fixtures call the
+  legacy helper directly until CL-03 removes it.
+
+  [Managed service checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts),
+  [managed CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts)
+  and [managed import checks](../packages/kozane/src/cli/enrolled-import.e2e.test.ts)
+  cover refusal before shared changes, local completion, staging or publication.
+  The [release note](../.changeset/require-managed-host-capture.md) records the
+  managed-host behavior change.
+  CL-02 stays open until optional wrapper arguments and the remaining unbound
+  adapter paths are removed with their fixture migrations.
+
+  First-batch validation passed with 157 tests across six focused suites,
+  `pnpm check` with no errors or warnings, lint and whitespace checks. Markdown
+  parsing and all 216 local links and anchors in the changed docs passed. The
+  service and startup run selected 31 checks and left 23 outside that selection.
+  Broader managed-service runs did not complete locally and were stopped.
+  Full capture, recovery and CI validation remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy

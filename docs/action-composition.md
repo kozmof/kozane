@@ -1,5 +1,12 @@
 # Action composition
 
+Managed CLI and HTTP writes require enrollment and host capture. The host rejects
+caller-supplied recording overrides. Descriptions of unenrolled calls below apply
+to low-level adapters without managed workspace file bindings. These fixtures
+retain optional recording arguments while
+[CL-02](action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths)
+continues. Portable integrations use the explicit `@kozane/core/actions` boundary.
+
 The composition API records a callback's direct action calls and replays the
 recorded list. CLI workspace commands automatically capture prepared roots after
 [explicit enrollment](action-workspace-enrollment.md#capture-cli-action-roots).

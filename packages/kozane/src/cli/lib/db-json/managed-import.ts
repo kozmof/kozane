@@ -8,7 +8,6 @@ import { completeImageUploadsInTx } from "../../../db/api/image-upload.js";
 import { verifyRetainedImageManifestInTx } from "../../../lib/server/image-manifest-retention.js";
 import { publishSharedImportImagesInTx } from "../../../lib/server/shared-import-images.js";
 import { prepareCliReferenceAction } from "../reference-action.js";
-import { prepareDbJsonImportAction } from "./import-action.js";
 import { prepareDbJsonActionImport } from "./action-import.js";
 import {
   stageDbJsonSharedActionImport,
@@ -20,7 +19,7 @@ import type { ImportDbJsonOptions } from "./import.js";
 
 export interface ManagedDbJsonImportResult {
   readonly counts: Readonly<Record<TableName, number>>;
-  readonly localPolicy: "replace" | "preserve-existing";
+  readonly localPolicy: "preserve-existing";
   readonly ignoredLocalCounts: Readonly<Partial<Record<TableName, number>>>;
   readonly repair?: InventoryRepair;
 }
@@ -33,16 +32,12 @@ export function prepareManagedDbJsonImport(input: unknown, options: ImportDbJson
     throw Error("Unsupported import repair target");
   const dump = parseDump(input);
   const prepared = prepareDbJsonActionImport(dump, permission);
-  const legacy = prepareDbJsonImportAction({ input: dump, importOptions: permission });
   const runtime = prepareCliReferenceAction(createServiceContext());
   return async (db: DB): Promise<ManagedDbJsonImportResult> => {
     const host = serviceActionHost(db),
       workspace = serviceWorkspaceFile(db);
-    const withoutCapture = () => legacy(db);
-    if (!host || !workspace) {
-      const result = await withoutCapture();
-      return { counts: result.counts, localPolicy: "replace", ignoredLocalCounts: {} };
-    }
+    if (!host || !workspace)
+      throw Error("Managed imports require an enrolled workspace action host");
     let staged: StagedDbJsonSharedActionImport | undefined;
     const group = await host({
       id: runtime.id,
@@ -65,7 +60,6 @@ export function prepareManagedDbJsonImport(input: unknown, options: ImportDbJson
         await publishSharedImportImagesInTx(tx, staged!, publication);
         return [(await readAssetManifest(tx, staged!.owner)).record];
       },
-      withoutCapture: async () => (await withoutCapture()).group,
       execute: (persistence) => {
         if (repair === "inventories")
           return composeActionsV3({
@@ -95,7 +89,7 @@ export function prepareManagedDbJsonImport(input: unknown, options: ImportDbJson
         });
       },
     });
-    if (!staged) return { counts: prepared.counts, localPolicy: "replace", ignoredLocalCounts: {} };
+    if (!staged) throw Error("Managed import requires completed staging");
     return {
       counts: Object.freeze(
         Object.fromEntries(

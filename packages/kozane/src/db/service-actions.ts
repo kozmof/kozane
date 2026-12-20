@@ -26,7 +26,7 @@ import {
 } from "@kozane/core/services";
 import { isUniqueConstraintError } from "./api/utils.js";
 import { createServiceContext, type DB, type Tx, type ServiceContext } from "./database.js";
-import { serviceActionHost } from "./service-action-host.js";
+import { serviceActionHost, serviceWorkspaceFile } from "./service-action-host.js";
 
 export type ServiceActionResults = {
   "taskspaces.create": Awaited<ReturnType<typeof taskspaces.create>>;
@@ -251,7 +251,6 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
         now: () => Math.floor(Date.now() / 1000),
       });
   const schemaVersion = migrations.at(-1)!.idx;
-  const host = recording ? undefined : serviceActionHost(db);
   const execute = (persistence: CompositionPersistence) =>
     runActionGroup({
       db,
@@ -263,6 +262,10 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
       ...persistence,
     });
   return async () => {
+    const host = serviceActionHost(db);
+    if (!host && serviceWorkspaceFile(db))
+      throw Error("Managed service writes require an enrolled action host");
+    if (host && recording) throw Error("Managed service actions do not accept recording overrides");
     const group = await (
       host
         ? host({
@@ -270,7 +273,6 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
             beforeLocal: startLocal,
             completeLocal: finishLocal,
             execute,
-            withoutCapture: () => execute(persistence),
           })
         : execute(persistence)
     ).catch((cause: unknown) => {
