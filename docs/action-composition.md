@@ -1117,16 +1117,26 @@ records the full ID. Replay retains that target after a rename or an ambiguous
 printed prefix. Selecting the existing default still records the action while
 retaining the final shared state.
 
-Native and Node WASM tests cover all three creation IDs, namespace validation,
-unchanged timestamps and local metadata, owned inputs and hooks, and atomic
-rollback after allocation, SQL, capture and deferred commit failures. Failed
-partition or layer insertion leaves no partial namespace. Fresh retries use
-fresh bindings. The fixed capture gate requires the portable suite in browser
-CI.
+Both operations require a bound action host before writes or reference resolution
+and accept no recording argument. Managed workspaces require enrollment before
+these writes. SQL, capture-hook, history publication and commit failures roll
+back shared rows, local metadata and history. Capture-hook errors retain their
+identity after database error normalization.
 
-Unenrolled workspaces use in-memory groups. Trusted capture adapters can supply
-fresh bindings and all persistence hooks. Managed workspaces use
-[production capture and image retention](action-workspace-enrollment.md#capture-node-resource-services).
+Portable fixtures use production enrollment, durable capture and materialization
+verification. Native and Node WASM tests cover all three creation IDs, namespace
+validation, unchanged timestamps and local metadata, owned inputs and context,
+and replay into independent enrolled destinations. SQL fault probes run at child
+entry and verify the intended refusal, including failed partition and layer
+insertion. Allocation failures use an explicit portable action boundary with
+production capture. Fresh retries use fresh bindings. The fixed capture gate
+requires the portable suite in browser CI.
+
+Native-host checks verify original names, bound structure, repeated default
+selection, durable roots, retained cards and local evidence, and enrollment
+refusal. Fresh-process commands verify durable creation and default selection,
+implicit card routing, duplicate names and validation messages. Managed enrolled
+workspaces use [production capture](action-stamping-production-routing.md).
 
 ## CLI namespace deletion
 

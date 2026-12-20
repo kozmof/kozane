@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 
 const cliEntry = resolve("packages/kozane/src/cli/index.ts");
 const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
@@ -163,6 +164,38 @@ describe("namespace, status, and doctor CLI flow", () => {
 
     cli(root, "card", "add", "Implicitly routed");
     expect(cli(root, "card", "list", "--namespace", namespaceId)).toContain("Implicitly routed");
+
+    const history = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const namespace = history.prepare("SELECT id FROM namespace WHERE name='New default'").get()!;
+      const creation = history
+        .prepare(
+          "SELECT root_id FROM action WHERE kind='namespaces.create' AND json_extract(input,'$.body.name')=?",
+        )
+        .get("  New default  ");
+      const selection = history
+        .prepare(
+          "SELECT root_id FROM action WHERE kind='namespaces.setDefault' AND json_extract(input,'$.args.namespaceId')=?",
+        )
+        .get(String(namespace.id));
+      expect(creation).toBeDefined();
+      expect(selection).toBeDefined();
+      for (const action of [creation, selection]) {
+        const rootId = String(action!.root_id);
+        expect(
+          history.prepare("SELECT complete FROM action_effect_set WHERE id=?").get(rootId),
+        ).toEqual({ complete: 1 });
+        expect(
+          history
+            .prepare(
+              "SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=?",
+            )
+            .get(rootId),
+        ).toEqual({ state: "retained" });
+      }
+    } finally {
+      history.close();
+    }
 
     const missing = runCli(root, "namespace", "default", "ffff");
     expect(missing.status).not.toBe(0);

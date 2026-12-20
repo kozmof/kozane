@@ -9,6 +9,7 @@ import { namespaceTable } from "../../db/schema.js";
 import { resolveShortId, findById } from "./short-id.js";
 import {
   runCliAction,
+  runHostedCliAction,
   prepareCliReferenceAction,
   type CliActionRecording,
 } from "./reference-action.js";
@@ -47,14 +48,13 @@ export async function changeNamespaceWithActions(
   options: Request & {
     readonly db: DB;
     readonly context: ServiceContext;
-    readonly recording?: CliActionRecording;
   },
 ): Promise<Resolution & { readonly group: ActionGroupResult }> {
-  const { db, context, recording } = options;
+  const { db, context } = options;
   const request = ownRequest(options),
-    runtime = prepareCliReferenceAction(context, recording);
+    runtime = prepareCliReferenceAction(context);
   let resolved: Resolution | undefined;
-  const group = await runCliAction(db, runtime, (persistence) =>
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,

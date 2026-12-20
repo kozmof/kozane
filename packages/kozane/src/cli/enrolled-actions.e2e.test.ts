@@ -24,7 +24,7 @@ import { storeImage, imageDirectory, prepareImageDeletion } from "../lib/server/
 import { captureHistoryWriterState } from "../test-utils/action-history-writer.js";
 import { defaultConfig } from "./lib/config.js";
 import { seedNamespaceWithActions } from "./lib/namespace-seed-action.js";
-import { changeNamespaceWithActions } from "./lib/namespace-action.js";
+import { changeNamespaceWithActions, deleteNamespaceWithActions } from "./lib/namespace-action.js";
 import { changeStructureWithActions } from "./lib/structure-action.js";
 import { createCardWithActions } from "./lib/card-create-action.js";
 import { createCardBatchWithActions } from "./lib/card-batch-action.js";
@@ -178,6 +178,113 @@ it.each(["main", ":memory:"] as const)(
     const before = await state(f.db);
     await expect(seedNamespaceWithActions({ db: f.db, name })).rejects.toThrow(
       "empty namespace table",
+    );
+    expect(await state(f.db)).toEqual(before);
+  },
+);
+
+it("captures CLI namespace creation and default selection while preserving shared cards and local evidence", async () => {
+  const f = await fixture();
+  const seeded = await seedNamespaceWithActions({ db: f.db, name: "main" });
+  await createCardWithActions({ db: f.db, context, content: "Retained" });
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('orphan','local/namespace','workspace_relative',9223372036854775807)`,
+  );
+  const cards = await rows(
+    f.db,
+    sql`SELECT id,partition_id,layer_id,content,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card`,
+  );
+  const local = await rows(
+    f.db,
+    sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+  );
+  const created = await changeNamespaceWithActions({
+    db: f.db,
+    context,
+    operation: "create",
+    name: "  New  ",
+  });
+  expect(created.name).toBe("New");
+  expect(await rows(f.db, sql`SELECT id FROM namespace WHERE is_default=1`)).toEqual([
+    [seeded.namespace.id],
+  ]);
+  const partition = (
+    await rows(
+      f.db,
+      sql`SELECT id,namespace_id,is_default FROM partition WHERE namespace_id=${created.id}`,
+    )
+  )[0];
+  const layer = (
+    await rows(
+      f.db,
+      sql`SELECT id,namespace_id,position,is_default FROM layer WHERE namespace_id=${created.id}`,
+    )
+  )[0];
+  expect(partition.slice(1)).toEqual([created.id, 1]);
+  expect(layer.slice(1)).toEqual([created.id, 0, 1]);
+  const generated = Object.values(created.group.generated);
+  expect(generated).toHaveLength(4);
+  expect(generated).toEqual(
+    expect.arrayContaining([
+      { type: "child-id", value: created.group.executions[1].id },
+      { type: "entity-id", value: created.id },
+      { type: "entity-id", value: partition[0] },
+      { type: "entity-id", value: layer[0] },
+    ]),
+  );
+  expect(created.group.executions[1].input).toEqual({ args: {}, body: { name: "  New  " } });
+  const selected = await changeNamespaceWithActions({
+    db: f.db,
+    context,
+    operation: "default",
+    target: created.id,
+  });
+  const beforeRepeat = await rows(f.db, sql`SELECT id,name,is_default FROM namespace ORDER BY id`);
+  const repeated = await changeNamespaceWithActions({
+    db: f.db,
+    context,
+    operation: "default",
+    target: created.id,
+  });
+  expect(await rows(f.db, sql`SELECT id,name,is_default FROM namespace ORDER BY id`)).toEqual(
+    beforeRepeat,
+  );
+  expect(await rows(f.db, sql`SELECT id FROM namespace WHERE is_default=1`)).toEqual([
+    [created.id],
+  ]);
+  for (const group of [selected.group, repeated.group]) {
+    expect(group.executions[1].input).toEqual({ args: { namespaceId: created.id } });
+    expect(Object.values(group.generated)).toEqual([
+      { type: "child-id", value: group.executions[1].id },
+    ]);
+  }
+  for (const group of [created.group, selected.group, repeated.group]) {
+    expect(group.executions).toHaveLength(2);
+    expect((await readActionHistoryRoot(f.db, group.invocation.id))!.root.input).toEqual(
+      group.invocation.input,
+    );
+    expect(await manifest(f.db, group.invocation.id)).toEqual({ version: 1, entries: [] });
+  }
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT id,partition_id,layer_id,content,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card`,
+    ),
+  ).toEqual(cards);
+  expect(
+    await rows(f.db, sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`),
+  ).toEqual(local);
+});
+
+it.each(["create", "default"] as const)(
+  "refuses unenrolled CLI namespace %s before writes or reference reads",
+  async (operation) => {
+    const f = await fixture(false),
+      before = await state(f.db);
+    const request =
+      operation === "create" ? { operation, name: "New" } : { operation, target: "missing" };
+    await expect(changeNamespaceWithActions({ db: f.db, context, ...request })).rejects.toThrow(
+      "Managed service writes require workspace enrollment",
     );
     expect(await state(f.db)).toEqual(before);
   },
@@ -1032,6 +1139,12 @@ it("refuses a raw managed CLI write before a host is installed", async () => {
   await expect(seedNamespaceWithActions({ db: raw.db, name: "main" })).rejects.toThrow(
     "Managed CLI writes require an enrolled action host",
   );
+  await expect(
+    changeNamespaceWithActions({ db: raw.db, context, operation: "create", name: "New" }),
+  ).rejects.toThrow("Managed CLI writes require an enrolled action host");
+  await expect(
+    changeNamespaceWithActions({ db: raw.db, context, operation: "default", target: "missing" }),
+  ).rejects.toThrow("Managed CLI writes require an enrolled action host");
   await expect(repairInventoriesWithActions({ db: raw.db, context })).rejects.toThrow(
     "Managed CLI writes require an enrolled action host",
   );
@@ -1058,11 +1171,10 @@ it("refuses a CLI recording override without allocating identities or changing c
   const allocateId = vi.fn(() => "override-child");
   const enter = vi.fn(async () => {});
   await expect(
-    changeNamespaceWithActions({
+    deleteNamespaceWithActions({
       db: f.db,
       context,
-      operation: "create",
-      name: "Override",
+      target: "missing",
       recording: {
         id: "explicit-cli",
         bindings: createActionBindings({

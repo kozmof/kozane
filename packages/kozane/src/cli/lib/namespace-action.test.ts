@@ -10,23 +10,30 @@ import {
   createActionBindings,
   runActionGroup,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  composeActionsV3,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext } from "@kozane/core/database";
+import {
+  createServiceContext,
+  createDatabaseAdapter,
+  withTx,
+  withReadTx,
+  type DatabaseHandle,
+  type DB,
+} from "@kozane/core/database";
 import { migrations } from "@kozane/core/migrations";
 import { createTestDB } from "../../test-utils/db.js";
-import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
 import { changeNamespaceWithActions } from "./namespace-action.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import { prepareCliReferenceAction } from "./reference-action.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -34,15 +41,36 @@ afterEach(() => {
 });
 const namespace = "11111111-1111-4111-8111-111111111111",
   other = "22222222-2222-4222-8222-222222222222";
-const created = "01900000-0000-7000-8000-000000000001",
-  partition = "01900000-0000-7000-8000-000000000002",
-  layer = "01900000-0000-7000-8000-000000000003";
 const value = createServiceContext();
 const requests = [
   { operation: "create", name: "  New  " },
   { operation: "default", target: "2222222" },
 ] as const;
 type Request = (typeof requests)[number];
+function commitRefusal(db: Awaited<ReturnType<typeof createTestDB>>) {
+  return createDatabaseAdapter(Object.create(db), {
+    read: (operation) => withReadTx(db, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(db, async (tx) => {
+        await operation(tx);
+        throw Error("Commit refused");
+      }),
+  });
+}
+async function expectSqlRefusal(attempt: Promise<unknown>, message: string) {
+  const failure = await attempt.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    ),
+    messages: string[] = [],
+    seen = new Set<unknown>();
+  for (let cause = failure; cause instanceof Error && !seen.has(cause); ) {
+    seen.add(cause);
+    messages.push(cause.message);
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  expect(messages.join("\n")).toContain(message);
+}
 async function fixture(captured = true, empty = false, collision = false) {
   const db = await createTestDB(),
     source = db as unknown as SourceDB;
@@ -75,43 +103,36 @@ async function fixture(captured = true, empty = false, collision = false) {
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('attached','local/attached','workspace_relative',9007199254740993),('absent','local/keep','workspace_relative',9223372036854775807)`,
   );
-  const history = captured ? await installCapturePrototype(source) : undefined;
-  const allocate = vi.fn(
-    (index: number) => ["namespace-child", created, partition, layer][index - 1],
-  );
-  const now = vi.fn(() => {
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  const persistence = (id = "namespace-portable") => history!.persistence(id);
+  const now = () => {
     throw Error("Namespace changes must not allocate clocks");
-  });
-  const persistence = (runId = "namespace"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(runId);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
   };
-  const recording = (): CliActionRecording => {
-    let next = 0;
-    return {
-      id: "namespace-root",
-      bindings: createActionBindings({ mode: "record", allocateId: () => allocate(++next), now }),
-      persistence: persistence(),
-    };
-  };
-  const run = (
-    request: Request,
-    options: { name?: string; target?: string; recording?: CliActionRecording } = {},
-  ) =>
+  const portable = (allocateId: () => string) =>
+    composeActionsV3({
+      db,
+      id: "namespace-portable-root",
+      registry: prepareCliReferenceAction(value).registry,
+      schemaVersion: migrations.at(-1)!.idx,
+      value,
+      bindings: createActionBindings({ mode: "record", allocateId, now }),
+      ...persistence(),
+      readers: {},
+      operation: async (actions) =>
+        actions.dispatch(["create"], "namespaces.create", { args: {}, body: { name: "New" } }),
+    });
+  const run = (request: Request, options: { name?: string; target?: string; db?: DB } = {}) =>
     changeNamespaceWithActions({
       db,
       context: value,
       ...request,
-      recording: captured ? recording() : undefined,
       ...options,
     });
   const local = async () => {
     const result: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -128,10 +149,10 @@ async function fixture(captured = true, empty = false, collision = false) {
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
-  const registry = () => prepareCliReferenceAction(value, recording()).registry;
+  const registry = () => prepareCliReferenceAction(value).registry;
   const invoke = (
     runId: string,
     invocation: Parameters<typeof runActionGroup>[0]["invocation"],
@@ -155,7 +176,7 @@ async function fixture(captured = true, empty = false, collision = false) {
       ...persistence(runId),
     });
   };
-  return { db, history, run, state, allocate, now, recording, persistence, registry, invoke };
+  return { db, history, run, state, portable, persistence, registry, invoke };
 }
 
 for (const request of requests) {
@@ -163,7 +184,7 @@ for (const request of requests) {
     const f = await fixture(),
       before = await f.state(),
       result = await f.run(request);
-    const id = request.operation === "create" ? created : other;
+    const id = request.operation === "create" ? result.id : other;
     expect(result.id).toBe(id);
     expect(result.name).toBe(request.operation === "create" ? "New" : "Other");
     expect(result.group.invocation).toMatchObject({
@@ -173,7 +194,7 @@ for (const request of requests) {
         body: {
           children: [
             {
-              id: "namespace-child",
+              id: result.group.executions[1].id,
               path: [request.operation],
               kind: request.operation === "create" ? "namespaces.create" : "namespaces.setDefault",
               input:
@@ -185,13 +206,24 @@ for (const request of requests) {
         },
       },
     });
-    expect(f.allocate).toHaveBeenCalledTimes(request.operation === "create" ? 4 : 1);
-    expect(f.now).not.toHaveBeenCalled();
-    const entities = Object.values(result.group.generated).filter(
-      (binding) => binding.type === "entity-id",
-    );
-    expect(entities.map((binding) => binding.value)).toEqual(
-      request.operation === "create" ? [created, partition, layer] : [],
+    const generated = Object.values(result.group.generated),
+      child = { type: "child-id", value: result.group.executions[1].id };
+    expect(generated).toHaveLength(request.operation === "create" ? 4 : 1);
+    if (request.operation === "default") expect(generated).toEqual([child]);
+    else {
+      const [partition] = await f.db.values(sql`SELECT id FROM partition WHERE namespace_id=${id}`),
+        [layer] = await f.db.values(sql`SELECT id FROM layer WHERE namespace_id=${id}`);
+      expect(generated).toEqual(
+        expect.arrayContaining([
+          child,
+          { type: "entity-id", value: id },
+          { type: "entity-id", value: partition[0] },
+          { type: "entity-id", value: layer[0] },
+        ]),
+      );
+    }
+    expect((await readActionHistoryRoot(f.db, result.group.invocation.id))!.root.input).toEqual(
+      result.group.invocation.input,
     );
     expect(result.group.executions).toHaveLength(2);
     const after = await f.state();
@@ -203,24 +235,22 @@ for (const request of requests) {
     );
     if (request.operation === "create") {
       expect(
-        (await f.db.values(sql`SELECT name,is_default FROM namespace WHERE id=${created}`)).map(
+        (await f.db.values(sql`SELECT name,is_default FROM namespace WHERE id=${id}`)).map(
           (row) => [row[0], row[1]],
         ),
       ).toEqual([["New", 0]]);
       expect(
         (
-          await f.db.values(
-            sql`SELECT id,name,is_default FROM partition WHERE namespace_id=${created}`,
-          )
-        ).map((row) => [row[0], row[1], row[2]]),
-      ).toEqual([[partition, DEFAULT_PARTITION_NAME, 1]]);
+          await f.db.values(sql`SELECT name,is_default FROM partition WHERE namespace_id=${id}`)
+        ).map((row) => [row[0], row[1]]),
+      ).toEqual([[DEFAULT_PARTITION_NAME, 1]]);
       expect(
         (
           await f.db.values(
-            sql`SELECT id,name,position,is_default FROM layer WHERE namespace_id=${created}`,
+            sql`SELECT name,position,is_default FROM layer WHERE namespace_id=${id}`,
           )
-        ).map((row) => [row[0], row[1], row[2], row[3]]),
-      ).toEqual([[layer, DEFAULT_LAYER_NAME, 0, 1]]);
+        ).map((row) => [row[0], row[1], row[2]]),
+      ).toEqual([[DEFAULT_LAYER_NAME, 0, 1]]);
     }
     expect(
       (await f.db.values(sql`SELECT id FROM namespace WHERE is_default=1`)).map((row) => row[0]),
@@ -228,64 +258,73 @@ for (const request of requests) {
     await f.history!.verify();
   });
 
-  it(`requires complete capture routing for guarded namespace ${request.operation}`, async () => {
-    const f = await fixture(),
+  it(`requires a host for namespace ${request.operation} before writes or reference reads`, async () => {
+    const f = await fixture(false),
       before = await f.state();
-    await expect(f.run(request, { recording: undefined })).rejects.toThrow();
+    await expect(f.run(request)).rejects.toThrow(
+      "Managed CLI writes require an enrolled action host",
+    );
     expect(await f.state()).toEqual(before);
   });
   it.each(["enter", "leave", "complete"] as const)(
-    `requires the %s hook before namespace ${request.operation} entry`,
+    `preserves SQL-shaped %s capture errors for namespace ${request.operation}`,
     async (hook) => {
       const f = await fixture(),
         before = await f.state(),
-        recording = f.recording();
-      Object.assign(recording.persistence, { [hook]: undefined });
-      await expect(f.run(request, { recording })).rejects.toThrow(
-        "CLI recording requires enter, leave and complete hooks",
-      );
-      expect(f.allocate).not.toHaveBeenCalled();
+        failure = Object.assign(Error("Capture unique refusal"), {
+          code: "SQLITE_CONSTRAINT_UNIQUE",
+        });
+      f.history!.after[hook] = async () => {
+        throw failure;
+      };
+      await expect(f.run(request)).rejects.toBe(failure);
       expect(await f.state()).toEqual(before);
     },
   );
-  it(`uses UUIDv7 in-memory groups for ordinary namespace ${request.operation}`, async () => {
-    const f = await fixture(false),
+  it(`captures ordinary namespace ${request.operation} with UUIDv7 identities`, async () => {
+    const f = await fixture(),
       result = await f.run(request);
     const ids = [
       result.group.invocation.id,
       ...Object.values(result.group.generated).map((binding) => binding.value),
     ];
+    expect(new Set(ids).size).toBe(request.operation === "create" ? 5 : 2);
     for (const id of ids)
       expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(await f.db.values(sql`SELECT name FROM sqlite_schema WHERE name='capture_run'`)).toEqual(
-      [],
-    );
+    expect(await readActionHistoryRoot(f.db, result.group.invocation.id)).not.toBeNull();
+    await f.history!.verify();
   });
-  it(`owns namespace ${request.operation} inputs, context and hooks before entry`, async () => {
+  it(`owns namespace ${request.operation} inputs and context before entry`, async () => {
     const f = await fixture(),
-      recording = f.recording(),
-      context = { ...value };
-    const options = { db: f.db, context, ...request, recording };
-    const enter = recording.persistence.enter;
-    Object.assign(recording.persistence, {
-      enter: async (...args: Parameters<typeof enter>) => {
-        await enter(...args);
+      context = { ...value },
+      options = { db: f.db, context, ...request };
+    f.history!.after.enter = async (_tx, entry) => {
+      if (entry.parentId === null) {
         Object.assign(options, {
           operation: request.operation === "create" ? "default" : "create",
           name: "Changed",
           target: namespace,
         });
         Object.assign(context, { contentMax: 0 });
-        Object.assign(recording.persistence, {
-          complete: async () => {
-            throw Error("Changed hooks");
-          },
-        });
-      },
-    });
+      }
+    };
     const result = await changeNamespaceWithActions(options);
-    expect(result.id).toBe(request.operation === "create" ? created : other);
+    if (request.operation === "default") expect(result.id).toBe(other);
     expect(result.name).toBe(request.operation === "create" ? "New" : "Other");
+    expect(result.group.executions[1].kind).toBe(
+      request.operation === "create" ? "namespaces.create" : "namespaces.setDefault",
+    );
+    await f.history!.verify();
+  });
+  it(`ignores the removed recording option for namespace ${request.operation}`, async () => {
+    const f = await fixture(),
+      getter = vi.fn(() => {
+        throw Error("Removed recording option was read");
+      }),
+      options = { db: f.db, context: value, ...request };
+    Object.defineProperty(options, "recording", { get: getter });
+    await changeNamespaceWithActions(options);
+    expect(getter).not.toHaveBeenCalled();
     await f.history!.verify();
   });
   it.each(["enter", "leave", "complete"] as const)(
@@ -293,31 +332,20 @@ for (const request of requests) {
     async (phase) => {
       const f = await fixture(),
         before = await f.state(),
-        recording = f.recording(),
         refused = new ValidationError("Capture refused");
-      if (phase === "enter") {
-        const enter = recording.persistence.enter;
-        Object.assign(recording.persistence, {
-          enter: async (...args: Parameters<typeof enter>) => {
-            await enter(...args);
-            if (args[1].parentId) throw refused;
-          },
-        });
-      } else if (phase === "leave") {
-        const leave = recording.persistence.leave;
-        Object.assign(recording.persistence, {
-          leave: async (...args: Parameters<typeof leave>) => {
-            await leave(...args);
-            if (args[2]) throw refused;
-          },
-        });
-      } else
-        Object.assign(recording.persistence, {
-          complete: async () => {
-            throw refused;
-          },
-        });
-      await expect(f.run(request, { recording })).rejects.toBe(refused);
+      if (phase === "enter")
+        f.history!.after.enter = async (_tx, entry) => {
+          if (entry.parentId !== null) throw refused;
+        };
+      else if (phase === "leave")
+        f.history!.after.leave = async (_tx, _id, parent) => {
+          if (parent !== null) throw refused;
+        };
+      else
+        f.history!.after.complete = async () => {
+          throw refused;
+        };
+      await expect(f.run(request)).rejects.toBe(refused);
       expect(await f.state()).toEqual(before);
     },
   );
@@ -325,42 +353,36 @@ for (const request of requests) {
     `rolls back ${request.operation} %s failure and permits a fresh retry`,
     async (failure) => {
       const f = await fixture();
-      const trigger =
-        request.operation === "create"
-          ? "AFTER INSERT ON namespace"
-          : "AFTER UPDATE ON namespace WHEN NEW.is_default=1";
+      let connection: DB = f.db;
+      if (failure === "SQL")
+        f.history!.after.enter = async (tx, entry) => {
+          if (entry.parentId !== null)
+            await tx.run(
+              sql.raw(
+                `CREATE TRIGGER fail_namespace ${request.operation === "create" ? "AFTER INSERT ON namespace" : "AFTER UPDATE ON namespace WHEN NEW.is_default=1"} BEGIN SELECT RAISE(ABORT,'Refused namespace'); END`,
+              ),
+            );
+        };
+      if (failure === "capture")
+        f.history!.publication.run = async () => {
+          throw Error("Capture refused");
+        };
       if (failure === "commit") {
-        await f.db.run(sql`CREATE TABLE namespace_parent(id TEXT PRIMARY KEY)`);
-        await f.db.run(
-          sql`CREATE TABLE namespace_child(id TEXT REFERENCES namespace_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-        );
-        await f.db.run(
-          sql.raw(
-            `CREATE TRIGGER fail_namespace ${trigger} BEGIN INSERT INTO namespace_child VALUES('missing'); END`,
-          ),
-        );
-      } else if (failure === "SQL")
-        await f.db.run(
-          sql.raw(
-            `CREATE TRIGGER fail_namespace ${trigger} BEGIN SELECT RAISE(ABORT,'Refused'); END`,
-          ),
-        );
-      const before = await f.state(),
-        recording = f.recording();
-      if (failure === "capture") {
-        const complete = recording.persistence.complete;
-        Object.assign(recording.persistence, {
-          complete: async (...args: Parameters<typeof complete>) => {
-            await complete(...args);
-            throw Error("Capture refused");
-          },
-        });
+        connection = commitRefusal(f.db);
+        bindCapturedServiceFixture(connection);
       }
-      await expect(f.run(request, { recording })).rejects.toThrow();
+      const before = await f.state(),
+        attempt = f.run(request, { db: connection });
+      if (failure === "SQL") await expectSqlRefusal(attempt, "Refused namespace");
+      else
+        await expect(attempt).rejects.toThrow(
+          failure === "capture" ? "Capture refused" : "Commit refused",
+        );
       expect(await f.state()).toEqual(before);
-      if (failure !== "capture") await f.db.run(sql`DROP TRIGGER fail_namespace`);
+      f.history!.after.enter = undefined;
+      f.history!.publication.run = undefined;
       await f.run(request);
-      expect(await f.history!.runs()).toHaveLength(1);
+      expect(f.history!.groups).toHaveLength(1);
       await f.history!.verify();
     },
   );
@@ -370,15 +392,18 @@ it.each(["partition", "layer"] as const)(
   "rolls back namespace creation after %s insertion refuses",
   async (table) => {
     const f = await fixture();
-    await f.db.run(
-      sql.raw(
-        `CREATE TRIGGER fail_namespace AFTER INSERT ON ${table} BEGIN SELECT RAISE(ABORT,'Refused'); END`,
-      ),
-    );
+    f.history!.after.enter = async (tx, entry) => {
+      if (entry.parentId !== null)
+        await tx.run(
+          sql.raw(
+            `CREATE TRIGGER fail_namespace AFTER INSERT ON ${table} BEGIN SELECT RAISE(ABORT,'Refused substructure'); END`,
+          ),
+        );
+    };
     const before = await f.state();
-    await expect(f.run(requests[0])).rejects.toThrow();
+    await expectSqlRefusal(f.run(requests[0]), "Refused substructure");
     expect(await f.state()).toEqual(before);
-    await f.db.run(sql`DROP TRIGGER fail_namespace`);
+    f.history!.after.enter = undefined;
     await f.run(requests[0]);
     await f.history!.verify();
   },
@@ -387,20 +412,14 @@ it.each([1, 2, 3, 4])(
   "rolls back refused allocation %s without partial namespace structure",
   async (stop) => {
     const f = await fixture(),
-      before = await f.state(),
-      recording = f.recording();
+      before = await f.state();
     let next = 0;
-    Object.assign(recording, {
-      bindings: createActionBindings({
-        mode: "record",
-        allocateId: () => {
-          if (++next === stop) throw Error("Allocation refused");
-          return `refused-${next}`;
-        },
-        now: f.now,
+    await expect(
+      f.portable(() => {
+        if (++next === stop) throw Error("Allocation refused");
+        return `refused-${next}`;
       }),
-    });
-    await expect(f.run(requests[0], { recording })).rejects.toThrow("Allocation refused");
+    ).rejects.toThrow("Allocation refused");
     expect(await f.state()).toEqual(before);
     await f.run(requests[0]);
     await f.history!.verify();
@@ -410,54 +429,57 @@ it.each([1, 2, 3, 4])(
 it("replays all three created identities after the default namespace changes", async () => {
   const f = await fixture(),
     original = await f.run(requests[0]);
-  await f.history!.restore(async () => (await createTestDB()) as unknown as SourceDB, []);
-  await f.invoke("default", {
+  const id = original.id;
+  const partition = (
+    await f.db.values(sql`SELECT id FROM partition WHERE namespace_id=${id}`)
+  )[0][0];
+  const layer = (await f.db.values(sql`SELECT id FROM layer WHERE namespace_id=${id}`))[0][0];
+  const target = await fixture();
+  await target.invoke("default", {
     id: "default-root",
     kind: "namespaces.setDefault",
     contractVersion: 3,
     input: { args: { namespaceId: other } },
   });
-  await withActionReplayTransaction(f.db, async (session) => {
+  await withActionReplayTransaction(target.db, async (session) => {
     await session.replay({
-      registry: f.registry(),
+      registry: target.registry(),
       schemaVersion: migrations.at(-1)!.idx,
       invocation: original.group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: original.group.generated }),
       createContext: (actions, db) => ({ actions, db, value }),
-      ...f.persistence("replay"),
+      ...target.persistence("replay"),
     });
   });
   expect(
-    (await f.db.values(sql`SELECT id FROM namespace WHERE id=${created}`)).map((row) => row[0]),
-  ).toEqual([created]);
+    (await target.db.values(sql`SELECT id FROM namespace WHERE id=${id}`)).map((row) => row[0]),
+  ).toEqual([id]);
   expect(
-    (await f.db.values(sql`SELECT id FROM partition WHERE namespace_id=${created}`)).map(
+    (await target.db.values(sql`SELECT id FROM partition WHERE namespace_id=${id}`)).map(
       (row) => row[0],
     ),
   ).toEqual([partition]);
   expect(
-    (await f.db.values(sql`SELECT id FROM layer WHERE namespace_id=${created}`)).map(
+    (await target.db.values(sql`SELECT id FROM layer WHERE namespace_id=${id}`)).map(
       (row) => row[0],
     ),
   ).toEqual([layer]);
   expect(
-    (await f.db.values(sql`SELECT id FROM namespace WHERE is_default=1`)).map((row) => row[0]),
+    (await target.db.values(sql`SELECT id FROM namespace WHERE is_default=1`)).map((row) => row[0]),
   ).toEqual([other]);
-  expect(f.allocate).toHaveBeenCalledTimes(4);
-  expect(f.now).not.toHaveBeenCalled();
-  await f.history!.verify();
+  await target.history!.verify();
 });
 it("replays default selection by full ID after rename and an ambiguous short prefix", async () => {
   const f = await fixture(),
     original = await f.run(requests[1]);
-  await f.history!.restore(async () => (await createTestDB()) as unknown as SourceDB, []);
-  await f.invoke("rename", {
+  const target = await fixture();
+  await target.invoke("rename", {
     id: "rename-root",
     kind: "namespaces.rename",
     contractVersion: 3,
     input: { args: { namespaceId: other }, body: { name: "Changed" } },
   });
-  await f.invoke(
+  await target.invoke(
     "collision",
     {
       id: "collision-root",
@@ -467,32 +489,26 @@ it("replays default selection by full ID after rename and an ambiguous short pre
     },
     ["22222222-0000-4000-8000-2222222fffff", "collision-p", "collision-l"],
   );
-  const before = await f.state();
-  await expect(
-    f.run(requests[1], {
-      recording: { ...f.recording(), id: "probe-root", persistence: f.persistence("probe") },
-    }),
-  ).rejects.toThrow("Ambiguous namespace ID");
-  expect(await f.state()).toEqual(before);
-  await withActionReplayTransaction(f.db, async (session) => {
+  const before = await target.state();
+  await expect(target.run(requests[1])).rejects.toThrow("Ambiguous namespace ID");
+  expect(await target.state()).toEqual(before);
+  await withActionReplayTransaction(target.db, async (session) => {
     await session.replay({
-      registry: f.registry(),
+      registry: target.registry(),
       schemaVersion: migrations.at(-1)!.idx,
       invocation: original.group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: original.group.generated }),
       createContext: (actions, db) => ({ actions, db, value }),
-      ...f.persistence("replay"),
+      ...target.persistence("replay"),
     });
   });
   expect(
-    (await f.db.values(sql`SELECT id,name FROM namespace WHERE is_default=1`)).map((row) => [
+    (await target.db.values(sql`SELECT id,name FROM namespace WHERE is_default=1`)).map((row) => [
       row[0],
       row[1],
     ]),
   ).toEqual([[other, "Changed"]]);
-  expect(f.allocate).toHaveBeenCalledTimes(1);
-  expect(f.now).not.toHaveBeenCalled();
-  await f.history!.verify();
+  await target.history!.verify();
 });
 
 it.each(["2222222", other.toUpperCase(), other.replaceAll("-", "")])(
@@ -511,7 +527,6 @@ it.each(["empty", "missing", "ambiguous"])(
     await expect(
       f.run(requests[1], failure === "missing" ? { target: "missing" } : {}),
     ).rejects.toThrow(failure === "ambiguous" ? "Ambiguous namespace ID" : "Namespace not found");
-    expect(f.allocate).not.toHaveBeenCalled();
     expect(await f.state()).toEqual(before);
   },
 );
@@ -546,15 +561,15 @@ it("allows duplicate namespace names and leaves the existing default in place", 
 it("creates complete structure in a workspace with no existing namespace", async () => {
   const f = await fixture(true, true),
     before = await f.state();
-  await f.run(requests[0]);
+  const { id } = await f.run(requests[0]);
   expect(
     (await f.db.values(sql`SELECT id,is_default FROM namespace`)).map((row) => [row[0], row[1]]),
-  ).toEqual([[created, 0]]);
+  ).toEqual([[id, 0]]);
   expect(
-    await f.db.values(sql`SELECT id FROM partition WHERE namespace_id=${created} AND is_default=1`),
+    await f.db.values(sql`SELECT id FROM partition WHERE namespace_id=${id} AND is_default=1`),
   ).toHaveLength(1);
   expect(
-    await f.db.values(sql`SELECT id FROM layer WHERE namespace_id=${created} AND is_default=1`),
+    await f.db.values(sql`SELECT id FROM layer WHERE namespace_id=${id} AND is_default=1`),
   ).toHaveLength(1);
   expect((await f.state()).local).toEqual(before.local);
   await f.history!.verify();
