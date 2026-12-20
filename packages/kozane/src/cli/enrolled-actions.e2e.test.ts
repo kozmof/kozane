@@ -36,6 +36,9 @@ import { pruneTaskspaceWithActions } from "./lib/taskspace-prune-action.js";
 import { moveLayerWithActions } from "./lib/layer-move-action.js";
 import { changeScopeWithActions, createScopeWithActions } from "./lib/scope-action.js";
 import { createWarpWithActions, createInventoryWithActions } from "./lib/resource-create-action.js";
+import { deleteWarpWithActions } from "./lib/warp-delete-action.js";
+import { changeInventoryWithActions } from "./lib/inventory-action.js";
+import { transferInventoryWithActions } from "./lib/inventory-transfer-action.js";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 const identity = { workspaceId: "workspace", deviceId: "device", epochId: "epoch" };
@@ -349,6 +352,163 @@ it.each(["warp", "inventory"] as const)(
     expect(await state(f.db)).toEqual(before);
   },
 );
+
+it("captures CLI warp deletion and inventory rename and release through the native host", async () => {
+  const f = await fixture();
+  const { namespace } = await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const { warp } = await createWarpWithActions({ db: f.db, context, x: 10, y: 20 });
+  const { inventory } = await createInventoryWithActions({
+    db: f.db,
+    context,
+    x: 30,
+    y: 40,
+    name: "Tray",
+  });
+  const batch = await createCardBatchWithActions({ db: f.db, context, contents: ["One", "Two"] });
+  await transferInventoryWithActions({
+    db: f.db,
+    context,
+    operation: "put",
+    inventory: inventory.id,
+    cards: batch.ids,
+  });
+  const stored = await rows(
+    f.db,
+    sql`SELECT id,inventory_id,inventory_slot,pos_x,pos_y,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+  );
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('absent','local/retained','workspace_relative',9223372036854775807)`,
+  );
+  const local = await rows(
+    f.db,
+    sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+  );
+  const removedWarp = await deleteWarpWithActions({ db: f.db, context, warp: warp.id });
+  expect(removedWarp.warpId).toBe(warp.id);
+  expect(await rows(f.db, sql`SELECT id FROM warp`)).toEqual([]);
+  const renamed = await changeInventoryWithActions({
+    db: f.db,
+    context,
+    operation: "rename",
+    inventory: inventory.id,
+    name: "  Renamed  ",
+  });
+  expect(renamed.inventory.name).toBe("Renamed");
+  expect(renamed.releasedCardIds).toEqual([]);
+  const otherInventories = await rows(
+    f.db,
+    sql`SELECT * FROM inventory WHERE id<>${inventory.id} ORDER BY id`,
+  );
+  const removed = await changeInventoryWithActions({
+    db: f.db,
+    context,
+    operation: "delete",
+    inventory: inventory.id,
+  });
+  expect(removed.releasedCardIds).toEqual(expect.arrayContaining(batch.ids));
+  expect(removed.releasedCardIds).toHaveLength(batch.ids.length);
+  expect(await rows(f.db, sql`SELECT id FROM inventory WHERE id=${inventory.id}`)).toEqual([]);
+  expect(
+    await rows(f.db, sql`SELECT * FROM inventory WHERE id<>${inventory.id} ORDER BY id`),
+  ).toEqual(otherInventories);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT id,inventory_id,inventory_slot,pos_x,pos_y,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+    ),
+  ).toEqual(stored.map((row) => [row[0], null, null, ...row.slice(3)]));
+  expect(
+    await rows(f.db, sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`),
+  ).toEqual(local);
+  const groups = [removedWarp.group, renamed.group, removed.group];
+  expect(groups.map((group) => group.executions[1].kind)).toEqual([
+    "warps.remove",
+    "inventories.update",
+    "inventories.remove",
+  ]);
+  for (const [index, group] of groups.entries()) {
+    const child = group.executions[1];
+    expect(child.input).toMatchObject({
+      args: {
+        namespaceId: namespace.id,
+        [index === 0 ? "warpId" : "inventoryId"]: index === 0 ? warp.id : inventory.id,
+      },
+    });
+    expect(Object.values(group.generated)).toEqual([{ type: "child-id", value: child.id }]);
+    const history = await readActionHistoryRoot(f.db, group.invocation.id);
+    expect(history!.root.input).toEqual(group.invocation.input);
+    expect(await manifest(f.db, group.invocation.id)).toEqual({ version: 1, entries: [] });
+  }
+});
+
+it.each(["warp", "rename", "delete"] as const)(
+  "refuses unenrolled CLI %s management before reference reads",
+  async (mode) => {
+    const f = await fixture(false),
+      before = await state(f.db);
+    const attempt =
+      mode === "warp"
+        ? deleteWarpWithActions({ db: f.db, context, warp: "missing" })
+        : mode === "rename"
+          ? changeInventoryWithActions({
+              db: f.db,
+              context,
+              operation: "rename",
+              inventory: "missing",
+              name: "New",
+            })
+          : changeInventoryWithActions({
+              db: f.db,
+              context,
+              operation: "delete",
+              inventory: "missing",
+            });
+    await expect(attempt).rejects.toThrow("Managed service writes require workspace enrollment");
+    expect(await state(f.db)).toEqual(before);
+  },
+);
+
+it("captures managed CLI resource changes from fresh processes", async () => {
+  const f = await fixture();
+  await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const { warp } = await createWarpWithActions({ db: f.db, context, x: 10, y: 20 });
+  const { inventory } = await createInventoryWithActions({
+    db: f.db,
+    context,
+    x: 30,
+    y: 40,
+    name: "Tray",
+  });
+  const loader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
+  const entry = resolve("packages/kozane/src/cli/index.ts");
+  for (const args of [
+    ["warp", "delete", warp.id],
+    ["inventory", "rename", inventory.id, "Renamed"],
+    ["inventory", "delete", inventory.id],
+  ]) {
+    const result = spawnSync(process.execPath, ["--import", loader, entry, ...args], {
+      cwd: f.root,
+      encoding: "utf8",
+      timeout: 20_000,
+      env: { ...process.env, TMPDIR: tmpdir(), NO_COLOR: "1" },
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+  }
+  expect(await rows(f.db, sql`SELECT id FROM warp`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT id FROM inventory`)).toEqual([]);
+  const actions = await rows(
+    f.db,
+    sql`SELECT root_id,kind FROM action WHERE parent_id IS NOT NULL ORDER BY seq DESC LIMIT 3`,
+  );
+  expect(actions.map((row) => row[1])).toEqual([
+    "inventories.remove",
+    "inventories.update",
+    "warps.remove",
+  ]);
+  for (const [rootId] of actions)
+    expect(await manifest(f.db, String(rootId))).toEqual({ version: 1, entries: [] });
+});
 
 it("captures version 4 batch creation and version 8 namespace moves through the same host", async () => {
   const f = await fixture();

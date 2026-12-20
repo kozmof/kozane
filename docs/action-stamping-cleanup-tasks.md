@@ -498,6 +498,28 @@ until the final CI evidence is recorded.
   and ten native CLI checks, including the fresh-process command check. Type
   checking, lint and whitespace checks passed. Browser runtime checks and full CI
   remain required by CL-09.
+
+  The twenty-second batch removes `recording?` from CLI warp deletion and
+  inventory rename and deletion. These helpers require a host before reference
+  resolution. The portable record-management suite uses production enrollment,
+  durable capture and materialization verification. It preserves short-reference
+  selection, validation order, blank and trimmed names, card release and exact
+  shared and local timestamps. Replay uses an independent enrolled destination
+  and retains recorded targets after references become ambiguous and namespace
+  defaults change. SQL fault probes run at child entry and verify their intended
+  refusal. SQL, publication, capture-hook and commit failures preserve shared
+  rows, local metadata and history. Native checks cover captured inputs and child
+  bindings, enrollment refusal, card release and preservation of unrelated
+  inventories. Fresh-process checks cover all three commands. Other CLI recording
+  arguments and shared preparation fallbacks remain open.
+
+  Evidence is in the [portable record-management suite](../packages/kozane/src/cli/lib/record-management-action.test.ts),
+  [native CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts)
+  and [routing audit](../packages/kozane/src/action-production-routing.test.ts).
+  Validation for this batch passed with 51 source checks, 47 Node WASM checks
+  and eleven native CLI checks, including the fresh-process command checks. Type
+  checking, lint and whitespace checks passed. Browser runtime checks and full CI
+  remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -524,6 +546,7 @@ until the final CI evidence is recorded.
   The portable CLI layer-move and scope suites also use production enrollment
   and capture.
   The portable CLI resource-creation suite also uses production enrollment and capture.
+  The portable CLI record-management suite also uses production enrollment and capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.

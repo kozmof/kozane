@@ -1278,15 +1278,22 @@ clears their storage assignments without changing canvas positions or timestamps
 
 These children record full namespace and entity IDs. Replay uses the recorded
 targets after short references become ambiguous or the default namespace changes.
-SQL, capture completion and deferred commit failures roll back shared rows and
-history together. Local metadata stays unchanged. Native and Node WASM tests
-cover these paths, and the fixed capture gate requires the portable suite in
-browser CI.
+SQL, history publication, capture completion and commit failures roll back shared
+rows and history together. Local metadata stays unchanged.
 
 The helpers share `cli/lib/reference-action.ts` setup with layer and scope
-commands. Unenrolled workspaces use in-memory groups. Prototype capture requires
-a recording ID, fresh bindings and all three persistence hooks. Production
-capture routing remains separate work.
+commands. They require a bound action host before resolving references and accept
+no recording argument. Managed workspaces require enrollment before these writes.
+Capture-hook errors retain their identity after database error normalization.
+
+Portable fixtures use production enrollment, durable capture and materialization
+verification. Native and Node WASM tests cover validation order, owned inputs,
+rollback and replay into an independent enrolled destination. Native-host checks
+verify card release, preserved positions and timestamps, unrelated inventories,
+local metadata and enrollment refusal. Fresh-process checks cover all three CLI
+commands. The fixed capture gate requires the portable suite in browser CI.
+Managed enrolled workspaces use
+[production capture](action-stamping-production-routing.md).
 
 ## CLI inventory transfers
 

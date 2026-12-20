@@ -11,11 +11,7 @@ import { namespaceTable, inventoryTable } from "../../db/schema.js";
 import { NAME_MAX } from "../../lib/constants.js";
 import { pickNamespaceId } from "./namespace-selection.js";
 import { resolveShortId } from "./short-id.js";
-import {
-  runCliAction,
-  prepareCliReferenceAction,
-  type CliActionRecording,
-} from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
 
 type Request = { inventory: string; namespace?: string } & (
   | { operation: "rename"; name: string }
@@ -73,16 +69,15 @@ export async function changeInventoryWithActions(
   options: Request & {
     readonly db: DB;
     readonly context: ServiceContext;
-    readonly recording?: CliActionRecording;
   },
 ): Promise<Resolution & { readonly releasedCardIds: string[]; readonly group: ActionGroupResult }> {
-  const { db, context, recording } = options;
+  const { db, context } = options;
   const request = ownRequest(options);
-  const runtime = prepareCliReferenceAction(context, recording);
+  const runtime = prepareCliReferenceAction(context);
   let resolved: Resolution | undefined;
   let saved: Inventory | undefined;
   let releasedCardIds: string[] = [];
-  const group = await runCliAction(db, runtime, (persistence) =>
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,

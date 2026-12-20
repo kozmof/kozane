@@ -4,16 +4,22 @@ import {
   createActionBindings,
   runActionGroup,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext } from "@kozane/core/database";
+import {
+  createServiceContext,
+  createDatabaseAdapter,
+  withTx,
+  withReadTx,
+  type DatabaseHandle,
+  type DB,
+} from "@kozane/core/database";
 import { migrations } from "@kozane/core/migrations";
 import { createTestDB } from "../../test-utils/db.js";
-import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -40,6 +46,30 @@ const cards = ["card-a", "card-b"],
   value = createServiceContext();
 type Mode = (typeof modes)[number];
 
+function commitRefusal(db: Awaited<ReturnType<typeof createTestDB>>) {
+  return createDatabaseAdapter(Object.create(db), {
+    read: (operation) => withReadTx(db, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(db, async (tx) => {
+        await operation(tx);
+        throw Error("Commit refused");
+      }),
+  });
+}
+async function expectSqlRefusal(attempt: Promise<unknown>, message: string) {
+  const failure = await attempt.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    ),
+    messages: string[] = [],
+    seen = new Set<unknown>();
+  for (let cause = failure; cause instanceof Error && !seen.has(cause); ) {
+    seen.add(cause);
+    messages.push(cause.message);
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  expect(messages.join("\n")).toContain(message);
+}
 async function fixture(captured = true, collision = false) {
   const db = await createTestDB(),
     source = db as unknown as SourceDB;
@@ -83,34 +113,19 @@ async function fixture(captured = true, collision = false) {
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('absent','local/keep','workspace_relative',9223372036854775807)`,
   );
-  const history = captured ? await installCapturePrototype(source) : undefined;
-  const allocate = vi.fn(() => "management-child"),
-    now = vi.fn(() => {
-      throw Error("Unexpected clock");
-    });
-  const persistence = (runId = "management"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(runId);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = () => ({
-    id: "management-root",
-    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-    persistence: persistence(),
-  });
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  const persistence = (id = "management-replay") => history!.persistence(id);
   const run = (
     mode: Mode,
     options: {
       ref?: string;
       namespace?: string;
       name?: string;
-      recording?: ReturnType<typeof recording>;
+      db?: DB;
     } = {},
   ) => {
-    const common = { db, context: value, recording: history ? recording() : undefined, ...options };
+    const common = { db, context: value, ...options };
     return mode === "warp"
       ? deleteWarpWithActions({ ...common, warp: options.ref ?? "aaaaaaa" })
       : changeInventoryWithActions({
@@ -124,6 +139,7 @@ async function fixture(captured = true, collision = false) {
   const local = async () => {
     const result: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -140,7 +156,7 @@ async function fixture(captured = true, collision = false) {
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
   const stored = async () =>
@@ -148,8 +164,8 @@ async function fixture(captured = true, collision = false) {
       await db.values(sql`SELECT id, inventory_id, inventory_slot, pos_x, pos_y,
     CAST(created_at AS TEXT), CAST(updated_at AS TEXT) FROM card ORDER BY id`)
     ).map((row) => Array.from({ length: 7 }, (_, index) => row[index]));
-  const registry = () => prepareCliReferenceAction(value, recording()).registry;
-  return { db, history, allocate, now, recording, persistence, registry, run, state, stored };
+  const registry = () => prepareCliReferenceAction(value).registry;
+  return { db, history, persistence, registry, run, state, stored };
 }
 
 for (const mode of modes) {
@@ -176,7 +192,7 @@ for (const mode of modes) {
         body: {
           children: [
             {
-              id: "management-child",
+              id: result.group.executions[1].id,
               path: [mode === "rename" ? "rename" : "delete"],
               kind,
               input: {
@@ -212,8 +228,10 @@ for (const mode of modes) {
       mode === "rename" ? [inventoryId, foreign, sibling] : [foreign, sibling],
     );
     expect((await f.state()).local).toEqual(before.local);
-    expect(f.allocate).toHaveBeenCalledOnce();
-    expect(f.now).not.toHaveBeenCalled();
+    expect(Object.values(result.group.generated)).toEqual([
+      { type: "child-id", value: result.group.executions[1].id },
+    ]);
+    expect(await readActionHistoryRoot(f.db, result.group.invocation.id)).not.toBeNull();
     await f.history!.verify();
   });
 
@@ -235,15 +253,13 @@ for (const mode of modes) {
         ),
       ).rejects.toThrow();
       expect(await f.state()).toEqual(before);
-      expect(f.allocate).not.toHaveBeenCalled();
-      expect(f.now).not.toHaveBeenCalled();
     },
   );
 
   it(`replays ${mode} after short references become ambiguous and defaults change`, async () => {
     const f = await fixture(),
       { group } = await f.run(mode);
-    await f.history!.restore(async () => (await createTestDB()) as unknown as SourceDB, []);
+    const destination = await fixture();
     const collision =
       mode === "warp"
         ? "aaaaaaaa-0000-4000-8000-aaaaaaafffff"
@@ -269,8 +285,8 @@ for (const mode of modes) {
       ],
     ] as const)
       await runActionGroup({
-        db: f.db,
-        registry: f.registry(),
+        db: destination.db,
+        registry: destination.registry(),
         schemaVersion: migrations.at(-1)!.idx,
         invocation,
         bindings: createActionBindings({
@@ -281,95 +297,84 @@ for (const mode of modes) {
           },
         }),
         createContext: (actions, db) => ({ actions, db, value }),
-        ...f.persistence(runId),
+        ...destination.persistence(runId),
       });
-    await expect(
-      f.run(mode, {
-        namespace,
-        recording: {
-          ...f.recording(),
-          id: "ambiguity-root",
-          persistence: f.persistence("ambiguity"),
-        },
-      }),
-    ).rejects.toThrow("Ambiguous");
-    await withActionReplayTransaction(f.db, async (session) => {
+    const beforeAmbiguity = await destination.state();
+    await expect(destination.run(mode, { namespace })).rejects.toThrow("Ambiguous");
+    expect(await destination.state()).toEqual(beforeAmbiguity);
+    await withActionReplayTransaction(destination.db, async (session) => {
       await session.replay({
-        registry: f.registry(),
+        registry: destination.registry(),
         schemaVersion: migrations.at(-1)!.idx,
         invocation: group.invocation,
         bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
         createContext: (actions, db) => ({ actions, db, value }),
-        ...f.persistence("replay"),
+        ...destination.persistence("replay"),
       });
     });
     const target = mode === "warp" ? warpId : inventoryId;
-    const rows = await f.db.values(
+    const rows = await destination.db.values(
       mode === "warp"
         ? sql`SELECT id FROM warp WHERE id=${target}`
         : sql`SELECT name FROM inventory WHERE id=${target}`,
     );
     expect(rows.map((row) => row[0])).toEqual(mode === "rename" ? ["Renamed"] : []);
     if (mode === "delete")
-      expect((await f.stored()).map((row) => row.slice(1, 3))).toEqual([
+      expect((await destination.stored()).map((row) => row.slice(1, 3))).toEqual([
         [null, null],
         [null, null],
       ]);
-    expect(f.allocate).toHaveBeenCalledOnce();
-    expect(f.now).not.toHaveBeenCalled();
-    await f.history!.verify();
+    expect(Object.values(group.generated)).toEqual([
+      { type: "child-id", value: group.executions[1].id },
+    ]);
+    await destination.history!.verify();
   });
 
-  it(`rolls back ${mode} after SQL, capture and deferred commit failures with fresh retries`, async () => {
+  it(`rolls back ${mode} after SQL, capture and commit failures with fresh retries`, async () => {
     const f = await fixture(),
       table = mode === "warp" ? "warp" : "inventory",
       event = mode === "rename" ? "UPDATE" : "DELETE";
     for (const failure of ["SQL", "capture", "commit"] as const) {
+      let connection = f.db;
       if (failure === "SQL")
-        await f.db.run(
-          sql.raw(
-            `CREATE TRIGGER fail_management BEFORE ${event} ON ${table} BEGIN SELECT RAISE(ABORT,'Refused'); END`,
-          ),
-        );
+        f.history!.after.enter = async (tx, entry) => {
+          if (entry.parentId !== null)
+            await tx.run(
+              sql.raw(
+                `CREATE TRIGGER fail_management BEFORE ${event} ON ${table} BEGIN SELECT RAISE(ABORT,'Refused management'); END`,
+              ),
+            );
+        };
+      if (failure === "capture")
+        f.history!.publication.run = async () => {
+          throw Error("Capture refused");
+        };
       if (failure === "commit") {
-        await f.db.run(sql`CREATE TABLE management_parent(id TEXT PRIMARY KEY)`);
-        await f.db.run(
-          sql`CREATE TABLE management_child(id TEXT REFERENCES management_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-        );
-        await f.db.run(
-          sql.raw(
-            `CREATE TRIGGER fail_management AFTER ${event} ON ${table} BEGIN INSERT INTO management_child VALUES('missing'); END`,
-          ),
-        );
+        connection = commitRefusal(f.db);
+        bindCapturedServiceFixture(connection);
       }
       const before = await f.state(),
-        recording = f.recording();
-      if (failure === "capture") {
-        const complete = recording.persistence.complete;
-        Object.assign(recording.persistence, {
-          complete: async (...args: Parameters<typeof complete>) => {
-            await complete(...args);
-            throw Error("Capture refused");
-          },
-        });
-      }
-      await expect(f.run(mode, { recording })).rejects.toThrow();
+        attempt = f.run(mode, { db: connection });
+      if (failure === "SQL") await expectSqlRefusal(attempt, "Refused management");
+      else
+        await expect(attempt).rejects.toThrow(
+          failure === "capture" ? "Capture refused" : "Commit refused",
+        );
       expect(await f.state()).toEqual(before);
-      if (failure !== "capture") await f.db.run(sql`DROP TRIGGER fail_management`);
+      f.history!.after.enter = undefined;
+      f.history!.publication.run = undefined;
     }
     await f.run(mode);
-    expect(await f.history!.runs()).toHaveLength(1);
+    expect(f.history!.groups).toHaveLength(1);
     await f.history!.verify();
   });
 
-  it(`owns ${mode} requests and hooks before boundary entry`, async () => {
-    const f = await fixture(),
-      recording = f.recording();
+  it(`owns ${mode} requests before boundary entry`, async () => {
+    const f = await fixture();
     const common = {
       db: f.db,
       context: value,
       namespace: undefined as string | undefined,
-      recording,
     };
     const request =
       mode === "warp"
@@ -381,23 +386,15 @@ for (const mode of modes) {
               ? ({ operation: "rename", name: "Original" } as const)
               : ({ operation: "delete" } as const)),
           };
-    const enter = recording.persistence.enter;
-    Object.assign(recording.persistence, {
-      enter: async (...args: Parameters<typeof enter>) => {
-        await enter(...args);
+    f.history!.after.enter = async (_tx, entry) => {
+      if (entry.parentId === null)
         Object.assign(request, {
           warp: foreign,
           inventory: foreign,
           namespace: other,
           name: "Changed",
         });
-        Object.assign(recording.persistence, {
-          complete: async () => {
-            throw Error("Changed hooks");
-          },
-        });
-      },
-    });
+    };
     const result =
       "warp" in request
         ? await deleteWarpWithActions(request)
@@ -412,21 +409,59 @@ for (const mode of modes) {
     await f.history!.verify();
   });
 
-  it(`requires capture hooks for ${mode} through installed guards`, async () => {
-    const f = await fixture(),
+  it(`requires a host for ${mode} before reference reads`, async () => {
+    const f = await fixture(false),
       before = await f.state();
-    await expect(f.run(mode, { recording: undefined })).rejects.toThrow();
+    await expect(f.run(mode)).rejects.toThrow("Managed CLI writes require an enrolled action host");
     expect(await f.state()).toEqual(before);
   });
 
-  it(`runs ordinary ${mode} commands as in-memory groups`, async () => {
-    const f = await fixture(false);
-    const { group } = await f.run(mode, { recording: undefined });
+  it(`captures ordinary ${mode} commands with distinct root and child identities`, async () => {
+    const f = await fixture();
+    const { group } = await f.run(mode);
     expect(group.executions).toHaveLength(2);
-    expect(await f.db.values(sql`SELECT name FROM sqlite_schema WHERE name='capture_run'`)).toEqual(
-      [],
-    );
+    const ids = [group.invocation.id, group.executions[1].id];
+    expect(new Set(ids).size).toBe(2);
+    for (const id of ids)
+      expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(Object.values(group.generated)).toEqual([{ type: "child-id", value: ids[1] }]);
+    expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+    await f.history!.verify();
   });
+  it(`ignores the removed recording option for ${mode}`, async () => {
+    const f = await fixture(),
+      options = {
+        db: f.db,
+        context: value,
+        warp: "aaaaaaa",
+        inventory: "bbbbbbb",
+        operation: mode === "rename" ? ("rename" as const) : ("delete" as const),
+        name: "New",
+      },
+      getter = vi.fn(() => {
+        throw Error("Removed recording option was read");
+      });
+    Object.defineProperty(options, "recording", { get: getter });
+    if (mode === "warp") await deleteWarpWithActions(options);
+    else await changeInventoryWithActions(options);
+    expect(getter).not.toHaveBeenCalled();
+    await f.history!.verify();
+  });
+  it.each(["enter", "leave", "complete"] as const)(
+    `preserves SQL-shaped %s capture errors for ${mode}`,
+    async (hook) => {
+      const f = await fixture(),
+        before = await f.state(),
+        failure = Object.assign(Error("Capture unique refusal"), {
+          code: "SQLITE_CONSTRAINT_UNIQUE",
+        });
+      f.history!.after[hook] = async () => {
+        throw failure;
+      };
+      await expect(f.run(mode)).rejects.toBe(failure);
+      expect(await f.state()).toEqual(before);
+    },
+  );
 }
 
 it("captures blank names and no-op renames without changing local evidence", async () => {
@@ -451,6 +486,5 @@ it("checks rename limits after resolving references and before child allocation"
   await expect(f.run("rename", { name })).rejects.toThrow(
     `Inventory name must be ${NAME_MAX} characters or fewer.`,
   );
-  expect(f.allocate).not.toHaveBeenCalled();
   expect(await f.state()).toEqual(before);
 });

@@ -9,11 +9,7 @@ import type { DB, ServiceContext } from "../../db/database.js";
 import { namespaceTable, warpTable } from "../../db/schema.js";
 import { pickNamespaceId } from "./namespace-selection.js";
 import { resolveShortId } from "./short-id.js";
-import {
-  runCliAction,
-  prepareCliReferenceAction,
-  type CliActionRecording,
-} from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
 
 type Request = { warp: string; namespace?: string };
 type Resolution = { namespaceId: string; warpId: string; ids: string[] };
@@ -56,13 +52,12 @@ export async function deleteWarpWithActions(options: {
   readonly context: ServiceContext;
   readonly warp: string;
   readonly namespace?: string;
-  readonly recording?: CliActionRecording;
 }): Promise<Resolution & { readonly group: ActionGroupResult }> {
-  const { db, context, warp, namespace, recording } = options;
+  const { db, context, warp, namespace } = options;
   const request = ownRequest({ warp, namespace });
-  const runtime = prepareCliReferenceAction(context, recording);
+  const runtime = prepareCliReferenceAction(context);
   let resolved: Resolution | undefined;
-  const group = await runCliAction(db, runtime, (persistence) =>
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,
