@@ -9,10 +9,7 @@ import {
   prepareCardPlacementAction,
   type CardPlacementActionRecording,
 } from "../db/card-placement-actions.js";
-import {
-  prepareCardSquashAction,
-  type CardSquashActionRecording,
-} from "../db/card-squash-actions.js";
+import { prepareCardSquashAction } from "../db/card-squash-actions.js";
 import {
   prepareCardCreationAction,
   type CardCreationActionRecording,
@@ -115,7 +112,6 @@ export async function squash(
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: CardSquashActionRecording,
 ): ReturnType<typeof service.squash> {
   return (
     await prepareCardSquashAction({
@@ -123,7 +119,6 @@ export async function squash(
       context,
       kind: "cards.squash",
       input: { args: { namespaceId }, body },
-      recording,
     })()
   ).result;
 }

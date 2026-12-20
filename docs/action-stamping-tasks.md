@@ -30,6 +30,7 @@ writes also require a host and accept no recording argument. Inventory creation,
 updates, removal, stow and take now require a host and accept no recording argument.
 Scope creation, rename, board removal, membership changes and area changes also
 require a host and accept no recording argument.
+Card splitting now requires a host and accepts no recording argument.
 Their portable and HTTP tests and native claim, directory and recovery fixtures
 use production enrollment and capture. Standalone inventory repair remains for
 CL-03.

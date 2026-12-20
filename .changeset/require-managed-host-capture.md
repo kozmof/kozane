@@ -36,3 +36,6 @@ and services require a bound action host.
 Remove optional recording arguments from scope creation, rename, board removal,
 membership changes and area changes. These helpers and services require a bound
 action host.
+
+Remove the optional recording argument from card splitting (`cards.squash`). Its
+helper and service require a bound action host.

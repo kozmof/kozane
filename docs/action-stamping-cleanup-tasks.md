@@ -320,6 +320,26 @@ until the final CI evidence is recorded.
   and nine native-host integration and routing checks. Type checking, lint and
   whitespace checks passed. Browser runtime checks and full CI remain required
   by CL-09.
+
+  The fourteenth batch removes `recording?` and `CardSquashActionRecording` from
+  card splitting. The helper and service require shared host preparation.
+  Portable and HTTP split suites use production enrollment, durable capture and
+  materialization verification. They preserve piece layout, inventory numbering,
+  pinned width, memberships, glue survival and one creation clock across batches.
+  SQL fault probes use piece content rather than supplied IDs and verify the
+  intended errors and complete rollback. Custom allocation and clock failure
+  checks use the explicit portable action API. A native-host check verifies the
+  shared clock, inherited memberships, pinned width and retained manifests.
+  Card creation, updates, deletion, placement and CLI recording arguments remain
+  open.
+
+  Evidence is in the [portable split suite](../packages/kozane/src/db/api/card-squash-action.test.ts),
+  [split endpoint checks](../packages/kozane/src/routes/[namespaceId]/api/cards/squash/server.test.ts)
+  and [native-host integration checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts).
+  Fourteenth-batch validation passed with 47 source checks, 40 Node WASM checks
+  and nine native-host integration and routing checks. Type checking, lint and
+  whitespace checks passed. Browser runtime checks and full CI remain required
+  by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -339,7 +359,7 @@ until the final CI evidence is recorded.
   removal, managed creation, exact-name creation and managed removal suites,
   their HTTP checks and native claim, directory and recovery fixtures to
   production capture. The namespace, layer, partition, warp, inventory, glue and
-  scope suites and their HTTP checks also use production capture.
+  scope and card splitting suites and their HTTP checks also use production capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.

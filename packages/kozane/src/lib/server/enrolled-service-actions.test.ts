@@ -36,7 +36,11 @@ import {
   rename as renamePartition,
   remove as removePartition,
 } from "../../services/partitions.js";
-import { create as createCard, update as updateCard } from "../../services/cards.js";
+import {
+  create as createCard,
+  update as updateCard,
+  squash as squashCard,
+} from "../../services/cards.js";
 import * as inventories from "../../services/inventories.js";
 import * as glues from "../../services/glues.js";
 import * as scopes from "../../services/scopes.js";
@@ -818,6 +822,73 @@ it("protects exact-name image references and refuses changed bytes without publi
   expect(await captureHistoryWriterState(f.db as unknown as SourceDB)).toEqual(before);
   expect(await fs.readFile(join(f.root, entry.name), "utf8")).toBe("Changed image evidence");
   expect(complete).toHaveBeenCalledTimes(2);
+});
+
+it("captures card splitting with one shared clock and inherited memberships through the native host", async () => {
+  const f = await fixture();
+  const ns = await createNamespace(f.db, context, { name: "Workspace" });
+  const [[partitionId]] = await rows(
+    f.db,
+    sql`SELECT id FROM partition WHERE namespace_id=${ns.id}`,
+  );
+  const scope = await scopes.create(f.db, context, { name: "Inherited" });
+  const source = await createCard(f.db, context, ns.id, {
+    partitionId,
+    content: "First thought. Second thought。第三の考え",
+    posX: 50,
+    posY: 60,
+  });
+  await updateCard(f.db, context, ns.id, source.id, { width: 180 });
+  await scopes.addMembers(f.db, context, ns.id, scope.id, { cardIds: [source.id] });
+  const clock = 1700000000;
+  vi.spyOn(Date, "now").mockReturnValue(clock * 1000);
+  const body = { cardId: source.id };
+  const result = await squashCard(f.db, context, ns.id, body);
+  expect(result.inventory.name).toBe("Squash 1");
+  expect(result.cards.map((card) => card.content)).toEqual([
+    "First thought",
+    "Second thought",
+    "第三の考え",
+  ]);
+  expect(result.cards.map((card) => card.inventory)).toEqual(
+    [0, 1, 2].map((slot) => ({ id: result.inventory.id, slot })),
+  );
+  for (const card of result.cards) {
+    expect(card.partitionId).toBe(partitionId);
+    expect(card.width).toBe(180);
+    expect(card.glueId).toBeNull();
+    expect(card.createdAt).toEqual(new Date(clock * 1000));
+    expect(card.updatedAt).toEqual(new Date(clock * 1000));
+  }
+  expect(await rows(f.db, sql`SELECT id FROM card WHERE id=${source.id}`)).toEqual([]);
+  expect(
+    new Set(
+      (await rows(f.db, sql`SELECT card_id FROM scope_rel WHERE scope_id=${scope.id}`)).map(
+        (row) => row[0],
+      ),
+    ),
+  ).toEqual(new Set(result.cards.map((card) => card.id)));
+  const [[rootId]] = await rows(f.db, sql`SELECT id FROM action WHERE kind='cards.squash'`);
+  const history = await readActionHistoryRoot(f.db, String(rootId));
+  expect(history).not.toBeNull();
+  expect(history!.root.input).toEqual({ args: { namespaceId: ns.id }, body });
+  expect(Object.values(history!.root.generated)).toEqual(
+    expect.arrayContaining([
+      ...[result.inventory.id, ...result.cards.map((card) => card.id)].map((value) => ({
+        type: "entity-id",
+        value,
+      })),
+      { type: "clock", value: clock },
+    ]),
+  );
+  expect(Object.values(history!.root.generated)).toHaveLength(5);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=${rootId}`,
+    ),
+  ).toEqual([["retained"]]);
+  expect(await rows(f.db, sql`SELECT 1 FROM action_capture_scope`)).toEqual([]);
 });
 
 it("captures global scopes, membership and area services through the native host", async () => {

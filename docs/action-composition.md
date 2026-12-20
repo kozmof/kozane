@@ -611,9 +611,9 @@ use in-memory groups. Managed enrolled workspaces use [production capture](actio
 
 The card `squash` endpoint uses `services/cards.ts` and
 `db/card-squash-actions.ts` to prepare one version 3 `cards.squash` root.
-It owns the namespace ID, original body, context, bindings and capture hooks
-before execution. The existing inventory, piece and stacking replies
-remain the HTTP result.
+Preparation owns the namespace ID, original body and context. The helper and
+service require a bound action host and accept no recording argument. The
+existing inventory, piece and stacking replies remain the HTTP result.
 
 The root binds the new inventory ID, each piece ID and one creation clock.
 Every piece uses that clock for both shared timestamps, including across insert
@@ -636,14 +636,19 @@ pieces and inventory capacity failures retain their service refusals.
 
 Native and Node WASM tests cover complete replies, exact effects and retained
 rows, inherited memberships, layout, inventory numbering, glue survival, bound
-replay, owned inputs and hooks, getter reads and invalid clocks. SQL refusals at
+replay, owned inputs and context, getter reads and invalid clocks. SQL refusals at
 stacking, inventory creation, piece insertion, scope insertion, ungluing and
 source deletion roll back the whole root. Allocation, clock, later-batch,
-publication and deferred commit failures permit fresh attempts after rollback.
-Native endpoint tests separately verify captured requests, IDs, the shared clock,
-complete replies and HTTP compatibility. The portable suite is required in
-browser CI. Request bodies do not select recording hooks or clocks. Schema and
-contracts remain unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+publication and commit failures permit fresh attempts after rollback. Custom
+allocation and clock failure checks use the explicit portable action API.
+Portable and HTTP fixtures use production enrollment, durable capture and
+materialization verification. Native-host checks verify one shared creation clock,
+pinned width, inherited memberships and retained manifests. Endpoint tests verify
+captured requests, generated IDs, complete replies and HTTP compatibility. The
+portable suite is required in browser CI. Request bodies do not select recording
+hooks or clocks. Schema and contracts remain unchanged. Managed enrolled workspaces
+use [production capture](action-stamping-production-routing.md). Portable
+integrations supply trusted capture through `@kozane/core/actions`.
 
 ## CLI taskspace creation with exact names
 
