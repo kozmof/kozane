@@ -1199,9 +1199,9 @@ another scope's ID.
 Blank names, name limits, case-sensitive uniqueness and the duplicate-name
 message retain their CLI behavior. Duplicate-name wording is restored after
 rollback. Capture-hook failures keep their own errors, including conflicts and
-SQL uniqueness failures. Native and Node WASM tests cover owned inputs and
-hooks, complete capture requirements, exact shared timestamps, retained local
-metadata and SQL, allocation, capture and deferred commit rollback with fresh
+SQL uniqueness failures. Native and Node WASM tests cover owned inputs, capture
+failures, host admission, exact shared timestamps, retained local
+metadata and SQL, allocation, capture and commit rollback with fresh
 retries. The existing portable scope suite is required in browser CI.
 
 `kozane scope delete`, `scope add-cards` and `scope remove-cards` use
@@ -1214,13 +1214,22 @@ after short references become ambiguous or the default namespace changes.
 Membership changes retain the existing namespace checks and CLI errors. Scope
 deletion removes memberships and frames across namespaces and unscopes attached
 taskspaces. Local attachment evidence remains unchanged. SQL, capture completion
-and deferred commit failures roll back shared rows and captured history together.
+and commit failures roll back shared rows and captured history together.
 Successful no-op membership changes still record their child execution.
+Capture validation errors at entry, child exit and completion retain their
+identity instead of becoming membership errors.
 
-Scope and layer helpers share recording setup in `cli/lib/reference-action.ts`.
-Unenrolled workspaces execute in-memory groups. Supplying a recording ID, fresh
-bindings and all three persistence hooks enables prototype capture. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md). Native and Node WASM tests cover these paths,
-and the fixed capture gate requires the portable scope suite in browser CI.
+Scope helpers and CLI layer movement use the host-required execution boundary in
+`cli/lib/reference-action.ts`. The scope helpers accept no recording argument.
+Missing hosts or enrollment refuse writes before shared work or reference reads.
+Portable fixtures use production enrollment, durable capture and materialization
+verification. Replay uses a separate enrolled destination. Custom allocation
+failure checks use the explicit portable composition API. Native-host checks
+cover scope creation, membership changes, workspace deletion and enrollment
+refusal. The fresh-process command check also covers scope creation. Managed
+enrolled workspaces use [production capture](action-stamping-production-routing.md).
+Portable integrations supply trusted capture through `@kozane/core/actions`.
+The fixed capture gate requires the portable scope suite in browser CI.
 
 ## CLI warp and inventory creation
 

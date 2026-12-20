@@ -454,6 +454,28 @@ until the final CI evidence is recorded.
   and eight native CLI checks, including the fresh-process command check. Type
   checking, lint and whitespace checks passed. Browser runtime checks and full CI
   remain required by CL-09.
+
+  The twentieth batch removes `recording?` from CLI scope creation, membership
+  changes and workspace deletion. Both helpers use the host-required CLI execution
+  boundary. The portable scope suite uses production enrollment, durable capture
+  and materialization verification. Replay targets use independent enrolled
+  baselines. The suite preserves resolved IDs, scope identity, global creation,
+  cross-namespace deletion, local attachments, opaque timestamps, name conflicts
+  and membership errors. Capture validation failures remain distinct from
+  membership errors at entry, child exit and completion. SQL probes run inside
+  the owning capture, and commit probes reject the owning transaction. Allocation
+  failures use the explicit portable composition API. Native checks cover all
+  scope operations and enrollment refusal. The fresh-process CLI check now
+  includes scope creation. Other CLI recording arguments and shared preparation
+  fallbacks remain open.
+
+  Evidence is in the [portable scope suite](../packages/kozane/src/cli/lib/scope-action.test.ts),
+  [native CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts)
+  and [routing audit](../packages/kozane/src/action-production-routing.test.ts).
+  Twentieth-batch validation passed with 55 source checks, 51 Node WASM checks
+  and nine native CLI checks, including the fresh-process command check. Type
+  checking, lint and whitespace checks passed. Browser runtime checks and full CI
+  remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -477,7 +499,8 @@ until the final CI evidence is recorded.
   The portable card creation, update, deletion, placement and namespace move
   suites and their HTTP paths use production capture. The HTTP image-deletion
   suite also uses production capture and baseline image protection.
-  The portable CLI layer-move suite also uses production enrollment and capture.
+  The portable CLI layer-move and scope suites also use production enrollment
+  and capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.

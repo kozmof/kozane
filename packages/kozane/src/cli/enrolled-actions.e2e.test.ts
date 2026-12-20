@@ -34,6 +34,7 @@ import { repairInventoriesWithActions } from "./lib/inventory-repair-action.js";
 import { reattachTaskspaceWithActions } from "./lib/taskspace-reattach-action.js";
 import { pruneTaskspaceWithActions } from "./lib/taskspace-prune-action.js";
 import { moveLayerWithActions } from "./lib/layer-move-action.js";
+import { changeScopeWithActions, createScopeWithActions } from "./lib/scope-action.js";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 const identity = { workspaceId: "workspace", deviceId: "device", epochId: "epoch" };
@@ -197,6 +198,79 @@ it.each(["raw", "unenrolled"] as const)(
         ? "Managed CLI writes require an enrolled action host"
         : "Managed service writes require workspace enrollment",
     );
+    expect(await state(f.db)).toEqual(before);
+  },
+);
+
+it("captures CLI scope creation, memberships and workspace deletion through the native host", async () => {
+  const f = await fixture();
+  const { namespace } = await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const card = await createCardWithActions({ db: f.db, context, content: "Scoped" });
+  const created = await createScopeWithActions({ db: f.db, context, name: "  CLI scope  " });
+  expect(created.name).toBe("CLI scope");
+  expect(
+    Object.values(created.group.generated).filter((binding) => binding.type === "entity-id"),
+  ).toEqual([{ type: "entity-id", value: created.id }]);
+  const beforeConflict = await state(f.db);
+  await expect(createScopeWithActions({ db: f.db, context, name: "CLI scope" })).rejects.toThrow(
+    'A scope named "CLI scope" already exists',
+  );
+  expect(await state(f.db)).toEqual(beforeConflict);
+  const groups = [created.group];
+  for (const operation of ["add", "remove", "add"] as const) {
+    const changed = await changeScopeWithActions({
+      db: f.db,
+      context,
+      operation,
+      scope: created.id,
+      cards: [card.id],
+      namespace: namespace.id,
+    });
+    groups.push(changed.group);
+    expect(changed.cardIds).toEqual([card.id]);
+    expect(
+      await rows(f.db, sql`SELECT card_id FROM scope_rel WHERE scope_id=${created.id}`),
+    ).toEqual(operation === "remove" ? [] : [[card.id]]);
+  }
+  groups.push(
+    (
+      await changeScopeWithActions({
+        db: f.db,
+        context,
+        operation: "delete",
+        scope: created.id,
+        namespace: "unused",
+      })
+    ).group,
+  );
+  expect(await rows(f.db, sql`SELECT id FROM scope`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT card_id FROM scope_rel`)).toEqual([]);
+  for (const group of groups) {
+    const history = await readActionHistoryRoot(f.db, group.invocation.id);
+    expect(history!.root.input).toEqual(group.invocation.input);
+    expect(await manifest(f.db, group.invocation.id)).toEqual({ version: 1, entries: [] });
+    expect(Object.values(group.generated).filter((binding) => binding.type === "clock")).toEqual(
+      [],
+    );
+  }
+});
+
+it.each(["create", "change"] as const)(
+  "refuses unenrolled CLI scope %s before shared work",
+  async (kind) => {
+    const f = await fixture(false),
+      before = await state(f.db);
+    const attempt =
+      kind === "create"
+        ? createScopeWithActions({ db: f.db, context, name: "New" })
+        : changeScopeWithActions({
+            db: f.db,
+            context,
+            operation: "add",
+            scope: "missing",
+            cards: ["missing"],
+          });
+    await expect(attempt).rejects.toThrow("Managed service writes require workspace enrollment");
     expect(await state(f.db)).toEqual(before);
   },
 );
@@ -435,6 +509,7 @@ it("captures real CLI commands from fresh processes on an enrolled managed works
   for (const args of [
     ["layer", "add", "Process layer"],
     ["layer", "move", "Process layer", "down"],
+    ["scope", "add", "Process scope"],
     ["inventory", "repair"],
   ]) {
     const result = spawnSync(process.execPath, ["--import", loader, entry, ...args], {
@@ -448,14 +523,24 @@ it("captures real CLI commands from fresh processes on an enrolled managed works
   }
   expect(
     await rows(f.db, sql`SELECT kind FROM action WHERE parent_id IS NULL ORDER BY seq`),
-  ).toEqual([["system.compose"], ["system.compose"], ["system.compose"], ["system.repair"]]);
+  ).toEqual([
+    ["system.compose"],
+    ["system.compose"],
+    ["system.compose"],
+    ["system.compose"],
+    ["system.repair"],
+  ]);
   expect(await rows(f.db, sql`SELECT name FROM layer WHERE name='Process layer'`)).toEqual([
     ["Process layer"],
+  ]);
+  expect(await rows(f.db, sql`SELECT name FROM scope WHERE name='Process scope'`)).toEqual([
+    ["Process scope"],
   ]);
   expect(
     await rows(f.db, sql`SELECT owner_kind,state FROM local_asset_manifest ORDER BY rowid`),
   ).toEqual([
     ["baseline", "retained"],
+    ["effect-set", "retained"],
     ["effect-set", "retained"],
     ["effect-set", "retained"],
     ["effect-set", "retained"],

@@ -59,3 +59,7 @@ require a bound action host.
 Remove the optional recording argument from CLI layer movement. The helper
 requires a bound action host before resolving references. Preserve capture-hook
 errors when database adapters normalize SQL-shaped failures after rollback.
+
+Remove optional recording arguments from CLI scope creation, membership changes
+and workspace deletion. These helpers require a bound action host. Capture
+validation errors retain their identity instead of becoming membership errors.

@@ -10,11 +10,7 @@ import type { DB, ServiceContext } from "../../db/database.js";
 import { namespaceTable, scopeTable, cardTable, partitionTable } from "../../db/schema.js";
 import { pickNamespaceId } from "./namespace-selection.js";
 import { resolveShortId } from "./short-id.js";
-import {
-  runCliAction,
-  prepareCliReferenceAction,
-  type CliActionRecording,
-} from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
 import { ownCardReferences } from "./card-reference-input.js";
 import { isUniqueConstraintError } from "../../db/api/utils.js";
 
@@ -82,13 +78,12 @@ export async function createScopeWithActions(options: {
   readonly db: DB;
   readonly context: ServiceContext;
   readonly name: string;
-  readonly recording?: CliActionRecording;
 }): Promise<{ readonly id: string; readonly name: string; readonly group: ActionGroupResult }> {
-  const { db, context, name: suppliedName, recording } = options;
+  const { db, context, name: suppliedName } = options;
   if (typeof suppliedName !== "string") throw Error("Invalid scope name");
   const name = suppliedName.trim();
   if (!name) throw Error("Scope name cannot be empty.");
-  const runtime = prepareCliReferenceAction(context, recording);
+  const runtime = prepareCliReferenceAction(context);
   const conflictMessage = `A scope named "${name}" already exists`;
   let created: { id: string } | undefined;
   let nameConflict = false,
@@ -106,7 +101,7 @@ export async function createScopeWithActions(options: {
       })
     );
   }
-  const group = await runCliAction(db, runtime, (persistence) =>
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,
@@ -151,19 +146,35 @@ export async function changeScopeWithActions(options: {
   readonly scope: string;
   readonly cards?: readonly string[];
   readonly namespace?: string;
-  readonly recording?: CliActionRecording;
 }): Promise<Resolution & { readonly group: ActionGroupResult }> {
-  const { db, context, operation, scope, cards, namespace, recording } = options;
+  const { db, context, operation, scope, cards, namespace } = options;
   const request = ownRequest({ operation, scope, cards, namespace });
-  const runtime = prepareCliReferenceAction(context, recording);
+  const runtime = prepareCliReferenceAction(context);
   let resolved: Resolution | undefined;
   let membershipError: ValidationError | undefined;
-  const group = await runCliAction(db, runtime, (persistence) =>
+  let captureFailed = false;
+  function protect<Args extends unknown[]>(hook: ((...args: Args) => Promise<void>) | undefined) {
+    return (
+      hook &&
+      (async (...args: Args) => {
+        try {
+          await hook(...args);
+        } catch (error) {
+          captureFailed = true;
+          throw error;
+        }
+      })
+    );
+  }
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,
       ...persistence,
       readers,
+      enter: protect(persistence.enter),
+      leave: protect(persistence.leave),
+      complete: protect(persistence.complete),
       operation: async (actions) => {
         resolved = await actions.read("scopeTargets", request);
         if (request.operation === "delete")
@@ -190,7 +201,7 @@ export async function changeScopeWithActions(options: {
     }),
   ).catch((error: unknown) => {
     // The root rethrows its latched failure, so translate the service error after rollback.
-    if (membershipError && error === membershipError)
+    if (!captureFailed && membershipError && error === membershipError)
       throw Error(
         membershipError.message === "Some cards do not belong to this namespace"
           ? "Cards must belong to the selected namespace."
