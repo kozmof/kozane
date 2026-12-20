@@ -835,9 +835,13 @@ still need production action attribution. Managed enrolled workspaces use [produ
 
 The taskspace `/label` endpoint uses `db/taskspace-label-action.ts` to prepare
 one version 3 `taskspaces.rename` root. It owns the database, namespace and
-taskspace IDs, original label input, context, recording hooks and reply reader
+taskspace IDs, original label input, context and reply reader
 before waiting in the existing taskspace queue. File operations continue to use
 that queue, so a label change and an editor write retain their ordering.
+
+Label helpers require a bound action host and accept no recording argument.
+The host owns capture and enrollment. Portable integrations supply trusted hooks
+through `@kozane/core/actions`.
 
 The recorded envelope contains full routing IDs and the supplied name. The
 existing shared service validates namespace visibility and trims the name. One
@@ -855,11 +859,12 @@ label with its recorded clock and leaves destination attachments unchanged.
 
 Native and Node WASM tests cover original inputs, visibility, normalization,
 clock binding, no-op labels, exact local metadata and unrelated historical rows,
-owned preparation and rollback with fresh attempts. Native endpoint tests also
-cover queued recording ownership, unchanged marker and file bytes, concurrent
-editor writes and failed reply reads with captured history. The portable suite
-is required in browser CI. Unenrolled requests use a UUIDv7 root and an in-memory
-group. Trusted hosts can supply complete recording hooks. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+owned preparation and rollback with fresh attempts. They use production enrollment,
+durable capture and materialization verification. The fixed gate retains this
+suite on native, Node WASM and browser adapters. Native endpoint tests also cover
+queued input ownership, unchanged marker and file bytes, concurrent editor writes
+and failed reply reads with captured history. Managed workspaces use
+[production capture](action-stamping-production-routing.md).
 
 ## CLI taskspace scan cleanup
 

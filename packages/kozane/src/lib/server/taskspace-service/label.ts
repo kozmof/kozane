@@ -1,8 +1,5 @@
 import type { DB } from "../../../db/database.js";
-import {
-  prepareTaskspaceLabelAction,
-  type TaskspaceLabelRecording,
-} from "../../../db/taskspace-label-action.js";
+import { prepareTaskspaceLabelAction } from "../../../db/taskspace-label-action.js";
 import { readTaskspaceAttachment } from "./attachment.js";
 import { createServiceContext } from "../../../services/context.js";
 import { NotFoundError } from "../../../services/errors.js";
@@ -15,7 +12,6 @@ export async function renameTaskspaceLabel(
   locals: { db: DB },
   params: { namespaceId: string; taskspaceId: string },
   body: Record<string, unknown>,
-  recording?: TaskspaceLabelRecording,
 ) {
   const { db } = locals;
   const { namespaceId, taskspaceId } = params;
@@ -25,7 +21,6 @@ export async function renameTaskspaceLabel(
     taskspaceId,
     body,
     context,
-    recording,
     readReply: async (db, shared) => {
       // Keep response assembly in the same transaction so a failed read cannot publish
       // an error after the label has already committed.

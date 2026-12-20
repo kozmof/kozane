@@ -21,13 +21,10 @@ import {
 import { HttpClient } from "../../../../../../../../client/src/client/http-client.js";
 import { renameTaskspaceLabel } from "$lib/server/taskspace-service/label.js";
 import { oneAtATime } from "$lib/server/taskspace-service/queue.js";
-import { createActionBindings, type ActionGroupResult } from "@kozane/core/actions";
-import type { TaskspaceLabelRecording } from "$db/taskspace-label-action.js";
-import {
-  installCapturePrototype,
-  captureApplicationRows,
-} from "../../../../../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../../../core/src/database.js";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../../../test-utils/service-action-capture.js";
+import { captureHistoryWriterState } from "../../../../../../test-utils/action-history-writer.js";
+import type { DB as SourceDB } from "../../../../../../../../core/src/database.js";
 
 const failRead = vi.hoisted(() => ({ next: false }));
 vi.mock("$lib/server/taskspace-service/attachment.js", async (original) => {
@@ -44,6 +41,7 @@ vi.mock("$lib/server/taskspace-service/attachment.js", async (original) => {
   };
 });
 let db: DB;
+let capture: ReturnType<typeof bindCapturedServiceFixture>;
 let namespaceId: string;
 let taskspaceId: string;
 let root: string;
@@ -111,6 +109,7 @@ beforeEach(async () => {
   previousRoot = process.env.KOZANE_WORKSPACE_ROOT;
   process.env.KOZANE_WORKSPACE_ROOT = root;
   config._resetWorkspaceRootForTest();
+  capture = bindCapturedServiceFixture(db);
 });
 afterEach(() => {
   failRead.next = false;
@@ -154,11 +153,7 @@ it("does not consult workspace or directory configuration", async () => {
 
 it("renames labels with missing, unattached or externally attached directories", async () => {
   rmSync(join(root, "tasks", "draft"), { recursive: true });
-  expect((await PATCH(event({ name: "Missing directory" }))).status).toBe(200);
   const detached = await addTaskspace({ db, namespaceId, name: "Detached" });
-  expect(
-    await (await PATCH(event({ name: "Detached label" }, namespaceId, detached))).json(),
-  ).toMatchObject({ name: "Detached label", path: null });
   const external = await addTaskspace({
     db,
     namespaceId,
@@ -166,6 +161,10 @@ it("renames labels with missing, unattached or externally attached directories",
     path: "/not-read-or-moved",
     pathKind: "absolute",
   });
+  expect((await PATCH(event({ name: "Missing directory" }))).status).toBe(200);
+  expect(
+    await (await PATCH(event({ name: "Detached label" }, namespaceId, detached))).json(),
+  ).toMatchObject({ name: "Detached label", path: null });
   expect(
     await (await PATCH(event({ name: "External label" }, namespaceId, external))).json(),
   ).toMatchObject({ name: "External label", path: "/not-read-or-moved", pathKind: "absolute" });
@@ -190,12 +189,12 @@ it.each([
 
 it("enforces namespace visibility and permits unplaced taskspaces on an existing namespace", async () => {
   const other = await addNamespace({ db, name: "Other" });
+  const unplaced = await addTaskspace({ db, name: "Unplaced" });
   await expect(PATCH(event({ name: "Foreign" }, other))).rejects.toMatchObject({ status: 404 });
   await expect(PATCH(event({ name: "Missing" }, "missing"))).rejects.toMatchObject({ status: 404 });
   await expect(PATCH(event({ name: "Missing" }, namespaceId, "missing"))).rejects.toMatchObject({
     status: 404,
   });
-  const unplaced = await addTaskspace({ db, name: "Unplaced" });
   expect((await PATCH(event({ name: "Visible" }, other, unplaced))).status).toBe(200);
 });
 
@@ -364,30 +363,15 @@ it("owns the database, routing and label input before waiting for taskspace work
 });
 
 async function recordedLabel() {
-  const source = db as unknown as SourceDB,
-    history = await installCapturePrototype(source),
-    hooks = history.hooks("label-http");
-  let group: ActionGroupResult | undefined;
-  const now = vi.fn(() => 1700000000),
-    allocate = vi.fn(() => {
-      throw Error("Unexpected entity or child allocation");
-    });
-  const recording: TaskspaceLabelRecording = {
-    id: "label-http-root",
-    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-    persistence: {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: async (tx, result) => {
-        await hooks.complete(tx as unknown as SourceTx, result);
-        group = result;
-      },
-    },
+  await capture.initialize();
+  vi.spyOn(Date, "now").mockReturnValue(1700000000000);
+  return {
+    state: () => captureHistoryWriterState(db as unknown as SourceDB),
+    group: () => capture.groups.at(-1),
   };
-  return { source, history, recording, now, allocate, group: () => group };
 }
 
-it("owns trusted recording before the queue and publishes a shared label action without local paths", async () => {
+it("publishes a shared label action through its host after the queue without local paths", async () => {
   const f = await recordedLabel(),
     marker = readFileSync(join(root, "tasks", "draft", TASKSPACE_MARKER_FILE));
   let release!: () => void, entered!: () => void;
@@ -402,35 +386,9 @@ it("owns trusted recording before the queue and publishes a shared label action 
     await waiting;
   });
   await started;
-  const changing = renameTaskspaceLabel(
-    { db },
-    { namespaceId, taskspaceId },
-    { name: "  Recorded / label  " },
-    f.recording,
-  );
-  Object.assign(f.recording, {
-    id: "changed-root",
-    bindings: createActionBindings({
-      mode: "record",
-      allocateId: () => {
-        throw Error("Changed ID");
-      },
-      now: () => {
-        throw Error("Changed clock");
-      },
-    }),
-  });
-  Object.assign(f.recording.persistence, {
-    enter: async () => {
-      throw Error("Changed enter");
-    },
-    leave: async () => {
-      throw Error("Changed leave");
-    },
-    complete: async () => {
-      throw Error("Changed complete");
-    },
-  });
+  const input = { name: "  Recorded / label  " };
+  const changing = renameTaskspaceLabel({ db }, { namespaceId, taskspaceId }, input);
+  input.name = "Changed label";
   try {
     release();
     await held;
@@ -441,18 +399,17 @@ it("owns trusted recording before the queue and publishes a shared label action 
       pathKind: "workspace_relative",
     });
     expect(f.group()!.invocation).toEqual({
-      id: "label-http-root",
+      id: f.group()!.invocation.id,
       kind: "taskspaces.rename",
       contractVersion: 3,
       input: { args: { namespaceId, taskspaceId }, body: { name: "  Recorded / label  " } },
     });
     expect(Object.values(f.group()!.generated)).toEqual([{ type: "clock", value: 1700000000 }]);
     expect(f.group()!.executions).toHaveLength(1);
-    expect(f.now).toHaveBeenCalledOnce();
-    expect(f.allocate).not.toHaveBeenCalled();
+    expect(await readActionHistoryRoot(db, f.group()!.invocation.id)).not.toBeNull();
     expect(readFileSync(join(root, "tasks", "draft", TASKSPACE_MARKER_FILE))).toEqual(marker);
     expect(readFileSync(join(root, "tasks", "draft", "notes", "a.md"), "utf8")).toBe("Content");
-    await f.history.verify();
+    await capture.verify();
   } finally {
     release();
     await held;
@@ -462,22 +419,15 @@ it("owns trusted recording before the queue and publishes a shared label action 
 it("rolls back recorded shared history and the label when the local HTTP reply read fails", async () => {
   await db.run(sql`UPDATE taskspace_local SET last_seen_at=9007199254740993`);
   const f = await recordedLabel(),
-    before = await captureApplicationRows(f.source),
-    local = await observation(),
-    marker = await f.history.marker();
+    before = await f.state(),
+    local = await observation();
   failRead.next = true;
   await expect(
-    renameTaskspaceLabel(
-      { db },
-      { namespaceId, taskspaceId },
-      { name: "Refused label" },
-      f.recording,
-    ),
+    renameTaskspaceLabel({ db }, { namespaceId, taskspaceId }, { name: "Refused label" }),
   ).rejects.toThrow("Reply read failed");
-  expect(await captureApplicationRows(f.source)).toEqual(before);
+  expect(await f.state()).toEqual(before);
   expect(await observation()).toEqual(local);
-  expect(await f.history.runs()).toEqual([]);
-  expect(await f.history.marker()).toEqual(marker);
-  expect(f.group()).toBeUndefined();
-  await f.history.verify();
+  expect(capture.groups).toEqual([]);
+  expect(await capture.marker()).toEqual([]);
+  await capture.verify();
 });

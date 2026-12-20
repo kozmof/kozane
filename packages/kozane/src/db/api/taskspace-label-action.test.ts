@@ -5,25 +5,29 @@ import {
   createActionBindings,
   createServiceActionRegistryV3,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext, type Tx } from "@kozane/core/database";
+import {
+  createServiceContext,
+  createDatabaseAdapter,
+  withReadTx,
+  withTx,
+  type DatabaseHandle,
+  type Tx,
+} from "@kozane/core/database";
+import { migrations } from "@kozane/core/migrations";
 import { taskspaceTable, taskspaceLocalTable } from "../schema.js";
 import { createTestDB } from "../../test-utils/db.js";
-import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
-import {
-  prepareTaskspaceLabelAction,
-  type TaskspaceLabelRecording,
-} from "../taskspace-label-action.js";
+import { prepareTaskspaceLabelAction } from "../taskspace-label-action.js";
 
 const value = createServiceContext(),
   stamp = 1700000000;
@@ -67,24 +71,11 @@ async function fixture(captured = true, path = "local/original") {
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('target',${path},'workspace_relative',9007199254740993),('foreign','local/foreign','absolute',9223372036854775807),('absent','local/keep','workspace_relative',9223372036854775807)`,
   );
-  const history = captured ? await installCapturePrototype(source) : undefined;
-  const allocate = vi.fn(() => {
-      throw Error("Labels must not allocate entities or children");
-    }),
-    now = vi.fn(() => stamp);
-  const persistence = (runId = "label"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(runId);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): TaskspaceLabelRecording => ({
-    id: "label-root",
-    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-    persistence: persistence(),
-  });
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  const now = vi.isMockFunction(Date.now) ? vi.mocked(Date.now) : vi.spyOn(Date, "now");
+  now.mockReturnValue(stamp * 1000);
+  const persistence = (id = "replay") => history!.persistence(id);
   const readReply = vi.fn(async (tx: Tx, shared: Readonly<{ id: string; name: string }>) => {
     expect(Object.isFrozen(shared)).toBe(true);
     const row = await tx
@@ -106,7 +97,6 @@ async function fixture(captured = true, path = "local/original") {
     taskspaceId: "target",
     body: { name: "  New / label  " },
     context: value,
-    recording: captured ? recording() : undefined,
     readReply,
   });
   const run = (overrides: Partial<ReturnType<typeof options>> = {}) =>
@@ -114,6 +104,8 @@ async function fixture(captured = true, path = "local/original") {
   const local = async () => {
     const output: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      // Production capture advances its durable materialization authority.
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -130,17 +122,15 @@ async function fixture(captured = true, path = "local/original") {
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
   return {
     db,
     source,
     history,
-    allocate,
     now,
     persistence,
-    recording,
     readReply,
     options,
     run,
@@ -152,7 +142,7 @@ it("records full IDs and original label input with one bound clock and an atomic
     before = await f.state(),
     result = await f.run();
   expect(result.group.invocation).toEqual({
-    id: "label-root",
+    id: result.group.invocation.id,
     kind: "taskspaces.rename",
     contractVersion: 3,
     input: { args: { namespaceId: "n", taskspaceId: "target" }, body: { name: "  New / label  " } },
@@ -186,8 +176,6 @@ it("records full IDs and original label input with one bound clock and an atomic
         : entry,
     ),
   );
-  expect(f.allocate).not.toHaveBeenCalled();
-  expect(f.now).toHaveBeenCalledOnce();
   expect(f.readReply).toHaveBeenCalledOnce();
   await f.history!.verify();
 });
@@ -241,12 +229,11 @@ it.each([
   { name: "New", path: "changed" },
   { name: "New", lastSeenAt: 123 },
   {},
-])("refuses invalid body %# without reading a reply or clock", async (body) => {
+])("refuses invalid body %# without reading a reply or publishing history", async (body) => {
   const f = await fixture(),
     before = await f.state();
   await expect(f.run({ body: body as { name: string } })).rejects.toBeInstanceOf(ValidationError);
   expect(await f.state()).toEqual(before);
-  expect(f.now).not.toHaveBeenCalled();
   expect(f.readReply).not.toHaveBeenCalled();
 });
 it.each([
@@ -258,15 +245,13 @@ it.each([
     before = await f.state();
   await expect(f.run(routing)).rejects.toThrow(message);
   expect(await f.state()).toEqual(before);
-  expect(f.now).not.toHaveBeenCalled();
   expect(f.readReply).not.toHaveBeenCalled();
 });
-it("owns routing, input, callbacks, bindings and hooks before its prepared operation waits", async () => {
+it("owns routing, input and reply callbacks before its prepared operation waits", async () => {
   const f = await fixture(),
     other = await fixture(false),
     otherBefore = await other.state(),
-    options = f.options(),
-    recording = options.recording!;
+    options = f.options();
   const execute = prepareTaskspaceLabelAction(options);
   options.body.name = "Changed";
   Object.assign(options, {
@@ -278,68 +263,44 @@ it("owns routing, input, callbacks, bindings and hooks before its prepared opera
       throw Error("Changed reader");
     },
   });
-  Object.assign(recording, {
-    id: "changed-root",
-    bindings: createActionBindings({
-      mode: "record",
-      allocateId: () => {
-        throw Error("Changed ID");
-      },
-      now: () => {
-        throw Error("Changed clock");
-      },
-    }),
-  });
-  Object.assign(recording.persistence, {
-    enter: async () => {
-      throw Error("Changed enter");
-    },
-    leave: async () => {
-      throw Error("Changed leave");
-    },
-    complete: async () => {
-      throw Error("Changed complete");
-    },
-  });
   const result = await execute();
-  expect(result.group.invocation.id).toBe("label-root");
   expect(result.reply.name).toBe("New / label");
   expect(await other.state()).toEqual(otherBefore);
-  expect(f.now).toHaveBeenCalledOnce();
   await f.history!.verify();
 });
-it("uses a UUIDv7 root and in-memory metadata without installing capture", async () => {
-  const f = await fixture(false),
+it("uses a UUIDv7 root and persists history through its bound host", async () => {
+  const f = await fixture(),
     result = await f.run();
   expect(result.group.invocation.id).toMatch(
     /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   );
   expect(result.reply.name).toBe("New / label");
+  expect(await readActionHistoryRoot(f.db, result.group.invocation.id)).not.toBeNull();
   expect(await f.db.values(sql`SELECT name FROM sqlite_schema WHERE name='capture_run'`)).toEqual(
     [],
   );
+  expect(await f.history!.marker()).toEqual([]);
+  await f.history!.verify();
 });
-it("refuses writes through installed guards without capture hooks", async () => {
-  const f = await fixture(),
+it("refuses label writes on an unbound adapter without changing shared or local rows", async () => {
+  const f = await fixture(false),
     before = await f.state();
-  await expect(f.run({ recording: undefined })).rejects.toThrow();
+  await expect(f.run()).rejects.toThrow("Taskspace label writes require an enrolled action host");
   expect(await f.state()).toEqual(before);
   expect(f.readReply).not.toHaveBeenCalled();
 });
-it.each(["enter", "leave", "complete"] as const)(
-  "requires capture %s before preparing a recorded request",
-  async (hook) => {
-    const f = await fixture(),
-      before = await f.state(),
-      options = f.options();
-    Object.assign(options.recording!.persistence, { [hook]: undefined });
-    expect(() => prepareTaskspaceLabelAction(options)).toThrow(
-      "Taskspace label recording requires enter, leave and complete hooks",
-    );
-    expect(await f.state()).toEqual(before);
-    expect(f.now).not.toHaveBeenCalled();
-  },
-);
+it("does not read removed recording options or let them select capture", async () => {
+  const f = await fixture(),
+    options = f.options();
+  const getter = vi.fn(() => {
+    throw Error("Removed recording option was read");
+  });
+  Object.defineProperty(options, "recording", { enumerable: true, get: getter });
+  const result = await prepareTaskspaceLabelAction(options)();
+  expect(getter).not.toHaveBeenCalled();
+  expect(await readActionHistoryRoot(f.db, result.group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
+});
 it("requires a reply reader before action entry", async () => {
   const f = await fixture(),
     before = await f.state();
@@ -347,14 +308,12 @@ it("requires a reply reader before action entry", async () => {
     prepareTaskspaceLabelAction({ ...f.options(), readReply: undefined as never }),
   ).toThrow("Taskspace labels require a reply reader");
   expect(await f.state()).toEqual(before);
-  expect(f.now).not.toHaveBeenCalled();
 });
 it.each(["sql", "reply", "publication", "commit"])(
   "rolls back %s failure and retries with a fresh prepared operation",
   async (stage) => {
     const f = await fixture(),
-      options = f.options(),
-      recording = options.recording!;
+      options = f.options();
     if (stage === "sql")
       await f.db.run(
         sql`CREATE TRIGGER refuse_label AFTER UPDATE ON taskspace BEGIN SELECT RAISE(ABORT,'refused label'); END`,
@@ -363,48 +322,41 @@ it.each(["sql", "reply", "publication", "commit"])(
       options.readReply = vi.fn(async () => {
         throw Error("Reply read refused");
       });
-    if (stage === "publication" || stage === "commit") {
-      if (stage === "commit") {
-        await f.db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-        await f.db.run(
-          sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-        );
-      }
-      const complete = recording.persistence.complete;
-      Object.assign(recording.persistence, {
-        complete: async (...args: Parameters<typeof complete>) => {
-          await complete(...args);
-          await args[0].run(
-            sql`UPDATE taskspace_local SET path='changed' WHERE taskspace_id='target'`,
-          );
-          if (stage === "publication") throw Error("Publication refused");
-          await args[0].run(sql`INSERT INTO deferred_child VALUES('missing')`);
-        },
+    if (stage === "publication")
+      f.history!.publication.run = async (tx) => {
+        await tx.run(sql`UPDATE taskspace_local SET path='changed' WHERE taskspace_id='target'`);
+        throw Error("Publication refused");
+      };
+    if (stage === "commit") {
+      options.db = createDatabaseAdapter(Object.create(f.db), {
+        read: (operation) => withReadTx(f.db, (tx) => operation(tx as unknown as DatabaseHandle)),
+        write: (operation) =>
+          withTx(f.db, async (tx) => {
+            await operation(tx);
+            throw Error("Commit refused");
+          }),
       });
+      await bindCapturedServiceFixture(options.db).initialize();
     }
     const before = await f.state();
     await expect(prepareTaskspaceLabelAction(options)()).rejects.toThrow();
     expect(await f.state()).toEqual(before);
     if (stage === "sql") await f.db.run(sql`DROP TRIGGER refuse_label`);
+    f.history!.publication.run = undefined;
     await f.run();
     await f.history!.verify();
   },
 );
 it.each(["enter", "leave", "complete"] as const)(
-  "preserves capture %s ValidationError identity",
+  "preserves host capture %s ValidationError identity",
   async (hook) => {
     const f = await fixture(),
       before = await f.state(),
-      options = f.options(),
-      failure = new ValidationError("Capture refused"),
-      original = options.recording!.persistence[hook];
-    Object.assign(options.recording!.persistence, {
-      [hook]: async (...args: never[]) => {
-        await (original as (...args: never[]) => Promise<void>)(...args);
-        throw failure;
-      },
-    });
-    await expect(prepareTaskspaceLabelAction(options)()).rejects.toBe(failure);
+      failure = new ValidationError("Capture refused");
+    f.history!.after[hook] = async () => {
+      throw failure;
+    };
+    await expect(f.run()).rejects.toBe(failure);
     expect(await f.state()).toEqual(before);
   },
 );
@@ -432,11 +384,11 @@ it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER])(
   async (clock) => {
     const f = await fixture(),
       before = await f.state();
-    f.now.mockReturnValue(clock);
-    await expect(f.run()).rejects.toThrow();
+    f.now.mockReturnValue(clock * 1000);
+    await expect(async () => f.run()).rejects.toThrow();
     expect(await f.state()).toEqual(before);
     expect(f.readReply).not.toHaveBeenCalled();
-    f.now.mockReturnValue(stamp);
+    f.now.mockReturnValue(stamp * 1000);
     await f.run();
     await f.history!.verify();
   },
@@ -444,8 +396,7 @@ it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER])(
 it("reads the committed reply inside the action transaction before capture publication", async () => {
   const f = await fixture(),
     events: string[] = [],
-    options = f.options(),
-    original = options.recording!.persistence.complete;
+    options = f.options();
   options.readReply = vi.fn(async (db, shared) => {
     events.push("reply");
     expect(
@@ -455,13 +406,10 @@ it("reads the committed reply inside the action transaction before capture publi
     ).toBe(String(stamp));
     return f.readReply(db, shared);
   });
-  Object.assign(options.recording!.persistence, {
-    complete: async (...args: Parameters<typeof original>) => {
-      events.push("publish");
-      expect(events).toEqual(["reply", "publish"]);
-      await original(...args);
-    },
-  });
+  f.history!.publication.run = async () => {
+    events.push("publish");
+    expect(events).toEqual(["reply", "publish"]);
+  };
   await prepareTaskspaceLabelAction(options)();
   expect(events).toEqual(["reply", "publish"]);
   await f.history!.verify();
@@ -472,10 +420,11 @@ it("replays the shared label with its clock while leaving destination local meta
     destination = await fixture(true, "local/destination"),
     before = await destination.state();
   await destination.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
+  destination.now.mockClear();
   await withActionReplayTransaction(destination.db, (session) =>
     session.replay({
       registry: registry(),
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: original.group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: original.group.generated }),
       createContext: (actions, db) => ({ actions, db, value }),
@@ -487,6 +436,5 @@ it("replays the shared label with its clock while leaving destination local meta
   expect(after.local).toEqual(before.local);
   expect(destination.readReply).not.toHaveBeenCalled();
   expect(destination.now).not.toHaveBeenCalled();
-  expect(destination.allocate).not.toHaveBeenCalled();
   await destination.history!.verify();
 });

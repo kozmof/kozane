@@ -97,6 +97,18 @@ until the final CI evidence is recorded.
   service and startup run selected 31 checks and left 23 outside that selection.
   Broader managed-service runs did not complete locally and were stopped.
   Full capture, recovery and CI validation remain required by CL-09.
+
+  The second batch removes `recording?` and `TaskspaceLabelRecording` from the
+  label-only helpers. Label writes require a host even on otherwise unbound
+  adapters. The [portable label suite](../packages/kozane/src/db/api/taskspace-label-action.test.ts)
+  and [HTTP label checks](../packages/kozane/src/routes/[namespaceId]/api/taskspaces/[taskspaceId]/label/server.test.ts)
+  now use production enrollment, capture and materialization verification through
+  a portable test host. They no longer import the capture prototype. Keep the
+  fixed gate inventory unchanged. Other resource and CLI wrappers remain open.
+
+  Second-batch validation passed with 57 source checks, 33 Node WASM checks and
+  two native-host integration checks. Type checking reported no errors or
+  warnings. Browser runtime checks and full CI remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -111,6 +123,11 @@ until the final CI evidence is recorded.
   files. Resolve whether persistent recording is included now or deferred before
   removing the persistent-capture prototype. Preserve the fixed native, Node WASM
   and browser gate coverage and update suite inventories when paths change.
+
+  CL-02 also migrates the portable taskspace label suite and its HTTP checks to
+  production enrollment and capture. The portable suite keeps its existing path
+  in all three adapter gates. The remaining prototype-dependent suites still
+  require migration before these helpers can be removed.
 
 ## Consolidate contracts and formats
 

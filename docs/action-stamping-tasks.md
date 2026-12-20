@@ -23,6 +23,8 @@ complete. Keep CL-09 open until that evidence is recorded. The separate
 CL-02 is in progress. Its first batch removes managed-host unenrolled fallbacks,
 rejects capture overrides and requires the host for managed imports. Removing
 optional wrapper arguments and migrating their fixtures remain open.
+The label-only helpers now require a host and accept no recording argument.
+Their portable and HTTP tests use production enrollment and capture.
 
 Existing opt-in primitives are evidence for these tasks, not completion of a
 whole phase. Close each task only when its production path and acceptance checks

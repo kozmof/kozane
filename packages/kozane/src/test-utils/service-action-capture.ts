@@ -1,0 +1,102 @@
+/** Exercise service adapters with production enrollment and capture on every database adapter. */
+import { sql } from "drizzle-orm";
+import {
+  createActionHistoryCaptureHooks,
+  readActionWorkspaceEnrollment,
+  type ActionGroupResult,
+  type CompositionPersistence,
+} from "@kozane/core/actions";
+import {
+  stageActionWorkspaceInitialization,
+  prepareActionWorkspaceBaseline,
+  activateActionWorkspaceBaseline,
+  readActionWorkspaceMaterialization,
+} from "@kozane/core/recovery";
+import { migrations } from "@kozane/core/migrations";
+import type { DB, Tx } from "../db/database.js";
+import { bindServiceActionHost } from "../db/service-action-host.js";
+// Parity configurations resolve this fixture path to the native, WASM or browser adapter.
+import { createTestDB } from "../test-utils/db.js";
+
+const identity = { workspaceId: "workspace", deviceId: "device", epochId: "epoch" };
+
+/** Initialize lazily so HTTP fixtures can finish seeding before their first request. */
+export function bindCapturedServiceFixture(db: DB) {
+  let initialization: Promise<void> | undefined;
+  const initialize = () =>
+    (initialization ??= (async () => {
+      const enrolled = await readActionWorkspaceEnrollment(db);
+      if (enrolled) {
+        if (
+          Object.entries(identity).some(
+            ([key, value]) => enrolled[key as keyof typeof identity] !== value,
+          )
+        )
+          throw Error("Unexpected service fixture enrollment");
+        return;
+      }
+      const staged = await stageActionWorkspaceInitialization(db, { id: "initialize", identity });
+      await prepareActionWorkspaceBaseline(db, staged.request, createTestDB);
+      await activateActionWorkspaceBaseline(db, staged.request);
+    })());
+  const after: { -readonly [K in keyof CompositionPersistence]: CompositionPersistence[K] } = {};
+  const publication = { run: undefined as ((tx: Tx) => Promise<void>) | undefined };
+  const groups: ActionGroupResult[] = [];
+  const persistence = (id: string): Required<CompositionPersistence> => {
+    const hooks = createActionHistoryCaptureHooks(
+      {
+        ...identity,
+        id,
+        source: "origin",
+        schemaVersion: migrations.at(-1)!.idx,
+        hlc: `fixture:${id}`,
+      },
+      async (tx) => publication.run?.(tx),
+    );
+    return {
+      enter: async (tx, entry) => {
+        await hooks.enter(tx, entry);
+        await after.enter?.(tx, entry);
+      },
+      leave: async (tx, id, parentId) => {
+        await hooks.leave(tx, id, parentId);
+        await after.leave?.(tx, id, parentId);
+      },
+      complete: async (tx, group) => {
+        await hooks.complete(tx, group);
+        await after.complete?.(tx, group);
+      },
+    };
+  };
+  bindServiceActionHost(
+    db,
+    async ({ id, execute, beforeLocal, completeLocal, prepare, publishImages }) => {
+      if (prepare || publishImages)
+        throw Error("Portable service fixture does not stage image imports");
+      await initialize();
+      const hooks = persistence(id);
+      const group = await execute({
+        enter: async (tx, entry) => {
+          await hooks.enter(tx, entry);
+          if (entry.parentId === null) await beforeLocal?.(tx);
+        },
+        leave: hooks.leave,
+        complete: async (tx, group) => {
+          await completeLocal?.(tx, group);
+          await hooks.complete(tx, group);
+        },
+      });
+      groups.push(group);
+      return group;
+    },
+  );
+  return {
+    initialize,
+    after,
+    publication,
+    groups,
+    persistence,
+    verify: () => readActionWorkspaceMaterialization(db, identity),
+    marker: () => db.values(sql`SELECT root_id,action_id,effect_set_id FROM action_capture_scope`),
+  };
+}
