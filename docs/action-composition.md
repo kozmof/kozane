@@ -300,8 +300,9 @@ remains for CL-03.
 
 The glue HTTP endpoints use `services/glues.ts` and `db/glue-actions.ts` to
 prepare one version 3 `glues.create` or `glues.remove` root per request. They
-share input, context, binding and capture-hook ownership with the other resource
-adapters. The invocation retains the namespace route ID and original card array
+share input and context preparation with the other resource adapters. Helpers and
+services require a bound action host and accept no recording argument. The
+invocation retains the namespace route ID and original card array
 in caller order. Service results remain the HTTP replies.
 
 Creation binds one new glue ID and groups exactly the selected cards. It removes
@@ -319,14 +320,18 @@ local authorities retain their values. These operations allocate no clocks.
 Ordinary roots and new groups use UUIDv7 IDs.
 
 Native and Node WASM tests cover explicit selections, group replacement and
-survival, orphan cleanup, full-ID replay, owned arrays and hooks, getter reads,
+survival, orphan cleanup, full-ID replay, owned arrays and context, getter reads,
 exact rows and local metadata, no-effect history and SQL, publication, commit
 and allocation rollback with fresh attempts. Allocation failures after earlier
-group removals restore the original memberships. Separate endpoint tests verify
-captured requests, cleared-card replies and HTTP compatibility. Existing resource,
-grouping and storage suites remain required. The portable suite is required in
-browser CI. Request bodies do not select recording hooks. Schema and contracts
-remain unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+group removals restore the original memberships through the explicit portable
+action API. Portable and HTTP fixtures use production enrollment, durable capture
+and materialization verification. Native-host checks cover replacement, orphan
+cleanup, retained card rows and recorded removal without row effects. Separate
+endpoint tests verify captured requests, cleared-card replies and HTTP
+compatibility. The portable suite is required in browser CI. Request bodies do
+not select recording hooks. Schema and contracts remain unchanged. Managed
+enrolled workspaces use [production capture](action-stamping-production-routing.md).
+Portable integrations supply trusted capture through `@kozane/core/actions`.
 
 ## HTTP scope writes
 

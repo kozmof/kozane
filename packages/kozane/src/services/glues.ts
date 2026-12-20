@@ -1,6 +1,6 @@
 import { glues as service } from "@kozane/core/services";
 import type { DB, ServiceContext } from "../db/database.js";
-import { prepareGlueAction, type GlueActionRecording } from "../db/glue-actions.js";
+import { prepareGlueAction } from "../db/glue-actions.js";
 export const createInTx: typeof service.createInTx = service.createInTx;
 export const removeInTx: typeof service.removeInTx = service.removeInTx;
 export async function create(
@@ -8,7 +8,6 @@ export async function create(
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: GlueActionRecording,
 ): ReturnType<typeof service.create> {
   return (
     await prepareGlueAction({
@@ -16,7 +15,6 @@ export async function create(
       context,
       kind: "glues.create",
       input: { args: { namespaceId }, body },
-      recording,
     })()
   ).result;
 }
@@ -25,7 +23,6 @@ export async function remove(
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: GlueActionRecording,
 ): ReturnType<typeof service.remove> {
   return (
     await prepareGlueAction({
@@ -33,7 +30,6 @@ export async function remove(
       context,
       kind: "glues.remove",
       input: { args: { namespaceId }, body },
-      recording,
     })()
   ).result;
 }

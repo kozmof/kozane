@@ -38,6 +38,7 @@ import {
 } from "../../services/partitions.js";
 import { create as createCard, update as updateCard } from "../../services/cards.js";
 import * as inventories from "../../services/inventories.js";
+import * as glues from "../../services/glues.js";
 import {
   create as createWarp,
   update as updateWarp,
@@ -816,6 +817,77 @@ it("protects exact-name image references and refuses changed bytes without publi
   expect(await captureHistoryWriterState(f.db as unknown as SourceDB)).toEqual(before);
   expect(await fs.readFile(join(f.root, entry.name), "utf8")).toBe("Changed image evidence");
   expect(complete).toHaveBeenCalledTimes(2);
+});
+
+it("captures glue replacement, orphan cleanup and no-effect removal through the native host", async () => {
+  const f = await fixture();
+  const ns = await createNamespace(f.db, context, { name: "Workspace" });
+  const [[partitionId]] = await rows(
+    f.db,
+    sql`SELECT id FROM partition WHERE namespace_id=${ns.id}`,
+  );
+  const first = await createCard(f.db, context, ns.id, { partitionId, content: "First" });
+  const second = await createCard(f.db, context, ns.id, { partitionId, content: "Second" });
+  const third = await createCard(f.db, context, ns.id, { partitionId, content: "Third" });
+  const before = await rows(f.db, sql`SELECT * FROM card ORDER BY id`);
+  const original = await glues.create(f.db, context, ns.id, { cardIds: [first.id, second.id] });
+  const body = { cardIds: [third.id, first.id] };
+  const replacement = await glues.create(f.db, context, ns.id, body);
+  expect(replacement).toEqual({ glueId: replacement.glueId, clearedCardIds: [second.id] });
+  expect(replacement.glueId).not.toBe(original.glueId);
+  expect(await rows(f.db, sql`SELECT id FROM glue`)).toEqual([[replacement.glueId]]);
+  expect(await rows(f.db, sql`SELECT card_id FROM glue_rel ORDER BY card_id`)).toEqual([
+    [first.id],
+    [third.id],
+  ]);
+  const [[rootId]] = await rows(
+    f.db,
+    sql`SELECT id FROM action WHERE kind='glues.create' ORDER BY seq DESC LIMIT 1`,
+  );
+  const history = await readActionHistoryRoot(f.db, String(rootId));
+  expect(history).not.toBeNull();
+  expect(history!.root.input).toEqual({ args: { namespaceId: ns.id }, body });
+  expect(Object.values(history!.root.generated)).toEqual([
+    { type: "entity-id", value: replacement.glueId },
+  ]);
+  expect(await glues.remove(f.db, context, ns.id, { cardIds: [first.id] })).toEqual({
+    ok: true,
+    clearedCardIds: [first.id, third.id],
+  });
+  expect(await glues.remove(f.db, context, ns.id, { cardIds: [second.id] })).toEqual({
+    ok: true,
+    clearedCardIds: [second.id],
+  });
+  const [[noopId]] = await rows(
+    f.db,
+    sql`SELECT id FROM action WHERE kind='glues.remove' ORDER BY seq DESC LIMIT 1`,
+  );
+  const noop = await readActionHistoryRoot(f.db, String(noopId));
+  expect(noop).not.toBeNull();
+  expect(noop!.root.generated).toEqual({});
+  expect(noop!.effectSets.flatMap((set) => set.effects)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT id FROM glue`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT card_id FROM glue_rel`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT * FROM card ORDER BY id`)).toEqual(before);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT kind,contract_ver FROM action WHERE kind LIKE 'glues.%' ORDER BY seq`,
+    ),
+  ).toEqual([
+    ["glues.create", 3],
+    ["glues.create", 3],
+    ["glues.remove", 3],
+    ["glues.remove", 3],
+  ]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT count(*) FROM local_asset_manifest WHERE owner_kind='effect-set' AND state='retained'
+    AND owner_id IN (SELECT id FROM action WHERE kind LIKE 'glues.%')`,
+    ),
+  ).toEqual([[4]]);
+  expect(await rows(f.db, sql`SELECT 1 FROM action_capture_scope`)).toEqual([]);
 });
 
 it("captures inventory services and card storage through the native host", async () => {
