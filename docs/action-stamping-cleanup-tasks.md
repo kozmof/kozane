@@ -219,6 +219,26 @@ until the final CI evidence is recorded.
   nine native-host integration and routing checks. Type checking, lint and
   whitespace checks passed. Browser runtime checks and full CI remain required
   by CL-09.
+
+  The ninth batch removes `recording?` and `PartitionActionRecording` from
+  partition creation, rename and removal. The helper and services require shared
+  host preparation. Portable and HTTP partition suites use production enrollment,
+  durable capture and materialization verification. They preserve duplicate-name
+  errors, default-partition protection, atomic card reassignment, unchanged
+  timestamps and replay against the destination's current default. SQL refusal
+  checks verify the intended trigger error and complete rollback. Allocation
+  failure checks use the explicit portable action API. A native-host check
+  verifies partition roots, card reassignment and retained effect-set manifests.
+  Other resource and CLI recording arguments remain open.
+
+  Evidence is in the [portable partition suite](../packages/kozane/src/db/api/partition-action.test.ts),
+  [partition creation checks](../packages/kozane/src/routes/[namespaceId]/api/partitions/server.test.ts),
+  [partition rename and removal checks](../packages/kozane/src/routes/[namespaceId]/api/partitions/[partitionId]/server.test.ts)
+  and [native-host integration checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts).
+  Ninth-batch validation passed with 62 source checks, 47 Node WASM checks and
+  nine native-host integration and routing checks. Type checking, lint and
+  whitespace checks passed. Browser runtime checks and full CI remain required
+  by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -237,8 +257,8 @@ until the final CI evidence is recorded.
   CL-02 also migrates the portable taskspace label, lifecycle, kept-directory
   removal, managed creation, exact-name creation and managed removal suites,
   their HTTP checks and native claim, directory and recovery fixtures to
-  production capture. The namespace and layer suites and their HTTP checks also
-  use production capture.
+  production capture. The namespace, layer and partition suites and their HTTP
+  checks also use production capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.

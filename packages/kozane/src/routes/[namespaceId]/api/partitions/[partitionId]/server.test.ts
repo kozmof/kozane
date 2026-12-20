@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createActionBindings } from "@kozane/core/actions";
-import * as partitionService from "../../../../../services/partitions.js";
-import type { PartitionActionRecording } from "../../../../../db/partition-actions.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../../core/src/database.js";
-import { installCapturePrototype } from "../../../../../test-utils/action-capture.js";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../../test-utils/service-action-capture.js";
 import { addPartition, getAllPartitions } from "$db/api/partition.js";
 import { addCard, getAllCards } from "$db/api/card.js";
 import { addNamespace } from "$db/api/namespace.js";
@@ -41,46 +38,15 @@ async function setup() {
     isDefault: true,
   });
   const partitionId = await addPartition({ db, namespaceId, name: "Extra" });
-  return { db, namespaceId, defaultPartitionId, partitionId };
+  const history = bindCapturedServiceFixture(db);
+  return { db, namespaceId, defaultPartitionId, partitionId, history };
 }
 
 it.each(["rename", "remove"] as const)(
-  "records the actual HTTP %s request through trusted service hooks",
+  "records the actual HTTP %s request through the bound host",
   async (operation) => {
-    const { db, namespaceId, partitionId, defaultPartitionId } = await setup();
+    const { db, namespaceId, partitionId, defaultPartitionId, history } = await setup();
     await addCard({ db, partitionId, content: "Retained" });
-    const history = await installCapturePrototype(db as unknown as SourceDB),
-      hooks = history.hooks("http-partition");
-    const recording: PartitionActionRecording = {
-      id: "http-partition-root",
-      bindings: createActionBindings({
-        mode: "record",
-        allocateId: () => {
-          throw Error("Unexpected allocation");
-        },
-        now: () => {
-          throw Error("Unexpected clock");
-        },
-      }),
-      persistence: {
-        enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-        leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-        complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-      },
-    };
-    if (operation === "rename") {
-      const original = partitionService.rename;
-      vi.spyOn(partitionService, "rename").mockImplementation(
-        (db, context, namespaceId, partitionId, body) =>
-          original(db, context, namespaceId, partitionId, body, recording),
-      );
-    } else {
-      const original = partitionService.remove;
-      vi.spyOn(partitionService, "remove").mockImplementation(
-        (db, context, namespaceId, partitionId) =>
-          original(db, context, namespaceId, partitionId, recording),
-      );
-    }
     const response = await (operation === "rename" ? PATCH : DELETE)(
       event(db, namespaceId, partitionId, jsonRequest({ name: "  Recorded  " })),
     );
@@ -88,7 +54,19 @@ it.each(["rename", "remove"] as const)(
     expect(await response.json()).toEqual(
       operation === "rename" ? { ok: true } : { ok: true, defaultPartitionId },
     );
-    expect(await history.runs()).toHaveLength(1);
+    expect(history.groups).toHaveLength(1);
+    const group = history.groups[0];
+    expect(group.invocation).toEqual({
+      id: group.invocation.id,
+      kind: `partitions.${operation}`,
+      contractVersion: 3,
+      input:
+        operation === "rename"
+          ? { args: { namespaceId, partitionId }, body: { name: "  Recorded  " } }
+          : { args: { namespaceId, partitionId } },
+    });
+    expect(group.generated).toEqual({});
+    expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
     await history.verify();
   },
 );

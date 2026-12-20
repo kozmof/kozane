@@ -1,13 +1,12 @@
 import { partitions as service } from "@kozane/core/services";
 import type { DB, ServiceContext } from "../db/database.js";
-import { preparePartitionAction, type PartitionActionRecording } from "../db/partition-actions.js";
+import { preparePartitionAction } from "../db/partition-actions.js";
 
 export async function create(
   db: DB,
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: PartitionActionRecording,
 ): ReturnType<typeof service.create> {
   return (
     await preparePartitionAction({
@@ -15,7 +14,6 @@ export async function create(
       context,
       kind: "partitions.create",
       input: { args: { namespaceId }, body },
-      recording,
     })()
   ).result;
 }
@@ -25,7 +23,6 @@ export async function rename(
   namespaceId: string,
   partitionId: string,
   body: Record<string, unknown>,
-  recording?: PartitionActionRecording,
 ): ReturnType<typeof service.rename> {
   return (
     await preparePartitionAction({
@@ -33,7 +30,6 @@ export async function rename(
       context,
       kind: "partitions.rename",
       input: { args: { namespaceId, partitionId }, body },
-      recording,
     })()
   ).result;
 }
@@ -42,7 +38,6 @@ export async function remove(
   context: ServiceContext,
   namespaceId: string,
   partitionId: string,
-  recording?: PartitionActionRecording,
 ): ReturnType<typeof service.remove> {
   return (
     await preparePartitionAction({
@@ -50,7 +45,6 @@ export async function remove(
       context,
       kind: "partitions.remove",
       input: { args: { namespaceId, partitionId } },
-      recording,
     })()
   ).result;
 }

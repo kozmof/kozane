@@ -20,3 +20,6 @@ Preserve original capture-hook errors when native adapters normalize SQL failure
 
 Remove optional recording arguments from layer creation, rename, removal and
 reordering. These helpers and services require a bound action host.
+
+Remove optional recording arguments from partition creation, rename and removal.
+These helpers and services require a bound action host.

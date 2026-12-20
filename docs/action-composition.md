@@ -180,10 +180,11 @@ The partition HTTP endpoints use `services/partitions.ts` and
 `partitions.rename` or `partitions.remove` root per request. They share the
 owned preparation and error handling used by layer actions. The original body
 and full route IDs remain in the invocation. Service results remain the HTTP
-replies. Trusted recording requires complete capture hooks supplied separately
-from request bodies.
+replies. Helpers and services require a bound action host and accept no recording
+argument. Portable integrations supply trusted capture through
+`@kozane/core/actions`.
 
-Creation binds one partition ID. Unenrolled calls use UUIDv7 IDs, preserving
+Creation binds one UUIDv7 partition ID, preserving
 creation-based ordering and palette assignment. Rename retains name trimming,
 limits, duplicate-name wording and namespace checks. Removal refuses the default
 partition and moves its cards to the namespace's current default in the same
@@ -198,12 +199,16 @@ operations allocate no clocks. A repeated rename retains one execution and
 the existing no-change SQL update effect.
 
 Native and Node WASM tests cover all three operations, replay after default
-changes, exact rows, local authorities, owned inputs and hooks, required recording
-capabilities, getter reads and rollback after SQL, card reassignment, publication,
+changes, exact rows, local authorities, owned inputs, missing-host refusals,
+getter reads and rollback after SQL, card reassignment, publication,
 commit or allocation failures. Failures preserve earlier state and permit fresh
-retries. Separate endpoint tests verify captured requests and existing replies and errors. The
-portable suite is required in browser CI. The schema and contracts remain
-unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+retries. Allocation failure checks use the explicit portable action API.
+Portable and HTTP fixtures use production enrollment, durable capture and
+materialization verification. Separate endpoint tests verify captured requests
+and existing replies and errors. Native-host checks verify captured partition
+writes and card reassignment with retained image manifests. The portable suite is
+required in browser CI. The schema and contracts remain unchanged. Managed
+enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP warp writes
 

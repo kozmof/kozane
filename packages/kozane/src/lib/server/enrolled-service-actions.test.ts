@@ -25,11 +25,17 @@ import {
   createActionHistoryCaptureHooks,
   runActionGroup,
   createActionBindings,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
 import { migrations } from "@kozane/core/migrations";
 import { defineActionRegistry } from "../../../../core/src/actions/registry.js";
 import { create as createNamespace } from "../../services/namespaces.js";
 import { create as createLayer, rename as renameLayer } from "../../services/layers.js";
+import {
+  create as createPartition,
+  rename as renamePartition,
+  remove as removePartition,
+} from "../../services/partitions.js";
 import { create as createCard, update as updateCard } from "../../services/cards.js";
 import { prepareServiceAction } from "../../db/service-actions.js";
 import { prepareExactTaskspaceCreationAction } from "../../db/taskspace-exact-creation-action.js";
@@ -804,6 +810,65 @@ it("protects exact-name image references and refuses changed bytes without publi
   expect(await captureHistoryWriterState(f.db as unknown as SourceDB)).toEqual(before);
   expect(await fs.readFile(join(f.root, entry.name), "utf8")).toBe("Changed image evidence");
   expect(complete).toHaveBeenCalledTimes(2);
+});
+
+it("captures partition services and card reassignment through the native host", async () => {
+  const f = await fixture();
+  const ns = await createNamespace(f.db, context, { name: "Workspace" });
+  const [[defaultPartitionId]] = await rows(
+    f.db,
+    sql`SELECT id FROM partition WHERE namespace_id=${ns.id} AND is_default=1`,
+  );
+  const partition = await createPartition(f.db, context, ns.id, { name: "Draft" });
+  await renamePartition(f.db, context, ns.id, partition.id, { name: "Finished" });
+  const card = await createCard(f.db, context, ns.id, {
+    partitionId: partition.id,
+    content: "Retained",
+  });
+  const retainedCard = () =>
+    rows(
+      f.db,
+      sql`SELECT layer_id,content,z_index,pos_x,pos_y,inventory_id,inventory_slot,taskspace_id,
+        CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card WHERE id=${card.id}`,
+    );
+  const before = await retainedCard();
+  expect(await removePartition(f.db, context, ns.id, partition.id)).toEqual({
+    ok: true,
+    defaultPartitionId,
+  });
+  expect(await retainedCard()).toEqual(before);
+  expect(await rows(f.db, sql`SELECT partition_id FROM card WHERE id=${card.id}`)).toEqual([
+    [defaultPartitionId],
+  ]);
+  expect(await rows(f.db, sql`SELECT kind,contract_ver FROM action ORDER BY seq`)).toEqual([
+    ["namespaces.create", 3],
+    ["partitions.create", 3],
+    ["partitions.rename", 3],
+    ["cards.create", 3],
+    ["partitions.remove", 3],
+  ]);
+  const [[rootId]] = await rows(f.db, sql`SELECT id FROM action WHERE kind='partitions.remove'`);
+  const history = await readActionHistoryRoot(f.db, String(rootId));
+  expect(history).not.toBeNull();
+  expect(history!.root.generated).toEqual({});
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT DISTINCT tbl FROM action_effect WHERE root_id=${rootId} ORDER BY tbl`,
+    ),
+  ).toEqual([["card"], ["partition"]]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=${rootId}`,
+    ),
+  ).toEqual([["retained"]]);
+  const actions = await rows(f.db, sql`SELECT * FROM action ORDER BY seq`);
+  await expect(removePartition(f.db, context, ns.id, String(defaultPartitionId))).rejects.toThrow(
+    "Cannot delete the default partition",
+  );
+  expect(await rows(f.db, sql`SELECT * FROM action ORDER BY seq`)).toEqual(actions);
+  expect(await rows(f.db, sql`SELECT 1 FROM action_capture_scope`)).toEqual([]);
 });
 
 it("automatically captures namespace and layer services and a no-effect root without supplied recording", async () => {
