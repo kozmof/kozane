@@ -819,17 +819,34 @@ it("retains unrelated local metadata while capturing version 6 reattachment and 
   await f.db.run(
     sql`INSERT INTO taskspace_local VALUES('orphan','local/keep','workspace_relative',9223372036854775807)`,
   );
+  const completeLocal = vi.fn(async (tx: Tx) => {
+    await tx.run(
+      sql`INSERT INTO taskspace_local VALUES('attached','local/new','workspace_relative',1)`,
+    );
+  });
   const attached = await reattachTaskspaceWithActions({
     db: f.db,
     context,
     taskspaceId: "attached",
-    input: { namespaceId: seeded.namespace.id, name: "Attached" },
-    completeLocal: async (tx) => {
-      await tx.run(
-        sql`INSERT INTO taskspace_local VALUES('attached','local/new','workspace_relative',1)`,
-      );
-    },
+    input: { namespaceId: seeded.namespace.id, name: " Attached 日本語 " },
+    completeLocal,
   });
+  expect(completeLocal).toHaveBeenCalledTimes(1);
+  expect(attached.invocation.input).toEqual({
+    args: { taskspaceId: "attached" },
+    body: { namespaceId: seeded.namespace.id, name: " Attached 日本語 " },
+  });
+  const clock = Object.values(attached.generated).find((binding) => binding.type === "clock")!;
+  expect(Object.values(attached.generated)).toEqual([clock]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT scope_id,name,created_at,updated_at FROM taskspace WHERE id='attached'`,
+    ),
+  ).toEqual([[null, " Attached 日本語 ", clock.value, clock.value]]);
+  expect((await readActionHistoryRoot(f.db, attached.invocation.id))!.root.input).toEqual(
+    attached.invocation.input,
+  );
   const local = await rows(
     f.db,
     sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local ORDER BY taskspace_id`,
@@ -874,6 +891,69 @@ it("refuses unenrolled CLI pruning without changing shared or local evidence", a
   expect(await state(f.db)).toEqual(before);
 });
 
+it("refuses unenrolled CLI reattachment before local completion", async () => {
+  const f = await fixture(false),
+    before = await state(f.db),
+    completeLocal = vi.fn(async () => {});
+  await expect(
+    reattachTaskspaceWithActions({
+      db: f.db,
+      context,
+      taskspaceId: "missing",
+      input: { namespaceId: null, name: "Exact" },
+      completeLocal,
+    }),
+  ).rejects.toThrow("Managed service writes require workspace enrollment");
+  expect(completeLocal).not.toHaveBeenCalled();
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("rolls back CLI reattachment and local observations together before a fresh retry", async () => {
+  const f = await fixture();
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('discovered','local/old','absolute',9223372036854775807)`,
+  );
+  const before = await state(f.db),
+    failure = Error("Local reattachment refused");
+  const completeLocal = vi.fn(async (tx: Tx) => {
+    await tx.run(
+      sql`UPDATE taskspace_local SET path='changed',last_seen_at=0 WHERE taskspace_id='discovered'`,
+    );
+    throw failure;
+  });
+  const options = {
+    db: f.db,
+    context,
+    taskspaceId: "discovered",
+    input: { namespaceId: null, name: "Exact" },
+  };
+  await expect(reattachTaskspaceWithActions({ ...options, completeLocal })).rejects.toBe(failure);
+  expect(completeLocal).toHaveBeenCalledTimes(1);
+  expect(await state(f.db)).toEqual(before);
+  const retried = await reattachTaskspaceWithActions({
+    ...options,
+    completeLocal: async (tx) => {
+      await tx.run(
+        sql`UPDATE taskspace_local SET path='local/discovered',path_kind='workspace_relative',last_seen_at=0 WHERE taskspace_id='discovered'`,
+      );
+    },
+  });
+  expect(retried.result).toEqual({ ok: true });
+  expect(
+    await rows(f.db, sql`SELECT namespace_id,scope_id,name FROM taskspace WHERE id='discovered'`),
+  ).toEqual([[null, null, "Exact"]]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT path,path_kind,CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id='discovered'`,
+    ),
+  ).toEqual([["local/discovered", "workspace_relative", "0"]]);
+  expect((await readActionHistoryRoot(f.db, retried.invocation.id))!.root.input).toEqual(
+    retried.invocation.input,
+  );
+  expect(await manifest(f.db, retried.invocation.id)).toEqual({ version: 1, entries: [] });
+});
+
 it("refuses unenrolled CLI seeding and repair without changing shared or local evidence", async () => {
   const ordinary = await fixture(false);
   const before = await state(ordinary.db);
@@ -901,6 +981,17 @@ it("refuses a raw managed CLI write before a host is installed", async () => {
   await expect(
     pruneTaskspaceWithActions({ db: raw.db, context, taskspaceId: "missing" }),
   ).rejects.toThrow("Managed CLI writes require an enrolled action host");
+  const completeLocal = vi.fn(async () => {});
+  await expect(
+    reattachTaskspaceWithActions({
+      db: raw.db,
+      context,
+      taskspaceId: "missing",
+      input: { namespaceId: null, name: "Exact" },
+      completeLocal,
+    }),
+  ).rejects.toThrow("Managed CLI writes require an enrolled action host");
+  expect(completeLocal).not.toHaveBeenCalled();
   expect(await state(f.db)).toEqual(before);
 });
 

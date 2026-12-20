@@ -84,3 +84,8 @@ workspace-wide repair, exact timestamps and rollback when image publication fail
 Remove the optional recording argument from CLI taskspace pruning. The helper
 requires a bound action host and records already-absent targets as durable
 no-ops. Preserve full taskspace IDs, linked-card cleanup and local attachments.
+
+Remove the optional recording argument from CLI taskspace reattachment. The
+helper requires a bound action host. Preserve the selected identity, placement
+and creation clock. Local attachment updates remain in the same transaction
+before history publication and stay outside shared replay.

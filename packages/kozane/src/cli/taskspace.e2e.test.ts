@@ -97,6 +97,37 @@ describe("taskspace CLI flow", () => {
         name: " Exact name ",
         matching_clock: 1,
       });
+      const reattachments = after
+        .prepare(
+          "SELECT id,input,generated FROM action WHERE kind='taskspaces.reattach' AND parent_id IS NULL",
+        )
+        .all();
+      expect(reattachments).toHaveLength(1);
+      const recorded = reattachments[0];
+      expect(JSON.parse(String(recorded.input))).toEqual({
+        args: { taskspaceId: "unplaced-marker" },
+        body: { namespaceId: null, name: " Exact name " },
+      });
+      const generated = Object.values(JSON.parse(String(recorded.generated))) as {
+        type: string;
+        value: number;
+      }[];
+      expect(generated).toEqual([{ type: "clock", value: expect.any(Number) }]);
+      expect(
+        after
+          .prepare("SELECT created_at,updated_at FROM taskspace WHERE id='unplaced-marker'")
+          .get(),
+      ).toEqual({ created_at: generated[0].value, updated_at: generated[0].value });
+      expect(
+        after.prepare("SELECT complete FROM action_effect_set WHERE id=?").get(String(recorded.id)),
+      ).toEqual({ complete: 1 });
+      expect(
+        after
+          .prepare(
+            "SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=?",
+          )
+          .get(String(recorded.id)),
+      ).toEqual({ state: "retained" });
       expect(
         after
           .prepare(

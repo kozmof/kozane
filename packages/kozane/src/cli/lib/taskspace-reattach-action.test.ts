@@ -16,29 +16,33 @@ import {
   runActionGroup,
   withActionReplayTransaction,
   ActionScopeRequiredError,
-  type CompositionPersistence,
+  readActionHistoryRoot,
   type ActionBindingMap,
 } from "@kozane/core/actions";
-import { createServiceContext, withTx } from "@kozane/core/database";
+import {
+  createServiceContext,
+  withTx,
+  withReadTx,
+  createDatabaseAdapter,
+  type DatabaseHandle,
+} from "@kozane/core/database";
 import { taskspaces, type TaskspaceReattachInput } from "@kozane/core/services";
 import {
   createServiceActionRegistryV1,
   createServiceActionRegistryV2,
 } from "../../../../core/src/actions/service-registry.js";
 import { createActionRegistryCatalog } from "../../../../core/src/actions/registry.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
 import { createTestDB } from "../../test-utils/db.js";
-import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
 import { reattachTaskspaceWithActions } from "./taskspace-reattach-action.js";
-import { prepareCliReferenceActionV6, type CliActionRecording } from "./reference-action.js";
 
 const value = createServiceContext(),
   stamp = 1700000000;
@@ -54,6 +58,30 @@ function recovery() {
     "taskspaces.renameEntry": { recover },
     "taskspaces.removeEntry": { recover },
   };
+}
+function commitRefusal(db: Awaited<ReturnType<typeof createTestDB>>) {
+  return createDatabaseAdapter(Object.create(db), {
+    read: (operation) => withReadTx(db, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(db, async (tx) => {
+        await operation(tx);
+        throw Error("Commit refused");
+      }),
+  });
+}
+async function expectSqlRefusal(attempt: Promise<unknown>, message: string) {
+  const failure = await attempt.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    ),
+    messages: string[] = [],
+    seen = new Set<unknown>();
+  for (let cause = failure; cause instanceof Error && !seen.has(cause); ) {
+    seen.add(cause);
+    messages.push(cause.message);
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  expect(messages.join("\n")).toContain(message);
 }
 async function fixture(
   captured = true,
@@ -82,36 +110,26 @@ async function fixture(
     sql`INSERT INTO taskspace_local VALUES('target','local/old','absolute',9223372036854775807),('retained','local/retained','workspace_relative',9007199254740993)`,
   );
   await beforeCapture?.(source);
-  const history = captured ? await installCapturePrototype(source) : undefined;
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  // Explicit portable boundaries retain providers for clock and composition checks.
   const allocate = vi.fn(() => {
     throw Error("Reattachment must not allocate IDs");
   });
   const now = vi.fn(() => stamp);
-  const persistence = (run = "reattach"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(run);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): CliActionRecording => ({
-    id: "reattach-root",
-    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-    persistence: persistence(),
-  });
+  const persistence = (id = "reattach-portable") => history!.persistence(id);
   const run = (overrides: Partial<Parameters<typeof reattachTaskspaceWithActions>[0]> = {}) =>
     reattachTaskspaceWithActions({
       db,
       context: value,
       taskspaceId: "target",
       input: { namespaceId: noNamespaces ? null : "n", name: " Discovered 日本語 " },
-      recording: captured ? recording() : undefined,
       ...overrides,
     });
   const local = async () => {
     const output: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -128,11 +146,11 @@ async function fixture(
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
   const registry = () => createServiceActionRegistryV6(recovery());
-  const root = (input: unknown, version = 6, schemaVersion = 39) =>
+  const root = (input: unknown, version = 6, schemaVersion = migrations.at(-1)!.idx) =>
     runActionGroup({
       db,
       registry: registry(),
@@ -153,7 +171,6 @@ async function fixture(
     history,
     allocate,
     now,
-    recording,
     persistence,
     run,
     local,
@@ -168,7 +185,7 @@ it("records the full discovered identity and one creation clock while preserving
     group = await f.run(),
     after = await f.state();
   expect(group.invocation).toEqual({
-    id: "reattach-root",
+    id: group.invocation.id,
     kind: "taskspaces.reattach",
     contractVersion: 6,
     input: {
@@ -179,19 +196,19 @@ it("records the full discovered identity and one creation clock while preserving
   expect(group.result).toEqual({ ok: true });
   expect(group.executions).toHaveLength(1);
   const added = after.rows.find((row) => row.table === "taskspace" && row.row.id[1] === "target")!;
+  const clock = Object.values(group.generated).find((binding) => binding.type === "clock")!;
+  expect(clock).toBeDefined();
   expect(added.row).toEqual({
     id: ["text", "target"],
     namespace_id: ["text", "n"],
     scope_id: ["null"],
     name: ["text", " Discovered 日本語 "],
-    created_at: ["integer", String(stamp)],
-    updated_at: ["integer", String(stamp)],
+    created_at: ["integer", String(clock.value)],
+    updated_at: ["integer", String(clock.value)],
   });
   expect(after.rows.filter((row) => row !== added)).toEqual(before.rows);
   expect(after.local).toEqual(before.local);
-  expect(f.allocate).not.toHaveBeenCalled();
-  expect(f.now).toHaveBeenCalledTimes(1);
-  expect(Object.values(group.generated)).toEqual([{ type: "clock", value: stamp }]);
+  expect(Object.values(group.generated)).toEqual([clock]);
   await f.history!.verify();
 });
 it.each([false, true])(
@@ -215,7 +232,10 @@ it("preserves whitespace in existing marker IDs and names", async () => {
 it("records an epoch-zero creation clock without a fallback", async () => {
   const f = await fixture();
   f.now.mockReturnValue(0);
-  const group = await f.run();
+  const group = await f.root({
+    args: { taskspaceId: "target" },
+    body: { namespaceId: "n", name: "Epoch zero" },
+  });
   const [row] = await f.db.values(
     sql`SELECT created_at,updated_at FROM taskspace WHERE id='target'`,
   );
@@ -225,21 +245,15 @@ it("records an epoch-zero creation clock without a fallback", async () => {
 });
 it("updates local observations before capture publication in the same commit", async () => {
   const f = await fixture(),
-    recording = f.recording(),
-    complete = recording.persistence.complete,
     order: string[] = [];
-  Object.assign(recording.persistence, {
-    complete: async (...args: Parameters<typeof complete>) => {
-      const [row] = await args[0].values(
-        sql`SELECT path,CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id='target'`,
-      );
-      expect([row[0], row[1]]).toEqual(["host/discovered", "0"]);
-      order.push("capture");
-      await complete(...args);
-    },
-  });
+  f.history!.publication.run = async (tx) => {
+    const [row] = await tx.values(
+      sql`SELECT path,CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id='target'`,
+    );
+    expect([row[0], row[1]]).toEqual(["host/discovered", "0"]);
+    order.push("capture");
+  };
   await f.run({
-    recording,
     completeLocal: async (tx) => {
       expect((await tx.values(sql`SELECT id FROM taskspace WHERE id='target'`)).length).toBe(1);
       order.push("local");
@@ -266,7 +280,7 @@ it("replays the recorded placement and clock without local attachment work or de
   await destination.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
   const replay = await withActionReplayTransaction(destination.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: destination.registry(),
       invocation: group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -278,10 +292,14 @@ it("replays the recorded placement and clock without local attachment work or de
   const [row] = await destination.db.values(
     sql`SELECT namespace_id,name,created_at,updated_at FROM taskspace WHERE id='target'`,
   );
-  expect([row[0], row[1], row[2], row[3]]).toEqual(["n", " Discovered 日本語 ", stamp, stamp]);
+  const clock = Object.values(group.generated).find((binding) => binding.type === "clock")!;
+  expect([row[0], row[1], row[2], row[3]]).toEqual([
+    "n",
+    " Discovered 日本語 ",
+    clock.value,
+    clock.value,
+  ]);
   expect(await destination.local()).toEqual(before);
-  expect(destination.now).not.toHaveBeenCalled();
-  expect(destination.allocate).not.toHaveBeenCalled();
   await destination.history!.verify();
 });
 it("refuses replay when the selected namespace disappeared without choosing a replacement", async () => {
@@ -294,7 +312,7 @@ it("refuses replay when the selected namespace disappeared without choosing a re
   await expect(
     withActionReplayTransaction(target.db, (session) =>
       session.replay({
-        schemaVersion: 39,
+        schemaVersion: migrations.at(-1)!.idx,
         registry: target.registry(),
         invocation: group.invocation,
         bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -312,7 +330,7 @@ it("refuses replay without its bound creation clock and preserves the supplied b
   await expect(
     withActionReplayTransaction(f.db, (session) =>
       session.replay({
-        schemaVersion: 39,
+        schemaVersion: migrations.at(-1)!.idx,
         registry: f.registry(),
         invocation: {
           id: "missing-clock",
@@ -329,12 +347,10 @@ it("refuses replay without its bound creation clock and preserves the supplied b
   expect(bindings).toEqual({});
   expect(await f.state()).toEqual(before);
 });
-it("owns input, routing, context and local and capture callbacks before action entry", async () => {
+it("owns input, routing, context and local callbacks before action entry", async () => {
   const f = await fixture(),
     other = await fixture(false),
-    otherBefore = await other.state(),
-    recording = f.recording(),
-    enter = recording.persistence.enter;
+    otherBefore = await other.state();
   const completeLocal = vi.fn(async () => {}),
     changedLocal = vi.fn(async () => {
       throw Error("Changed local callback");
@@ -345,27 +361,17 @@ it("owns input, routing, context and local and capture callbacks before action e
     taskspaceId: "target",
     input: { namespaceId: "n", name: "Owned" },
     completeLocal,
-    recording,
   };
-  Object.assign(recording.persistence, {
-    enter: async (...args: Parameters<typeof enter>) => {
-      await enter(...args);
-      options.input.name = "Changed";
-      options.input.namespaceId = "other";
-      Object.assign(options, {
-        db: other.db,
-        taskspaceId: "retained",
-        context: { ...value, contentMax: 0 },
-        completeLocal: changedLocal,
-        recording: undefined,
-      });
-      Object.assign(recording.persistence, {
-        complete: async () => {
-          throw Error("Changed completion");
-        },
-      });
-    },
-  });
+  f.history!.after.enter = async () => {
+    options.input.name = "Changed";
+    options.input.namespaceId = "other";
+    Object.assign(options, {
+      db: other.db,
+      taskspaceId: "retained",
+      context: { ...value, contentMax: 0 },
+      completeLocal: changedLocal,
+    });
+  };
   const group = await reattachTaskspaceWithActions(options);
   expect(group.invocation.input).toEqual({
     args: { taskspaceId: "target" },
@@ -376,104 +382,135 @@ it("owns input, routing, context and local and capture callbacks before action e
   expect(await other.state()).toEqual(otherBefore);
   await f.history!.verify();
 });
-it("uses an ordinary UUIDv7 root and one shared creation time without installing history", async () => {
-  const f = await fixture(false),
+it("captures ordinary reattachment with a UUIDv7 root and one shared creation time", async () => {
+  const f = await fixture(),
     group = await f.run();
   expect(group.invocation.id).toMatch(
     /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   );
-  expect(Object.values(group.generated)).toHaveLength(1);
+  const clock = Object.values(group.generated).find((binding) => binding.type === "clock")!;
+  expect(Object.values(group.generated)).toEqual([clock]);
   const [row] = await f.db.values(
-    sql`SELECT created_at=updated_at FROM taskspace WHERE id='target'`,
+    sql`SELECT created_at,updated_at FROM taskspace WHERE id='target'`,
   );
-  expect(row[0]).toBe(1);
-  expect(await f.db.values(sql`SELECT name FROM sqlite_schema WHERE name='capture_run'`)).toEqual(
-    [],
-  );
+  expect([row[0], row[1]]).toEqual([clock.value, clock.value]);
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
 });
-it.each(["enter", "leave", "complete"] as const)(
-  "requires complete recording hooks before entry (%s)",
-  async (hook) => {
-    const f = await fixture(),
-      before = await f.state(),
-      recording = f.recording();
-    Object.assign(recording.persistence, { [hook]: undefined });
-    await expect(f.run({ recording })).rejects.toThrow(
-      "CLI recording requires enter, leave and complete hooks",
-    );
-    expect(await f.state()).toEqual(before);
-    expect(f.now).not.toHaveBeenCalled();
-  },
-);
-it("refuses guarded ordinary writes without capture hooks", async () => {
-  const f = await fixture(),
-    before = await f.state();
-  await expect(f.run({ recording: undefined })).rejects.toThrow();
+it("requires a host before reattachment or local completion", async () => {
+  const f = await fixture(false),
+    before = await f.state(),
+    completeLocal = vi.fn(async () => {});
+  await expect(f.run({ completeLocal })).rejects.toThrow(
+    "Managed CLI writes require an enrolled action host",
+  );
+  expect(completeLocal).not.toHaveBeenCalled();
   expect(await f.state()).toEqual(before);
 });
-it.each(["insert", "local", "publication", "commit", "clock"])(
+it("ignores the removed recording option for reattachment", async () => {
+  const f = await fixture(),
+    getter = vi.fn(() => {
+      throw Error("Removed recording option was read");
+    });
+  const options = {
+    db: f.db,
+    context: value,
+    taskspaceId: "target",
+    input: { namespaceId: "n", name: "Owned" },
+  };
+  Object.defineProperty(options, "recording", { get: getter });
+  await reattachTaskspaceWithActions(options);
+  expect(getter).not.toHaveBeenCalled();
+  await f.history!.verify();
+});
+it.each(["enter", "leave", "complete"] as const)(
+  "preserves SQL-shaped %s capture errors for reattachment",
+  async (hook) => {
+    const f = await fixture(),
+      before = await f.state();
+    const failure = Object.assign(Error("Capture unique refusal"), {
+      code: "SQLITE_CONSTRAINT_UNIQUE",
+    });
+    f.history!.after[hook] = async () => {
+      throw failure;
+    };
+    await expect(f.run()).rejects.toBe(failure);
+    expect(await f.state()).toEqual(before);
+  },
+);
+it.each(["insert", "local", "publication", "commit"])(
   "rolls back %s failure and retries with fresh bindings",
   async (stage) => {
-    const f = await fixture(),
-      recording = f.recording();
+    const f = await fixture();
+    let connection = f.db;
     if (stage === "insert")
-      await f.db.run(
-        sql`CREATE TRIGGER refuse_reattach BEFORE INSERT ON taskspace BEGIN SELECT RAISE(ABORT,'refused identity'); END`,
-      );
+      f.history!.after.enter = async (tx) => {
+        await tx.run(
+          sql`CREATE TRIGGER refuse_reattach BEFORE INSERT ON taskspace BEGIN SELECT RAISE(ABORT,'refused identity'); END`,
+        );
+      };
+    if (stage === "publication")
+      f.history!.publication.run = async () => {
+        throw Error("Publication refused");
+      };
     if (stage === "commit") {
-      await f.db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-      await f.db.run(
-        sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
+      connection = commitRefusal(f.db);
+      bindCapturedServiceFixture(connection);
     }
-    if (stage === "clock")
-      f.now.mockImplementationOnce(() => {
-        throw Error("Clock refused");
-      });
-    if (stage === "publication" || stage === "commit") {
-      const complete = recording.persistence.complete;
-      Object.assign(recording.persistence, {
-        complete: async (...args: Parameters<typeof complete>) => {
-          await complete(...args);
-          if (stage === "publication") throw Error("Publication refused");
-          await args[0].run(sql`INSERT INTO deferred_child VALUES('missing')`);
-        },
-      });
-    }
-    const before = await f.state();
-    await expect(
-      f.run({
-        recording,
+    const before = await f.state(),
+      attempt = f.run({
+        db: connection,
         completeLocal: async (tx) => {
           await tx.run(
             sql`UPDATE taskspace_local SET path='changed',last_seen_at=0 WHERE taskspace_id='target'`,
           );
           if (stage === "local") throw Error("Local refused");
         },
-      }),
-    ).rejects.toThrow();
+      });
+    if (stage === "insert") await expectSqlRefusal(attempt, "refused identity");
+    else
+      await expect(attempt).rejects.toThrow(
+        stage === "local"
+          ? "Local refused"
+          : stage === "publication"
+            ? "Publication refused"
+            : "Commit refused",
+      );
     expect(await f.state()).toEqual(before);
-    if (stage === "insert") await f.db.run(sql`DROP TRIGGER refuse_reattach`);
+    f.history!.after.enter = undefined;
+    f.history!.publication.run = undefined;
     await f.run();
+    expect(f.history!.groups).toHaveLength(1);
     await f.history!.verify();
-    expect(f.allocate).not.toHaveBeenCalled();
   },
 );
+it("rolls back a portable clock failure and retries with fresh bindings", async () => {
+  const f = await fixture(),
+    before = await f.state();
+  f.now.mockImplementationOnce(() => {
+    throw Error("Clock refused");
+  });
+  const input = {
+    args: { taskspaceId: "target" },
+    body: { namespaceId: "n", name: "Clock retry" },
+  };
+  await expect(f.root(input)).rejects.toThrow("Clock refused");
+  expect(await f.state()).toEqual(before);
+  const group = await f.root(input);
+  expect(Object.values(group.generated)).toEqual([{ type: "clock", value: stamp }]);
+  expect(f.allocate).not.toHaveBeenCalled();
+  await f.history!.verify();
+});
 it.each(["enter", "leave", "complete"] as const)(
   "preserves %s capture errors by identity",
   async (hook) => {
     const f = await fixture(),
       before = await f.state(),
-      recording = f.recording(),
-      original = recording.persistence[hook],
       failure = new ValidationError("Capture refused");
-    Object.assign(recording.persistence, {
-      [hook]: async (...args: never[]) => {
-        await (original as (...args: never[]) => Promise<void>)(...args);
-        throw failure;
-      },
-    });
-    await expect(f.run({ recording })).rejects.toBe(failure);
+    f.history!.after[hook] = async () => {
+      throw failure;
+    };
+    await expect(f.run()).rejects.toBe(failure);
     expect(await f.state()).toEqual(before);
   },
 );
@@ -530,7 +567,7 @@ it("keeps an existing identity and retained metadata after a duplicate refusal",
   await f.run();
   await f.history!.verify();
 });
-it("keeps contracts 1–5 unchanged and pins version 6 to schema 39", () => {
+it("keeps contracts 1–5 unchanged and selects version 6 from schema 39", () => {
   const handlers = recovery();
   const older = [
       createServiceActionRegistryV1(handlers),
@@ -577,8 +614,12 @@ it("refuses version 5 roots and composition children before allocation", async (
   await expect(
     composeActionsV5({
       db: f.db,
-      ...prepareCliReferenceActionV6(value, f.recording()),
+      id: "reattach-old-contract-root",
       registry: createServiceActionRegistryV5(recovery()),
+      schemaVersion: migrations.at(-1)!.idx,
+      value,
+      bindings: createActionBindings({ mode: "record", allocateId: f.allocate, now: f.now }),
+      ...f.persistence("old-contract"),
       readers: {},
       operation: async (actions) => {
         await actions.dispatch(["reattach"], "taskspaces.reattach" as never, input as never);
@@ -613,14 +654,16 @@ it("rolls back earlier children when a later identity failure is caught", async 
   await expect(
     composeActionsV6({
       db: f.db,
-      ...prepareCliReferenceActionV6(value, {
-        ...f.recording(),
-        bindings: createActionBindings({
-          mode: "record",
-          allocateId: () => `child-${++id}`,
-          now: f.now,
-        }),
+      id: "reattach-compose-root",
+      registry: f.registry(),
+      schemaVersion: migrations.at(-1)!.idx,
+      value,
+      bindings: createActionBindings({
+        mode: "record",
+        allocateId: () => `child-${++id}`,
+        now: f.now,
       }),
+      ...f.persistence("compose-failure"),
       readers: {},
       operation: async (actions) => {
         await actions.dispatch(["first"], "taskspaces.reattach", {
@@ -645,14 +688,16 @@ it("records and replays nested version 6 composition while retaining destination
   let id = 0;
   const group = await composeActionsV6({
     db: origin.db,
-    ...prepareCliReferenceActionV6(value, {
-      ...origin.recording(),
-      bindings: createActionBindings({
-        mode: "record",
-        allocateId: () => `nested-${++id}`,
-        now: origin.now,
-      }),
+    id: "reattach-nested-root",
+    registry: origin.registry(),
+    schemaVersion: migrations.at(-1)!.idx,
+    value,
+    bindings: createActionBindings({
+      mode: "record",
+      allocateId: () => `nested-${++id}`,
+      now: origin.now,
     }),
+    ...origin.persistence("nested"),
     readers: {},
     operation: async (actions) => {
       await actions.dispatch(["nested"], "system.compose", {
@@ -682,7 +727,7 @@ it("records and replays nested version 6 composition while retaining destination
     before = await target.local();
   await withActionReplayTransaction(target.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: target.registry(),
       invocation: group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -692,7 +737,6 @@ it("records and replays nested version 6 composition while retaining destination
   );
   expect((await target.state()).rows).toEqual((await origin.state()).rows);
   expect(await target.local()).toEqual(before);
-  expect(target.now).not.toHaveBeenCalled();
   await target.history!.verify();
 });
 it("keeps public standalone reattachment shared-only", async () => {

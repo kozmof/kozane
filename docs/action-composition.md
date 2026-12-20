@@ -1034,24 +1034,35 @@ destination paths, observations and files untouched.
 
 The CLI supplies an owned local completion callback to update the discovered
 path and observation in the same transaction before capture publication. The
-shared envelope contains no local path or observation. SQL, clock, local work,
-capture and deferred commit failures roll back the identity and local update
-together. The scan reports a failed orphan and continues with others. Successful
-reattachments commit separately. Marker namespace rewrites still occur after
-commit, and a failed rewrite reports a warning while retaining the saved record.
+shared envelope contains no local path or observation. The helper requires a
+bound action host and accepts no recording argument. Managed workspaces require
+enrollment before reattachment or local completion. SQL, clock, local work,
+history publication, capture-hook and commit failures roll back the identity,
+local update and history together. Capture-hook errors retain their identity
+after database error normalization. The scan reports a failed orphan and
+continues with others. Successful reattachments commit separately. Marker
+namespace rewrites still occur after commit, and a failed rewrite reports a
+warning while retaining the saved record.
 
-Version 6 initially supports schema 39 and inherits the earlier intents.
-Contracts 1–5 retain their existing meanings and reject reattachment. The public
-action entry exposes version 6 service and composition factories and their types.
-The schema and dump format remain unchanged. Unenrolled CLI calls use UUIDv7 roots
-and in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+Version 6 supports schema 39 and later supported schemas and inherits the earlier
+intents. Contracts 1–5 retain their existing meanings and reject reattachment.
+The public action entry exposes version 6 service and composition factories and
+their types.
+The schema and dump format remain unchanged. CLI calls record durable UUIDv7
+roots. Managed enrolled workspaces use
+[production capture](action-stamping-production-routing.md).
 
-Native and Node WASM tests cover exact identity, shared clocks, owned inputs and
-callbacks, local authorities, replay, nested composition, contract compatibility
-and failure rollback with fresh attempts. The portable suite is required in
-browser CI. Packed consumers exercise both public adapters. CLI subprocess tests
-cover unplaced markers without namespaces, exact names, retained files, atomic
-local failure, continued scanning, namespace fallback and marker rewrites.
+Portable fixtures use production enrollment, durable capture and materialization
+verification. Native and Node WASM tests cover exact identity, shared clocks,
+owned inputs and callbacks, local authorities, replay and rollback with fresh
+attempts. Clock-provider failures, epoch zero, contract checks and nested
+compositions use explicit portable action boundaries with production capture.
+The portable suite is required in browser CI. Packed consumers exercise both
+public adapters. Native-host checks verify captured identity and clocks, local
+completion exactly once, host and enrollment refusal, and atomic local rollback
+with a successful retry. CLI subprocess tests cover durable history, unplaced
+markers without namespaces, exact names, retained files, refusal under
+unregistered triggers, continued scanning, namespace fallback and marker rewrites.
 
 ## Workspace namespace seeding
 

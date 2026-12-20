@@ -593,6 +593,34 @@ until the final CI evidence is recorded.
   and eight native CLI checks, including fresh-process scan checks. Type
   checking, lint and whitespace checks passed. Browser runtime checks and full CI
   remain required by CL-09.
+
+  The twenty-sixth batch removes `recording?` from CLI taskspace reattachment.
+  The helper requires a host before shared writes or local completion. Its
+  portable suite uses production enrollment, durable capture and materialization
+  verification. It preserves exact discovered identities and names, unplaced
+  taskspaces, one shared creation clock and owned routing, context and local
+  callbacks. Local observations update before history publication in the same
+  transaction. Replay uses independent enrolled destinations and the current
+  schema while preserving destination local evidence and requiring the recorded
+  namespace and clock. Clock-provider failure, epoch zero, contract checks and
+  nested compositions use explicit portable action boundaries with production
+  capture. SQL fault probes verify insertion refusal. SQL, local completion,
+  publication, capture-hook and commit failures roll back shared rows, local
+  edits and history. Native checks cover captured identity and clocks, local
+  completion exactly once, host and enrollment refusal, atomic local failure
+  and a successful retry. Fresh-process scan checks cover durable history,
+  exact names, retained files, namespace fallback, marker rewrites and refusal
+  under unregistered triggers. Other CLI recording arguments and shared
+  preparation fallbacks remain open.
+
+  Evidence is in the [portable taskspace-reattachment suite](../packages/kozane/src/cli/lib/taskspace-reattach-action.test.ts),
+  [native CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts),
+  [scan command checks](../packages/kozane/src/cli/taskspace.e2e.test.ts)
+  and [routing audit](../packages/kozane/src/action-production-routing.test.ts).
+  Validation for this batch passed with 55 source checks, 51 Node WASM checks
+  and twelve native CLI checks, including fresh-process scan checks. Type
+  checking, lint and whitespace checks passed. Browser runtime checks and full CI
+  remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -623,6 +651,7 @@ until the final CI evidence is recorded.
   The portable CLI inventory-transfer suite also uses production enrollment and capture.
   The portable CLI inventory-repair suite also uses production enrollment and capture.
   The portable CLI taskspace-pruning suite also uses production enrollment and capture.
+  The portable CLI taskspace-reattachment suite also uses production enrollment and capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.
