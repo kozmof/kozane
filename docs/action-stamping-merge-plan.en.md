@@ -1,6 +1,6 @@
 # action-stamping-and-sync: pre-merge cleanup plan
 
-Target branch: `action-stamping-and-sync` (as of 2026-12-19 15:00 JST; latest commit `82d74d9a` on 2026-12-19; 320 commits ahead of main)
+Target branch: `action-stamping-and-sync` (as of 2026-12-20 08:20 JST; latest commit `b61768ae` on 2026-12-19; 324 commits ahead of main)
 
 Track cleanup progress in the [pre-PR cleanup checklist](action-stamping-cleanup-tasks.md).
 
@@ -19,6 +19,10 @@ Change log:
 - 2026-12-19 Added intended-target preconditions for requests that originally made no changes and scoped enforcement of the unreleased corpus-retention exception
 - 2026-12-19 Started CL-01 by removing the page-data fallback and duplicate-name status 400 overrides. Remaining compatibility removals stay open in the cleanup checklist
 - 2026-12-19 Completed CL-01 with combined rename and V1 lifecycle removal. Retained deletion and layout recovery, narrowed CLI layout readers and recorded the CLI layout decision. Full CI remains in CL-09
+- 2026-12-20 Decided not to squash migrations 0020–0048. Redefined CL-06 as removal of intermediate-schema support code and CL-07 as removal of readers for unreleased JSON formats. The corpus stays append-only with no retention exception. CL-05 (contract registry consolidation) stays
+- 2026-12-20 Corrected 3.5, 3.6 and 9.3 after checking how the compatibility corpus is used. The corpus checks browser recovery copies and read-only views, not upgrades
+- 2026-12-20 Decided to keep all corpus cohorts as they are. Added "10. CI time improvements"
+- 2026-12-20 Adopted the revised plan and aligned the task lists. Corrected the CI model to two workers and 16 scheduling slots. CI optimizations remain proposals
 
 ## 1. Assumptions
 
@@ -49,6 +53,8 @@ The flow is "complete phases 1–5 → PR → sync". A task closes when its prod
 | PR | 1 (PR-01) | 2 | PR-02 open the PR, PR-03 review and CI follow-up |
 
 Total: 27 done, 2 open (PR-02, PR-03).
+
+Cleanup status (as of `b61768ae`): CL-01 is complete. CL-02 to CL-09 are open, and CL-02 is next.
 
 - Guards became mandatory in P5-05.
 - Completed 12/12–12/13:
@@ -91,7 +97,7 @@ Total: 27 done, 2 open (PR-02, PR-03).
   - P5-05 Mandatory guards (`d667b06b`). Shipping defaults use production capture, enrollment and stamped routing. `openServiceDb` and `getServiceDb` validate and activate enrollment before returning a writable connection
   - PR-01 Checkpoint review. No opt-in capture dependency remains in the normal write path
 - All CI passed from `d4e3dcff` onward (per the task document). The PR title and description are ready in `docs/action-stamping-pr.md`, and the PR has not been opened
-- The PR materials do not include this cleanup plan (registry consolidation, migration squash, compatibility removal). They state that prototype fixtures and low-level unenrolled adapters "retain their explicit roles"
+- The PR materials do not include this cleanup plan (registry consolidation, compatibility removal and related cleanup). They state that prototype fixtures and low-level unenrolled adapters "retain their explicit roles"
 
 ### Timing of the cleanup (decided)
 
@@ -128,44 +134,57 @@ Follow the order in section 9.
 
 CL-01 is complete. The first batch removes the read-only page-data fallback and the status 400 overrides for duplicate layer and partition names. The second removes the combined rename endpoint, journal and recovery branches, obsolete rename wrappers and V1 local-only lifecycle declarations. Shared lifecycle handlers remain in versions 2–8 until consolidation. Current loaders supply explicit client metadata, and current clients recognize the conflict header and status 409. Standard HTTP status fallback and resource-specific error wording remain supported. Directory movement uses `kozane doctor --fix`. The UI changes labels only. The [cleanup checklist](action-stamping-cleanup-tasks.md) records acceptance evidence and the incomplete full native gate. Full CI remains required by CL-09.
 
-### 3.3 Squash migrations 0020–0048 into 0020
+### 3.3 Keep migrations 0020–0048 and remove intermediate-schema support (decided not to squash)
 
-- Generate the DDL from the 0019 snapshot and add the required data migrations and handwritten DDL. The TypeScript schema definitions do not express every guarantee in the migration SQL.
-  - 0020: data migration that moves taskspace paths and observations into `taskspace_local` (needed by existing main databases)
-  - 0022–0024, 0037–0042, 0044, 0045: triggers, INSERT and UPDATE
-  - 0046: change `card_stamp_missing_timestamps` from "fill" to "refuse" (inactive in `restore` and `migrate` modes). Keep the trigger name
-  - 0047: the enrollment table and persistent `BEFORE` guards on the 12 shared tables (39 triggers, including INSERT and UPDATE)
-  - 0048: five tables for baselines, epoch transitions, boundaries, restoration selections and run contexts, plus 104 triggers (including SQL that writes data)
-  - Do not include the combined rename operation kind removed in 3.2
-- Preserve handwritten table constraints, defaults, indexes and foreign-key semantics as well as triggers.
-  - 0040 declares history foreign keys as `DEFERRABLE INITIALLY DEFERRED`. Preserve that behavior when regenerating table DDL.
-  - 0048 adds enrollment and transition checks, the partial unique index `action_workspace_one_transition`, and foreign keys and effect-set uniqueness on restoration selections. These guarantees are absent from the corresponding TypeScript table definitions.
-- Compare the resulting live schema with schema 48 built from a fixed pre-cleanup revision. Allow only explicitly reviewed cleanup differences, including schema renumbering and removal of the combined rename kind. Verify checks, uniqueness, foreign keys and deferred constraint behavior during capture and restoration. The regenerated schema manifest must not be the sole comparison baseline.
-- Regenerate drizzle's `meta/_journal.json` and snapshots, `core/src/generated/migrations.ts` and the schema manifest.
-- Fix references to schema numbers.
-  - Supported schema lists in the registries (`[19, …, 48]`, `[39, …, 48]`)
-  - History `schema_ver` (48 → 20)
-- Update migration number references in the docs (such as "Migration 0027 …").
-- Local databases created with branch builds during development will be refused by migration history validation, so recreate them.
+Migrations 0020–0048 stay as they are. Squashing was dropped for these reasons.
 
-### 3.4 Consolidating the JSON export format
+- Rebuilding 29 migrations by hand risks losing data migrations and handwritten DDL (deferred foreign keys, checks, partial unique indexes and more). That was the biggest risk in the cleanup.
+- Retained migration files preserve the schema against which phase 1–5 checks ran. Rerun affected checks after code cleanup and record final CI evidence under CL-09.
+- No corpus replacement, retention checker exception or branch history rewrite is needed.
+- The cost of keeping them is small. Released migrations are immutable files, and a new database runs 49 migrations in order.
 
-- Main uses format version 9 and the branch uses 26. Merge the unreleased versions 10–26 into a single version 10.
-- Keep reading dumps from versions 7–9 (main and earlier).
+Contract versions are different. Recorded history is replayed with the contract version it was recorded with, so released contract versions must be maintained forever. Registry consolidation (CL-05) therefore stays.
 
-### 3.5 Rebuilding the compatibility corpus
+Instead of squashing, remove code that only exists for unreleased intermediate schemas. After release, enrollment happens only at the latest schema, so no user database is enrolled at schema 47 or earlier.
 
-- Delete the 30 cohorts from `core-0.2.0-migration20-wasm` to `core-0.2.0-migration48-wasm` (including `migration25-wasm-basic`).
-- Create one new cohort with the squashed 0020.
-- Keep the four 0.1.0 rc cohorts.
-- The README policy is "never generate replacement fixtures (append only)". Document this as an exception limited to unreleased cohorts.
-- Update `scripts/compatibility/retention.mjs` in the same change as the corpus replacement. Package verification invokes this checker, which currently requires every historical index to remain an unchanged prefix. A README exception alone cannot pass that check.
-- Bind the checker exception to the exact 30 historical cohort records in a fixed pre-cleanup index revision. Permit only their removal. Keep all other historical records unchanged and in order, and retain validation of every remaining fixture. Do not exempt cohorts by a general schema range or unreleased status.
-- Verify the permitted replacement passes. Verify removal, alteration or reordering of protected records still fails. Confirm the exception cannot be reused to alter the replacement cohort or future cohorts.
+- Supported schema lists in the registries: `registry-v2.ts` and `registry-v3.ts` list schemas 20–48, `registry-v4.ts` to `registry-v8.ts` and `service-registry.ts` list 39–48. Narrow the consolidated registry (CL-05) to the schemas where records can exist after release.
+- `packages/kozane/src/lib/server/workspace-startup.ts` (around line 102): accepts source epochs from schema 44, or 47 when enrolled. Narrow this to the released enrolled schema.
+- `packages/core/src/actions/workspace-maintenance.ts` (around line 319): handles an enrolled schema 47 as a special case (`schema.idx < 47`, `schema.idx === 47`). Remove the schema 47 case.
+- Tests for upgrading known intermediate enrolled epochs (such as "known epoch upgrades" in `workspace-startup.test.ts`) and the related notes in `docs/action-workspace-enrollment.md` and `docs/action-stamping-pr.md`.
+- Keep the epoch transition mechanism itself (trusted migrate mode, resumable transitions). Future migrations after release need it.
+- The combined rename removed in CL-01 may leave traces in the schema from 0023 (directory operation intents). Code refuses obsolete intents, so no migration is added for it.
+
+### 3.4 JSON export format: stop reading unreleased versions
+
+- Keep the current format number (`EXPORT_VERSION = 26` in `cli/lib/db-json/format.ts`). Do not renumber.
+- Stop reading the unreleased versions 10–25. Accept versions 7–9 (main and earlier) and 26.
+- Simplify the per-version notes and the version gating in `TABLE_ORDER` and `COLUMNS_SINCE` for 10–25.
+- Keep the conversion for dumps before version 10 (splitting taskspace paths and observations into `taskspace_local`).
+
+### 3.5 Compatibility corpus: keep as is
+
+How the corpus is used (`scripts/compatibility/run-corpus.mjs`, `scripts/restoration-harness/`, `pnpm check:core-package`):
+
+- Each cohort holds SQLite databases produced with the packed public core package and a `manifest.json` with the producer archive (`producer.tgz`), database hashes, migration ID and recorded view outcomes.
+- A cohort with the current migration ID is opened read-only in wasm memory. The candidate's view outcomes must match the recorded ones, and no writes may occur. With `--client`, the packed `@kozane/client` is checked the same way.
+- A cohort with an earlier migration ID is wrapped as a browser demo recovery copy (the `kozane-demo:session` envelope), and `decodeRecovery` must refuse it as `incompatible`. These cohorts are not upgraded through migrations.
+- `pnpm test:restoration-harness` restores the current-ID selections under Chromium and compares the view outcomes.
+- `retention.mjs` checks that database bytes and hashes are unchanged and that the index is append-only.
+- `planCorpusCompatibility` fails a release check when no cohort has the current migration ID. That is why the branch added one cohort per migration.
+
+Decisions:
+
+- Keep all 34 cohorts, including `core-0.2.0-migration20-wasm` to `core-0.2.0-migration48-wasm`. The append-only policy stays intact, and `scripts/compatibility/retention.mjs` is not changed.
+- The intermediate cohorts only repeat the "earlier ID is refused" case. No released demo ever saved recovery copies with those migration IDs, so they add little coverage, but they are harmless.
+- Removing intermediate-epoch code (3.3) does not affect the corpus, because the corpus does not check upgrades or epoch transitions.
+- Migrations are not squashed, so every future migration still needs one new cohort with its migration ID.
 
 ### 3.6 Verification
 
-- Confirm that upgrades to the squashed 0020 succeed from main's schema 19 databases and the 0.1.0 rc cohorts.
+- The compatibility corpus does not verify upgrades. Verify upgrades with the existing upgrade checks (the P4-08 populated database upgrade checks and the migration tests), from main's schema 19 databases and the supported 0.1.0 rc databases to the current schema (currently 48).
+- Confirm that enrollment, restoration and epoch transitions work at schema 48 after the intermediate-schema code is removed.
+- Confirm that JSON imports of versions 7–9 and 26 succeed and versions 10–25 are refused with a clear message.
+- Run the corpus checks unchanged: current-ID view outcomes with packed core and client, refusal of earlier-ID recovery copies, and Chromium restoration.
 - Run the fixed capture gates (native, Node WASM, browser) end to end.
 
 ## 4. Making guards mandatory (ending opt-in)
@@ -199,7 +218,7 @@ The fill behavior of the 0019 trigger `card_stamp_missing_timestamps`, originall
 - Should local-only kinds stay in the consolidated registry? (Decide together with the phase 3 "separate filesystem handlers from syncable handlers" work.)
 - Sync policy (phase 6, `docs/action-sync-tasks.md`): retention and purge of deletions and text were meant to be decided before guards became mandatory, but guards became mandatory without a decision. Decide a minimal policy before opening the PR and record it in the PR's operational limits (CL-08). The conflict rules are "no overlap: apply both; overlap: first writer wins; same result: success", with no last-writer-wins exceptions and hub data always authoritative. The overlap definition is also decided (see the appendix).
 - Cleanup timing: decided to do all of it before opening the PR (section 9). Track CL-01 to CL-09 in the [cleanup checklist](action-stamping-cleanup-tasks.md).
-- Should recording also move to persistent triggers, removing the temporary triggers? (See 8.4.) The persistent guards came in with 0047, so including them in the squashed 0020 is decided.
+- Should recording also move to persistent triggers, removing the temporary triggers? (See 8.4.) Migrations are not squashed, so persistent recording would be added in a new migration (0049 or later).
 
 ## 8. Capture trigger design
 
@@ -269,16 +288,16 @@ These costs matter when applied to every write all the time, so this approach is
   - With persistent capture, triggers read the recording marker (such as `action_capture_scope`) to decide where to write effects.
 - Check whether the full read in `baselineRows` can be removed with persistent capture (for example, whether the `before_image` captured by triggers is enough).
 - How to include them in migrations:
-  - The persistent guards exist as 0047, so include them in the squashed 0020.
-  - If recording also becomes persistent and the decision is made before merge, include it in 0020. If later, add it in a separate migration.
+  - Migrations are not squashed, so the persistent guards stay in 0047.
+  - If recording also becomes persistent, add it in a new migration (0049 or later), before or after merge.
 - After replacement, add the temporary object part of `createActionHistoryCaptureHooks` and the test-only prototype (`test-utils/action-capture.ts`) to the removal list (see section 5).
 
 ## 9. Pre-PR cleanup plan
 
 ### 9.1 Policy
 
-- Do everything in section 3 (registry consolidation, compatibility removal, squashing migrations, the JSON format and the compatibility corpus) and section 5 (removals after mandatory guards) before opening the PR.
-- Reason: guards are now mandatory, so after a release, user workspaces get enrolled and contract versions and migration numbers start to be recorded. Consolidation is impossible after that. It also avoids asking PR reviewers to review intermediate steps that will be deleted later.
+- Do everything in section 3 (registry consolidation, compatibility removal, intermediate-schema code, unreleased JSON readers) and section 5 (removals after mandatory guards) before opening the PR. Migrations are not squashed (3.3).
+- Reason: guards are now mandatory, so after a release, user workspaces get enrolled and contract versions start to be recorded. Contract consolidation is impossible after that, and every recorded version must be maintained forever. It also avoids asking PR reviewers to review code that will be deleted later.
 - No records are lost by consolidating (confirmed with the schema 40–48 compatibility corpus).
 
 ### 9.2 Order
@@ -294,8 +313,8 @@ Use the [cleanup checklist](action-stamping-cleanup-tasks.md) to record completi
 | CL-03 | Clean up write entry points that bypass actions (`composeWrite`, exported `*InTx` functions) and merge duplicate implementations (legacy local replacement helper, standalone inventory repair runner). Record published core API removals as breaking changes and provide migration guidance | 5 |
 | CL-04 | Remove test-only prototypes (`test-utils/action-capture.ts`, `action-epochs.ts`, `action-initialization.ts`). Move the 108 test files that use them to the production implementation | 5 |
 | CL-05 | Merge contract versions V1–V8 into one, restarting as version 1. Also rename public APIs whose names include a version (such as `createServiceActionRegistryV3` and `composeActionsV3` in `@kozane/core/actions`) | 3.1 |
-| CL-06 | Squash migrations 0020–0048 into 0020. Preserve data migrations and all handwritten DDL, then compare against the fixed pre-cleanup schema | 3.3 |
-| CL-07 | Merge JSON export formats 10–26 into 10 and rebuild the compatibility corpus. Replace the 30 unreleased cohorts, document the exception and enforce its exact historical scope in the retention checker | 3.4, 3.5 |
+| CL-06 | Keep migrations 0020–0048 (no squash). Remove intermediate-schema support code (schema lists, schema 44/47 epoch handling in startup and maintenance, intermediate epoch upgrade tests) | 3.3 |
+| CL-07 | Stop reading unreleased JSON export formats 10–25 (keep 7–9 and the current 26). Keep the compatibility corpus as is | 3.4, 3.5 |
 | CL-08 | Decide a minimal retention and purge policy and record it in the operational limits of `docs/action-stamping-pr.md` | 7 |
 | CL-09 | Verification and record updates (9.3) | 3.6 |
 
@@ -306,19 +325,54 @@ are complete. Record the final CI evidence under CL-09 before closing that task.
 
 - Rerun the full CI (native, both Node versions, Node WASM, browser capture and end-to-end, packages, coverage).
 - Redo the P4-08 checks: compatibility corpus, populated database upgrades, restoration constraints, corrupt images and interrupted activation.
-- Confirm that upgrades to the squashed 0020 succeed from main's schema 19 databases and the 0.1.0 rc cohorts (missing a data migration is the biggest risk).
-- Verify schema preservation against the fixed pre-cleanup revision under 3.3, including constraint enforcement and deferred foreign-key behavior. Review every allowed schema difference before accepting the regenerated manifest.
+- Confirm with the existing upgrade checks (not the corpus) that main's schema 19 databases and supported 0.1.0 rc databases upgrade to the current schema (currently 48), and that enrollment, restoration and epoch transitions work at schema 48 after removing intermediate-schema code.
+- Confirm that JSON imports of versions 7–9 and 26 succeed and 10–25 are refused.
 - Rerun the 44 contract, production routing and filesystem audit checks.
-- Run corpus retention and package verification with the replacement corpus. Require coverage of both the permitted historical exception and refusal of changes to protected records.
+- Run corpus retention and package verification with the unchanged corpus (current-ID view outcomes, refusal of earlier-ID recovery copies, Chromium restoration).
 - Update the evidence in `docs/action-stamping-tasks.md`, the validation record and review map in `docs/action-stamping-pr.md`, and migration numbers and version names in the docs.
 
 ### 9.4 Risks and notes
 
 - This makes large changes after CI passed through phase 5, so opening the PR will take longer.
 - CL-04 (removing prototypes) involves moving 108 test files and is the largest piece of work.
-- It creates an exception to the compatibility corpus "append only" policy. Document it in the README and enforce it in the retention checker as a one-time exception for the exact historical records listed in 3.5.
-- Local databases created with branch builds during development will no longer work after the squash.
+- Local databases enrolled at an intermediate schema with branch builds during development may stop opening after the intermediate-epoch code is removed. Recreate them.
 - `@kozane/client` gets a breaking change (CL-01). Removing published core APIs also breaks `@kozane/core` callers (CL-03). Cover both packages in release notes and provide migration guidance for the removed core exports.
+
+## 10. CI time improvements
+
+Reported CI runs take more than 40 minutes, against the target of about 30 minutes in `docs/verification.md`, with source-tests shard 1 reported as the last job to finish. Job timings from the Actions API were not available in this review. Confirm the critical path with artifacts and queue times before choosing an optimization.
+
+Track the [CI time proposals](action-stamping-cleanup-tasks.md#ci-time-proposals) separately from CL-01 through CL-09. They are optional and add no pre-PR completion requirement until selected. The current Node matrix and verification guarantees remain in force.
+
+### 10.1 Investigate source-tests shard 1
+
+- `balanceSourceSuites` sorts suites by duration (longest first) and gives each suite to the shard with the smallest total. All shards start at zero, so the suite with the largest estimated cost goes to shard 1. Cached durations and file-size estimates determine that cost.
+- It balances the sum of suite durations per shard. The coverage runner in `scripts/check-source-coverage.mjs` passes `--maxWorkers=2`, overriding the four-worker default in `vitest.source.config.ts`. `scripts/check-source-shards.mjs` retains that argument. Use half the summed duration as an idealized two-worker estimate.
+- A single file runs on one worker from start to finish. Shard 1 can never finish sooner than its longest file.
+- The larger of half the summed duration and the longest file is a lower bound on a shard's execution time. Scheduling, setup, coverage and memory pressure can increase it. The bound alone does not establish which shard finishes last.
+
+Confirm with the per-suite timings kept in the CI artifacts (`source-results-*`). Compare the longest measured suites with half of each shard's summed duration and the observed elapsed time. By size, `lib/server/action-history-recovery-staging.test.ts` (121 KB) and `cli/lib/db-json.test.ts` (99 KB) are the likely candidates.
+
+### 10.2 Proposals to measure
+
+1. Split the longest test files. Vitest runs files in parallel but the tests within one file in order. Splitting a measured bottleneck into two to four files (for example by `describe` block) can lower its execution-time floor. Measure the added setup and fixture costs.
+2. Make shard balancing account for parallel workers. Use the current two-worker budget. Evaluate longest-first assignment to 16 slots (8 shards × 2 workers), grouping two slots per shard. Compare it with the current sum-based assignment using measured suite timings. Treat the larger of "sum ÷ 2" and "its longest file" as a lower bound. Increasing the worker count requires a separate memory and runtime benchmark.
+3. Run heavy jobs on one Node version for pull requests. One run has 35 jobs (16 source-test shards, 2 each of package-checks, source-plan, wasm and verify, 4 browser-capture, 1 browser-build, 5 browser-tests and browser-e2e). When source-plan finishes, 21 jobs become eligible together, alongside any package and WASM jobs still running. Compare observed queue times with the repository's actual concurrency limit before attributing delay to queueing.
+   - Run source-tests with coverage and verify on Node 24 only.
+   - On the newest Node, run package-checks and wasm, or run source tests without coverage.
+   - Run the full newest-Node matrix on pushes to main or on a schedule.
+   The coverage-on-Node-24 option reduces the matrix to about 25 jobs. Running source tests without coverage on the newest Node retains those shard jobs. A reduced PR matrix changes coverage policy, so define pre-merge validation for both Node versions before adopting it.
+4. Evaluate a Playwright browser cache or a matching official container image. Nine jobs run `playwright install --with-deps chromium`. Measure their setup times and the savings from each option.
+5. Raise workers for the restoration browser tests. They run with `workers: 1` in three jobs. If they are on the critical path, benchmark two workers before trying four. Measure memory use and preserve per-case isolation.
+6. Build packages once. package-checks (`pnpm verify --package-checks-only`) and browser-build (`pnpm build:packages`) both build packages. Sharing one build as an artifact removes the duplicate.
+7. Fetch full history only where needed. The corpus retention check runs in package-checks and browser-build. browser-capture and browser-tests may not need `fetch-depth: 0`. The effect is small because `.git` is about 20 MB.
+
+Additional shards cannot reduce a single file's execution-time floor. Measure splitting and balancing for multiple workers before increasing shard count.
+
+### 10.3 Verification
+
+- After each change, compare the per-job durations and queue times of several runs with the current runs.
+- Keep the guarantees in `docs/verification.md`: every source test file runs exactly once, the global coverage thresholds hold after merging, and the fixed native, Node WASM and browser capture inventories have no skipped or missing tests. Keep the current Node matrix unless its verification policy is explicitly revised.
 
 ## Appendix: sync conflict rules (proposal)
 

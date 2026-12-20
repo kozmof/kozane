@@ -10,6 +10,11 @@ Follow the order below. Keep task IDs stable and add evidence links when closing
 a task. Preserve supported database upgrades, exact restoration and filesystem
 recovery throughout the cleanup.
 
+Keep migrations 0020–0048 and all compatibility corpus cohorts unchanged. CL-06
+removes support code for unreleased intermediate epochs. CL-07 removes JSON
+readers for formats 10–25 while retaining formats 7–9 and the current format 26.
+Keep the corpus append-only and leave its retention checker unchanged.
+
 Run focused local checks as each task changes behavior. The user will run full CI
 after cleanup implementation and local verification are complete. Keep CL-09 open
 until the final CI evidence is recorded.
@@ -91,31 +96,28 @@ until the final CI evidence is recorded.
   types. Rename public APIs whose names include a version. Keep persisted
   `contract_ver` and version-based selection for future contracts. Replace obsolete
   per-version tests with final-behavior coverage.
-- [ ] CL-06 Squash migrations 0020–0048 into 0020. Generate the schema changes
-  from the 0019 snapshot and preserve required data migrations and all handwritten
-  DDL, including triggers, checks, defaults, unique indexes and foreign keys with
-  their deferral semantics. Follow the schema preservation requirements in
-  [section 3.3 of the merge plan](action-stamping-merge-plan.en.md).
-  Include taskspace-local data transfer, explicit timestamp refusal,
-  enrollment guards and baseline/epoch infrastructure. Exclude the removed combined
-  rename kind. Regenerate migration metadata, snapshots, generated migrations and
-  the schema manifest. Update schema numbers and supported ranges. Verify populated
-  main schema 19 and supported rc databases upgrade without data loss. Compare the
-  resulting live schema with schema 48 from a fixed pre-cleanup revision, allowing
-  only explicitly reviewed cleanup differences. Verify constraint enforcement and
-  deferred foreign keys independently of the regenerated manifest. Document
-  that branch-build development databases must be recreated.
-- [ ] CL-07 Consolidate JSON formats 10–26 into format 10 and rebuild the
-  compatibility corpus. Keep reading formats 7–9. Remove the 30 unreleased cohorts
-  identified in the plan, create one cohort for the squashed 0020 and retain all
-  four 0.1.0 rc cohorts. Document the exception to the corpus append-only policy
-  as limited to unreleased cohorts. Update `scripts/compatibility/retention.mjs`
-  with the replacement so package verification accepts only removal of the exact
-  30 historical records from a fixed pre-cleanup index revision. Keep all other
-  historical records unchanged and in order, and keep fixture validation active.
-  Verify the permitted replacement passes and protected record removal,
-  alteration or reordering fails. Verify replacement and future cohorts remain
-  protected. Verify legacy JSON imports and final-format round trips.
+- [ ] CL-06 Remove support code for unreleased intermediate schemas. Keep
+  migrations 0020–0048, their metadata and handwritten DDL unchanged. Narrow the
+  consolidated registry's supported schema list to schemas where released records
+  can exist. Remove schema 44/47 epoch handling from managed startup and workspace
+  maintenance, along with tests and notes for those unreleased source epochs.
+  Preserve trusted migrate mode, resumable transitions and future upgrades from
+  released enrolled schemas. Verify populated main schema 19 and supported 0.1.0
+  rc databases upgrade to the current schema (currently 48) without data loss.
+  Verify current enrollment, restoration, transition interruption and refusal of
+  unsupported epochs. Use migration and upgrade tests for this evidence, since
+  the corpus does not apply upgrades. Document that development databases enrolled
+  at removed intermediate epochs may need to be recreated.
+- [ ] CL-07 Remove readers for unreleased JSON formats 10–25. Keep
+  `EXPORT_VERSION = 26` and accept formats 7–9 and 26. Simplify version gating in
+  `TABLE_ORDER` and `COLUMNS_SINCE` while preserving the pre-10 taskspace path and
+  observation conversion. Verify legacy imports and current-format round trips,
+  and refuse formats 10–25 with a clear message. Keep all 34 corpus cohorts,
+  manifests, producer archives and fixture bytes unchanged. Keep the append-only
+  policy and `scripts/compatibility/retention.mjs` unchanged. Run the existing
+  corpus, retention and package checks for current-ID views, refusal of earlier-ID
+  recovery copies and Chromium restoration. Add a new cohort only when a future
+  migration changes the current migration ID.
 
 ## Set operational limits and verify completion
 
@@ -128,14 +130,52 @@ until the final CI evidence is recorded.
   including native, both Node versions, Node WASM, browser capture and end-to-end,
   package checks and coverage. Repeat P4-08 checks for the corpus, populated
   upgrades, restoration constraints, corrupt images and interrupted activation.
+  Verify main schema 19 and supported 0.1.0 rc upgrades to the current schema with
+  migration tests. Verify current enrollment, restoration and epoch transitions
+  after removing intermediate-schema code. Check JSON imports of formats 7–9 and
+  26 and refusal of 10–25. Run corpus checks unchanged for current-ID views and
+  earlier-ID recovery refusal. The corpus does not verify database upgrades.
   Rerun the contract, production routing and filesystem audit suites (44 checks at
   the previous checkpoint). Update the completion checklist, PR validation record
   and review map, migration references and contract names. Rewrite the PR brief
   around the final cleanup scope and remove claims about fixtures or adapters
   deleted by this work. Link final validation to the tested revision.
 
-Done when all nine tasks have acceptance evidence and the PR materials describe
-the final implementation. Then continue with PR-02 and PR-03.
+Done when CL-01 through CL-09 have acceptance evidence and the PR materials
+describe the final implementation. Then continue with PR-02 and PR-03.
 
 The sync appendix's [required verification cases](action-stamping-merge-plan.en.md#required-sync-verification)
 belong to phases 6–9. Implement them with the sync work after the stamping PR.
+
+## CI time proposals
+
+These proposals from [section 10 of the merge plan](action-stamping-merge-plan.en.md#10-ci-time-improvements)
+are unselected. They add no requirement to the CL-01 through CL-09 completion gate.
+Keep the current Node matrix and verification guarantees until a proposal is
+selected and its policy changes are recorded.
+
+- [ ] CI-01 Collect baseline per-suite and per-job durations, queue times and
+  memory observations from several CI runs. Identify the measured critical path
+  before choosing an optimization.
+- [ ] CI-02 Split measured bottleneck test files into two to four suites.
+  Preserve independent fixtures and check setup overhead and the full inventory.
+- [ ] CI-03 Evaluate balancing for two workers per shard. Compare the current
+  assignment with 16 scheduling slots grouped into eight shards. Check the lower
+  bound from `max(sum / 2, longest file)` against observed elapsed times. Benchmark
+  memory and runtime separately before increasing workers.
+- [ ] CI-04 Evaluate a smaller PR Node matrix. Record the coverage tradeoff and
+  define pre-merge verification for both supported Node versions before adopting
+  it. Keep full newest-Node coverage on main or a schedule if PR coverage changes.
+- [ ] CI-05 Evaluate a Playwright browser cache or a matching official container
+  image. Measure setup savings and preserve the required browser checks.
+- [ ] CI-06 Benchmark restoration browser jobs with two workers, then consider
+  four if memory and isolation permit. Compare against the current three jobs.
+- [ ] CI-07 Evaluate sharing package build artifacts between package checks and
+  browser builds. Preserve exact Node-version expectations and isolated consumer
+  verification.
+- [ ] CI-08 Use shallow history only in jobs that do not run corpus retention or
+  another full-history check. Preserve complete history for all retention checks.
+- [ ] CI-09 Validate selected optimizations over several runs. Compare execution
+  and queue times, require every source suite exactly once per retained Node
+  configuration, enforce merged coverage thresholds and preserve complete native,
+  Node WASM and browser capture inventories without skipped checks.

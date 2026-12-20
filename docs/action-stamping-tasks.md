@@ -9,9 +9,16 @@ and maps every original open requirement to a task below.
 | Stage      | Status                      | Completion gate           |
 | ---------- | --------------------------- | ------------------------- |
 | Phases 1–5 | CI pass confirmed by user   | Passed after `d4e3dcff`   |
-| Cleanup    | CL-01 through CL-09 open    | Complete before PR-02     |
+| Cleanup    | CL-01 done, CL-02–CL-09 open | Complete before PR-02     |
 | PR         | Brief prepared locally      | Open PR, review and merge |
 | Phases 6–9 | Deferred until after the PR | Separate sync checklist   |
+
+The [current cleanup plan](action-stamping-merge-plan.en.md) keeps migrations
+0020–0048 and the compatibility corpus unchanged. CL-06 removes intermediate-epoch
+support code. CL-07 keeps JSON formats 7–9 and 26 and removes readers for 10–25.
+The user will run full CI after implementation and focused local checks are
+complete. Keep CL-09 open until that evidence is recorded. The separate
+[CI time proposals](action-stamping-cleanup-tasks.md#ci-time-proposals) are optional.
 
 Existing opt-in primitives are evidence for these tasks, not completion of a
 whole phase. Close each task only when its production path and acceptance checks
@@ -256,7 +263,9 @@ crashes and cleanup, and version one can ship with mandatory guards.
       validation and remaining sync work. Run required checks and require passing
       browser runtime verification in CI.
       The [local PR title and description](action-stamping-pr.md) are ready, and
-      the user confirmed required CI passed. Opening the PR remains outstanding.
+      the user confirmed CI for the earlier phase 1–5 checkpoint. Complete CL-02
+      through CL-09, update the PR materials for the final scope and record the
+      user's final cleanup CI results before opening the PR.
 - [ ] PR-03 Address review and CI failures and complete the repository's PR
       process before starting phases 6–9.
 
