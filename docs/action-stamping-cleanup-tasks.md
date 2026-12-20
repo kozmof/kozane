@@ -409,6 +409,30 @@ until the final CI evidence is recorded.
   and eleven native-host integration and routing checks. Type checking, lint and
   whitespace checks passed. Browser runtime checks and full CI remain required
   by CL-09.
+
+  The eighteenth batch removes `recording?` and `CardPlacementActionRecording`
+  from card position updates, layer and partition assignment, stacking and
+  namespace moves. The helper and services require shared host preparation.
+  Portable and HTTP placement and move suites use production enrollment, durable
+  capture and materialization verification. They retain exact historical fields,
+  no-effect roots, no-change SQL effects, destination limits and stacks, exact
+  blank and padded names, storage release and membership cleanup. SQL fault
+  probes verify their intended errors and complete rollback, including later
+  batches. Publication and commit refusals preserve shared rows, local authority
+  and history. Custom allocation failures use the explicit portable action API.
+  A native-host check verifies all five roots, original requests, remapped entity
+  bindings, retained coordinates and unchanged timestamps. CLI recording arguments
+  and the shared preparation fallback remain open.
+
+  Evidence is in the [portable placement suite](../packages/kozane/src/db/api/card-placement-action.test.ts),
+  [portable move suite](../packages/kozane/src/db/api/card-namespace-action.test.ts),
+  [position endpoint checks](../packages/kozane/src/routes/[namespaceId]/api/cards/server.test.ts),
+  [move endpoint checks](../packages/kozane/src/routes/[namespaceId]/api/cards/move/server.test.ts)
+  and [native-host integration checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts).
+  Eighteenth-batch validation passed with 186 source checks, 123 Node WASM checks
+  and eleven native-host integration and routing checks. Type checking, lint and
+  whitespace checks passed. Browser runtime checks and full CI remain required
+  by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -427,12 +451,11 @@ until the final CI evidence is recorded.
   CL-02 also migrates the portable taskspace label, lifecycle, kept-directory
   removal, managed creation, exact-name creation and managed removal suites,
   their HTTP checks and native claim, directory and recovery fixtures to
-  production capture. The namespace, layer, partition, warp, inventory, glue and
+  production capture. The namespace, layer, partition, warp, inventory, glue,
   scope and card splitting suites and their HTTP checks also use production capture.
-  The portable card creation, update and deletion suites and their HTTP paths use
-  production capture. The HTTP image-deletion suite also uses production capture
-  and baseline image protection.
-  Position checks in the mixed card endpoint suite still use the prototype.
+  The portable card creation, update, deletion, placement and namespace move
+  suites and their HTTP paths use production capture. The HTTP image-deletion
+  suite also uses production capture and baseline image protection.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.

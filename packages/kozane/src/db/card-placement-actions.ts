@@ -1,12 +1,7 @@
 /** Prepare HTTP card position, assignment, stacking and namespace moves. */
-import {
-  prepareServiceAction,
-  type ServiceActionRecording,
-  type ServiceActionResults,
-} from "./service-actions.js";
+import { prepareHostedServiceAction, type ServiceActionResults } from "./service-actions.js";
 import type { DB, ServiceContext } from "./database.js";
 
-export type CardPlacementActionRecording = ServiceActionRecording;
 type CardPlacementActionKind = Extract<
   keyof ServiceActionResults,
   | "cards.move"
@@ -21,9 +16,8 @@ export function prepareCardPlacementAction<K extends CardPlacementActionKind>(op
   readonly context: ServiceContext;
   readonly kind: K;
   readonly input: unknown;
-  readonly recording?: CardPlacementActionRecording;
-}): ReturnType<typeof prepareServiceAction<K>> {
-  const { db, context, kind, input, recording } = options;
+}): ReturnType<typeof prepareHostedServiceAction<K>> {
+  const { db, context, kind, input } = options;
   if (
     ![
       "cards.move",
@@ -34,5 +28,5 @@ export function prepareCardPlacementAction<K extends CardPlacementActionKind>(op
     ].includes(kind)
   )
     throw Error("Invalid card placement action kind");
-  return prepareServiceAction({ db, context, kind, input, recording });
+  return prepareHostedServiceAction({ db, context, kind, input });
 }

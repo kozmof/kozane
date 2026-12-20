@@ -42,6 +42,11 @@ import {
   squash as squashCard,
   removeOne as removeOneCard,
   remove as removeCards,
+  updatePositions as updateCardPositions,
+  setLayer as setCardLayer,
+  setPartition as setCardPartition,
+  setStacking as setCardStacking,
+  move as moveCards,
 } from "../../services/cards.js";
 import * as inventories from "../../services/inventories.js";
 import * as glues from "../../services/glues.js";
@@ -830,6 +835,106 @@ it("protects exact-name image references and refuses changed bytes without publi
   expect(await captureHistoryWriterState(f.db as unknown as SourceDB)).toEqual(before);
   expect(await fs.readFile(join(f.root, entry.name), "utf8")).toBe("Changed image evidence");
   expect(complete).toHaveBeenCalledTimes(2);
+});
+
+it("captures card placement and namespace moves through the native host", async () => {
+  const f = await fixture();
+  const source = await createNamespace(f.db, context, { name: "Placement source" });
+  const target = await createNamespace(f.db, context, { name: "Placement destination" });
+  const partitionId = String(
+    (await f.db.values(sql`SELECT id FROM partition WHERE namespace_id=${source.id}`))[0][0],
+  );
+  const partition = await createPartition(f.db, context, source.id, { name: "Archive" });
+  const layer = await createLayer(f.db, context, source.id, { name: "Sketch" });
+  const first = await createCard(f.db, context, source.id, { partitionId, content: "First" });
+  const second = await createCard(f.db, context, source.id, { partitionId, content: "Second" });
+  await createCard(f.db, context, source.id, {
+    partitionId,
+    layerId: layer.id,
+    content: "Resident",
+  });
+  const timestamps = () =>
+    rows(
+      f.db,
+      sql`SELECT id,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+    );
+  const before = await timestamps();
+  const cardIds = [second.id, first.id];
+  const operations = [
+    {
+      kind: "cards.updatePositions",
+      body: {
+        positions: [
+          { cardId: first.id, posX: 99999.6, posY: -20.6 },
+          { cardId: second.id, posX: 10.6, posY: 20.4 },
+        ],
+      },
+      run: updateCardPositions,
+    },
+    { kind: "cards.setLayer", body: { cardIds, layerId: layer.id }, run: setCardLayer },
+    {
+      kind: "cards.setPartition",
+      body: { cardIds, partitionId: partition.id },
+      run: setCardPartition,
+    },
+    { kind: "cards.setStacking", body: { cardIds, direction: "front" }, run: setCardStacking },
+  ];
+  for (const operation of operations)
+    expect(await operation.run(f.db, context, source.id, operation.body)).toMatchObject({
+      ok: true,
+    });
+  const body = { cardIds, targetNamespaceId: target.id };
+  expect(await moveCards(f.db, context, source.id, body)).toEqual({ ok: true });
+  expect(await timestamps()).toEqual(before);
+  expect(await rows(f.db, sql`SELECT pos_x,pos_y FROM card WHERE id=${first.id}`)).toEqual([
+    [5600, 0],
+  ]);
+  expect(await rows(f.db, sql`SELECT pos_x,pos_y FROM card WHERE id=${second.id}`)).toEqual([
+    [11, 20],
+  ]);
+  const roots = await rows(
+    f.db,
+    sql`SELECT id,kind,contract_ver FROM action WHERE kind IN ('cards.updatePositions','cards.setLayer','cards.setPartition','cards.setStacking','cards.move') ORDER BY seq`,
+  );
+  expect(roots.map((row) => row.slice(1))).toEqual([
+    ...operations.map((operation) => [operation.kind, 3]),
+    ["cards.move", 8],
+  ]);
+  for (const [index, [id]] of roots.entries()) {
+    const history = await readActionHistoryRoot(f.db, String(id));
+    expect(history!.root.input).toEqual({
+      args: { namespaceId: source.id },
+      body: index < operations.length ? operations[index].body : body,
+    });
+    if (index < operations.length) expect(history!.root.generated).toEqual({});
+    else {
+      const [[partitionId]] = await rows(
+        f.db,
+        sql`SELECT id FROM partition WHERE namespace_id=${target.id} AND name='Archive'`,
+      );
+      const [[layerId]] = await rows(
+        f.db,
+        sql`SELECT id FROM layer WHERE namespace_id=${target.id} AND name='Sketch'`,
+      );
+      expect(Object.values(history!.root.generated)).toHaveLength(2);
+      expect(Object.values(history!.root.generated)).toEqual(
+        expect.arrayContaining([
+          { type: "entity-id", value: partitionId },
+          { type: "entity-id", value: layerId },
+        ]),
+      );
+      expect(
+        await rows(
+          f.db,
+          sql`SELECT partition_id,layer_id FROM card WHERE id IN (${first.id},${second.id})`,
+        ),
+      ).toEqual([
+        [partitionId, layerId],
+        [partitionId, layerId],
+      ]);
+    }
+  }
+  await readActionWorkspaceMaterialization(f.db, identity);
 });
 
 it("captures card splitting with one shared clock and inherited memberships through the native host", async () => {

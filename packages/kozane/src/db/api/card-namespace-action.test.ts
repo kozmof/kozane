@@ -6,24 +6,28 @@ import {
   createActionBindings,
   createServiceActionRegistryV8,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  runActionGroup,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext } from "@kozane/core/database";
-import { createTestDB } from "../../test-utils/db.js";
 import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+  createServiceContext,
+  createDatabaseAdapter,
+  withTx,
+  withReadTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
+import { migrations } from "@kozane/core/migrations";
+import { createTestDB } from "../../test-utils/db.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
-import {
-  prepareCardPlacementAction,
-  type CardPlacementActionRecording,
-} from "../card-placement-actions.js";
+import { prepareCardPlacementAction } from "../card-placement-actions.js";
 import * as service from "../../services/cards.js";
 
 const sourceId = "11111111-1111-4111-8111-111111111111";
@@ -40,6 +44,20 @@ const value = createServiceContext(),
     body: { cardIds: cards.slice(0, 3), targetNamespaceId: targetId },
   };
 afterEach(() => vi.restoreAllMocks());
+async function expectSqlRefusal(attempt: Promise<unknown>, message: string) {
+  const failure = await attempt.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    ),
+    messages: string[] = [],
+    seen = new Set<unknown>();
+  for (let cause = failure; cause instanceof Error && !seen.has(cause); ) {
+    seen.add(cause);
+    messages.push(cause.message);
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  expect(messages.join("\n")).toContain(message);
+}
 function registry() {
   const recover = async () => {
     throw Error("Unexpected file recovery");
@@ -115,38 +133,36 @@ async function fixture(
     sql`INSERT INTO warp(id,namespace_id,pos_x,pos_y) VALUES('warp',${sourceId},1,2),('target-warp',${targetId},3,4)`,
   );
   await beforeCapture?.(source);
-  const history = captured ? await installCapturePrototype(source) : undefined,
-    allocate = vi.fn((index: number) => `move-entity-${index}`),
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  const allocate = vi.fn((index: number) => `move-entity-${index}`),
     now = vi.fn(() => {
       throw Error("Namespace moves must not allocate clocks");
     });
-  const persistence = (run = "move"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(run);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): CardPlacementActionRecording => {
+  const persistence = (id = "move-replay") => history!.persistence(id);
+  const portable = () => {
     let next = 0;
-    return {
-      id: "move-root",
+    return runActionGroup({
+      db,
+      registry: registry(),
+      schemaVersion: migrations.at(-1)!.idx,
+      invocation: { id: "portable-move-root", kind: "cards.move", contractVersion: 8, input },
       bindings: createActionBindings({ mode: "record", allocateId: () => allocate(next++), now }),
-      persistence: persistence(),
-    };
+      createContext: (actions, db) => ({ actions, db, value }),
+      ...persistence("portable-move-set"),
+    });
   };
   const options = (request: unknown = input) => ({
     db,
     context: value,
     kind: "cards.move" as const,
     input: request,
-    recording: captured ? recording() : undefined,
   });
   const run = (request: unknown = input) => prepareCardPlacementAction(options(request))();
   const local = async () => {
     const result: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -163,10 +179,10 @@ async function fixture(
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
-  return { db, source, history, allocate, now, persistence, recording, options, run, local, state };
+  return { db, source, history, allocate, now, persistence, portable, options, run, local, state };
 }
 it.each([undefined, "partition", "layer", "both"] as const)(
   "records exact name remapping, storage release and retained rows with matching %s",
@@ -176,7 +192,7 @@ it.each([undefined, "partition", "layer", "both"] as const)(
       { group, result } = await f.run(),
       after = await f.state();
     expect(group.invocation).toEqual({
-      id: "move-root",
+      id: expect.any(String),
       kind: "cards.move",
       contractVersion: 8,
       input,
@@ -187,11 +203,17 @@ it.each([undefined, "partition", "layer", "both"] as const)(
       existingL = matching === "layer" || matching === "both",
       pCount = existingP ? 1 : 2,
       lCount = existingL ? 1 : 2,
-      created = Array.from({ length: pCount + lCount }, (_, i) => `move-entity-${i}`);
+      created = Object.values(group.generated).map((binding) => {
+        expect(binding.type).toBe("entity-id");
+        return String(binding.value);
+      });
+    expect(created).toHaveLength(pCount + lCount);
+    expect(new Set(created).size).toBe(created.length);
     expect(Object.values(group.generated)).toEqual(
       created.map((value) => ({ type: "entity-id", value })),
     );
-    expect(f.allocate).toHaveBeenCalledTimes(created.length);
+    expect(f.allocate).not.toHaveBeenCalled();
+    expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
     expect(f.now).not.toHaveBeenCalled();
     const partitionIds = [
         existingP ? created[0] : created[1],
@@ -275,7 +297,7 @@ it.each([undefined, "partition", "layer", "both"] as const)(
     await target.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
     await withActionReplayTransaction(target.db, (session) =>
       session.replay({
-        schemaVersion: 39,
+        schemaVersion: migrations.at(-1)!.idx,
         registry: registry(),
         invocation: group.invocation,
         bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -300,7 +322,10 @@ it("records destination and name bindings even when only one name is missing", a
     actionBindingPath("entity", "partition", "move", targetId, JSON.stringify("  Ideas  ")),
     actionBindingPath("entity", "layer", "move", targetId, JSON.stringify("  Sketch  ")),
   ]);
-  expect(f.allocate).toHaveBeenCalledTimes(2);
+  expect(Object.values(group.generated)).toHaveLength(2);
+  expect(Object.values(group.generated).every((binding) => binding.type === "entity-id")).toBe(
+    true,
+  );
   await f.history!.verify();
 });
 it("reuses matching default names without allocating entities", async () => {
@@ -330,7 +355,7 @@ it("refuses replay when a changed source name requires an unrecorded allocation 
   await expect(
     withActionReplayTransaction(target.db, (session) =>
       session.replay({
-        schemaVersion: 39,
+        schemaVersion: migrations.at(-1)!.idx,
         registry: registry(),
         invocation: group.invocation,
         bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -351,7 +376,7 @@ it("restacks replay against current destination bounds", async () => {
     });
   await withActionReplayTransaction(target.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: registry(),
       invocation: group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -395,32 +420,22 @@ it("keeps surviving groups and dissolves orphan memberships after the move", asy
   );
   await f.history!.verify();
 });
-it("owns database routing, original arrays, context, bindings and hooks before execution", async () => {
+it("owns database routing, original arrays and context before execution", async () => {
   const f = await fixture(),
     other = await fixture(false),
     otherBefore = await other.state(),
-    recording = f.recording(),
     request = structuredClone(input),
     context = { ...value },
-    options = { ...f.options(request), recording, context },
+    options = { ...f.options(request), context },
     execute = prepareCardPlacementAction(options);
-  Object.assign(options, { db: other.db, kind: "cards.remove", recording: undefined });
+  Object.assign(options, { db: other.db, kind: "cards.remove" });
   request.args.namespaceId = targetId;
   request.body.targetNamespaceId = sourceId;
   request.body.cardIds.reverse();
   request.body.cardIds[0] = cards[3];
   context.contentMax = 0;
-  Object.assign(recording, { id: "changed-root", bindings: undefined });
-  Object.assign(recording.persistence, {
-    enter: async () => {
-      throw Error("Changed enter");
-    },
-    complete: async () => {
-      throw Error("Changed complete");
-    },
-  });
   expect((await execute()).group.invocation).toEqual({
-    id: "move-root",
+    id: expect.any(String),
     kind: "cards.move",
     contractVersion: 8,
     input,
@@ -436,7 +451,6 @@ it("reads caller-controlled options once", async () => {
       kind: vi.fn().mockReturnValueOnce("cards.move").mockReturnValue("cards.remove"),
       input: vi.fn().mockReturnValueOnce(input).mockReturnValue({}),
       context: vi.fn().mockReturnValueOnce(value).mockReturnValue(undefined),
-      recording: vi.fn().mockReturnValueOnce(options.recording).mockReturnValue(undefined),
     };
   Object.defineProperties(
     options,
@@ -446,38 +460,34 @@ it("reads caller-controlled options once", async () => {
   for (const get of Object.values(reads)) expect(get).toHaveBeenCalledTimes(1);
   await f.history!.verify();
 });
-it("uses distinct UUIDv7 root and entity identities without installing history", async () => {
-  const f = await fixture(false),
+it("uses distinct UUIDv7 root and entity identities with mandatory capture", async () => {
+  const f = await fixture(),
     { group } = await f.run(),
     ids = [group.invocation.id, ...Object.values(group.generated).map((binding) => binding.value)];
   expect(ids).toHaveLength(5);
   expect(new Set(ids).size).toBe(5);
   for (const id of ids)
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-  expect(await f.db.values(sql`SELECT name FROM sqlite_schema WHERE name='capture_run'`)).toEqual(
-    [],
-  );
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
 });
-it.each(["enter", "leave", "complete"] as const)(
-  "requires complete recording (%s)",
-  async (hook) => {
-    const f = await fixture(),
-      before = await f.state(),
-      options = f.options();
-    Object.assign(options.recording!.persistence, { [hook]: undefined });
-    expect(() => prepareCardPlacementAction(options)).toThrow(
-      "Card recording requires enter, leave and complete hooks",
-    );
-    expect(await f.state()).toEqual(before);
-  },
-);
-it("refuses guarded moves without capture hooks", async () => {
-  const f = await fixture(),
+it("refuses moves without a host before changing rows", async () => {
+  const f = await fixture(false),
     before = await f.state();
-  await expect(
-    prepareCardPlacementAction({ ...f.options(), recording: undefined })(),
-  ).rejects.toThrow();
+  await expect(f.run()).rejects.toThrow("Managed service writes require an enrolled action host");
   expect(await f.state()).toEqual(before);
+});
+it("ignores the removed recording option and uses host capture", async () => {
+  const f = await fixture(),
+    options = f.options(),
+    getter = vi.fn(() => {
+      throw Error("Removed recording option was read");
+    });
+  Object.defineProperty(options, "recording", { get: getter });
+  const { group } = await prepareCardPlacementAction(options)();
+  expect(getter).not.toHaveBeenCalled();
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
 });
 it.each([0, 1, 2, 3])(
   "rolls back allocation failure %s and retries with a fresh provider",
@@ -489,7 +499,7 @@ it.each([0, 1, 2, 3])(
       if (i === index) throw failure;
       return `move-entity-${i}`;
     });
-    await expect(f.run()).rejects.toBe(failure);
+    await expect(f.portable()).rejects.toBe(failure);
     expect(await f.state()).toEqual(before);
     f.allocate.mockImplementation((i) => `move-entity-${i}`);
     await f.run();
@@ -504,11 +514,13 @@ it.each([
   "CREATE TRIGGER fail_move BEFORE UPDATE ON card WHEN NEW.inventory_id IS NULL AND OLD.inventory_id IS NOT NULL BEGIN SELECT RAISE(ABORT,'Refused release'); END",
 ])("rolls back SQL stage %# including earlier remapping and retries", async (trigger) => {
   const f = await fixture();
-  await f.db.run(sql.raw(trigger));
+  f.history!.after.enter = async (tx) => {
+    await tx.run(sql.raw(trigger));
+  };
   const before = await f.state();
-  await expect(f.run()).rejects.toThrow();
+  await expectSqlRefusal(f.run(), trigger.match(/RAISE\(ABORT,'([^']+)'/)![1]);
   expect(await f.state()).toEqual(before);
-  await f.db.run(sql`DROP TRIGGER fail_move`);
+  f.history!.after.enter = undefined;
   await f.run();
   await f.history!.verify();
 });
@@ -516,25 +528,30 @@ it.each(["publication", "commit"])(
   "rolls back %s failure including local work and retries",
   async (stage) => {
     const f = await fixture(),
-      recording = f.recording(),
-      complete = recording.persistence.complete;
-    if (stage === "commit") {
-      await f.db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-      await f.db.run(
-        sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
+      options = f.options();
+    if (stage === "publication")
+      f.history!.publication.run = async (tx) => {
+        await tx.run(sql`UPDATE taskspace_local SET path='changed'`);
+        throw Error("Publication refused");
+      };
+    else {
+      options.db = createDatabaseAdapter(Object.create(f.db), {
+        read: (operation) => withReadTx(f.db, (tx) => operation(tx as unknown as DatabaseHandle)),
+        write: (operation) =>
+          withTx(f.db, async (tx) => {
+            await operation(tx);
+            await tx.run(sql`UPDATE taskspace_local SET path='changed'`);
+            throw Error("Commit refused");
+          }),
+      });
+      bindCapturedServiceFixture(options.db);
     }
-    Object.assign(recording.persistence, {
-      complete: async (...args: Parameters<typeof complete>) => {
-        await complete(...args);
-        await args[0].run(sql`UPDATE taskspace_local SET path='changed'`);
-        if (stage === "publication") throw Error("Publication refused");
-        await args[0].run(sql`INSERT INTO deferred_child VALUES('missing')`);
-      },
-    });
     const before = await f.state();
-    await expect(prepareCardPlacementAction({ ...f.options(), recording })()).rejects.toThrow();
+    await expect(prepareCardPlacementAction(options)()).rejects.toThrow(
+      stage === "publication" ? "Publication refused" : "Commit refused",
+    );
     expect(await f.state()).toEqual(before);
+    f.history!.publication.run = undefined;
     await f.run();
     await f.history!.verify();
   },
@@ -544,18 +561,13 @@ it.each(["enter", "leave", "complete"] as const)(
   async (hook) => {
     const f = await fixture(),
       before = await f.state(),
-      recording = f.recording(),
-      original = recording.persistence[hook],
       failure = Object.assign(Error("Capture unique refusal"), {
         code: "SQLITE_CONSTRAINT_UNIQUE",
       });
-    Object.assign(recording.persistence, {
-      [hook]: async (...args: never[]) => {
-        await (original as (...args: never[]) => Promise<void>)(...args);
-        throw failure;
-      },
-    });
-    await expect(prepareCardPlacementAction({ ...f.options(), recording })()).rejects.toBe(failure);
+    f.history!.after[hook] = async () => {
+      throw failure;
+    };
+    await expect(prepareCardPlacementAction(f.options())()).rejects.toBe(failure);
     expect(await f.state()).toEqual(before);
   },
 );
@@ -611,10 +623,10 @@ it("rejects getter-bearing selections before action entry", async () => {
 });
 it("routes the application adapter through one captured root", async () => {
   const f = await fixture();
-  expect(await service.move(f.db, value, sourceId, input.body, f.recording())).toEqual({
+  expect(await service.move(f.db, value, sourceId, input.body)).toEqual({
     ok: true,
   });
-  expect(await f.history!.runs()).toHaveLength(1);
+  expect(f.history!.groups).toHaveLength(1);
   await f.history!.verify();
 });
 it("rolls back remapping and earlier layer batches after a later batch refusal", async () => {
@@ -629,17 +641,19 @@ it("rolls back remapping and earlier layer batches after a later batch refusal",
         );
       }
     });
-  await f.db.run(
-    sql`CREATE TRIGGER refuse_batch BEFORE UPDATE ON card WHEN OLD.id='bulk-0699' AND NEW.layer_id='tl' BEGIN SELECT RAISE(ABORT,'Refused later batch'); END`,
-  );
+  f.history!.after.enter = async (tx) => {
+    await tx.run(
+      sql`CREATE TRIGGER refuse_batch BEFORE UPDATE ON card WHEN OLD.id='bulk-0699' AND NEW.layer_id='tl' BEGIN SELECT RAISE(ABORT,'Refused later batch'); END`,
+    );
+  };
   const before = await f.state(),
     request = {
       args: { namespaceId: sourceId },
       body: { cardIds: ids, targetNamespaceId: targetId },
     };
-  await expect(f.run(request)).rejects.toThrow();
+  await expectSqlRefusal(f.run(request), "Refused later batch");
   expect(await f.state()).toEqual(before);
-  await f.db.run(sql`DROP TRIGGER refuse_batch`);
+  f.history!.after.enter = undefined;
   expect((await f.run(request)).group.generated).toEqual({});
   await f.history!.verify();
 }, 30_000);

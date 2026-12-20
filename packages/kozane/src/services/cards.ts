@@ -4,10 +4,7 @@ import {
 } from "../db/card-deletion-actions.js";
 import { cards as service } from "@kozane/core/services";
 import type { DB, ServiceContext } from "../db/database.js";
-import {
-  prepareCardPlacementAction,
-  type CardPlacementActionRecording,
-} from "../db/card-placement-actions.js";
+import { prepareCardPlacementAction } from "../db/card-placement-actions.js";
 import { prepareCardSquashAction } from "../db/card-squash-actions.js";
 import { prepareCardCreationAction } from "../db/card-creation-actions.js";
 import { prepareCardUpdateAction } from "../db/card-update-actions.js";
@@ -43,7 +40,6 @@ export async function setStacking(
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: CardPlacementActionRecording,
 ): ReturnType<typeof service.setStacking> {
   return (
     await prepareCardPlacementAction({
@@ -51,7 +47,6 @@ export async function setStacking(
       context,
       kind: "cards.setStacking",
       input: { args: { namespaceId }, body },
-      recording,
     })()
   ).result;
 }
@@ -114,7 +109,6 @@ export async function updatePositions(
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: CardPlacementActionRecording,
 ): ReturnType<typeof service.updatePositions> {
   return (
     await prepareCardPlacementAction({
@@ -122,7 +116,6 @@ export async function updatePositions(
       context,
       kind: "cards.updatePositions",
       input: { args: { namespaceId }, body },
-      recording,
     })()
   ).result;
 }
@@ -131,7 +124,6 @@ export async function setLayer(
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: CardPlacementActionRecording,
 ): ReturnType<typeof service.setLayer> {
   return (
     await prepareCardPlacementAction({
@@ -139,7 +131,6 @@ export async function setLayer(
       context,
       kind: "cards.setLayer",
       input: { args: { namespaceId }, body },
-      recording,
     })()
   ).result;
 }
@@ -165,7 +156,6 @@ export async function move(
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: CardPlacementActionRecording,
 ): ReturnType<typeof service.move> {
   return (
     await prepareCardPlacementAction({
@@ -173,7 +163,6 @@ export async function move(
       context,
       kind: "cards.move",
       input: { args: { namespaceId }, body },
-      recording,
     })()
   ).result;
 }
@@ -182,7 +171,6 @@ export async function setPartition(
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: CardPlacementActionRecording,
 ): ReturnType<typeof service.setPartition> {
   return (
     await prepareCardPlacementAction({
@@ -190,7 +178,6 @@ export async function setPartition(
       context,
       kind: "cards.setPartition",
       input: { args: { namespaceId }, body },
-      recording,
     })()
   ).result;
 }

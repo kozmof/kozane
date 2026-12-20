@@ -30,13 +30,9 @@ writes also require a host and accept no recording argument. Inventory creation,
 updates, removal, stow and take now require a host and accept no recording argument.
 Scope creation, rename, board removal, membership changes and area changes also
 require a host and accept no recording argument.
-Card splitting now requires a host and accepts no recording argument.
-Card creation also requires a host and accepts no recording argument, with upload
-completion in the same transaction as shared creation and history publication.
-Card updates also require a host and accept no recording argument, preserving
-text clocks, field-only edits and atomic upload completion.
-Single-card and batch deletion also require a host and accept no recording
-argument, preserving cleanup callbacks and file work after commit.
+Card creation, updates, splitting, deletion, placement and namespace moves now
+require a host and accept no recording argument. Upload completion stays in the
+owning transaction, and deletion keeps file cleanup after commit.
 Their portable and HTTP tests and native claim, directory and recovery fixtures
 use production enrollment and capture. Standalone inventory repair remains for
 CL-03.

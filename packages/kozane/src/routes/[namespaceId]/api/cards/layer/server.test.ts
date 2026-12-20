@@ -1,8 +1,4 @@
-import { createActionBindings } from "@kozane/core/actions";
-import * as cardService from "../../../../../services/cards.js";
-import type { CardPlacementActionRecording } from "../../../../../db/card-placement-actions.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../../core/src/database.js";
-import { installCapturePrototype } from "../../../../../test-utils/action-capture.js";
+import { bindCapturedServiceFixture } from "../../../../../test-utils/service-action-capture.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { addPartition } from "$db/api/partition.js";
 import { addCard, getCard } from "$db/api/card.js";
@@ -38,9 +34,14 @@ async function setup() {
   return { db, namespaceId, partitionId, targetLayerId, cardId };
 }
 
+async function setupCaptured() {
+  const fixture = await setup();
+  const history = bindCapturedServiceFixture(fixture.db);
+  return { ...fixture, history };
+}
 describe("PATCH /[namespaceId]/api/cards/layer", () => {
   it("moves cards to a layer in the same namespace", async () => {
-    const { db, namespaceId, partitionId, targetLayerId, cardId } = await setup();
+    const { db, namespaceId, partitionId, targetLayerId, cardId } = await setupCaptured();
 
     const response = await PATCH(
       event(db, namespaceId, jsonRequest({ layerId: targetLayerId, cardIds: [cardId] })),
@@ -53,7 +54,7 @@ describe("PATCH /[namespaceId]/api/cards/layer", () => {
   });
 
   it("rejects a layer that does not belong to the namespace", async () => {
-    const { db, namespaceId, cardId } = await setup();
+    const { db, namespaceId, cardId } = await setupCaptured();
     const otherId = await addNamespace({ db, name: "Other" });
     const { id: foreignLayer } = await addLayer({
       db,
@@ -70,7 +71,7 @@ describe("PATCH /[namespaceId]/api/cards/layer", () => {
   });
 
   it("rejects cards that do not belong to the namespace", async () => {
-    const { db, namespaceId, targetLayerId } = await setup();
+    const { db, namespaceId, targetLayerId } = await setupCaptured();
     const otherId = await addNamespace({ db, name: "Other" });
     await addLayer({ db, namespaceId: otherId, name: "Base", isDefault: true });
     const otherPartition = await addPartition({ db, namespaceId: otherId, name: "X" });
@@ -86,7 +87,7 @@ describe("PATCH /[namespaceId]/api/cards/layer", () => {
   });
 
   it("rejects a missing layerId", async () => {
-    const { db, namespaceId, cardId } = await setup();
+    const { db, namespaceId, cardId } = await setupCaptured();
 
     await expectHttpRejection(
       PATCH(event(db, namespaceId, jsonRequest({ cardIds: [cardId] }))),
@@ -96,7 +97,7 @@ describe("PATCH /[namespaceId]/api/cards/layer", () => {
   });
 
   it("rejects a missing cardIds", async () => {
-    const { db, namespaceId, targetLayerId } = await setup();
+    const { db, namespaceId, targetLayerId } = await setupCaptured();
 
     await expectHttpRejection(
       PATCH(event(db, namespaceId, jsonRequest({ layerId: targetLayerId }))),
@@ -109,35 +110,14 @@ describe("PATCH /[namespaceId]/api/cards/layer", () => {
 afterEach(() => vi.restoreAllMocks());
 
 async function capture(db: DB) {
-  const history = await installCapturePrototype(db as unknown as SourceDB),
-    hooks = history.hooks("http-card-placement");
-  const recording: CardPlacementActionRecording = {
-    id: "http-card-placement-root",
-    bindings: createActionBindings({
-      mode: "record",
-      allocateId: () => {
-        throw Error("Unexpected identity");
-      },
-      now: () => {
-        throw Error("Unexpected clock");
-      },
-    }),
-    persistence: {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    },
-  };
-  return { history, recording };
+  const history = bindCapturedServiceFixture(db);
+  await history.initialize();
+  return { history };
 }
 
 it("records the actual HTTP layer assignment and stacking reply", async () => {
   const { db, namespaceId, partitionId, targetLayerId, cardId } = await setup(),
-    { history, recording } = await capture(db),
-    original = cardService.setLayer;
-  vi.spyOn(cardService, "setLayer").mockImplementation((db, context, namespaceId, body) =>
-    original(db, context, namespaceId, body, recording),
-  );
+    { history } = await capture(db);
   const body = { cardIds: [cardId], layerId: targetLayerId },
     response = await PATCH(event(db, namespaceId, jsonRequest(body)));
   expect(response.status).toBe(200);
@@ -146,10 +126,11 @@ it("records the actual HTTP layer assignment and stacking reply", async () => {
     layerId: targetLayerId,
     zIndex: 1,
   });
-  const runs = await history.runs();
+  const runs = history.groups;
   expect(runs).toHaveLength(1);
-  expect(JSON.parse(runs[0].invocation!)).toEqual({
-    id: "http-card-placement-root",
+  expect(runs[0].generated).toEqual({});
+  expect(runs[0].invocation).toEqual({
+    id: expect.any(String),
     kind: "cards.setLayer",
     contractVersion: 3,
     input: { args: { namespaceId }, body },

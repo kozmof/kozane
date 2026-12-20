@@ -51,3 +51,7 @@ the same transaction as shared edits and history publication.
 Remove optional recording arguments from single-card and batch card deletion.
 These helpers and services require a bound action host. Cleanup callbacks remain
 available, and file cleanup follows the committed shared deletion and history.
+
+Remove optional recording arguments from card position updates, layer and
+partition assignments, stacking and namespace moves. These helpers and services
+require a bound action host.

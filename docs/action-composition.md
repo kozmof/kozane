@@ -441,8 +441,9 @@ The card position, layer, partition and stacking endpoints use
 `cards.updatePositions`, `cards.setLayer`, `cards.setPartition` and
 `cards.setStacking` roots. Each request records its full namespace ID and
 original body. The shared service boundary owns nested position rows, card
-arrays, context, bindings and capture hooks before execution. Service results
-remain the HTTP replies.
+arrays and context before execution. The helper and services require a bound
+action host and accept no recording argument. Service results remain the HTTP
+replies.
 
 Positions retain canvas clamping and integer rounding, including return
 positions for stored cards. Replay uses the destination context's limits with
@@ -462,21 +463,26 @@ change. Namespace, target, unique selection, batch-limit and direction checks
 remain in the service handlers.
 
 Native and Node WASM tests verify exact rows, full-ID replay, destination limits
-and stacks, caller-owned arrays, nested inputs, hooks and getter reads. They
+and stacks, owned arrays, nested inputs and context, capture errors and getter reads. They
 cover no-op history, SQL refusal, later-batch rollback, capture publication and
-deferred commit failure with fresh attempts. Separate endpoint tests verify
+commit failure with fresh attempts. Separate endpoint tests verify
 captured requests, stored positions, stacking replies and HTTP compatibility.
-The portable suite is required in browser CI. Request bodies do not select
-recording hooks. Schema and contracts remain unchanged. Unenrolled requests use
-in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+Portable and HTTP fixtures use production enrollment, durable capture and
+materialization verification. Native-host checks verify all four placement roots,
+original requests, clamped coordinates and unchanged timestamps. The portable
+suite is required in browser CI. Request bodies do not select recording hooks.
+Schema and contracts remain unchanged. Managed enrolled workspaces use
+[production capture](action-stamping-production-routing.md). Portable integrations
+supply trusted capture through `@kozane/core/actions`.
 
 ## HTTP card namespace moves
 
 The card namespace move endpoint uses `services/cards.ts` and
 `db/card-placement-actions.ts` to prepare one version 8 `cards.move` root.
 It retains the full source namespace ID, destination ID and original card array.
-The shared service boundary owns routing, input, context, bindings and capture
-hooks before execution. The existing `{ok: true}` result remains the HTTP reply.
+The shared service boundary owns routing, input and context before execution.
+The helper and service require a bound action host and accept no recording
+argument. The existing `{ok: true}` result remains the HTTP reply.
 
 The move matches destination partitions and layers by their exact source names.
 Missing names create bound identities, including blank and padded historical
@@ -496,13 +502,18 @@ local authorities retain their values. The move allocates no clocks.
 
 Native and Node WASM tests cover exact name remapping, matching targets, legacy
 and multiple-name bindings, full-ID replay after reversed reads, current stacks,
-owned inputs and hooks, getter reads and validation. SQL refusals during remapping,
+owned inputs and context, capture errors, getter reads and validation. SQL refusals during remapping,
 ungluing and storage release restore earlier changes. Allocation, publication,
-deferred commit and later-batch failures roll back with fresh attempts. Native
+commit and later-batch failures roll back with fresh attempts. Native
 endpoint tests separately verify actual captured requests, bound IDs, matching
 targets, replies and HTTP compatibility. The portable suite is required in browser
 CI. Request bodies do not select recording hooks. Schema and contracts remain
-unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+unchanged. Portable and HTTP fixtures use production enrollment, durable capture
+and materialization verification. Custom allocation failure checks use the explicit
+portable action API. Native-host checks verify remapped entity bindings, original
+selection order, retained coordinates and unchanged timestamps. Managed enrolled
+workspaces use [production capture](action-stamping-production-routing.md).
+Portable integrations supply trusted capture through `@kozane/core/actions`.
 
 ## HTTP card creation
 

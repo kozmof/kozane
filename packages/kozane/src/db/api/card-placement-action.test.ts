@@ -5,24 +5,27 @@ import {
   createActionBindings,
   createServiceActionRegistryV3,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext } from "@kozane/core/database";
-import { createTestDB } from "../../test-utils/db.js";
 import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+  createServiceContext,
+  createDatabaseAdapter,
+  withTx,
+  withReadTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
+import { migrations } from "@kozane/core/migrations";
+import { createTestDB } from "../../test-utils/db.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
-import {
-  prepareCardPlacementAction,
-  type CardPlacementActionRecording,
-} from "../card-placement-actions.js";
+import { prepareCardPlacementAction } from "../card-placement-actions.js";
 import * as service from "../../services/cards.js";
 
 const value = createServiceContext({ canvasWidth: 12000, canvasHeight: 9000 });
@@ -64,6 +67,20 @@ const cases = [
 ] as const;
 type Case = { kind: (typeof cases)[number]["kind"]; input: unknown };
 afterEach(() => vi.restoreAllMocks());
+async function expectSqlRefusal(attempt: Promise<unknown>, message: string) {
+  const failure = await attempt.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    ),
+    messages: string[] = [],
+    seen = new Set<unknown>();
+  for (let cause = failure; cause instanceof Error && !seen.has(cause); ) {
+    seen.add(cause);
+    messages.push(cause.message);
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  expect(messages.join("\n")).toContain(message);
+}
 function registry() {
   const recover = async () => {
     throw Error("Unexpected file recovery");
@@ -122,36 +139,19 @@ async function fixture(captured = true, beforeCapture?: (db: SourceDB) => Promis
     sql`INSERT INTO taskspace_local VALUES('attached','local/retained','absolute',9223372036854775807),('absent','local/absent','workspace_relative',9007199254740993)`,
   );
   await beforeCapture?.(source);
-  const history = captured ? await installCapturePrototype(source) : undefined,
-    allocate = vi.fn(() => {
-      throw Error("Unexpected entity allocation");
-    }),
-    now = vi.fn(() => {
-      throw Error("Card placement writes must not allocate clocks");
-    });
-  const persistence = (run = "card-placement"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(run);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): CardPlacementActionRecording => ({
-    id: "card-placement-root",
-    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-    persistence: persistence(),
-  });
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  const persistence = (id = "placement-replay") => history!.persistence(id);
   const options = (test: Case) => ({
     db,
     context: value,
     ...test,
-    recording: captured ? recording() : undefined,
   });
   const run = (test: Case) => prepareCardPlacementAction(options(test))();
   const local = async () => {
     const result: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -168,10 +168,10 @@ async function fixture(captured = true, beforeCapture?: (db: SourceDB) => Promis
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
-  return { db, source, history, allocate, now, persistence, recording, options, run, local, state };
+  return { db, source, history, persistence, options, run, local, state };
 }
 it.each(cases)(
   "records one $kind root with exact retained card fields and local authorities",
@@ -181,7 +181,7 @@ it.each(cases)(
       { group, result } = await f.run(test),
       after = await f.state();
     expect(group.invocation).toEqual({
-      id: "card-placement-root",
+      id: expect.any(String),
       kind: test.kind,
       contractVersion: 3,
       input: test.input,
@@ -189,8 +189,7 @@ it.each(cases)(
     expect(group.executions).toHaveLength(1);
     expect(group.result).toEqual(result);
     expect(group.generated).toEqual({});
-    expect(f.allocate).not.toHaveBeenCalled();
-    expect(f.now).not.toHaveBeenCalled();
+    expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
     expect(after.local).toEqual(before.local);
     const selected = ["member", "new-member", "stored"];
     expect(after.rows).toEqual(
@@ -250,7 +249,7 @@ it.each(cases)(
     await target.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
     await withActionReplayTransaction(target.db, (session) =>
       session.replay({
-        schemaVersion: 39,
+        schemaVersion: migrations.at(-1)!.idx,
         registry: registry(),
         invocation: group.invocation,
         bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -260,8 +259,7 @@ it.each(cases)(
     );
     expect((await target.state()).rows).toEqual((await origin.state()).rows);
     expect(await target.local()).toEqual(local);
-    expect(target.allocate).not.toHaveBeenCalled();
-    expect(target.now).not.toHaveBeenCalled();
+
     await target.history!.verify();
   },
 );
@@ -272,7 +270,7 @@ it("replays original positions with destination canvas limits", async () => {
     context = createServiceContext({ canvasWidth: 5600, canvasHeight: 4000 });
   const replay = await withActionReplayTransaction(target.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: registry(),
       invocation: group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -347,60 +345,48 @@ it("uses stable card IDs to break stacking ties when assigning a layer", async (
   });
   await f.history!.verify();
 });
-it.each(cases)(
-  "owns $kind routing, nested inputs, limits and hooks before execution",
-  async (test) => {
-    const f = await fixture(),
-      other = await fixture(false),
-      beforeOther = await other.state(),
-      recording = f.recording(),
-      input = structuredClone(test.input) as unknown as {
-        args: { namespaceId: string };
-        body: {
-          cardIds?: string[];
-          positions?: { cardId: string; posX: number; posY: number }[];
-          layerId?: string;
-          partitionId?: string;
-          direction?: string;
-        };
-      },
-      context = { ...value },
-      options = { ...f.options(test), input, context, recording },
-      execute = prepareCardPlacementAction(options);
-    Object.assign(options, { db: other.db, kind: "cards.updatePositions", recording: undefined });
-    input.args.namespaceId = "other";
-    if (input.body.cardIds) {
-      input.body.cardIds.reverse();
-      input.body.cardIds[0] = "foreign";
-    }
-    if (input.body.positions) {
-      input.body.positions.reverse();
-      input.body.positions[0].cardId = "foreign";
-      input.body.positions[0].posX = 20;
-    }
-    input.body.layerId = "foreign-layer";
-    input.body.partitionId = "op";
-    input.body.direction = "back";
-    context.canvasWidth = 5600;
-    context.canvasHeight = 4000;
-    Object.assign(recording.persistence, {
-      enter: async () => {
-        throw Error("Changed enter");
-      },
-      complete: async () => {
-        throw Error("Changed complete");
-      },
-    });
-    const { group } = await execute();
-    expect(group.invocation.input).toEqual(test.input);
-    if (test.kind === "cards.updatePositions")
-      expect((await f.db.values(sql`SELECT pos_x FROM card WHERE id='new-member'`))[0][0]).toBe(
-        12000,
-      );
-    expect(await other.state()).toEqual(beforeOther);
-    await f.history!.verify();
-  },
-);
+it.each(cases)("owns $kind routing, nested inputs and limits before execution", async (test) => {
+  const f = await fixture(),
+    other = await fixture(false),
+    beforeOther = await other.state(),
+    input = structuredClone(test.input) as unknown as {
+      args: { namespaceId: string };
+      body: {
+        cardIds?: string[];
+        positions?: { cardId: string; posX: number; posY: number }[];
+        layerId?: string;
+        partitionId?: string;
+        direction?: string;
+      };
+    },
+    context = { ...value },
+    options = { ...f.options(test), input, context },
+    execute = prepareCardPlacementAction(options);
+  Object.assign(options, { db: other.db, kind: "cards.updatePositions" });
+  input.args.namespaceId = "other";
+  if (input.body.cardIds) {
+    input.body.cardIds.reverse();
+    input.body.cardIds[0] = "foreign";
+  }
+  if (input.body.positions) {
+    input.body.positions.reverse();
+    input.body.positions[0].cardId = "foreign";
+    input.body.positions[0].posX = 20;
+  }
+  input.body.layerId = "foreign-layer";
+  input.body.partitionId = "op";
+  input.body.direction = "back";
+  context.canvasWidth = 5600;
+  context.canvasHeight = 4000;
+  const { group } = await execute();
+  expect(group.invocation.input).toEqual(test.input);
+  if (test.kind === "cards.updatePositions")
+    expect((await f.db.values(sql`SELECT pos_x FROM card WHERE id='new-member'`))[0][0]).toBe(
+      12000,
+    );
+  expect(await other.state()).toEqual(beforeOther);
+  await f.history!.verify();
+});
 it("reads caller-controlled kind, routing, input and context once", async () => {
   const f = await fixture(),
     options = f.options(cases[0]),
@@ -409,7 +395,6 @@ it("reads caller-controlled kind, routing, input and context once", async () => 
       kind: vi.fn().mockReturnValueOnce("cards.updatePositions").mockReturnValue("cards.remove"),
       input: vi.fn().mockReturnValueOnce(cases[0].input).mockReturnValue({}),
       context: vi.fn().mockReturnValueOnce(value).mockReturnValue(undefined),
-      recording: vi.fn().mockReturnValueOnce(options.recording).mockReturnValue(undefined),
     };
   Object.defineProperties(
     options,
@@ -421,47 +406,47 @@ it("reads caller-controlled kind, routing, input and context once", async () => 
   for (const get of Object.values(reads)) expect(get).toHaveBeenCalledTimes(1);
   await f.history!.verify();
 });
-it.each(cases)("uses a UUIDv7 root without installing history for ordinary $kind", async (test) => {
-  const f = await fixture(false),
+it.each(cases)("uses a UUIDv7 root with mandatory capture for ordinary $kind", async (test) => {
+  const f = await fixture(),
     { group } = await f.run(test);
   expect(group.invocation.id).toMatch(
     /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   );
   expect(group.generated).toEqual({});
-  expect(await f.db.values(sql`SELECT name FROM sqlite_schema WHERE name='capture_run'`)).toEqual(
-    [],
-  );
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
 });
-it.each(["enter", "leave", "complete"] as const)(
-  "requires complete recording (%s)",
-  async (hook) => {
-    const f = await fixture(),
-      before = await f.state(),
-      options = f.options(cases[0]);
-    Object.assign(options.recording!.persistence, { [hook]: undefined });
-    expect(() => prepareCardPlacementAction(options)).toThrow(
-      "Card recording requires enter, leave and complete hooks",
-    );
-    expect(await f.state()).toEqual(before);
-  },
-);
-it.each(cases)("refuses guarded $kind without capture hooks", async (test) => {
-  const f = await fixture(),
+it.each(cases)("refuses $kind without a host before changing rows", async (test) => {
+  const f = await fixture(false),
     before = await f.state();
-  await expect(
-    prepareCardPlacementAction({ ...f.options(test), recording: undefined })(),
-  ).rejects.toThrow();
+  await expect(f.run(test)).rejects.toThrow(
+    "Managed service writes require an enrolled action host",
+  );
   expect(await f.state()).toEqual(before);
+});
+it("ignores the removed recording option and uses host capture", async () => {
+  const f = await fixture(),
+    options = f.options(cases[0]),
+    getter = vi.fn(() => {
+      throw Error("Removed recording option was read");
+    });
+  Object.defineProperty(options, "recording", { get: getter });
+  const { group } = await prepareCardPlacementAction(options)();
+  expect(getter).not.toHaveBeenCalled();
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
 });
 it.each(cases)("rolls back SQL failure in $kind and retries with fresh bindings", async (test) => {
   const f = await fixture();
-  await f.db.run(
-    sql`CREATE TRIGGER refuse_card BEFORE UPDATE ON card WHEN OLD.id='member' BEGIN SELECT RAISE(ABORT,'Refused card'); END`,
-  );
+  f.history!.after.enter = async (tx) => {
+    await tx.run(
+      sql`CREATE TRIGGER refuse_card BEFORE UPDATE ON card WHEN OLD.id='member' BEGIN SELECT RAISE(ABORT,'Refused card'); END`,
+    );
+  };
   const before = await f.state();
-  await expect(f.run(test)).rejects.toThrow();
+  await expectSqlRefusal(f.run(test), "Refused card");
   expect(await f.state()).toEqual(before);
-  await f.db.run(sql`DROP TRIGGER refuse_card`);
+  f.history!.after.enter = undefined;
   await f.run(test);
   await f.history!.verify();
 });
@@ -469,25 +454,30 @@ it.each(cases.flatMap((test) => ["publication", "commit"].map((stage) => ({ test
   "rolls back $stage failure in $test.kind including local work",
   async ({ test, stage }) => {
     const f = await fixture(),
-      recording = f.recording(),
-      complete = recording.persistence.complete;
-    if (stage === "commit") {
-      await f.db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-      await f.db.run(
-        sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
+      options = f.options(test);
+    if (stage === "publication")
+      f.history!.publication.run = async (tx) => {
+        await tx.run(sql`UPDATE taskspace_local SET path='changed'`);
+        throw Error("Publication refused");
+      };
+    else {
+      options.db = createDatabaseAdapter(Object.create(f.db), {
+        read: (operation) => withReadTx(f.db, (tx) => operation(tx as unknown as DatabaseHandle)),
+        write: (operation) =>
+          withTx(f.db, async (tx) => {
+            await operation(tx);
+            await tx.run(sql`UPDATE taskspace_local SET path='changed'`);
+            throw Error("Commit refused");
+          }),
+      });
+      bindCapturedServiceFixture(options.db);
     }
-    Object.assign(recording.persistence, {
-      complete: async (...args: Parameters<typeof complete>) => {
-        await complete(...args);
-        await args[0].run(sql`UPDATE taskspace_local SET path='changed'`);
-        if (stage === "publication") throw Error("Publication refused");
-        await args[0].run(sql`INSERT INTO deferred_child VALUES('missing')`);
-      },
-    });
     const before = await f.state();
-    await expect(prepareCardPlacementAction({ ...f.options(test), recording })()).rejects.toThrow();
+    await expect(prepareCardPlacementAction(options)()).rejects.toThrow(
+      stage === "publication" ? "Publication refused" : "Commit refused",
+    );
     expect(await f.state()).toEqual(before);
+    f.history!.publication.run = undefined;
     await f.run(test);
     await f.history!.verify();
   },
@@ -497,20 +487,13 @@ it.each(["enter", "leave", "complete"] as const)(
   async (hook) => {
     const f = await fixture(),
       before = await f.state(),
-      recording = f.recording(),
-      original = recording.persistence[hook],
       failure = Object.assign(Error("Capture unique refusal"), {
         code: "SQLITE_CONSTRAINT_UNIQUE",
       });
-    Object.assign(recording.persistence, {
-      [hook]: async (...args: never[]) => {
-        await (original as (...args: never[]) => Promise<void>)(...args);
-        throw failure;
-      },
-    });
-    await expect(prepareCardPlacementAction({ ...f.options(cases[0]), recording })()).rejects.toBe(
-      failure,
-    );
+    f.history!.after[hook] = async () => {
+      throw failure;
+    };
+    await expect(prepareCardPlacementAction(f.options(cases[0]))()).rejects.toBe(failure);
     expect(await f.state()).toEqual(before);
   },
 );
@@ -533,7 +516,8 @@ it.each([
   expect(group.executions).toHaveLength(1);
   expect(result).toEqual({ ok: true, stacking: [] });
   expect((await f.state()).rows).toEqual(before.rows);
-  expect(await f.history!.effects("card-placement")).toEqual([]);
+  const history = await readActionHistoryRoot(f.db, group.invocation.id);
+  expect(history!.effectSets.flatMap((set) => set.effects)).toEqual([]);
   await f.history!.verify();
 });
 it.each([
@@ -551,9 +535,10 @@ it.each([
 ] as const)("retains no-change SQL effects for $kind", async (test) => {
   const f = await fixture(),
     before = await f.state();
-  await f.run(test);
+  const { group } = await f.run(test);
   expect((await f.state()).rows).toEqual(before.rows);
-  const effects = await f.history!.effects("card-placement");
+  const history = await readActionHistoryRoot(f.db, group.invocation.id),
+    effects = history!.effectSets.flatMap((set) => set.effects);
   expect(effects.length).toBeGreaterThan(0);
   expect(
     effects.every((effect) => JSON.stringify(effect.before) === JSON.stringify(effect.after)),
@@ -673,23 +658,22 @@ it("rejects getters and undeclared card methods before entry", async () => {
   expect(await f.state()).toEqual(before);
 });
 it.each(cases)("routes application $kind through captured execution", async (test) => {
-  const f = await fixture(),
-    recording = f.recording();
+  const f = await fixture();
   switch (test.kind) {
     case "cards.updatePositions":
-      await service.updatePositions(f.db, value, "n", test.input.body, recording);
+      await service.updatePositions(f.db, value, "n", test.input.body);
       break;
     case "cards.setLayer":
-      await service.setLayer(f.db, value, "n", test.input.body, recording);
+      await service.setLayer(f.db, value, "n", test.input.body);
       break;
     case "cards.setPartition":
-      await service.setPartition(f.db, value, "n", test.input.body, recording);
+      await service.setPartition(f.db, value, "n", test.input.body);
       break;
     case "cards.setStacking":
-      await service.setStacking(f.db, value, "n", test.input.body, recording);
+      await service.setStacking(f.db, value, "n", test.input.body);
       break;
   }
-  expect(await f.history!.runs()).toHaveLength(1);
+  expect(f.history!.groups).toHaveLength(1);
   await f.history!.verify();
 });
 it("resolves layer replay stacking against the current destination rows", async () => {
@@ -700,7 +684,7 @@ it("resolves layer replay stacking against the current destination rows", async 
     });
   const replay = await withActionReplayTransaction(target.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: registry(),
       invocation: group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -742,16 +726,19 @@ it.each(["cards.updatePositions", "cards.setLayer", "cards.setStacking"] as cons
             ? { cardIds: ids, layerId: "target-layer" }
             : { cardIds: ids, direction: "front" },
     };
-    await f.db.run(
-      sql`CREATE TRIGGER refuse_later_batch BEFORE UPDATE ON card WHEN OLD.id='bulk-0699' BEGIN SELECT RAISE(ABORT,'Refused later batch'); END`,
-    );
+    f.history!.after.enter = async (tx) => {
+      await tx.run(
+        sql`CREATE TRIGGER refuse_later_batch BEFORE UPDATE ON card WHEN OLD.id='bulk-0699' BEGIN SELECT RAISE(ABORT,'Refused later batch'); END`,
+      );
+    };
     const before = await f.state();
-    await expect(f.run({ kind, input })).rejects.toThrow();
+    await expectSqlRefusal(f.run({ kind, input }), "Refused later batch");
     expect(await f.state()).toEqual(before);
-    await f.db.run(sql`DROP TRIGGER refuse_later_batch`);
-    await f.run({ kind, input });
+    f.history!.after.enter = undefined;
+    const { group } = await f.run({ kind, input }),
+      history = await readActionHistoryRoot(f.db, group.invocation.id);
     expect(
-      (await f.history!.effects("card-placement")).filter((effect) => effect.after !== null),
+      history!.effectSets.flatMap((set) => set.effects).filter((effect) => effect.after !== null),
     ).toHaveLength(ids.length);
     await f.history!.verify();
   },
