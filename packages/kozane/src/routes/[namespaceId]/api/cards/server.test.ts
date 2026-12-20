@@ -1,6 +1,7 @@
 import { createActionBindings } from "@kozane/core/actions";
 import * as cardService from "../../../../services/cards.js";
-import type { CardCreationActionRecording } from "../../../../db/card-creation-actions.js";
+import { bindCapturedServiceFixture } from "../../../../test-utils/service-action-capture.js";
+import { readActionHistoryRoot } from "@kozane/core/actions";
 import type { CardPlacementActionRecording } from "../../../../db/card-placement-actions.js";
 import type { DB as SourceDB, Tx as SourceTx } from "../../../../../../core/src/database.js";
 import { installCapturePrototype } from "../../../../test-utils/action-capture.js";
@@ -11,6 +12,7 @@ import { addNamespace } from "$db/api/namespace.js";
 import { addScope } from "$db/api/scope.js";
 import { getScopeRelsByCards } from "$db/api/scope-rel.js";
 import type { DB } from "$db/tx.js";
+import type { Tx } from "../../../../db/database.js";
 import { createTestDB } from "../../../../test-utils/db.js";
 import { DELETE, PATCH, POST } from "./+server.js";
 import { addLayer, getDefaultLayer } from "$db/api/layer.js";
@@ -46,9 +48,15 @@ async function setup() {
   return { db, namespaceId, partitionId };
 }
 
+async function setupCreation() {
+  const fixture = await setup();
+  const history = bindCapturedServiceFixture(fixture.db);
+  return { ...fixture, history };
+}
+
 describe("POST /[namespaceId]/api/cards", () => {
   it("stores a new card in the first free slot of the inventory it names", async () => {
-    const { db, namespaceId, partitionId } = await setup();
+    const { db, namespaceId, partitionId } = await setupCreation();
     const inventory = await addInventory({ db, namespaceId, posX: 0, posY: 0 });
     const first = await addCard({ db, partitionId, content: "first" });
     await stowCards({ db, namespaceId, inventoryId: inventory.id, cardIds: [first], slot: null });
@@ -76,7 +84,7 @@ describe("POST /[namespaceId]/api/cards", () => {
   });
 
   it("returns the neighbour moves a repair of the inventory made", async () => {
-    const { db, namespaceId, partitionId } = await setup();
+    const { db, namespaceId, partitionId } = await setupCreation();
     const inventory = await addInventory({ db, namespaceId, posX: 0, posY: 0 });
     const tall = await addCard({ db, partitionId, content: "short" });
     const below = await addCard({ db, partitionId, content: "below" });
@@ -108,7 +116,7 @@ describe("POST /[namespaceId]/api/cards", () => {
   });
 
   it("returns no placements for a card created on the canvas", async () => {
-    const { db, namespaceId, partitionId } = await setup();
+    const { db, namespaceId, partitionId } = await setupCreation();
 
     const response = await POST(
       event(db, namespaceId, jsonRequest({ partitionId, content: "canvas" })),
@@ -118,7 +126,7 @@ describe("POST /[namespaceId]/api/cards", () => {
   });
 
   it("creates no card when the inventory is not this namespace's", async () => {
-    const { db, namespaceId, partitionId } = await setup();
+    const { db, namespaceId, partitionId } = await setupCreation();
     const otherId = await addNamespace({ db, name: "Other" });
     const foreign = await addInventory({ db, namespaceId: otherId, posX: 0, posY: 0 });
 
@@ -133,7 +141,7 @@ describe("POST /[namespaceId]/api/cards", () => {
   });
 
   it("creates a trimmed card in a namespace partition", async () => {
-    const { db, namespaceId, partitionId } = await setup();
+    const { db, namespaceId, partitionId } = await setupCreation();
 
     const response = await POST(
       event(
@@ -153,7 +161,7 @@ describe("POST /[namespaceId]/api/cards", () => {
   });
 
   it("puts a card on the namespace's default layer when none is requested", async () => {
-    const { db, namespaceId, partitionId } = await setup();
+    const { db, namespaceId, partitionId } = await setupCreation();
     const defaultLayer = await getDefaultLayer({ db, namespaceId });
 
     const response = await POST(
@@ -164,7 +172,7 @@ describe("POST /[namespaceId]/api/cards", () => {
   });
 
   it("stacks a card above its layer's cards when zIndex is omitted", async () => {
-    const { db, namespaceId, partitionId } = await setup();
+    const { db, namespaceId, partitionId } = await setupCreation();
     await addCard({ db, partitionId, content: "Below", zIndex: 7 });
 
     const response = await POST(
@@ -179,7 +187,7 @@ describe("POST /[namespaceId]/api/cards", () => {
   });
 
   it("keeps an explicit zIndex", async () => {
-    const { db, namespaceId, partitionId } = await setup();
+    const { db, namespaceId, partitionId } = await setupCreation();
     await addCard({ db, partitionId, content: "Below", zIndex: 7 });
 
     const response = await POST(
@@ -190,7 +198,7 @@ describe("POST /[namespaceId]/api/cards", () => {
   });
 
   it("puts a card on the requested layer", async () => {
-    const { db, namespaceId, partitionId } = await setup();
+    const { db, namespaceId, partitionId } = await setupCreation();
     const { id: layerId } = await addLayer({ db, namespaceId, name: "Draft" });
 
     const response = await POST(
@@ -202,7 +210,7 @@ describe("POST /[namespaceId]/api/cards", () => {
   });
 
   it("rejects a layer from another namespace", async () => {
-    const { db, namespaceId, partitionId } = await setup();
+    const { db, namespaceId, partitionId } = await setupCreation();
     const otherId = await addNamespace({ db, name: "Other" });
     const { id: foreignLayer } = await addLayer({ db, namespaceId: otherId, name: "Theirs" });
 
@@ -220,7 +228,7 @@ describe("POST /[namespaceId]/api/cards", () => {
   });
 
   it("adds a new card to the requested scope", async () => {
-    const { db, namespaceId, partitionId } = await setup();
+    const { db, namespaceId, partitionId } = await setupCreation();
     const scopeId = await addScope({ db, name: "Current" });
 
     const response = await POST(
@@ -234,7 +242,7 @@ describe("POST /[namespaceId]/api/cards", () => {
   });
 
   it("rejects a missing scope without creating the card", async () => {
-    const { db, namespaceId, partitionId } = await setup();
+    const { db, namespaceId, partitionId } = await setupCreation();
 
     await expectHttpRejection(
       POST(
@@ -253,7 +261,7 @@ describe("POST /[namespaceId]/api/cards", () => {
   it.each(["scopeId", "layerId", "inventoryId"])(
     "rejects an empty %s instead of falling back to a default",
     async (key) => {
-      const { db, namespaceId, partitionId } = await setup();
+      const { db, namespaceId, partitionId } = await setupCreation();
 
       await expectHttpRejection(
         POST(event(db, namespaceId, jsonRequest({ partitionId, content: "Card", [key]: "" }))),
@@ -265,7 +273,7 @@ describe("POST /[namespaceId]/api/cards", () => {
   );
 
   it("rejects blank card content", async () => {
-    const { db, namespaceId, partitionId } = await setup();
+    const { db, namespaceId, partitionId } = await setupCreation();
 
     await expectHttpRejection(
       POST(event(db, namespaceId, jsonRequest({ partitionId, content: "   " }))),
@@ -275,7 +283,7 @@ describe("POST /[namespaceId]/api/cards", () => {
   });
 
   it("rejects partitions outside the namespace", async () => {
-    const { db, namespaceId } = await setup();
+    const { db, namespaceId } = await setupCreation();
     const otherNamespaceId = await addNamespace({ db, name: "Other" });
     await addLayer({ db, namespaceId: otherNamespaceId, name: "Base", isDefault: true });
     const otherPartitionId = await addPartition({
@@ -483,28 +491,11 @@ it("does not select position recording from request fields", async () => {
 });
 
 const CREATED_CARD_ID = "01900000-0000-7000-8000-000000000010";
-async function creationCapture(db: DB, filename?: string) {
-  const history = await installCapturePrototype(db as unknown as SourceDB, {
-      version: 1,
-      entries: filename
-        ? [{ name: `.kozane/assets/images/${filename}`, byteLength: 3, sha256: "a".repeat(64) }]
-        : [],
-    }),
-    hooks = history.hooks("http-creation");
-  const recording: CardCreationActionRecording = {
-    id: "http-creation-root",
-    bindings: createActionBindings({
-      mode: "record",
-      allocateId: () => CREATED_CARD_ID,
-      now: () => 1700000000,
-    }),
-    persistence: {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    },
-  };
-  return { history, recording };
+async function creationCapture(db: DB) {
+  const history = bindCapturedServiceFixture(db);
+  await history.initialize();
+  vi.spyOn(Date, "now").mockReturnValue(1700000000 * 1000);
+  return { history };
 }
 it.each([false, true])("records actual HTTP creation with automatic storage=%s", async (stored) => {
   const { db, namespaceId, partitionId } = await setup(),
@@ -514,11 +505,7 @@ it.each([false, true])("records actual HTTP creation with automatic storage=%s",
     existing = await addCard({ db, partitionId, content: "Existing" });
   if (stored)
     await stowCards({ db, namespaceId, inventoryId: inventory.id, cardIds: [existing], slot: 0 });
-  const { history, recording } = await creationCapture(db),
-    original = cardService.create;
-  vi.spyOn(cardService, "create").mockImplementation((db, context, namespaceId, body) =>
-    original(db, context, namespaceId, body, recording),
-  );
+  const { history } = await creationCapture(db);
   const body = {
       partitionId,
       scopeId,
@@ -529,8 +516,10 @@ it.each([false, true])("records actual HTTP creation with automatic storage=%s",
     },
     response = await POST(event(db, namespaceId, jsonRequest(body)));
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({
-    id: CREATED_CARD_ID,
+  const reply = await response.json(),
+    created = reply.id;
+  expect(reply).toEqual({
+    id: created,
     partitionId,
     layerId,
     taskspaceId: null,
@@ -541,22 +530,22 @@ it.each([false, true])("records actual HTTP creation with automatic storage=%s",
     width: null,
     glueId: null,
     inventory: stored ? { id: inventory.id, slot: 1 } : null,
-    placements: stored ? [{ cardId: CREATED_CARD_ID, inventoryId: inventory.id, slot: 1 }] : [],
+    placements: stored ? [{ cardId: created, inventoryId: inventory.id, slot: 1 }] : [],
   });
-  expect(await getScopeRelsByCards({ db, cardIds: [CREATED_CARD_ID] })).toEqual([
-    { scopeId, cardId: CREATED_CARD_ID },
+  expect(await getScopeRelsByCards({ db, cardIds: [created] })).toEqual([
+    { scopeId, cardId: created },
   ]);
-  const runs = await history.runs();
+  const runs = history.groups;
   expect(runs).toHaveLength(1);
-  expect(JSON.parse(runs[0].invocation!)).toEqual({
-    id: "http-creation-root",
+  expect(runs[0].invocation).toEqual({
+    id: expect.any(String),
     kind: "cards.create",
     contractVersion: 3,
     input: { args: { namespaceId }, body },
   });
-  expect(Object.values(JSON.parse(runs[0].generated!))).toEqual(
+  expect(Object.values(runs[0].generated)).toEqual(
     expect.arrayContaining([
-      { type: "entity-id", value: CREATED_CARD_ID },
+      { type: "entity-id", value: created },
       { type: "clock", value: 1700000000 },
     ]),
   );
@@ -568,22 +557,13 @@ it("completes a real HTTP image pin before capture publication", async () => {
   await db.run(
     sql`INSERT INTO local_image_upload(filename,byte_length,sha256,state,created_at,installed_at) VALUES(${filename},3,${"a".repeat(64)},'installed',9007199254740993,9223372036854775807)`,
   );
-  const { history, recording } = await creationCapture(db, filename),
-    complete = recording.persistence.complete;
-  Object.assign(recording.persistence, {
-    complete: async (...args: Parameters<typeof complete>) => {
-      expect(
-        (
-          await args[0].values(sql`SELECT state FROM local_image_upload WHERE filename=${filename}`)
-        )[0][0],
-      ).toBe("completed");
-      await complete(...args);
-    },
+  const { history } = await creationCapture(db);
+  const publication = vi.fn(async (tx: Tx) => {
+    expect(
+      (await tx.values(sql`SELECT state FROM local_image_upload WHERE filename=${filename}`))[0][0],
+    ).toBe("completed");
   });
-  const original = cardService.create;
-  vi.spyOn(cardService, "create").mockImplementation((db, context, namespaceId, body) =>
-    original(db, context, namespaceId, body, recording),
-  );
+  history.publication.run = publication;
   const response = await POST(
     event(
       db,
@@ -591,7 +571,8 @@ it("completes a real HTTP image pin before capture publication", async () => {
       jsonRequest({ partitionId, content: "kozane-image:/api/images/" + filename }),
     ),
   );
-  expect((await response.json()).id).toBe(CREATED_CARD_ID);
+  expect(history.groups[0].result).toMatchObject({ id: (await response.json()).id });
+  expect(publication).toHaveBeenCalledTimes(1);
   const pin = (
     await db.values(
       sql`SELECT state,CAST(created_at AS TEXT),CAST(installed_at AS TEXT),typeof(completed_at) FROM local_image_upload WHERE filename=${filename}`,
@@ -606,7 +587,7 @@ it("completes a real HTTP image pin before capture publication", async () => {
   await history.verify();
 });
 it("does not select creation recording or clocks from request fields", async () => {
-  const { db, namespaceId, partitionId } = await setup(),
+  const { db, namespaceId, partitionId, history } = await setupCreation(),
     response = await POST(
       event(
         db,
@@ -623,23 +604,22 @@ it("does not select creation recording or clocks from request fields", async () 
   expect((await response.json()).id).toMatch(
     /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   );
+  expect(history.groups).toHaveLength(1);
+  expect(history.groups[0].invocation.id).not.toBe("untrusted");
+  expect(await readActionHistoryRoot(db, history.groups[0].invocation.id)).not.toBeNull();
+  await history.verify();
 });
 it("records the actual HTTP batch deletion with its original IDs", async () => {
   const { db, namespaceId, partitionId } = await setup(),
     first = await addCard({ db, partitionId, content: "First" }),
     second = await addCard({ db, partitionId, content: "Second" }),
-    { history, recording } = await creationCapture(db),
-    original = cardService.remove;
-  vi.spyOn(cardService, "remove").mockImplementation(
-    (db, context, namespaceId, body, _recording, local) =>
-      original(db, context, namespaceId, body, recording, local),
-  );
+    { history } = await creationCapture(db);
   const body = { cardIds: [first, second] },
     response = await DELETE(event(db, namespaceId, jsonRequest(body)));
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ ok: true });
-  const runs = await history.runs();
-  expect(JSON.parse(runs[0].invocation!)).toMatchObject({
+  const runs = history.groups;
+  expect(runs[0].invocation).toMatchObject({
     kind: "cards.remove",
     contractVersion: 3,
     input: { args: { namespaceId }, body },

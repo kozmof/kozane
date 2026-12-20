@@ -39,3 +39,7 @@ action host.
 
 Remove the optional recording argument from card splitting (`cards.squash`). Its
 helper and service require a bound action host.
+
+Remove the optional recording argument from card creation (`cards.create`). Its
+helper and service require a bound action host. Upload-pin completion remains in
+the same transaction as shared creation and history publication.

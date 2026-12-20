@@ -10,10 +10,7 @@ import {
   type CardPlacementActionRecording,
 } from "../db/card-placement-actions.js";
 import { prepareCardSquashAction } from "../db/card-squash-actions.js";
-import {
-  prepareCardCreationAction,
-  type CardCreationActionRecording,
-} from "../db/card-creation-actions.js";
+import { prepareCardCreationAction } from "../db/card-creation-actions.js";
 import {
   prepareCardUpdateAction,
   type CardUpdateActionRecording,
@@ -29,7 +26,6 @@ export async function create(
   context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  recording?: CardCreationActionRecording,
 ): ReturnType<typeof service.create> {
   return (
     await prepareCardCreationAction({
@@ -37,7 +33,6 @@ export async function create(
       context,
       kind: "cards.create",
       input: { args: { namespaceId }, body },
-      recording,
       completeLocal: completeImageUploadsInTx,
     })()
   ).result;

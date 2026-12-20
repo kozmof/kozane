@@ -5,24 +5,28 @@ import {
   createActionBindings,
   createServiceActionRegistryV3,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  runActionGroup,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext } from "@kozane/core/database";
-import { createTestDB } from "../../test-utils/db.js";
 import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+  createServiceContext,
+  createDatabaseAdapter,
+  withTx,
+  withReadTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
+import { migrations } from "@kozane/core/migrations";
+import { createTestDB } from "../../test-utils/db.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql, decodeCapturedRow } from "../../../../core/src/actions/sql-codec.js";
-import {
-  prepareCardCreationAction,
-  type CardCreationActionRecording,
-} from "../card-creation-actions.js";
+import { prepareCardCreationAction } from "../card-creation-actions.js";
 import * as service from "../../services/cards.js";
 
 import { completeImageUploadsInTx } from "./image-upload.js";
@@ -104,44 +108,36 @@ async function fixture(captured = true, beforeCapture?: (db: SourceDB) => Promis
     sql`INSERT INTO local_image_upload(filename,byte_length,sha256,state,created_at,installed_at) VALUES(${filename},3,${"a".repeat(64)},'installed',9007199254740993,9223372036854775807),('00000000-0000-4000-8000-000000000002.svg',3,${"b".repeat(64)},'pending',9223372036854775807,NULL),('00000000-0000-4000-8000-000000000003.svg',3,${"c".repeat(64)},'installed',9223372036854775807,9007199254740993)`,
   );
   await beforeCapture?.(source);
-  const history = captured
-      ? await installCapturePrototype(source, {
-          version: 1,
-          entries: [
-            { name: `.kozane/assets/images/${filename}`, byteLength: 3, sha256: "a".repeat(64) },
-          ],
-        })
-      : undefined,
-    allocate = vi.fn(() => created),
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  const wallTime = vi.isMockFunction(Date.now) ? vi.mocked(Date.now) : vi.spyOn(Date, "now");
+  wallTime.mockReturnValue(clock * 1000);
+  const allocate = vi.fn(() => created),
     now = vi.fn(() => clock);
-  const persistence = (run = "creation"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(run);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): CardCreationActionRecording => {
-    return {
-      id: "creation-root",
+  const persistence = (id = "creation-replay") => history!.persistence(id);
+  const portable = () =>
+    runActionGroup({
+      db,
+      registry: registry(),
+      schemaVersion: migrations.at(-1)!.idx,
+      invocation: { id: "portable-creation-root", kind: "cards.create", contractVersion: 3, input },
       bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-      persistence: persistence(),
-    };
-  };
+      createContext: (actions, db) => ({ actions, db, value }),
+      ...persistence("portable-creation-set"),
+    });
   const completeLocal = vi.fn(completeImageUploadsInTx);
   const options = (request: unknown = input) => ({
     db,
     context: value,
     kind: "cards.create" as const,
     input: request,
-    recording: captured ? recording() : undefined,
     completeLocal,
   });
   const run = (request: unknown = input) => prepareCardCreationAction(options(request))();
   const local = async () => {
     const result: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -158,7 +154,7 @@ async function fixture(captured = true, beforeCapture?: (db: SourceDB) => Promis
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
   return {
@@ -168,7 +164,7 @@ async function fixture(captured = true, beforeCapture?: (db: SourceDB) => Promis
     allocate,
     now,
     persistence,
-    recording,
+    portable,
     options,
     run,
     local,
@@ -180,9 +176,10 @@ it("records one creation root with original input, complete reply, bound identit
   const f = await fixture(),
     before = await f.state(),
     { group, result } = await f.run(),
-    after = await f.state();
+    after = await f.state(),
+    created = result.id;
   expect(group.invocation).toEqual({
-    id: "creation-root",
+    id: expect.any(String),
     kind: "cards.create",
     contractVersion: 3,
     input,
@@ -196,8 +193,9 @@ it("records one creation root with original input, complete reply, bound identit
     ]),
   );
   expect(Object.values(group.generated)).toHaveLength(2);
-  expect(f.allocate).toHaveBeenCalledTimes(1);
-  expect(f.now).toHaveBeenCalledTimes(1);
+  expect(f.allocate).not.toHaveBeenCalled();
+  expect(f.now).not.toHaveBeenCalled();
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
   expect(f.completeLocal).toHaveBeenCalledTimes(1);
   expect(result).toEqual({
     id: created,
@@ -247,7 +245,8 @@ it("records one creation root with original input, complete reply, bound identit
 });
 it("preserves automatic storage slots and creation replies", async () => {
   const f = await fixture(),
-    { result } = await f.run({ ...input, body: { ...input.body, inventoryId: "tray" } });
+    { result } = await f.run({ ...input, body: { ...input.body, inventoryId: "tray" } }),
+    created = result.id;
   expect(result.inventory).toEqual({ id: "tray", slot: 1 });
   expect(result.placements).toEqual([{ cardId: created, inventoryId: "tray", slot: 1 }]);
   expect(
@@ -276,7 +275,7 @@ it("replays shared creation without running destination upload completion", asyn
   await target.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
   await withActionReplayTransaction(target.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: registry(),
       invocation: group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -298,14 +297,14 @@ it("replays shared creation without running destination upload completion", asyn
 });
 it("retains destination canvas limits and current stacking during replay", async () => {
   const origin = await fixture(),
-    { group } = await origin.run(),
+    { group, result } = await origin.run(),
     target = await fixture(true, async (db) => {
       await db.run(sql`UPDATE card SET z_index=30 WHERE id='second-card'`);
     }),
     context = createServiceContext({ contentMax: 100, canvasWidth: 5600, canvasHeight: 4000 });
   const replay = await withActionReplayTransaction(target.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: registry(),
       invocation: group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
@@ -314,22 +313,20 @@ it("retains destination canvas limits and current stacking during replay", async
     }),
   );
   expect(replay.invocation.input).toEqual(input);
-  expect(replay.result).toMatchObject({ id: created, posX: 5600, posY: 0, zIndex: 31 });
+  expect(replay.result).toMatchObject({ id: result.id, posX: 5600, posY: 0, zIndex: 31 });
   await target.history!.verify();
 });
 it("owns all options and the local callback before execution", async () => {
   const f = await fixture(),
     other = await fixture(false),
     beforeOther = await other.state(),
-    recording = f.recording(),
     request = structuredClone(input),
     context = { ...value },
-    options = { ...f.options(request), recording, context },
+    options = { ...f.options(request), context },
     execute = prepareCardCreationAction(options);
   Object.assign(options, {
     db: other.db,
     kind: "cards.remove",
-    recording: undefined,
     completeLocal: async () => {
       throw Error("Changed local");
     },
@@ -340,18 +337,9 @@ it("owns all options and the local callback before execution", async () => {
   request.body.content = "Changed";
   request.body.posX = 10;
   context.canvasWidth = 5600;
-  Object.assign(recording, { id: "changed-root", bindings: undefined });
-  Object.assign(recording.persistence, {
-    enter: async () => {
-      throw Error("Changed enter");
-    },
-    complete: async () => {
-      throw Error("Changed complete");
-    },
-  });
   const { group, result } = await execute();
   expect(group.invocation).toEqual({
-    id: "creation-root",
+    id: expect.any(String),
     kind: "cards.create",
     contractVersion: 3,
     input,
@@ -369,7 +357,6 @@ it("reads caller-controlled routing and callbacks once", async () => {
       kind: vi.fn().mockReturnValueOnce("cards.create").mockReturnValue("cards.remove"),
       input: vi.fn().mockReturnValueOnce(input).mockReturnValue({}),
       context: vi.fn().mockReturnValueOnce(value).mockReturnValue(undefined),
-      recording: vi.fn().mockReturnValueOnce(options.recording).mockReturnValue(undefined),
       completeLocal: vi.fn().mockReturnValueOnce(f.completeLocal).mockReturnValue(undefined),
     };
   Object.defineProperties(
@@ -380,8 +367,8 @@ it("reads caller-controlled routing and callbacks once", async () => {
   for (const get of Object.values(reads)) expect(get).toHaveBeenCalledTimes(1);
   await f.history!.verify();
 });
-it("uses distinct UUIDv7 root and entity IDs without installing capture", async () => {
-  const f = await fixture(false),
+it("uses distinct UUIDv7 root and entity IDs with mandatory host capture", async () => {
+  const f = await fixture(),
     { group, result } = await f.run();
   expect(group.invocation.id).not.toBe(result.id);
   for (const id of [group.invocation.id, result.id])
@@ -390,26 +377,22 @@ it("uses distinct UUIDv7 root and entity IDs without installing capture", async 
     [],
   );
   expect(f.completeLocal).toHaveBeenCalledTimes(1);
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
 });
 it("completes linked image pins before publication while preserving other local authorities", async () => {
   const f = await fixture(),
     before = await f.state(),
-    recording = f.recording(),
-    complete = recording.persistence.complete;
-  Object.assign(recording.persistence, {
-    complete: async (...args: Parameters<typeof complete>) => {
+    publication = vi.fn(async (tx: Parameters<typeof completeImageUploadsInTx>[0]) => {
       expect(
         (
-          await args[0].values(sql`SELECT state FROM local_image_upload WHERE filename=${filename}`)
+          await tx.values(sql`SELECT state FROM local_image_upload WHERE filename=${filename}`)
         )[0][0],
       ).toBe("completed");
-      await complete(...args);
-    },
-  });
-  await prepareCardCreationAction({
-    ...f.options({ ...input, body: { ...input.body, content: image } }),
-    recording,
-  })();
+    });
+  f.history!.publication.run = publication;
+  await f.run({ ...input, body: { ...input.body, content: image } });
+  expect(publication).toHaveBeenCalledTimes(1);
   const after = await f.state();
   for (const table of Object.keys(before.local))
     if (table !== "local_image_upload") expect(after.local[table]).toEqual(before.local[table]);
@@ -429,7 +412,7 @@ it("completes linked image pins before publication while preserving other local 
     "9223372036854775807",
     "integer",
   ]);
-  expect(f.now).toHaveBeenCalledTimes(1);
+  expect(f.now).not.toHaveBeenCalled();
   await f.history!.verify();
 });
 it("leaves pins untouched when no host callback is supplied", async () => {
@@ -442,28 +425,24 @@ it("leaves pins untouched when no host callback is supplied", async () => {
   expect(await f.local()).toEqual(before);
   await f.history!.verify();
 });
-it.each(["enter", "leave", "complete"] as const)(
-  "requires complete recording (%s) before local work",
-  async (hook) => {
-    const f = await fixture(),
-      before = await f.state(),
-      options = f.options();
-    Object.assign(options.recording!.persistence, { [hook]: undefined });
-    expect(() => prepareCardCreationAction(options)).toThrow(
-      "Card recording requires enter, leave and complete hooks",
-    );
-    expect(await f.state()).toEqual(before);
-    expect(f.completeLocal).not.toHaveBeenCalled();
-  },
-);
-it("refuses guarded creation without capture hooks before local work", async () => {
-  const f = await fixture(),
+it("refuses creation without a host before local work", async () => {
+  const f = await fixture(false),
     before = await f.state();
-  await expect(
-    prepareCardCreationAction({ ...f.options(), recording: undefined })(),
-  ).rejects.toThrow();
+  await expect(f.run()).rejects.toThrow("Managed service writes require an enrolled action host");
   expect(await f.state()).toEqual(before);
   expect(f.completeLocal).not.toHaveBeenCalled();
+});
+it("ignores the removed recording option and uses host capture", async () => {
+  const f = await fixture(),
+    options = f.options(),
+    getter = vi.fn(() => {
+      throw Error("Removed recording option was read");
+    });
+  Object.defineProperty(options, "recording", { get: getter });
+  const { group } = await prepareCardCreationAction(options)();
+  expect(getter).not.toHaveBeenCalled();
+  expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
 });
 it("refuses malformed local completion before opening a root", async () => {
   const f = await fixture(),
@@ -477,32 +456,33 @@ it.each(["local", "publication", "commit"])(
   "rolls back %s failure including completed image pins and capture",
   async (stage) => {
     const f = await fixture(),
-      recording = f.recording(),
-      complete = recording.persistence.complete,
-      request = { ...input, body: { ...input.body, content: image } };
-    if (stage === "commit") {
-      await f.db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-      await f.db.run(
-        sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
-    }
-    const local = async (tx: Parameters<typeof completeImageUploadsInTx>[0]) => {
+      request = { ...input, body: { ...input.body, content: image } },
+      options = f.options(request);
+    options.completeLocal = vi.fn(async (tx) => {
       await completeImageUploadsInTx(tx);
       if (stage === "local") throw Error("Local refused");
-    };
-    Object.assign(recording.persistence, {
-      complete: async (...args: Parameters<typeof complete>) => {
-        await complete(...args);
-        if (stage === "publication") throw Error("Publication refused");
-        if (stage === "commit")
-          await args[0].run(sql`INSERT INTO deferred_child VALUES('missing')`);
-      },
     });
+    if (stage === "publication")
+      f.history!.publication.run = async () => {
+        throw Error("Publication refused");
+      };
+    if (stage === "commit") {
+      options.db = createDatabaseAdapter(Object.create(f.db), {
+        read: (operation) => withReadTx(f.db, (tx) => operation(tx as unknown as DatabaseHandle)),
+        write: (operation) =>
+          withTx(f.db, async (tx) => {
+            await operation(tx);
+            throw Error("Commit refused");
+          }),
+      });
+      bindCapturedServiceFixture(options.db);
+    }
     const before = await f.state();
-    await expect(
-      prepareCardCreationAction({ ...f.options(request), recording, completeLocal: local })(),
-    ).rejects.toThrow();
+    await expect(prepareCardCreationAction(options)()).rejects.toThrow(
+      `${stage === "local" ? "Local" : stage === "publication" ? "Publication" : "Commit"} refused`,
+    );
     expect(await f.state()).toEqual(before);
+    f.history!.publication.run = undefined;
     await f.run(request);
     await f.history!.verify();
   },
@@ -512,7 +492,6 @@ it.each(["enter", "leave", "complete", "local"] as const)(
   async (hook) => {
     const f = await fixture(),
       before = await f.state(),
-      recording = f.recording(),
       failure = Object.assign(Error("Callback unique refusal"), {
         code: "SQLITE_CONSTRAINT_UNIQUE",
       });
@@ -522,18 +501,13 @@ it.each(["enter", "leave", "complete", "local"] as const)(
         await completeImageUploadsInTx(tx);
         throw failure;
       };
-    else {
-      const original = recording.persistence[hook];
-      Object.assign(recording.persistence, {
-        [hook]: async (...args: never[]) => {
-          await (original as (...args: never[]) => Promise<void>)(...args);
-          throw failure;
-        },
-      });
-    }
-    await expect(
-      prepareCardCreationAction({ ...f.options(), recording, completeLocal })(),
-    ).rejects.toBe(failure);
+    else
+      f.history!.after[hook] = async () => {
+        throw failure;
+      };
+    await expect(prepareCardCreationAction({ ...f.options(), completeLocal })()).rejects.toBe(
+      failure,
+    );
     expect(await f.state()).toEqual(before);
   },
 );
@@ -541,16 +515,36 @@ it.each(["card", "scope_rel", "local_image_upload"])(
   "rolls back SQL refusal in %s and retries",
   async (table) => {
     const f = await fixture();
-    await f.db.run(
-      sql.raw(
-        `CREATE TRIGGER refuse_creation BEFORE ${table === "local_image_upload" ? "UPDATE" : "INSERT"} ON ${table} BEGIN SELECT RAISE(ABORT,'Refused creation'); END`,
-      ),
-    );
+    const fault = async (tx: Parameters<typeof completeImageUploadsInTx>[0]) => {
+      await tx.run(
+        sql.raw(
+          `CREATE TRIGGER refuse_creation BEFORE ${table === "local_image_upload" ? "UPDATE" : "INSERT"} ON ${table} BEGIN SELECT RAISE(ABORT,'Refused creation'); END`,
+        ),
+      );
+    };
     const before = await f.state(),
-      request = { ...input, body: { ...input.body, content: image } };
-    await expect(f.run(request)).rejects.toThrow();
+      request = { ...input, body: { ...input.body, content: image } },
+      options = f.options(request);
+    if (table === "local_image_upload")
+      options.completeLocal = vi.fn(async (tx) => {
+        await fault(tx);
+        await completeImageUploadsInTx(tx);
+      });
+    else f.history!.after.enter = fault;
+    const failure = await prepareCardCreationAction(options)().then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    const messages: string[] = [],
+      seen = new Set<unknown>();
+    for (let cause = failure; cause instanceof Error && !seen.has(cause); ) {
+      seen.add(cause);
+      messages.push(cause.message);
+      cause = "cause" in cause ? cause.cause : undefined;
+    }
+    expect(messages.join("\n")).toContain("Refused creation");
     expect(await f.state()).toEqual(before);
-    await f.db.run(sql`DROP TRIGGER refuse_creation`);
+    f.history!.after.enter = undefined;
     await f.run(request);
     await f.history!.verify();
   },
@@ -570,7 +564,7 @@ it.each(["entity", "clock", "zero", "range"])(
         throw refused;
       });
     else f.now.mockReturnValueOnce(failure === "zero" ? 0 : Number.MAX_SAFE_INTEGER);
-    await expect(f.run()).rejects.toThrow();
+    await expect(f.portable()).rejects.toThrow();
     expect(await f.state()).toEqual(before);
     await f.run();
     await f.history!.verify();
@@ -611,17 +605,11 @@ it("rejects accessors and unrelated kinds before entry", async () => {
 });
 it("routes application creation through shared capture and real upload completion", async () => {
   const f = await fixture(),
-    reply = await service.create(
-      f.db,
-      value,
-      "n",
-      { ...input.body, content: image },
-      f.recording(),
-    );
-  expect(reply.id).toBe(created);
+    reply = await service.create(f.db, value, "n", { ...input.body, content: image });
+  expect(f.history!.groups[0].result).toEqual(reply);
   expect(
     (await f.db.values(sql`SELECT state FROM local_image_upload WHERE filename=${filename}`))[0][0],
   ).toBe("completed");
-  expect(await f.history!.runs()).toHaveLength(1);
+  expect(f.history!.groups).toHaveLength(1);
   await f.history!.verify();
 });

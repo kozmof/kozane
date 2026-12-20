@@ -8,6 +8,7 @@ import { createTestDB } from "../../../test-utils/db.js";
 import { createNamespace } from "../../../db/api/namespace.js";
 import { getDefaultPartition } from "../../../db/api/partition.js";
 import { create } from "../../../services/cards.js";
+import { bindCapturedServiceFixture } from "../../../test-utils/service-action-capture.js";
 import { createServiceContext } from "../../../services/context.js";
 import { readTagsViewData } from "../../../../../client/src/client/decoders/tags.js";
 import { GET } from "./+server";
@@ -16,6 +17,7 @@ it("serves shared tag and map datasets and rejects unknown destinations", async 
   const db = await createTestDB();
   const namespaceId = await createNamespace({ db, name: "View fixture" });
   const partition = await getDefaultPartition({ db, namespaceId });
+  bindCapturedServiceFixture(db);
   await create(db, createServiceContext(), namespaceId, {
     partitionId: partition!.id,
     content: "View card #topic",

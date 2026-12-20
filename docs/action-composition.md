@@ -508,8 +508,9 @@ unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces
 
 The card creation endpoint uses `services/cards.ts` and
 `db/card-creation-actions.ts` to prepare one version 3 `cards.create` root.
-It owns the namespace ID, original body, context, bindings, capture hooks and
-local completion callback before execution. Creation binds the card ID and one
+Preparation owns the namespace ID, original body, context and local completion
+callback. The helper and service require a bound action host and accept no
+recording argument. Creation binds the card ID and one
 nonzero clock for both shared timestamps. Existing complete card, inventory and
 placement replies remain the HTTP result.
 
@@ -540,7 +541,14 @@ separately verify captured requests, automatic storage, real pin completion and
 HTTP compatibility. Existing resource, creation and upload completion suites
 remain required. The portable suite is required in browser CI. Request bodies
 do not select recording hooks, local callbacks or clocks. Schema and contracts
-remain unchanged. Unenrolled requests use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+remain unchanged. Portable and HTTP creation fixtures use production enrollment,
+durable capture and materialization verification. Custom allocation and clock
+failure checks use the explicit portable action API. Native-host checks verify
+retained image manifests, upload completion and refusal when installed bytes
+change. Local storage and deletion fixtures seed cards in an explicit owning
+transaction through the existing `createInTx` boundary, which remains for CL-03.
+Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+Portable integrations supply trusted capture through `@kozane/core/actions`.
 
 ## HTTP card deletions
 

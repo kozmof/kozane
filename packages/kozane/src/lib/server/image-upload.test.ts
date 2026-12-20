@@ -11,7 +11,8 @@ import { openDb } from "../../db/client.js";
 import { cardTable, localImageUploadTable } from "../../db/schema.js";
 import { createNamespace } from "../../db/api/namespace.js";
 import { getDefaultPartition } from "../../db/api/partition.js";
-import { create, update } from "../../services/cards.js";
+import { update } from "../../services/cards.js";
+import { seedCard } from "../../test-utils/card-fixture.js";
 import { createServiceContext } from "../../services/context.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import type { DB as CoreDB } from "../../../../core/src/database.js";
@@ -46,7 +47,10 @@ afterEach(async () => {
 const store = () => storeImage(root, db, "drawing.svg", bytes);
 const uploads = () => db.select().from(localImageUploadTable);
 const createCard = (url: string) =>
-  create(db, createServiceContext(), namespaceId, { partitionId, content: "kozane-image:" + url });
+  seedCard(db, createServiceContext(), namespaceId, {
+    partitionId,
+    content: "kozane-image:" + url,
+  });
 async function queueDeletion(filename: string) {
   const queue = join(imageDirectory(root), ".pending-delete");
   await fs.mkdir(queue, { recursive: true });

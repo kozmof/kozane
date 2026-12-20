@@ -19,7 +19,7 @@ import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/databa
 import { createNamespace } from "../../db/api/namespace.js";
 import { getDefaultPartition } from "../../db/api/partition.js";
 import { reserveAssetManifest } from "../../db/api/asset-manifest.js";
-import { create } from "../../services/cards.js";
+import { seedCard } from "../../test-utils/card-fixture.js";
 import { deleteNamespaceWithActions } from "./namespace-action.js";
 import { prepareCliReferenceAction } from "./reference-action.js";
 import {
@@ -57,15 +57,15 @@ async function fixture() {
     uniqueUrl = await storeImage(root, db, "unique.svg", bytes),
     sharedName = sharedUrl.split("/").pop()!,
     uniqueName = uniqueUrl.split("/").pop()!;
-  await create(db, context, namespaceId, {
+  await seedCard(db, context, namespaceId, {
     partitionId: partition!.id,
     content: "kozane-image:" + sharedUrl,
   });
-  await create(db, context, namespaceId, {
+  await seedCard(db, context, namespaceId, {
     partitionId: "extra-p",
     content: "kozane-image:" + uniqueUrl,
   });
-  await create(db, context, otherId, {
+  await seedCard(db, context, otherId, {
     partitionId: otherPartition!.id,
     content: "kozane-image:" + sharedUrl,
   });

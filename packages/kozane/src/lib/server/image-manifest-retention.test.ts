@@ -17,7 +17,8 @@ import {
   inspectAssetManifest,
   type AssetManifestOwner,
 } from "../../db/api/asset-manifest.js";
-import { create, removeInTx } from "../../services/cards.js";
+import { removeInTx } from "../../services/cards.js";
+import { seedCard } from "../../test-utils/card-fixture.js";
 import { createServiceContext } from "../../services/context.js";
 import {
   storeImage,
@@ -71,7 +72,7 @@ async function uploaded(card = true) {
     ],
   };
   const created = card
-    ? await create(db, createServiceContext(), namespaceId, {
+    ? await seedCard(db, createServiceContext(), namespaceId, {
         partitionId,
         content: "kozane-image:" + url,
       })
@@ -131,7 +132,7 @@ it("keeps independent manifest and live-reference protection after another owner
   await releaseAssetManifest(db, owner, "History pruned");
   await retryImageDeletions(root, db);
   expect(existsSync(f.file)).toBe(true);
-  const linked = await create(db, createServiceContext(), namespaceId, {
+  const linked = await seedCard(db, createServiceContext(), namespaceId, {
     partitionId,
     content: "kozane-image:" + f.url,
   });

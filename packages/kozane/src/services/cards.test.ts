@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { createTestDB } from "../test-utils/db.js";
+import { bindCapturedServiceFixture } from "../test-utils/service-action-capture.js";
 import { createNamespace } from "../db/api/namespace.js";
 import { getDefaultPartition } from "../db/api/partition.js";
 import { cardTable } from "../db/schema.js";
@@ -9,6 +10,7 @@ import { ValidationError } from "./errors.js";
 
 it("enforces configured content limits and canvas bounds without HTTP", async () => {
   const db = await createTestDB();
+  const history = bindCapturedServiceFixture(db);
   const namespaceId = await createNamespace({ db, name: "Service fixture" });
   const partition = await getDefaultPartition({ db, namespaceId });
   const context = createServiceContext({ contentMax: 100, canvasWidth: 400, canvasHeight: 500 });
@@ -28,10 +30,13 @@ it("enforces configured content limits and canvas bounds without HTTP", async ()
     }),
   ).rejects.toThrow(ValidationError);
   expect(await db.select().from(cardTable)).toHaveLength(1);
+  expect(history.groups).toHaveLength(1);
+  await history.verify();
 });
 
 it("rolls back card creation when inventory placement fails", async () => {
   const db = await createTestDB();
+  const history = bindCapturedServiceFixture(db);
   const namespaceId = await createNamespace({ db, name: "Rollback fixture" });
   const partition = await getDefaultPartition({ db, namespaceId });
   await expect(
@@ -42,6 +47,8 @@ it("rolls back card creation when inventory placement fails", async () => {
     }),
   ).rejects.toThrow("Inventory not found in namespace");
   expect(await db.select().from(cardTable)).toHaveLength(0);
+  expect(history.groups).toHaveLength(0);
+  await history.verify();
 });
 
 import { composeWrite } from "../db/database.js";

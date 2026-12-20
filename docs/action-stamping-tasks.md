@@ -31,6 +31,8 @@ updates, removal, stow and take now require a host and accept no recording argum
 Scope creation, rename, board removal, membership changes and area changes also
 require a host and accept no recording argument.
 Card splitting now requires a host and accepts no recording argument.
+Card creation also requires a host and accepts no recording argument, with upload
+completion in the same transaction as shared creation and history publication.
 Their portable and HTTP tests and native claim, directory and recovery fixtures
 use production enrollment and capture. Standalone inventory repair remains for
 CL-03.

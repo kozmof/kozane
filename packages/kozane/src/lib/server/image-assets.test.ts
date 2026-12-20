@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { deleteNamespaceInTx } from "../../db/api/namespace.js";
 import { createNamespace } from "../../db/api/namespace.js";
 import { getDefaultPartition } from "../../db/api/partition.js";
-import { create, removeOne, removeInTx } from "../../services/cards.js";
+import { removeOne, removeInTx } from "../../services/cards.js";
+import { seedCard } from "../../test-utils/card-fixture.js";
 import { createServiceContext } from "../../services/context.js";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -53,7 +54,7 @@ describe("image assets", () => {
       await utimes(file, new Date(0), new Date(0));
       const namespaceId = await createNamespace({ db, name: "Images" });
       const partition = await getDefaultPartition({ db, namespaceId });
-      const card = await create(db, createServiceContext(), namespaceId, {
+      const card = await seedCard(db, createServiceContext(), namespaceId, {
         partitionId: partition!.id,
         content: "kozane-image:" + url,
       });
@@ -162,8 +163,8 @@ it("deletes an image only when its last card is deleted, including archived imag
     const context = createServiceContext();
     const url = await storeImage(root, db, "image.svg", svg);
     const input = { partitionId: partition!.id, content: "kozane-image:" + url };
-    const first = await create(db, context, namespaceId, input);
-    const second = await create(db, context, namespaceId, input);
+    const first = await seedCard(db, context, namespaceId, input);
+    const second = await seedCard(db, context, namespaceId, input);
     await expect(
       withImageDeletion(root, db, async () => {
         throw new Error("Deletion failed");
@@ -187,7 +188,7 @@ it("deletes an image only when its last card is deleted, including archived imag
       new Date(0),
     );
     await collectUnusedImages(root, db);
-    const archivedCard = await create(db, context, namespaceId, {
+    const archivedCard = await seedCard(db, context, namespaceId, {
       ...input,
       content: "kozane-image:" + archivedUrl,
     });
@@ -209,7 +210,7 @@ it("cleans cascading namespace deletions and retries filesystem failures durably
     const namespaceId = await createNamespace({ db, name: "Cascade" });
     const partition = await getDefaultPartition({ db, namespaceId });
     const url = await storeImage(root, db, "image.svg", svg);
-    await create(db, context, namespaceId, {
+    await seedCard(db, context, namespaceId, {
       partitionId: partition!.id,
       content: "kozane-image:" + url,
     });
@@ -238,7 +239,7 @@ it("retries queues larger than one query batch while preserving shared reference
     const namespaceId = await createNamespace({ db, name: "Batch" });
     const partition = await getDefaultPartition({ db, namespaceId });
     const url = await storeImage(root, db, "shared.svg", svg);
-    await create(db, createServiceContext(), namespaceId, {
+    await seedCard(db, createServiceContext(), namespaceId, {
       partitionId: partition!.id,
       content: "kozane-image:" + url,
     });

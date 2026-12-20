@@ -340,6 +340,28 @@ until the final CI evidence is recorded.
   and nine native-host integration and routing checks. Type checking, lint and
   whitespace checks passed. Browser runtime checks and full CI remain required
   by CL-09.
+
+  The fifteenth batch removes `recording?` and `CardCreationActionRecording` from
+  card creation. The helper and service require shared host preparation. Portable
+  and HTTP creation checks use production enrollment, durable capture and
+  materialization verification. They retain complete replies, storage planning,
+  scopes, replay, opaque pin timestamps and local upload completion. Shared rows,
+  pins and history roll back together after SQL, local completion, publication
+  and commit failures. Custom allocation and clock failure checks use the explicit
+  portable action API. Native-host checks cover retained image manifests and
+  changed-byte refusal. Local storage, deletion and prototype crash fixtures seed
+  cards in an explicit owning transaction through the existing `createInTx`
+  boundary, which remains for CL-03. Card updates, deletion, placement and CLI
+  recording arguments remain open.
+
+  Evidence is in the [portable creation suite](../packages/kozane/src/db/api/card-creation-action.test.ts),
+  [creation endpoint checks](../packages/kozane/src/routes/[namespaceId]/api/cards/server.test.ts),
+  [upload checks](../packages/kozane/src/lib/server/image-upload.test.ts)
+  and [native-host integration checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts).
+  Fifteenth-batch validation passed with 210 source checks, 39 Node WASM checks,
+  ten native-host integration and routing checks and one focused process-death
+  check. Type checking, lint and whitespace checks passed. Browser runtime checks
+  and full CI remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -360,6 +382,8 @@ until the final CI evidence is recorded.
   their HTTP checks and native claim, directory and recovery fixtures to
   production capture. The namespace, layer, partition, warp, inventory, glue and
   scope and card splitting suites and their HTTP checks also use production capture.
+  The portable card creation suite and HTTP creation paths use production capture.
+  Position checks in the mixed card endpoint suite still use the prototype.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.

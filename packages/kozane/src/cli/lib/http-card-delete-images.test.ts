@@ -19,7 +19,7 @@ import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/databa
 import { createNamespace } from "../../db/api/namespace.js";
 import { getDefaultPartition } from "../../db/api/partition.js";
 import { reserveAssetManifest } from "../../db/api/asset-manifest.js";
-import { create } from "../../services/cards.js";
+import { seedCard } from "../../test-utils/card-fixture.js";
 import { prepareCardDeletionAction } from "../../db/card-deletion-actions.js";
 import { prepareCliReferenceAction } from "./reference-action.js";
 import {
@@ -50,11 +50,11 @@ async function fixture(captured = true) {
     context = createServiceContext();
   const url = await storeImage(root, db, "image.svg", bytes),
     name = url.split("/").pop()!;
-  const first = await create(db, context, namespaceId, {
+  const first = await seedCard(db, context, namespaceId, {
     partitionId: partition!.id,
     content: "kozane-image:" + url,
   });
-  const second = await create(db, context, namespaceId, {
+  const second = await seedCard(db, context, namespaceId, {
     partitionId: partition!.id,
     content: "kozane-image:" + url,
   });

@@ -16,7 +16,7 @@ import {
   retainImageManifestInTx,
   verifyRetainedImageManifestInTx,
 } from "../lib/server/image-manifest-retention.js";
-import { create as createCard } from "../services/cards.js";
+import { seedCard } from "./card-fixture.js";
 import { createServiceContext } from "../services/context.js";
 import {
   createDatabaseAdapter,
@@ -79,7 +79,7 @@ export async function runImageActionCrash(
       );
     const [namespace] = await db.select().from(namespaceTable);
     const [partition] = await db.select().from(partitionTable);
-    await createCard(db, createServiceContext(), namespace.id, {
+    await seedCard(db, createServiceContext(), namespace.id, {
       partitionId: partition.id,
       content: "kozane-image:" + urls[0],
     });
