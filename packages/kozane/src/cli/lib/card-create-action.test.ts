@@ -23,7 +23,6 @@ import { captureRowSql, decodeCapturedRow } from "../../../../core/src/actions/s
 import { createCardWithActions } from "./card-create-action.js";
 import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
 import { completeImageUploadsInTx } from "../../db/api/image-upload.js";
-import { editCardWithActions } from "./card-change-action.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -811,130 +810,6 @@ it.each(["SQL", "local", "capture", "commit"] as const)(
       await f.db.run(sql`DROP TRIGGER fail_upload_completion`);
     await f.run({
       content: `kozane-image:/api/images/${created}.svg`,
-      completeLocal: completeImageUploadsInTx,
-    });
-    expect(
-      (
-        await f.db.values(
-          sql`SELECT state FROM local_image_upload WHERE filename=${created + ".svg"}`,
-        )
-      )[0][0],
-    ).toBe("completed");
-    expect(await f.history!.runs()).toHaveLength(1);
-    await f.history!.verify();
-  },
-);
-
-it("completes local uploads atomically when a text edit receives an image reference", async () => {
-  const f = await fixture(true, "normal", undefined, true),
-    recording = f.recording();
-  const complete = recording.persistence.complete;
-  Object.assign(recording.persistence, {
-    complete: async (...args: Parameters<typeof complete>) => {
-      expect(
-        (
-          await args[0].values(
-            sql`SELECT state FROM local_image_upload WHERE filename=${created + ".svg"}`,
-          )
-        )[0][0],
-      ).toBe("completed");
-      await complete(...args);
-    },
-  });
-  const result = await editCardWithActions({
-    db: f.db,
-    context: value,
-    card: "retained",
-    content: `kozane-image:/api/images/${created}.svg`,
-    recording,
-    completeLocal: completeImageUploadsInTx,
-  });
-  expect(result.cardId).toBe("retained");
-  expect(
-    Object.values(result.group.generated).filter((binding) => binding.type === "entity-id"),
-  ).toEqual([]);
-  expect((await f.stored("retained"))[0].slice(7, 9)).toEqual(["9007199254740993", String(stamp)]);
-  expect(f.now).toHaveBeenCalledOnce();
-  await f.history!.verify();
-});
-it("replays shared image edits without repeating local upload completion", async () => {
-  const origin = await fixture(true, "normal", undefined, true);
-  const original = await editCardWithActions({
-    db: origin.db,
-    context: value,
-    card: "retained",
-    content: `kozane-image:/api/images/${created}.svg`,
-    recording: origin.recording(),
-    completeLocal: completeImageUploadsInTx,
-  });
-  const destination = await fixture(true, "normal", undefined, true),
-    before = await destination.state();
-  await withActionReplayTransaction(destination.db, async (session) => {
-    await session.replay({
-      registry: destination.registry(),
-      schemaVersion: migrations.at(-1)!.idx,
-      invocation: original.group.invocation,
-      bindings: createActionBindings({ mode: "replay", bindings: original.group.generated }),
-      createContext: (actions, db) => ({ actions, db, value }),
-      ...destination.persistence("replay"),
-    });
-  });
-  expect(await destination.stored("retained")).toEqual(await origin.stored("retained"));
-  expect((await destination.state()).local).toEqual(before.local);
-  expect(destination.allocate).not.toHaveBeenCalled();
-  expect(destination.now).not.toHaveBeenCalled();
-  await destination.history!.verify();
-});
-it.each(["SQL", "local", "capture", "commit"] as const)(
-  "rolls back image edits and upload completion together after %s failure",
-  async (failure) => {
-    const f = await fixture(true, "normal", undefined, true);
-    if (failure === "SQL")
-      await f.db.run(
-        sql`CREATE TRIGGER fail_edit_completion AFTER UPDATE ON local_image_upload WHEN NEW.state='completed' BEGIN SELECT RAISE(ABORT,'Completion refused'); END`,
-      );
-    if (failure === "commit") {
-      await f.db.run(sql`CREATE TABLE edit_completion_parent(id TEXT PRIMARY KEY)`);
-      await f.db.run(
-        sql`CREATE TABLE edit_completion_child(id TEXT REFERENCES edit_completion_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
-      await f.db.run(
-        sql`CREATE TRIGGER fail_edit_completion AFTER UPDATE ON local_image_upload WHEN NEW.state='completed' BEGIN INSERT INTO edit_completion_child VALUES('missing'); END`,
-      );
-    }
-    const before = await f.state(),
-      recording = f.recording();
-    if (failure === "capture") {
-      const complete = recording.persistence.complete;
-      Object.assign(recording.persistence, {
-        complete: async (...args: Parameters<typeof complete>) => {
-          await complete(...args);
-          throw Error("Capture refused");
-        },
-      });
-    }
-    await expect(
-      editCardWithActions({
-        db: f.db,
-        context: value,
-        card: "retained",
-        content: `kozane-image:/api/images/${created}.svg`,
-        recording,
-        completeLocal: async (tx) => {
-          await completeImageUploadsInTx(tx);
-          if (failure === "local") throw Error("Local completion refused");
-        },
-      }),
-    ).rejects.toThrow();
-    expect(await f.state()).toEqual(before);
-    if (failure === "SQL" || failure === "commit")
-      await f.db.run(sql`DROP TRIGGER fail_edit_completion`);
-    await editCardWithActions({
-      db: f.db,
-      context: value,
-      card: "retained",
-      content: `kozane-image:/api/images/${created}.svg`,
-      recording: f.recording(),
       completeLocal: completeImageUploadsInTx,
     });
     expect(

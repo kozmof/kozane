@@ -6,6 +6,7 @@ import {
   defineCompositionReader,
   type ActionGroupResult,
   type CompositionReadHandle,
+  type CompositionPersistence,
 } from "@kozane/core/actions";
 import type { DB, Tx, ServiceContext } from "../../db/database.js";
 import type { updateInTx } from "../../services/cards.js";
@@ -13,11 +14,7 @@ import { cardTable, partitionTable } from "../../db/schema.js";
 import { clamp } from "../../lib/constants.js";
 import { movedCoordinate } from "./card-refs.js";
 import { findById, resolveShortId } from "./short-id.js";
-import {
-  runCliAction,
-  prepareCliReferenceAction,
-  type CliActionRecording,
-} from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
 
 type Target = { allIds: string[]; cardId: string; namespaceId: string };
 type Position = { posX: number; posY: number };
@@ -25,9 +22,29 @@ type Options = {
   readonly db: DB;
   readonly context: ServiceContext;
   readonly card: string;
-  readonly recording?: CliActionRecording;
 };
 type Updated = Awaited<ReturnType<typeof updateInTx>>;
+
+function protectCapture(persistence: CompositionPersistence, onFailure: () => void) {
+  function protect<Args extends unknown[]>(hook: ((...args: Args) => Promise<void>) | undefined) {
+    return (
+      hook &&
+      (async (...args: Args) => {
+        try {
+          await hook(...args);
+        } catch (error) {
+          onFailure();
+          throw error;
+        }
+      })
+    );
+  }
+  return {
+    enter: protect(persistence.enter),
+    leave: protect(persistence.leave),
+    complete: protect(persistence.complete),
+  };
+}
 
 function ownCard(input: unknown): string {
   if (typeof input !== "string") throw Error("Invalid card reference");
@@ -66,7 +83,7 @@ export async function moveCardWithActions(
     readonly y?: number | string;
   },
 ): Promise<Target & { readonly position: Position; readonly group: ActionGroupResult }> {
-  const { db, context, card, x, y, recording } = options;
+  const { db, context, card, x, y } = options;
   const requested = ownCard(card);
   if (x === undefined && y === undefined) throw Error("card move requires --x or --y.");
   for (const coordinate of [x, y])
@@ -76,15 +93,18 @@ export async function moveCardWithActions(
       (typeof coordinate !== "number" || !Number.isFinite(coordinate))
     )
       throw Error("Invalid card position");
-  const runtime = prepareCliReferenceAction(context, recording);
+  const runtime = prepareCliReferenceAction(context);
   let resolved: Target | undefined;
   let position: Position | undefined;
   let dispatchedError: ValidationError | undefined;
-  const group = await runCliAction(db, runtime, (persistence) =>
+  let captureFailed = false;
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,
-      ...persistence,
+      ...protectCapture(persistence, () => {
+        captureFailed = true;
+      }),
       readers,
       operation: async (actions) => {
         const target = await actions.read("positionTarget", requested);
@@ -121,7 +141,7 @@ export async function moveCardWithActions(
       },
     }),
   ).catch((error: unknown) => {
-    if (dispatchedError && error === dispatchedError)
+    if (!captureFailed && dispatchedError && error === dispatchedError)
       throw Error("Card does not belong to the namespace.", { cause: error });
     throw error;
   });
@@ -134,18 +154,21 @@ export async function editCardWithActions(
     readonly completeLocal?: (tx: Tx) => Promise<void>;
   },
 ): Promise<Target & { readonly updated: Updated; readonly group: ActionGroupResult }> {
-  const { db, context, card, content, recording, completeLocal } = options;
+  const { db, context, card, content, completeLocal } = options;
   const requested = ownCard(card);
   if (typeof content !== "string") throw Error("Invalid card content");
-  const runtime = prepareCliReferenceAction(context, recording, completeLocal);
+  const runtime = prepareCliReferenceAction(context, undefined, completeLocal);
   let resolved: Target | undefined;
   let updated: Updated | undefined;
   let dispatchedError: ValidationError | undefined;
-  const group = await runCliAction(db, runtime, (persistence) =>
+  let captureFailed = false;
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,
-      ...persistence,
+      ...protectCapture(persistence, () => {
+        captureFailed = true;
+      }),
       readers,
       operation: async (actions) => {
         resolved = await actions.read("cardTarget", requested);
@@ -163,6 +186,7 @@ export async function editCardWithActions(
   ).catch((error: unknown) => {
     if (
       dispatchedError &&
+      !captureFailed &&
       error === dispatchedError &&
       dispatchedError.message === "Inventory has no free slot there"
     )

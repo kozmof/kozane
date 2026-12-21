@@ -258,6 +258,36 @@ describe("card move", () => {
 
     expect(output).toContain("position: (220, 320)");
     expect(listedPositions(root)).toEqual([{ posX: 220, posY: 320 }]);
+    const history = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const card = history.prepare("SELECT id FROM card WHERE content='relative card'").get()!;
+      const move = history
+        .prepare("SELECT root_id,input FROM action WHERE kind='cards.updatePositions'")
+        .get()!;
+      expect(JSON.parse(String(move.input)).body).toEqual({
+        positions: [{ cardId: card.id, posX: 220, posY: 320 }],
+      });
+      const generated = history
+        .prepare("SELECT generated FROM action WHERE id=?")
+        .get(String(move.root_id))!;
+      expect(Object.values(JSON.parse(String(generated.generated)))).toEqual([
+        { type: "child-id", value: expect.any(String) },
+      ]);
+      expect(
+        history
+          .prepare("SELECT complete FROM action_effect_set WHERE id=?")
+          .get(String(move.root_id)),
+      ).toEqual({ complete: 1 });
+      expect(
+        history
+          .prepare(
+            "SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=?",
+          )
+          .get(String(move.root_id)),
+      ).toEqual({ state: "retained" });
+    } finally {
+      history.close();
+    }
   });
 
   it("moves only the specified axis", () => {

@@ -112,3 +112,8 @@ Remove optional recording arguments from CLI card layer and partition assignment
 Both operations require a bound action host. Preserve batch ownership, stacking,
 storage and timestamps. Capture validation errors retain their identity instead
 of becoming CLI namespace refusals.
+
+Remove optional recording arguments from CLI card position and text changes.
+Both helpers require a bound action host. Preserve concrete move coordinates,
+recorded edit clocks, inventory refits and atomic upload completion. Capture
+errors retain their identity instead of becoming CLI service refusals.

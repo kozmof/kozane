@@ -50,6 +50,8 @@ CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.
 CLI card layer and partition assignment now require a host and accept no recording
 argument.
+CLI card position and text changes now require a host and accept no recording
+argument.
 Their portable and HTTP tests and native claim, directory and recovery fixtures
 use production enrollment and capture. Standalone inventory repair remains for
 CL-03.

@@ -150,6 +150,37 @@ describe("inventory service CLI integration", () => {
     expect(added).toMatchObject([
       { owner_kind: "effect-set", state: "retained", manifest: '{"version":1,"entries":[]}' },
     ]);
+    const history = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const edits = history
+        .prepare("SELECT root_id,input FROM action WHERE kind='cards.update' ORDER BY seq")
+        .all();
+      expect(edits).toHaveLength(2);
+      expect(edits.map((entry) => JSON.parse(String(entry.input)).body.content)).toEqual([
+        long,
+        "  " + long + "  ",
+      ]);
+      for (const [index, edit] of edits.entries()) {
+        const generated = history
+          .prepare("SELECT generated FROM action WHERE id=?")
+          .get(String(edit.root_id))!;
+        const clocks = (
+          Object.values(JSON.parse(String(generated.generated))) as {
+            type: string;
+            value: number;
+          }[]
+        ).filter((binding) => binding.type === "clock");
+        expect(clocks).toHaveLength(1);
+        if (index === 0) expect(clocks[0].value).toBe(saved.updated_at);
+        expect(
+          history
+            .prepare("SELECT complete FROM action_effect_set WHERE id=?")
+            .get(String(edit.root_id)),
+        ).toEqual({ complete: 1 });
+      }
+    } finally {
+      history.close();
+    }
   }, 30000);
 
   it("creates renames stores takes repairs and deletes through short IDs", () => {

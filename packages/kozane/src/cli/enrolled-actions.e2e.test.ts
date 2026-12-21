@@ -27,7 +27,8 @@ import { seedNamespaceWithActions } from "./lib/namespace-seed-action.js";
 import { changeNamespaceWithActions, deleteNamespaceWithActions } from "./lib/namespace-action.js";
 import { changeStructureWithActions } from "./lib/structure-action.js";
 import { assignCardsWithActions } from "./lib/card-assignment-action.js";
-import { moveCardWithActions } from "./lib/card-change-action.js";
+import { moveCardWithActions, editCardWithActions } from "./lib/card-change-action.js";
+import { completeImageUploadsInTx } from "../db/api/image-upload.js";
 import { createCardWithActions } from "./lib/card-create-action.js";
 import { createCardBatchWithActions } from "./lib/card-batch-action.js";
 import { moveCardsWithActions } from "./lib/card-namespace-action.js";
@@ -684,6 +685,148 @@ it.each(["layer", "partition"] as const)(
         target: "missing",
       }),
     ).rejects.toThrow("Managed service writes require workspace enrollment");
+    expect(await state(f.db)).toEqual(before);
+  },
+);
+
+it("captures CLI card moves and text edits with bound clocks and durable no-ops", async () => {
+  const f = await fixture();
+  await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const card = await createCardWithActions({
+    db: f.db,
+    context,
+    content: "Original",
+    x: 120,
+    y: 340,
+  });
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('orphan','local/card-change','workspace_relative',9223372036854775807)`,
+  );
+  const local = await rows(
+    f.db,
+    sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+  );
+  const timestamps = await rows(
+    f.db,
+    sql`SELECT CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card WHERE id=${card.id}`,
+  );
+  const limits = createServiceContext({ canvasWidth: 800, canvasHeight: 600 });
+  const moved = await moveCardWithActions({
+    db: f.db,
+    context: limits,
+    card: card.id,
+    x: "current+100",
+    y: "current-20",
+  });
+  expect(moved.position).toEqual({ posX: 220, posY: 320 });
+  const clamped = await moveCardWithActions({
+    db: f.db,
+    context: limits,
+    card: card.id,
+    x: 9999,
+    y: -10,
+  });
+  expect(clamped.position).toEqual({ posX: 800, posY: 0 });
+  const moveNoop = await moveCardWithActions({ db: f.db, context: limits, card: card.id, x: 800 });
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card WHERE id=${card.id}`,
+    ),
+  ).toEqual(timestamps);
+  const edited = await editCardWithActions({
+    db: f.db,
+    context,
+    card: card.id,
+    content: "  Revised  ",
+  });
+  expect(edited.updated.content).toBe("Revised");
+  const stamp = Object.values(edited.group.generated).find(
+    (binding) => binding.type === "clock",
+  )!.value;
+  const editNoop = await editCardWithActions({
+    db: f.db,
+    context,
+    card: card.id,
+    content: " Revised ",
+  });
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT content,pos_x,pos_y,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card WHERE id=${card.id}`,
+    ),
+  ).toEqual([["Revised", 800, 0, timestamps[0][0], String(stamp)]]);
+  for (const group of [moved.group, clamped.group, moveNoop.group])
+    expect(Object.values(group.generated)).toEqual([
+      { type: "child-id", value: group.executions[1].id },
+    ]);
+  for (const group of [edited.group, editNoop.group]) {
+    expect(Object.values(group.generated)).toHaveLength(2);
+    expect(
+      Object.values(group.generated).filter((binding) => binding.type === "clock"),
+    ).toHaveLength(1);
+  }
+  for (const group of [moved.group, clamped.group, moveNoop.group, edited.group, editNoop.group]) {
+    expect(group.executions).toHaveLength(2);
+    expect((await readActionHistoryRoot(f.db, group.invocation.id))!.root.input).toEqual(
+      group.invocation.input,
+    );
+    expect(await manifest(f.db, group.invocation.id)).toEqual({ version: 1, entries: [] });
+  }
+  expect(
+    await rows(f.db, sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`),
+  ).toEqual(local);
+});
+
+it("rolls back CLI image edits with local completion and retains image history after retry", async () => {
+  const f = await fixture();
+  await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const card = await createCardWithActions({ db: f.db, context, content: "Original" });
+  const image = await upload(f),
+    before = await state(f.db),
+    failure = Error("Edit completion refused");
+  const completeLocal = vi.fn(async () => {
+    throw failure;
+  });
+  await expect(
+    editCardWithActions({
+      db: f.db,
+      context,
+      card: card.id,
+      content: image.content,
+      completeLocal,
+    }),
+  ).rejects.toBe(failure);
+  expect(completeLocal).toHaveBeenCalledTimes(1);
+  expect(await state(f.db)).toEqual(before);
+  expect(await fs.readFile(image.path)).toEqual(imageBytes);
+  const edited = await editCardWithActions({
+    db: f.db,
+    context,
+    card: card.id,
+    content: image.content,
+    completeLocal: completeImageUploadsInTx,
+  });
+  expect(await rows(f.db, sql`SELECT state FROM local_image_upload`)).toEqual([["completed"]]);
+  expect(
+    (await manifest(f.db, edited.group.invocation.id)).entries.map((entry) => entry.name),
+  ).toEqual([`.kozane/assets/images/${image.filename}`]);
+  expect(await fs.readFile(image.path)).toEqual(imageBytes);
+});
+
+it.each(["move", "edit"] as const)(
+  "refuses unenrolled CLI card %s before references or local completion",
+  async (mode) => {
+    const f = await fixture(false),
+      before = await state(f.db),
+      completeLocal = vi.fn(async () => {});
+    const options = { db: f.db, context, card: "missing" };
+    const attempt =
+      mode === "move"
+        ? moveCardWithActions({ ...options, x: 1 })
+        : editCardWithActions({ ...options, content: "Revised", completeLocal });
+    await expect(attempt).rejects.toThrow("Managed service writes require workspace enrollment");
+    expect(completeLocal).not.toHaveBeenCalled();
     expect(await state(f.db)).toEqual(before);
   },
 );
@@ -1585,6 +1728,12 @@ it("refuses a raw managed CLI write before a host is installed", async () => {
       target: "missing",
     }),
   ).rejects.toThrow("Managed CLI writes require an enrolled action host");
+  await expect(moveCardWithActions({ db: raw.db, context, card: "missing", x: 1 })).rejects.toThrow(
+    "Managed CLI writes require an enrolled action host",
+  );
+  await expect(
+    editCardWithActions({ db: raw.db, context, card: "missing", content: "Revised" }),
+  ).rejects.toThrow("Managed CLI writes require an enrolled action host");
   const local = { before: vi.fn(async () => {}), complete: vi.fn(async () => {}) };
   await expect(
     deleteNamespaceWithActions({ db: raw.db, context, target: "missing", local }),
@@ -1611,11 +1760,10 @@ it("refuses a CLI recording override without allocating identities or changing c
   const allocateId = vi.fn(() => "override-child");
   const enter = vi.fn(async () => {});
   await expect(
-    moveCardWithActions({
+    createCardWithActions({
       db: f.db,
       context,
-      card: "missing",
-      x: 1,
+      content: "Override",
       recording: {
         id: "explicit-cli",
         bindings: createActionBindings({

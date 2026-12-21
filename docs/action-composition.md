@@ -1621,21 +1621,37 @@ actual refit result. Changed text uses the recorded timestamp. Normalized text
 that matches the stored content preserves the existing timestamp exactly.
 Position changes allocate no clocks and preserve both shared timestamps.
 
-The helpers own request fields, context and capture hooks before entering the
-root. Replay uses recorded IDs, coordinates and clock bindings after references,
-defaults or current card state change. SQL, clock allocation, capture completion
-and deferred commit failures leave rows and history unchanged. Capture validation
-errors retain their own messages. Inventory refit refusals keep the existing CLI
-message and roll back the text change.
+The helpers own request fields and context before entering the root. They require
+a bound action host before reference reads and accept no recording argument.
+Managed workspaces require enrollment before shared writes or local completion.
+Replay uses recorded IDs, coordinates and clock bindings after references,
+defaults or current card state change. SQL, clock allocation, local completion,
+publication, capture-hook and commit failures leave shared rows, local metadata
+and history unchanged. Capture validation and SQL-shaped errors retain their
+identity after database error normalization. They are not translated into CLI
+ownership or inventory-full refusals. Inventory refit refusals keep the existing
+CLI message and roll back the text change.
 
-Native and Node WASM tests cover these paths and no-op capture. The fixed capture
-gate requires the portable suite in browser CI. Unenrolled workspaces use
-in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+Portable fixtures use production enrollment, durable capture and materialization
+verification. Native and Node WASM tests cover relative moves, bounds, untouched
+axes, recorded edit clocks, normalized no-ops, inventory refits, exact timestamps,
+owned inputs and replay into independent enrolled destinations. Clock failure
+uses an explicit portable action boundary with production capture. SQL probes
+run at child entry for card updates and inside local completion for upload writes.
+Both verify the intended refusal. The fixed capture gate requires the portable
+suite in browser CI. Managed enrolled workspaces use
+[production capture](action-stamping-production-routing.md).
 
 Text edits use the same host-local upload completion boundary as
 [card creation](#cli-card-creation). Upload completion commits with the shared
 edit and runs before capture publication. Replaying the recorded child leaves
 local upload bookkeeping unchanged.
+The six image-edit completion checks now use the production change fixture.
+Native-host checks verify concrete positions, bound clocks, durable no-ops,
+retained local evidence, host and enrollment refusal, and image-edit rollback
+with a successful retry. Fresh-process commands verify relative coordinates,
+bounds, text validation, refit output, normalized timestamps and durable move and
+edit history.
 
 ## CLI card namespace moves
 
