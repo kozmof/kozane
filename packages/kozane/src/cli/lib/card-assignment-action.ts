@@ -11,11 +11,7 @@ import { cardTable, partitionTable, layerTable } from "../../db/schema.js";
 import { ownCardReferences } from "./card-reference-input.js";
 import { resolveLayerRef } from "./layer-ref.js";
 import { findById, resolveShortId } from "./short-id.js";
-import {
-  runCliAction,
-  prepareCliReferenceAction,
-  type CliActionRecording,
-} from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
 
 type Request = { operation: "layer" | "partition"; cards: string[]; target: string };
 type Resolution = {
@@ -88,18 +84,34 @@ export async function assignCardsWithActions(options: {
   readonly operation: Request["operation"];
   readonly cards: readonly string[];
   readonly target: string;
-  readonly recording?: CliActionRecording;
 }): Promise<Resolution & { readonly group: ActionGroupResult }> {
-  const { db, context, recording } = options;
+  const { db, context } = options;
   const request = ownRequest(options);
-  const runtime = prepareCliReferenceAction(context, recording);
+  const runtime = prepareCliReferenceAction(context);
   let resolved: Resolution | undefined;
   let dispatchedError: ValidationError | undefined;
-  const group = await runCliAction(db, runtime, (persistence) =>
+  let captureFailed = false;
+  function protect<Args extends unknown[]>(hook: ((...args: Args) => Promise<void>) | undefined) {
+    return (
+      hook &&
+      (async (...args: Args) => {
+        try {
+          await hook(...args);
+        } catch (error) {
+          captureFailed = true;
+          throw error;
+        }
+      })
+    );
+  }
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,
       ...persistence,
+      enter: protect(persistence.enter),
+      leave: protect(persistence.leave),
+      complete: protect(persistence.complete),
       readers,
       operation: async (actions) => {
         resolved = await actions.read("assignmentTargets", request);
@@ -122,7 +134,7 @@ export async function assignCardsWithActions(options: {
     }),
   ).catch((error: unknown) => {
     // Translate the dispatched service failure after the root rolls back its latched error.
-    if (dispatchedError && error === dispatchedError)
+    if (!captureFailed && dispatchedError && error === dispatchedError)
       throw Error(
         request.operation === "layer"
           ? "Card and layer do not belong to the same namespace."

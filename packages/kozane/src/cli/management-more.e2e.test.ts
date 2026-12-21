@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 
 const cliEntry = resolve("packages/kozane/src/cli/index.ts");
 const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
@@ -145,6 +146,35 @@ describe("additional card lifecycle commands", () => {
     expect(tables.card.find((row: { content: string }) => row.content === "Foreign")).toMatchObject(
       before.card.find((row: { content: string }) => row.content === "Foreign"),
     );
+    const history = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const actions = history
+        .prepare("SELECT root_id,input FROM action WHERE kind='cards.setPartition'")
+        .all();
+      expect(actions).toHaveLength(1);
+      const assigned = actions[0];
+      const input = JSON.parse(String(assigned.input));
+      expect(input.body.partitionId).toBe(partition.id);
+      expect(input.body.cardIds).toEqual(
+        before.card
+          .filter((row: { content: string }) => row.content === "First" || row.content === "Second")
+          .map((row: { id: string }) => row.id),
+      );
+      expect(
+        history
+          .prepare("SELECT complete FROM action_effect_set WHERE id=?")
+          .get(String(assigned.root_id)),
+      ).toEqual({ complete: 1 });
+      expect(
+        history
+          .prepare(
+            "SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=?",
+          )
+          .get(String(assigned.root_id)),
+      ).toEqual({ state: "retained" });
+    } finally {
+      history.close();
+    }
   }, 30000);
 
   it("edits, re-partitions, moves between namespaces, and deletes cards by short ID", () => {

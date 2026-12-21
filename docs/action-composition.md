@@ -1582,14 +1582,28 @@ timestamps. Replay uses the recorded targets after names, defaults or short-ID
 ambiguity change.
 
 Scope, inventory transfer and assignment helpers share dense card-array copying
-in `cli/lib/card-reference-input.ts`. The helpers own references and hooks before
-boundary entry and reject sparse arrays, accessors and extra fields without
-invoking getters. SQL, capture completion and deferred commit failures roll back
-rows and history together. Service failures retain the existing CLI messages.
+in `cli/lib/card-reference-input.ts`. The assignment helper owns references and
+targets before boundary entry and rejects sparse arrays, accessors and extra
+fields without invoking getters. It requires a bound action host before reference reads and
+accepts no recording argument. Managed workspaces require enrollment before
+assignment. SQL, history publication, capture-hook and commit failures roll back
+shared rows, local metadata and history. Service failures retain the existing CLI
+messages. Capture errors retain their identity after database error normalization
+and are not translated into namespace refusals.
 
-Native and Node WASM tests cover these paths and no-op capture. The fixed capture
-gate requires the portable assignment suite in browser CI. Unenrolled workspaces
-use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+Portable fixtures use production enrollment, durable capture and materialization
+verification. Native and Node WASM tests cover reference resolution, exact-name
+priority, batch stacking, retained storage, glue, attachments, exact timestamps,
+no-op capture, owned inputs and replay into independent enrolled destinations.
+SQL fault probes run at child entry and verify the intended refusal. Capture
+validation and SQL-shaped errors at child entry and leave retain their identity.
+The fixed capture gate requires the portable assignment suite in browser CI.
+
+Native-host checks verify recorded targets and child bindings, batch stacking,
+stored cards, unchanged local evidence, durable no-ops and host and enrollment
+refusal. Fresh-process commands verify durable layer and partition assignment
+history and preserve foreign-namespace refusal messages. Managed enrolled
+workspaces use [production capture](action-stamping-production-routing.md).
 
 ## CLI card position and text changes
 

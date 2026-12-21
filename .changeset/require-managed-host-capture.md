@@ -107,3 +107,8 @@ Remove optional recording arguments from CLI layer creation, rename and deletion
 and partition creation and deletion. These operations require a bound action host.
 Preserve card reassignment and name-conflict messages. Capture failures retain
 their original errors instead of becoming duplicate-name errors.
+
+Remove optional recording arguments from CLI card layer and partition assignment.
+Both operations require a bound action host. Preserve batch ownership, stacking,
+storage and timestamps. Capture validation errors retain their identity instead
+of becoming CLI namespace refusals.

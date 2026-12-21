@@ -181,6 +181,33 @@ describe("layer CLI flow", () => {
     const moved = cli(root, "card", "layer", cardId, "Draft");
     expect(moved).toContain("Card moved to another layer.");
     expect(outputField(moved, "layer")).toBe("Draft");
+    const history = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const card = history
+        .prepare("SELECT id,layer_id FROM card WHERE content='Written on Base'")
+        .get()!;
+      const action = history
+        .prepare("SELECT root_id,input FROM action WHERE kind='cards.setLayer'")
+        .get()!;
+      expect(JSON.parse(String(action.input)).body).toEqual({
+        cardIds: [card.id],
+        layerId: card.layer_id,
+      });
+      expect(
+        history
+          .prepare("SELECT complete FROM action_effect_set WHERE id=?")
+          .get(String(action.root_id)),
+      ).toEqual({ complete: 1 });
+      expect(
+        history
+          .prepare(
+            "SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=?",
+          )
+          .get(String(action.root_id)),
+      ).toEqual({ state: "retained" });
+    } finally {
+      history.close();
+    }
 
     const list = cli(root, "layer", "list");
     expect(list).toMatch(/^\S+\s+0\s+0\s+Base \(default\)$/m);
