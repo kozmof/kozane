@@ -62,6 +62,10 @@ After `6aaf17f5`, the user confirmed that all CI checks passed in 35m 48s. The
 several complete passing runs to guide further changes. Parallel jobs can use
 more total CI minutes.
 
+The [action history performance report](action-history-performance.md) records
+local production-code measurements and a repeatable benchmark. Those operation
+timings do not establish the complete CI runtime.
+
 The recovery-staging gate has six independently scheduled suites containing the
 same 84 cases. Each case receives fresh databases, files and a copy of canonical
 source data prepared once per suite. Schema introspection reads all objects in

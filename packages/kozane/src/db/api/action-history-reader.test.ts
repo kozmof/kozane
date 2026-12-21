@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
+import { SQLiteAsyncDialect } from "drizzle-orm/sqlite-core";
 import {
   withReadTx,
   withTx,
@@ -13,6 +14,7 @@ import { createActionBindings } from "../../../../core/src/actions/bindings.js";
 import { runActionGroup } from "../../../../core/src/actions/execution.js";
 import {
   readActionHistoryRoot,
+  readActionHistoryRootsInTx,
   inspectActionHistoryOrigin,
   type ActionHistoryOriginExpectation,
 } from "../../../../core/src/actions/history-reader.js";
@@ -349,6 +351,64 @@ it("validates identity before opening a snapshot", async () => {
   await expect(readActionHistoryRoot(db, "bad\0id")).rejects.toThrow();
   expect(read).not.toHaveBeenCalled();
   expect(write).not.toHaveBeenCalled();
+});
+
+it("bulk reads exact roots and later sets in requested order without changing retained state", async () => {
+  const f = await fixture();
+  await f.db.run(sql`INSERT INTO sqlite_sequence(name,seq) VALUES('action',9007199254740992)`);
+  const first = await f.run({ capture: true });
+  await f.run({ later: { source: "rebase", original: first }, skipNoop: true });
+  const second = await f.run({ capture: true });
+  const ids = [second.invocation.id, "missing", first.invocation.id, second.invocation.id];
+  const expected: Awaited<ReturnType<typeof readActionHistoryRoot>>[] = [];
+  for (const id of ids) expected.push(await readActionHistoryRoot(f.db, id));
+  const before = await state(f.db);
+  await withReadTx(f.db, async (tx) => {
+    const actual = await readActionHistoryRootsInTx(tx, ids);
+    expect([...actual.keys()]).toEqual([...new Set(ids)]);
+    expect(ids.map((id) => actual.get(id))).toEqual(expected);
+    expect(actual.get(first.invocation.id)!.root.seq).toBe("9007199254740993");
+    await expect(
+      readActionHistoryRootsInTx(tx, [first.invocation.id, first.executions[1].id]),
+    ).rejects.toThrow("root ID");
+  });
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("bounds bulk parameters across chunks and rechecks live admission on every call", async () => {
+  const f = await fixture(),
+    first = await f.run();
+  const ids = [...Array.from({ length: 1000 }, (_, n) => `absent-${n}`), first.invocation.id];
+  const dialect = new SQLiteAsyncDialect();
+  await withTx(f.db, async (tx) => {
+    const reader = new Proxy(tx, {
+      get(target, property) {
+        if (property === "values")
+          return (query: Parameters<typeof tx.values>[0]) => {
+            if (typeof query !== "string")
+              expect(dialect.sqlToQuery(query.getSQL()).params.length).toBeLessThanOrEqual(2000);
+            return target.values(query);
+          };
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const actual = await readActionHistoryRootsInTx(reader, ids);
+    expect(actual.size).toBe(ids.length);
+    expect(actual.get("absent-0")).toBeNull();
+    expect(actual.get(first.invocation.id)).toEqual(
+      await readActionHistoryRoot(tx, first.invocation.id),
+    );
+    await tx.run(sql`UPDATE action_context SET mode='restore'`);
+    await expect(readActionHistoryRootsInTx(reader, ids)).rejects.toThrow("clear record context");
+    await tx.run(sql`UPDATE action_context SET mode='record'`);
+    await tx.run(
+      sql`INSERT INTO action_effect_set(id,root_id,source) VALUES('bulk-pending',${first.invocation.id},'rebase')`,
+    );
+    await expect(readActionHistoryRootsInTx(reader, ids)).rejects.toThrow(
+      "completed execution sets",
+    );
+  });
 });
 
 it.each(["restore", "migrate"])("refuses inspection in %s mode", async (mode) => {

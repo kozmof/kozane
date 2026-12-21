@@ -11,7 +11,7 @@ import {
   type ActionWorkspaceIdentity,
   requireWorkspaceRecoveryArchive,
 } from "./workspace-enrollment.js";
-import { readActionHistoryRoot, requireActionHistoryReadState } from "./history-reader.js";
+import { readActionHistoryRootsInTx, requireActionHistoryReadState } from "./history-reader.js";
 import {
   parseSharedRecoveryProjection,
   reconstructSharedRecoveryProjection,
@@ -133,11 +133,17 @@ async function read(tx: Tx | ReadTx, expected: ActionWorkspaceIdentity) {
         sql`SELECT root_id,effect_set_id,typeof(position),CAST(position AS TEXT) FROM action_workspace_selection ORDER BY position`,
       )
     : await tx.values(sql`SELECT id FROM action WHERE id=root_id ORDER BY seq`);
+  const rootIds = roots.map((row) => {
+    if (typeof row[0] !== "string")
+      throw new ActionWorkspaceEnrollmentError("Workspace materialization root is invalid");
+    return row[0];
+  });
+  const histories = await readActionHistoryRootsInTx(tx, rootIds);
   for (const [position, row] of roots.entries()) {
     const rootId = row[0];
     if (typeof rootId !== "string")
       throw new ActionWorkspaceEnrollmentError("Workspace materialization root is invalid");
-    const history = await readActionHistoryRoot(tx, rootId);
+    const history = histories.get(rootId);
     if (
       !history ||
       history.root.deviceId !== enrolled.deviceId ||

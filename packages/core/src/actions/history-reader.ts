@@ -2,6 +2,7 @@
 import { sql } from "drizzle-orm";
 import { withReadTx, type DB, type Tx, type ReadTx } from "../database.js";
 import { isDatabaseHandle } from "../database-handles.js";
+import { chunked, STATEMENT_PARAMS_MAX } from "../constants/limits.js";
 import { migrations } from "../generated/migrations.js";
 import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
 import { bindings, fields, id, integer, invocation, json } from "./recovery-action-data.js";
@@ -174,17 +175,100 @@ export async function requireActionHistoryReadState(tx: Tx | ReadTx): Promise<vo
     throw new ActionHistoryReadError("History inspection requires a clear record context");
 }
 async function readRoot(tx: Tx | ReadTx, rootId: string): Promise<ActionHistoryRoot | null> {
+  return (await readActionHistoryRootsInTx(tx, [rootId])).get(rootId)!;
+}
+
+/** Internal bulk read in one owning snapshot, with fresh admission on every call. */
+export async function readActionHistoryRootsInTx(
+  tx: Tx | ReadTx,
+  rootIds: readonly string[],
+): Promise<ReadonlyMap<string, ActionHistoryRoot | null>> {
+  const wanted = [...new Set(rootIds.map(id))];
   await requireActionHistoryReadState(tx);
-  const originals = await rows(
-    tx,
-    "action",
-    sql`WHERE root_id=${rootId} OR id=${rootId} ORDER BY seq`,
-  );
-  const storedSets = await rows(
-    tx,
-    "action_effect_set",
-    sql`WHERE root_id=${rootId} ORDER BY id COLLATE BINARY`,
-  );
+  const result = new Map<string, ActionHistoryRoot | null>();
+  const group = (records: readonly TaggedRow[], column: string) => {
+    const groups = new Map<string, TaggedRow[]>();
+    for (const record of records) {
+      const key = text(record, column);
+      const entries = groups.get(key) ?? [];
+      entries.push(record);
+      groups.set(key, entries);
+    }
+    return groups;
+  };
+  // Original IDs occur twice in the predicate. Bound both lists together.
+  for (const batch of chunked(wanted, { size: STATEMENT_PARAMS_MAX / 2 })) {
+    const ids = sql.join(
+      batch.map((value) => sql`${value}`),
+      sql`, `,
+    );
+    const originals = await rows(
+      tx,
+      "action",
+      sql`WHERE root_id IN (${ids}) OR id IN (${ids}) ORDER BY seq`,
+    );
+    const storedSets = await rows(
+      tx,
+      "action_effect_set",
+      sql`WHERE root_id IN (${ids}) ORDER BY id COLLATE BINARY`,
+    );
+    const originalsByRoot = new Map<string, TaggedRow[]>();
+    const requested = new Set(batch);
+    for (const record of originals) {
+      // A requested child must still reach the parser and be refused as a root.
+      for (const key of new Set([text(record, "root_id"), text(record, "id")])) {
+        if (!requested.has(key)) continue;
+        const entries = originalsByRoot.get(key) ?? [];
+        entries.push(record);
+        originalsByRoot.set(key, entries);
+      }
+    }
+    const setsByRoot = group(storedSets, "root_id");
+    const effects: TaggedRow[] = [],
+      executions: TaggedRow[] = [];
+    const setIds = storedSets.map((record) => text(record, "id"));
+    for (const sets of chunked(setIds, { size: STATEMENT_PARAMS_MAX })) {
+      const selected = sql.join(
+        sets.map((value) => sql`${value}`),
+        sql`, `,
+      );
+      for (const effect of await rows(
+        tx,
+        "action_effect",
+        sql`WHERE effect_set_id IN (${selected}) ORDER BY effect_set_id COLLATE BINARY,ord`,
+      ))
+        effects.push(effect);
+      for (const execution of await rows(
+        tx,
+        "action_execution",
+        sql`WHERE effect_set_id IN (${selected}) ORDER BY effect_set_id COLLATE BINARY,execution_ord`,
+      ))
+        executions.push(execution);
+    }
+    const effectsBySet = group(effects, "effect_set_id"),
+      executionsBySet = group(executions, "effect_set_id");
+    for (const rootId of batch)
+      result.set(
+        rootId,
+        parseRoot(
+          rootId,
+          originalsByRoot.get(rootId) ?? [],
+          setsByRoot.get(rootId) ?? [],
+          effectsBySet,
+          executionsBySet,
+        ),
+      );
+  }
+  return result;
+}
+
+function parseRoot(
+  rootId: string,
+  originals: readonly TaggedRow[],
+  storedSets: readonly TaggedRow[],
+  effectsBySet: ReadonlyMap<string, readonly TaggedRow[]>,
+  executionsBySet: ReadonlyMap<string, readonly TaggedRow[]>,
+): ActionHistoryRoot | null {
   if (!originals.length && !storedSets.length) return null;
   const first = originals[0],
     schema = migrations.at(-1)!;
@@ -238,31 +322,29 @@ async function readRoot(tx: Tx | ReadTx, rootId: string): Promise<ActionHistoryR
     if (count(row, "complete") !== 1 || !["origin", "rebase", "authoritative"].includes(source))
       throw new ActionHistoryReadError("History inspection requires completed execution sets");
     const effects = Object.freeze(
-      (await rows(tx, "action_effect", sql`WHERE effect_set_id=${setId} ORDER BY ord`)).map(
-        (row, ord) => {
-          if (text(row, "root_id") !== rootId || count(row, "ord") !== ord)
-            throw new ActionHistoryReadError(
-              "History effects differ from their root or consecutive order",
-            );
-          const effect = Object.freeze({
-            ord,
-            actionId: id(text(row, "action_id")),
-            // The execution ordinal is resolved below from the stored execution, never inferred from effect order.
-            table: text(row, "tbl"),
-            op: text(row, "op") as "I" | "U" | "D",
-            key: parseTaggedRow(data(row, "row_key")),
-            before:
-              nullableText(row, "before_image") === null
-                ? null
-                : parseTaggedRow(data(row, "before_image")),
-            after:
-              nullableText(row, "after_image") === null
-                ? null
-                : parseTaggedRow(data(row, "after_image")),
-          });
-          return effect;
-        },
-      ),
+      (effectsBySet.get(setId) ?? []).map((row, ord) => {
+        if (text(row, "root_id") !== rootId || count(row, "ord") !== ord)
+          throw new ActionHistoryReadError(
+            "History effects differ from their root or consecutive order",
+          );
+        const effect = Object.freeze({
+          ord,
+          actionId: id(text(row, "action_id")),
+          // The execution ordinal is resolved below from the stored execution, never inferred from effect order.
+          table: text(row, "tbl"),
+          op: text(row, "op") as "I" | "U" | "D",
+          key: parseTaggedRow(data(row, "row_key")),
+          before:
+            nullableText(row, "before_image") === null
+              ? null
+              : parseTaggedRow(data(row, "before_image")),
+          after:
+            nullableText(row, "after_image") === null
+              ? null
+              : parseTaggedRow(data(row, "after_image")),
+        });
+        return effect;
+      }),
     );
     // Only the first before-image of each touched key is inferred. This does not supply a complete baseline.
     const firstKeys = new Set<string>(),
@@ -275,9 +357,7 @@ async function readRoot(tx: Tx | ReadTx, rootId: string): Promise<ActionHistoryR
       }
     }
     createRowProjection(sharedRecoveryPlan.loadOrder, before).apply(effects);
-    const executions = (
-      await rows(tx, "action_execution", sql`WHERE effect_set_id=${setId} ORDER BY execution_ord`)
-    ).map((row) => ({
+    const executions = (executionsBySet.get(setId) ?? []).map((row) => ({
       id: text(row, "action_id"),
       parentId: nullableText(row, "parent_id"),
       kind: text(row, "kind"),

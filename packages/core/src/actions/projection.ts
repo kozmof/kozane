@@ -104,7 +104,7 @@ export function createRowProjection(
         }
       },
       apply(effects: readonly ProjectionEffect[]) {
-        const next = new Map([...state].map(([name, contents]) => [name, new Map(contents)]));
+        const next = new Map(state);
         let previous = -1;
         for (const effect of effects) {
           if (!Number.isSafeInteger(effect.ord) || effect.ord < 0 || effect.ord <= previous)
@@ -118,7 +118,13 @@ export function createRowProjection(
           )
             throw new ProjectionError(`Incomplete effect key: ${effect.table}`);
           const encodedKey = taggedRowKey(identity);
-          const contents = next.get(effect.table)!;
+          // Untouched tables can share immutable state. Copy a table once before writing,
+          // including when a later branch first changes a previously untouched table.
+          let contents = next.get(effect.table)!;
+          if (contents === state.get(effect.table)) {
+            contents = new Map(contents);
+            next.set(effect.table, contents);
+          }
           const current = contents.get(encodedKey);
           const before = effect.before === null ? null : row(effect.table, effect.before);
           const after = effect.after === null ? null : row(effect.table, effect.after);

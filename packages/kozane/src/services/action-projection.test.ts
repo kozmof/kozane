@@ -38,6 +38,24 @@ it("discards a partial group on a corrupt before image", () => {
   expect(baseline.rows("card")).toEqual([image("0")]);
 });
 
+it("keeps shared untouched tables independent across later branches and failed groups", () => {
+  const tables = [...schema, { ...schema[0], name: "other" }];
+  const baseline = createRowProjection(tables, [...initial, { table: "other", row: image("0") }]);
+  const first = baseline.apply([update(0, "0", "1")]);
+  const branch = first.apply([{ ...update(0, "0", "2"), table: "other" }]);
+  const sibling = first.apply([{ ...update(0, "0", "3"), table: "other" }]);
+  expect(branch.rows("other")).toEqual([image("2")]);
+  expect(sibling.rows("other")).toEqual([image("3")]);
+  expect(first.rows("other")).toEqual([image("0")]);
+  expect(baseline.rows("card")).toEqual([image("0")]);
+  expect(() =>
+    first.apply([{ ...update(0, "0", "4"), table: "other" }, update(1, "9", "5")]),
+  ).toThrow("Before image mismatch");
+  expect(first.rows("other")).toEqual([image("0")]);
+  expect(branch.rows("other")).toEqual([image("2")]);
+  expect(first.apply([]).rows("other")).toEqual([image("0")]);
+});
+
 it.each([
   { effects: [{ ...update(0, "0", "1"), ord: -1 }] },
   { effects: [{ ...update(0, "0", "1"), ord: 0.5 }] },
