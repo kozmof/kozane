@@ -202,7 +202,7 @@ afterEach(async () => {
   mainDatabase?.close();
   mainDatabase = undefined;
   for (const opened of validationDatabases.splice(0)) opened.close();
-  await fs.rm(root, { recursive: true, force: true });
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
 });
 it("publishes canonical per-run manifests after all eight expectations commit and preserves every source", async () => {
   const before = await catalog(),

@@ -64,6 +64,8 @@ it("rejects an entire reassignment result for missing or ambiguous stacking", ()
 
 it("accepts actual service results while cards are reassigned through layer and partition deletion", async () => {
   const { createTestDB } = await import("../../../../kozane/src/test-utils/db.js");
+  const { bindCapturedServiceFixture } =
+    await import("../../../../kozane/src/test-utils/service-action-capture.js");
   const { createServiceContext } = await import("../../../../kozane/src/services/context.js");
   const namespaces = await import("../../../../kozane/src/services/namespaces.js");
   const layers = await import("../../../../kozane/src/services/layers.js");
@@ -71,6 +73,7 @@ it("accepts actual service results while cards are reassigned through layer and 
   const cards = await import("../../../../kozane/src/services/cards.js");
   const { get } = await import("../../../../kozane/src/services/snapshot.js");
   const db = await createTestDB();
+  const history = bindCapturedServiceFixture(db);
   const context = createServiceContext();
   const namespace = await namespaces.create(db, context, { name: "Board" });
   expect(readNamespaceCreated(namespace)).toEqual(namespace);
@@ -111,4 +114,5 @@ it("accepts actual service results while cards are reassigned through layer and 
       partitionId: removedPartition.defaultPartitionId,
     }),
   ]);
-});
+  await history.verify();
+}, 30_000);

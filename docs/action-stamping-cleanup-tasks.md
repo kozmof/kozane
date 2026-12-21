@@ -1203,6 +1203,17 @@ until the final CI evidence is recorded.
   checks. The full production build and Node package verification also passed
   locally on Node 26.13.1. Full CI on both supported Node versions remains required.
 
+  Further CI failures exposed the remaining unenrolled structure-decoder and root
+  page-action fixtures. Both now use production capture and verify materialization.
+  Memory-seed checks checkpoint committed WAL frames before comparing database
+  bytes, so a deferred checkpoint cannot look like an application write. UUIDv7
+  ordering checks have individual 30-second budgets for their eight captured writes.
+  Run-archive payload fixture cleanup retries transient filesystem errors after
+  closing its databases. Focused V8 coverage passed 205 checks, including all 122
+  run-archive payload checks and all 31 image-installation checks. The separate
+  Node 27 worker exit was not reproduced on Node 26.13.1. Its original signal and
+  exit code are absent from the supplied excerpt, so its cause remains unclassified.
+
 Done when CL-01 through CL-09 have acceptance evidence and the PR materials
 describe the final implementation. Then continue with PR-02 and PR-03.
 

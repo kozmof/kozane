@@ -452,7 +452,7 @@ for (const kind of ["warp", "inventory"] as const) {
         : await records.inventory.getAllInventories({ db: f.db, namespaceId: namespace });
     expect(rows.map((row) => row.id)).toEqual(expected);
     await f.history!.verify();
-  });
+  }, 30_000);
   it(`ignores the removed recording option for ${kind} creation`, async () => {
     const f = await fixture(),
       options = { db: f.db, context: value, x: 1, y: 2 },

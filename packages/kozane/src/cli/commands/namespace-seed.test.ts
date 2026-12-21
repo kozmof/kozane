@@ -38,6 +38,18 @@ function shared(path: string) {
   }
 }
 
+function checkpointedBytes(path: string) {
+  const database = new DatabaseSync(path);
+  try {
+    database.exec("PRAGMA busy_timeout=5000");
+    expect(database.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()!.busy).toBe(0);
+  } finally {
+    database.close();
+  }
+  // Include committed WAL frames before comparing durable database contents.
+  return readFileSync(path);
+}
+
 it("initializes through a captured composition with one default namespace and its structure", async () => {
   const target = root(),
     seed = seeds.seedNamespaceWithActions;
@@ -81,7 +93,7 @@ it("seeds memory startup separately and cleans it before launch without changing
   const target = root();
   await init();
   const persistent = join(target, ".kozane", "kozane.db"),
-    before = readFileSync(persistent);
+    before = checkpointedBytes(persistent);
   vi.spyOn(workspace, "requireWorkspace").mockReturnValue({
     root: target,
     config: readConfig(target),
@@ -110,7 +122,9 @@ it("seeds memory startup separately and cleans it before launch without changing
     expect(
       (await readActionHistoryRoot(options.db, result.group.invocation.id))!.root.input,
     ).toEqual(result.group.invocation.input);
-    expect(readFileSync(persistent)).toEqual(before);
+    expect(checkpointedBytes(persistent).equals(before), "Workspace database bytes changed").toBe(
+      true,
+    );
     // Stop before server launch so this host test requires no running server or browser.
     throw ready;
   });
@@ -122,14 +136,16 @@ it("seeds memory startup separately and cleans it before launch without changing
   expect(spawn).not.toHaveBeenCalled();
   expect(existsSync(temporary!)).toBe(false);
   expect(existsSync(join(target, ".kozane", "server.json"))).toBe(false);
-  expect(readFileSync(persistent)).toEqual(before);
+  expect(checkpointedBytes(persistent).equals(before), "Workspace database bytes changed").toBe(
+    true,
+  );
 });
 
 it("cleans the temporary database and starts no server after seed failure", async () => {
   const target = root();
   await init();
   const persistent = join(target, ".kozane", "kozane.db"),
-    before = readFileSync(persistent);
+    before = checkpointedBytes(persistent);
   vi.spyOn(workspace, "requireWorkspace").mockReturnValue({
     root: target,
     config: readConfig(target),
@@ -147,5 +163,7 @@ it("cleans the temporary database and starts no server after seed failure", asyn
   expect(existsSync(temporary!)).toBe(false);
   expect(spawn).not.toHaveBeenCalled();
   expect(existsSync(join(target, ".kozane", "server.json"))).toBe(false);
-  expect(readFileSync(persistent)).toEqual(before);
+  expect(checkpointedBytes(persistent).equals(before), "Workspace database bytes changed").toBe(
+    true,
+  );
 });
