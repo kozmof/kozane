@@ -42,7 +42,8 @@ import { createWarpWithActions, createInventoryWithActions } from "./lib/resourc
 import { deleteWarpWithActions } from "./lib/warp-delete-action.js";
 import { changeInventoryWithActions } from "./lib/inventory-action.js";
 import { transferInventoryWithActions } from "./lib/inventory-transfer-action.js";
-import { glueCardsWithActions } from "./lib/card-glue-action.js";
+import { glueCardsWithActions, unglueCardsWithActions } from "./lib/card-glue-action.js";
+import { prepareCliReferenceAction, runCliAction } from "./lib/reference-action.js";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 const identity = { workspaceId: "workspace", deviceId: "device", epochId: "epoch" };
@@ -1625,6 +1626,140 @@ it("refuses unenrolled CLI batch creation before namespace reads", async () => {
   expect(await state(f.db)).toEqual(before);
 });
 
+it("captures additive CLI glue alignment, unglue and durable no-ops with retained evidence", async () => {
+  const f = await fixture();
+  await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const ids: string[] = [];
+  for (const [content, x, y] of [
+    ["First", 96, 48],
+    ["Second", 500, 400],
+    ["Third", 700, 600],
+    ["Fourth", 200, 300],
+  ] as const)
+    ids.push((await createCardWithActions({ db: f.db, context, content, x, y })).id);
+  await glueCardsWithActions({ db: f.db, context, cards: ids.slice(0, 2) });
+  await glueCardsWithActions({ db: f.db, context, cards: ids.slice(2) });
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('orphan','local/glue','workspace_relative',9223372036854775807)`,
+  );
+  const timestamps = await rows(
+      f.db,
+      sql`SELECT id,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+    ),
+    local = await rows(
+      f.db,
+      sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+    );
+  const glued = await glueCardsWithActions({
+    db: f.db,
+    context: createServiceContext({ canvasWidth: 800, canvasHeight: 600 }),
+    cards: [ids[1], ids[2], ids[0], ids[1]],
+    add: true,
+    layout: { defaultCardWidth: 210, defaultFontSize: 11.5 },
+  });
+  expect(glued.cardIds).toEqual(ids);
+  expect(glued.group.executions.map((entry) => entry.kind)).toEqual([
+    "system.compose",
+    "glues.create",
+    "cards.updatePositions",
+  ]);
+  expect(Object.values(glued.group.generated)).toHaveLength(3);
+  expect(Object.values(glued.group.generated)).toEqual(
+    expect.arrayContaining([
+      { type: "child-id", value: glued.group.executions[1].id },
+      { type: "child-id", value: glued.group.executions[2].id },
+      { type: "entity-id", value: glued.result.glueId },
+    ]),
+  );
+  expect(await rows(f.db, sql`SELECT id,pos_x,pos_y FROM card ORDER BY id`)).toEqual(
+    ids.map((id, index) => [id, 96, 48 + index * 96]),
+  );
+  expect(await rows(f.db, sql`SELECT glue_id,card_id FROM glue_rel ORDER BY card_id`)).toEqual(
+    ids.map((id) => [glued.result.glueId, id]),
+  );
+  const unglued = await unglueCardsWithActions({ db: f.db, context, cards: [ids[0]] });
+  expect(await rows(f.db, sql`SELECT card_id FROM glue_rel ORDER BY card_id`)).toEqual(
+    ids.slice(1).map((id) => [id]),
+  );
+  const removed = await unglueCardsWithActions({ db: f.db, context, cards: ids.slice(1) }),
+    noop = await unglueCardsWithActions({ db: f.db, context, cards: [ids[0]] });
+  expect(await rows(f.db, sql`SELECT id FROM glue`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT glue_id,card_id FROM glue_rel`)).toEqual([]);
+  for (const group of [unglued.group, removed.group, noop.group])
+    expect(Object.values(group.generated)).toEqual([
+      { type: "child-id", value: group.executions[1].id },
+    ]);
+  for (const group of [glued.group, unglued.group, removed.group, noop.group]) {
+    expect((await readActionHistoryRoot(f.db, group.invocation.id))!.root.input).toEqual(
+      group.invocation.input,
+    );
+    expect(await manifest(f.db, group.invocation.id)).toEqual({ version: 1, entries: [] });
+  }
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT id,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+    ),
+  ).toEqual(timestamps);
+  expect(
+    await rows(f.db, sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`),
+  ).toEqual(local);
+});
+
+it.each(["stored", "mixed glue", "mixed unglue"] as const)(
+  "retains CLI %s refusals before shared changes",
+  async (mode) => {
+    const f = await fixture();
+    await seedNamespaceWithActions({ db: f.db, name: "main" });
+    const first = await createCardWithActions({ db: f.db, context, content: "First" });
+    let second: string;
+    if (mode === "stored") {
+      second = (await createCardWithActions({ db: f.db, context, content: "Stored" })).id;
+      const { inventory } = await createInventoryWithActions({ db: f.db, context, x: 0, y: 0 });
+      await transferInventoryWithActions({
+        db: f.db,
+        context,
+        operation: "put",
+        inventory: inventory.id,
+        cards: [second],
+      });
+    } else {
+      const target = await changeNamespaceWithActions({
+        db: f.db,
+        context,
+        operation: "create",
+        name: "Other",
+      });
+      second = (
+        await createCardWithActions({ db: f.db, context, namespace: target.id, content: "Foreign" })
+      ).id;
+    }
+    const before = await state(f.db),
+      options = { db: f.db, context, cards: [first.id, second] };
+    await expect(
+      mode === "mixed unglue" ? unglueCardsWithActions(options) : glueCardsWithActions(options),
+    ).rejects.toThrow(
+      mode === "stored"
+        ? "Stored cards cannot be glued. Take them out of their inventory first."
+        : "Cards must belong to the same namespace.",
+    );
+    expect(await state(f.db)).toEqual(before);
+  },
+);
+
+it.each(["glue", "unglue"] as const)(
+  "refuses unenrolled CLI %s before references",
+  async (mode) => {
+    const f = await fixture(false),
+      before = await state(f.db),
+      options = { db: f.db, context, cards: ["missing"] };
+    await expect(
+      mode === "glue" ? glueCardsWithActions(options) : unglueCardsWithActions(options),
+    ).rejects.toThrow("Managed service writes require workspace enrollment");
+    expect(await state(f.db)).toEqual(before);
+  },
+);
+
 it("captures CLI namespace moves with exact structure names, storage release and retained evidence", async () => {
   const f = await fixture();
   await seedNamespaceWithActions({ db: f.db, name: "main" });
@@ -2225,6 +2360,12 @@ it("refuses a raw managed CLI write before a host is installed", async () => {
     editCardWithActions({ db: raw.db, context, card: "missing", content: "Revised" }),
   ).rejects.toThrow("Managed CLI writes require an enrolled action host");
   const local = { before: vi.fn(async () => {}), complete: vi.fn(async () => {}) };
+  await expect(glueCardsWithActions({ db: raw.db, context, cards: ["missing"] })).rejects.toThrow(
+    "Managed CLI writes require an enrolled action host",
+  );
+  await expect(unglueCardsWithActions({ db: raw.db, context, cards: ["missing"] })).rejects.toThrow(
+    "Managed CLI writes require an enrolled action host",
+  );
   await expect(
     moveCardsWithActions({ db: raw.db, context, cards: ["missing"], target: "missing" }),
   ).rejects.toThrow("Managed CLI writes require an enrolled action host");
@@ -2267,12 +2408,13 @@ it("refuses a CLI recording override without allocating identities or changing c
   const before = await state(f.db);
   const allocateId = vi.fn(() => "override-child");
   const enter = vi.fn(async () => {});
-  await expect(
-    glueCardsWithActions({
-      db: f.db,
-      context,
-      cards: ["missing"],
-      recording: {
+  const execute = vi.fn(async () => {
+    throw Error("Override executed");
+  });
+  expect(() =>
+    runCliAction(
+      f.db,
+      prepareCliReferenceAction(context, {
         id: "explicit-cli",
         bindings: createActionBindings({
           mode: "record",
@@ -2280,11 +2422,13 @@ it("refuses a CLI recording override without allocating identities or changing c
           now: () => 1,
         }),
         persistence: { enter, leave: vi.fn(async () => {}), complete: vi.fn(async () => {}) },
-      },
-    }),
-  ).rejects.toThrow("Managed CLI actions do not accept recording overrides");
+      }),
+      execute,
+    ),
+  ).toThrow("Managed CLI actions do not accept recording overrides");
   expect(allocateId).not.toHaveBeenCalled();
   expect(enter).not.toHaveBeenCalled();
+  expect(execute).not.toHaveBeenCalled();
   expect(await state(f.db)).toEqual(before);
 });
 

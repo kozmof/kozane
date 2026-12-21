@@ -939,6 +939,43 @@ until the final CI evidence is recorded.
   and nine native CLI checks, including the fresh-process namespace command.
   Type checking, lint and whitespace checks passed. Browser runtime checks and
   full CI remain required by CL-09.
+
+  The thirty-seventh batch removes `recording?` from CLI glue and unglue. Both
+  helpers require a host before reference reads. Their portable suite uses
+  production enrollment, durable capture and materialization verification.
+  It preserves replacement and additive membership, index order, deduplication,
+  orphan cleanup, pinned widths, bounds, concrete list positions, exact
+  timestamps, local attachments, owned inputs and durable no-op unglue.
+  Independent enrolled destinations replay recorded membership and positions
+  after groups, coordinates, defaults and prefixes change. Allocation refusal
+  checks use explicit portable compositions with production capture. Capture
+  validation and SQL-shaped errors retain their identity at child entry, child
+  leave and root completion instead of becoming CLI namespace or stored-card
+  refusals. Alignment checks target the second child after glue has changed.
+  SQL probes run at the relevant child entry. SQL, publication and commit
+  refusals roll back shared rows, local evidence and history before fresh
+  retries. The alignment timing probe installs a temporary trigger at glue
+  child entry and removes it before production capture validates child leave.
+  The shared fixture exposes a callback before leave for this cleanup and still
+  runs the production hooks. The 2,000-card check seeds groups before baseline
+  preparation, retains exact timestamps and allows 60 seconds for capture,
+  bounded aligned writes and materialization verification. Native checks verify
+  additive alignment, individual unglue, group removal, durable no-ops, timestamps,
+  local evidence, service refusals and host and enrollment refusal. Fresh-process
+  commands cover short IDs, alignment, additive merging, refusal messages,
+  concrete recorded positions and durable history. The native override check
+  uses the shared CLI preparation and execution boundary. Shared preparation
+  and legacy JSON replacement recording arguments and fallbacks remain open.
+
+  Evidence is in the [portable glue suite](../packages/kozane/src/cli/lib/card-glue-action.test.ts),
+  [production capture fixture](../packages/kozane/src/test-utils/service-action-capture.ts),
+  [native CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts),
+  [glue command checks](../packages/kozane/src/cli/card-glue.e2e.test.ts)
+  and [routing audit](../packages/kozane/src/action-production-routing.test.ts).
+  Validation for this batch passed with 77 source checks, 73 Node WASM checks
+  and thirteen native CLI checks, including fresh-process glue commands.
+  Type checking, lint and whitespace checks passed. Browser runtime checks and
+  full CI remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -983,6 +1020,7 @@ until the final CI evidence is recorded.
   suite and its filesystem image fixtures also use production enrollment and
   capture.
   The portable CLI card-namespace suite also uses production enrollment and capture.
+  The portable CLI glue suite also uses production enrollment and capture.
   The portable action suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.

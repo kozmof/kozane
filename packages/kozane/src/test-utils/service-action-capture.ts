@@ -56,6 +56,8 @@ export function bindCapturedServiceFixture(
       await activateActionWorkspaceBaseline(db, staged.request, readAsset);
     })());
   const after: { -readonly [K in keyof CompositionPersistence]: CompositionPersistence[K] } = {};
+  // Remove temporary handler probes before production capture validates the schema.
+  const before: { leave?: CompositionPersistence["leave"] } = {};
   const publication = { run: undefined as ((tx: Tx) => Promise<void>) | undefined };
   const groups: ActionGroupResult[] = [];
   let changes = 0;
@@ -76,6 +78,7 @@ export function bindCapturedServiceFixture(
         await after.enter?.(tx, entry);
       },
       leave: async (tx, id, parentId) => {
+        await before.leave?.(tx, id, parentId);
         await hooks.leave(tx, id, parentId);
         await after.leave?.(tx, id, parentId);
       },
@@ -109,6 +112,7 @@ export function bindCapturedServiceFixture(
   );
   return {
     initialize,
+    before,
     after,
     publication,
     groups,

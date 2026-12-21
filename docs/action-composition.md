@@ -1,9 +1,8 @@
 # Action composition
 
 Managed CLI and HTTP writes require enrollment and host capture. The host rejects
-caller-supplied recording overrides. Descriptions of unenrolled calls below apply
-to CLI wrappers still being migrated from low-level adapters without managed
-workspace file bindings. These fixtures retain optional recording arguments while
+caller-supplied recording overrides. Shared CLI preparation and the legacy JSON
+replacement helper retain optional recording arguments while
 [CL-02](action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths)
 continues. Portable integrations use the explicit `@kozane/core/actions` boundary.
 
@@ -1756,6 +1755,8 @@ reads. Managed workspaces use
 ## CLI glue and list alignment
 
 `kozane card glue` and `card unglue` use `cli/lib/card-glue-action.ts`.
+Both helpers require a bound action host before reference reads and accept no
+recording argument.
 The registered `glueTargets` reader resolves workspace-wide card references and
 the first card's namespace. Glue checks the selected namespaces before dispatch.
 With `--add`, it expands existing groups in workspace index order and removes
@@ -1774,16 +1775,42 @@ records `cards.updatePositions` at `["align"]` with concrete coordinates. Replay
 uses the recorded membership, group ID and positions after references, current
 groups or positions change. It does not repeat expansion or layout calculation.
 
-The helpers copy references, options, metrics, context and capture hooks before
-root entry. SQL, entity or alignment-ID allocation, capture completion and
-deferred commit failures roll back both children and their history. Position
+The helpers copy references, options, metrics and context before root entry.
+SQL, entity or alignment-ID allocation, capture completion and commit refusals
+roll back both children and their history. Position
 updates preserve exact card timestamps and local attachments. The existing
 2,000-card service limit also applies to expanded groups. Oversized requests
 refuse atomically, while aligned writes at the limit use bounded statements.
 
-Native and Node WASM tests cover these paths. The fixed capture gate includes
-the portable glue suite in browser CI. Unenrolled workspaces use in-memory groups.
-Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+The portable glue suite uses production enrollment, durable capture and
+materialization verification. It covers replacement and additive membership,
+deduplication, orphan cleanup, pinned widths, list bounds, exact timestamps,
+local attachments, owned inputs and durable no-op unglue. Replay uses independent
+enrolled destinations after groups, positions, defaults and prefixes change.
+It preserves recorded membership and positions without repeating layout.
+Validation and SQL-shaped capture errors retain their identity at child entry,
+child leave and root completion instead of becoming CLI namespace or stored-card
+refusals. Alignment checks target the second child after glue has changed.
+SQL probes run at the relevant child entry. SQL, publication and commit refusals
+roll back shared rows, local evidence and history before fresh retries.
+Allocation refusal checks use explicit portable compositions with production
+capture.
+
+The alignment timing probe installs a temporary trigger after glue child entry
+and removes it before production capture validates child leave. Alignment reads
+the positions changed by that trigger. The shared fixture exposes a callback
+before leave for this cleanup and still runs the production validation hooks.
+The 2,000-card check seeds its groups before baseline preparation and allows
+60 seconds for capture, aligned writes and materialization verification. The
+suite keeps its path in all three adapter gates.
+
+Native checks verify additive alignment, individual unglue, group removal,
+durable no-ops, timestamps, local evidence, service refusals and host and
+enrollment refusal. Fresh-process commands cover short IDs, alignment,
+additive merging, refusal messages, concrete recorded positions and durable
+history. Raw databases and unenrolled workspaces refuse these operations before
+reference reads. Managed workspaces use
+[production capture](action-stamping-production-routing.md).
 
 ## Verify composition
 

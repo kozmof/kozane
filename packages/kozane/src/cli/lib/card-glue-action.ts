@@ -5,6 +5,7 @@ import {
   composeActionsV3,
   defineCompositionReader,
   type ActionGroupResult,
+  type CompositionPersistence,
 } from "@kozane/core/actions";
 import type { DB, ServiceContext } from "../../db/database.js";
 import type { createInTx } from "../../services/glues.js";
@@ -14,11 +15,7 @@ import { estimateCardHeight } from "../../lib/warp-list.js";
 import { ownCardReferences } from "./card-reference-input.js";
 import { resolveCardGroup, loadCards } from "./card-refs.js";
 import { findById } from "./short-id.js";
-import {
-  runCliAction,
-  prepareCliReferenceAction,
-  type CliActionRecording,
-} from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
 import { GRID } from "./card-layout.js";
 
 type Layout = { defaultCardWidth: number; defaultFontSize: number };
@@ -28,9 +25,32 @@ type Options = {
   readonly db: DB;
   readonly context: ServiceContext;
   readonly cards: readonly string[];
-  readonly recording?: CliActionRecording;
 };
 type Glued = Awaited<ReturnType<typeof createInTx>>;
+
+function protectCapture(
+  persistence: CompositionPersistence,
+  onFailure: () => void,
+): CompositionPersistence {
+  function protect<Args extends unknown[]>(hook: ((...args: Args) => Promise<void>) | undefined) {
+    return (
+      hook &&
+      (async (...args: Args) => {
+        try {
+          await hook(...args);
+        } catch (cause) {
+          onFailure();
+          throw cause;
+        }
+      })
+    );
+  }
+  return {
+    enter: protect(persistence.enter),
+    leave: protect(persistence.leave),
+    complete: protect(persistence.complete),
+  };
+}
 
 function ownRequest(input: unknown): Request {
   const value = input as Request;
@@ -151,18 +171,21 @@ export async function glueCardsWithActions(
     readonly layout?: Layout;
   },
 ): Promise<Targets & { readonly result: Glued; readonly group: ActionGroupResult }> {
-  const { db, context, add = false, layout: requestedLayout, recording } = options;
+  const { db, context, add = false, layout: requestedLayout } = options;
   const request = ownRequest({ operation: "glue", cards: options.cards, add });
   const layout = ownLayout(requestedLayout);
-  const runtime = prepareCliReferenceAction(context, recording);
+  const runtime = prepareCliReferenceAction(context);
   let resolved: Targets | undefined,
     result: Glued | undefined,
     dispatchedError: ValidationError | undefined;
-  const group = await runCliAction(db, runtime, (persistence) =>
+  let captureFailed = false;
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,
-      ...persistence,
+      ...protectCapture(persistence, () => {
+        captureFailed = true;
+      }),
       readers,
       operation: async (actions) => {
         resolved = await actions.read("glueTargets", request);
@@ -190,7 +213,7 @@ export async function glueCardsWithActions(
       },
     }),
   ).catch((error: unknown) => {
-    if (dispatchedError && error === dispatchedError)
+    if (!captureFailed && dispatchedError && error === dispatchedError)
       throw Error(
         dispatchedError.message === "Stored cards cannot be glued"
           ? "Stored cards cannot be glued. Take them out of their inventory first."
@@ -205,15 +228,18 @@ export async function glueCardsWithActions(
 export async function unglueCardsWithActions(
   options: Options,
 ): Promise<Targets & { readonly group: ActionGroupResult }> {
-  const { db, context, recording } = options;
+  const { db, context } = options;
   const request = ownRequest({ operation: "unglue", cards: options.cards, add: false });
-  const runtime = prepareCliReferenceAction(context, recording);
+  const runtime = prepareCliReferenceAction(context);
   let resolved: Targets | undefined, dispatchedError: ValidationError | undefined;
-  const group = await runCliAction(db, runtime, (persistence) =>
+  let captureFailed = false;
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,
-      ...persistence,
+      ...protectCapture(persistence, () => {
+        captureFailed = true;
+      }),
       readers,
       operation: async (actions) => {
         resolved = await actions.read("glueTargets", request);
@@ -229,7 +255,7 @@ export async function unglueCardsWithActions(
       },
     }),
   ).catch((error: unknown) => {
-    if (dispatchedError && error === dispatchedError)
+    if (!captureFailed && dispatchedError && error === dispatchedError)
       throw Error("Cards must belong to the same namespace.", { cause: error });
     throw error;
   });

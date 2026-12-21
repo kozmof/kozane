@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 
 const cliEntry = resolve("packages/kozane/src/cli/index.ts");
 const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
@@ -76,6 +77,35 @@ describe("card glue CLI", () => {
     const unglued = JSON.parse(cli(root, "db", "export"));
     expect(unglued.tables.glue).toHaveLength(0);
     expect(unglued.tables.glue_rel).toHaveLength(0);
+    const history = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const actions = history
+        .prepare(
+          "SELECT root_id,kind,input FROM action WHERE kind IN ('glues.create','glues.remove') ORDER BY seq",
+        )
+        .all();
+      expect(actions.map((entry) => entry.kind)).toEqual(["glues.create", "glues.remove"]);
+      const firstId = unglued.tables.card.find(
+        (card: { content: string }) => card.content === "First",
+      ).id;
+      expect(JSON.parse(String(actions[1].input)).body.cardIds).toEqual([firstId]);
+      for (const entry of actions) {
+        expect(
+          history
+            .prepare("SELECT complete FROM action_effect_set WHERE id=?")
+            .get(String(entry.root_id))!.complete,
+        ).toBe(1);
+        expect(
+          history
+            .prepare(
+              "SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=?",
+            )
+            .get(String(entry.root_id))!.state,
+        ).toBe("retained");
+      }
+    } finally {
+      history.close();
+    }
   }, 30_000);
 
   it("aligns glued cards as a vertical list in argument order", () => {
@@ -104,6 +134,41 @@ describe("card glue CLI", () => {
       [96, 144],
       [96, 240],
     ]);
+    const history = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const aligned = history
+        .prepare("SELECT root_id,input FROM action WHERE kind='cards.updatePositions'")
+        .get()!;
+      const children = history
+        .prepare("SELECT kind FROM action WHERE root_id=? AND parent_id IS NOT NULL ORDER BY seq")
+        .all(String(aligned.root_id));
+      expect(children.map((entry) => entry.kind)).toEqual([
+        "glues.create",
+        "cards.updatePositions",
+      ]);
+      const cards = history.prepare("SELECT id,pos_x,pos_y FROM card ORDER BY id").all();
+      expect(JSON.parse(String(aligned.input)).body.positions).toEqual(
+        cards.map((card) => ({ cardId: card.id, posX: card.pos_x, posY: card.pos_y })),
+      );
+      const rootAction = history
+        .prepare("SELECT generated FROM action WHERE id=?")
+        .get(String(aligned.root_id))!;
+      const bindings = Object.values(JSON.parse(String(rootAction.generated))) as {
+        type: string;
+        value: unknown;
+      }[];
+      expect(bindings).toHaveLength(3);
+      expect(bindings.filter((binding) => binding.type === "child-id")).toHaveLength(2);
+      expect(bindings.filter((binding) => binding.type === "entity-id")).toHaveLength(1);
+      expect(bindings.filter((binding) => binding.type === "clock")).toEqual([]);
+      expect(
+        history
+          .prepare("SELECT complete FROM action_effect_set WHERE id=?")
+          .get(String(aligned.root_id))!.complete,
+      ).toBe(1);
+    } finally {
+      history.close();
+    }
   }, 30_000);
 
   it("adds cards while preserving and merging existing glue groups", () => {

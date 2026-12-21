@@ -142,3 +142,10 @@ names, versioned allocation bindings, storage and taskspace behavior, replay and
 CLI refusals. Capture errors retain their identity after adapter normalization
 instead of becoming source-namespace errors. Raw databases and unenrolled
 workspaces refuse namespace moves.
+
+Remove optional recording arguments from CLI glue and unglue. Both helpers
+require a bound action host before reference reads. Preserve additive expansion,
+member order, concrete list alignment, orphan cleanup and durable no-op unglue.
+Capture errors retain their identity after adapter normalization instead of
+becoming CLI namespace or stored-card refusals. Raw databases and unenrolled
+workspaces refuse glue and unglue.
