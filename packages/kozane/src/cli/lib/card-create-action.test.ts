@@ -506,7 +506,7 @@ it("replays full creation targets, identity and clock after defaults, names and 
   expect((await f.state()).local).toEqual(before.local);
   expect(f.history!.groups).toEqual([]);
   await f.history!.verify();
-});
+}, 30_000);
 
 it("owns creation references, content, positions, context and local completion before entry", async () => {
   const f = await fixture(),

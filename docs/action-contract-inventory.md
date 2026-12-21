@@ -73,10 +73,10 @@ handlers refer to `packages/core/src/actions`.
 | `namespaces.rename`          | 1             | namespaceId                    | `NamedInput`                   | syncable    | `namespaces.renameInTx`                                 |
 | `namespaces.remove`          | 1             | namespaceId                    | none                           | syncable    | `namespaces.removeInTx`                                 |
 | `namespaces.setDefault`      | 1             | namespaceId                    | none                           | syncable    | `namespaces.setDefaultInTx`                             |
-| `taskspaces.create`          | 1             | namespaceId                    | `{name, scopeId}`              | syncable    | `taskspaces.createInTx`                                 |
+| `taskspaces.create`          | 2             | namespaceId                    | `{name, scopeId}`              | syncable    | `taskspaces.createInTx`                                 |
 | `taskspaces.createExact`     | 7             | namespaceId                    | `TaskspaceExactCreateInput`    | syncable    | `taskspaces.createExactInTx`                            |
-| `taskspaces.rename`          | 1             | namespaceId, taskspaceId       | `NamedInput`                   | syncable    | `taskspaces.renameInTx`                                 |
-| `taskspaces.remove`          | 1             | namespaceId, taskspaceId       | none                           | syncable    | `taskspaces.removeInTx`                                 |
+| `taskspaces.rename`          | 2             | namespaceId, taskspaceId       | `NamedInput`                   | syncable    | `taskspaces.renameInTx`                                 |
+| `taskspaces.remove`          | 2             | namespaceId, taskspaceId       | none                           | syncable    | `taskspaces.removeInTx`                                 |
 | `taskspaces.prune`           | 5             | taskspaceId                    | none                           | syncable    | `taskspaces.pruneInTx`                                  |
 | `taskspaces.reattach`        | 6             | taskspaceId                    | `TaskspaceReattachInput`       | syncable    | `taskspaces.reattachInTx`                               |
 | `taskspaces.createFile`      | 1             | namespaceId, taskspaceId       | `{path}`                       | local-only  | Explicit host registration using `recoverFileOperation` |

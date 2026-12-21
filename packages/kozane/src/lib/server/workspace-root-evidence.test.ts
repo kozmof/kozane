@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { withReadTx } from "../../db/database.js";
 import { createTestDB } from "../../test-utils/db.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
 import { addNamespace } from "../../db/api/namespace.js";
 import { addTaskspace } from "../../db/api/taskspace.js";
 import {
@@ -191,6 +192,8 @@ it.each(
     createdAt: new Date(123000),
     intent: JSON.stringify({ operation: "remove", before, directory: identity.identity }),
   });
+  const history = bindCapturedServiceFixture(db);
+  await history.initialize();
   actual.rmSync(join(workspace, path), { recursive: true });
   actual.writeFileSync(
     join(alternate, path, TASKSPACE_MARKER_FILE),
@@ -249,6 +252,7 @@ it.each(
   expect((await recoverDirectoryOperation(db, alias, "pending", true)).status).toBe("confirmed");
   expect((await db.select().from(cardTable))[0].taskspaceId).toBeNull();
   expect(await db.select().from(taskspaceTable)).toEqual([]);
+  await history.verify();
   if (change === "replacement")
     expect(
       actual.readFileSync(join(root, "retained-newer-workspace", path, "notes.txt"), "utf8"),

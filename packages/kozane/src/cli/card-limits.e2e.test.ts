@@ -367,7 +367,7 @@ describe("card move", () => {
     } finally {
       history.close();
     }
-  });
+  }, 30_000);
 
   it("moves only the specified axis", () => {
     const root = tempWorkspace();

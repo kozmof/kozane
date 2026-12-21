@@ -72,12 +72,15 @@ it("requires exactly the taken cards and paired finite positions when supplied",
 });
 it("accepts real service results across stow, take, repositioning and inventory removal", async () => {
   const { createTestDB } = await import("../../../../kozane/src/test-utils/db.js");
+  const { bindCapturedServiceFixture } =
+    await import("../../../../kozane/src/test-utils/service-action-capture.js");
   const { createServiceContext } = await import("../../../../kozane/src/services/context.js");
   const namespaces = await import("../../../../kozane/src/services/namespaces.js");
   const inventories = await import("../../../../kozane/src/services/inventories.js");
   const cards = await import("../../../../kozane/src/services/cards.js");
   const { get } = await import("../../../../kozane/src/services/snapshot.js");
   const db = await createTestDB();
+  const history = bindCapturedServiceFixture(db);
   const context = createServiceContext({ canvasWidth: 400, canvasHeight: 400 });
   const namespace = await namespaces.create(db, context, { name: "Board" });
   const partitionId = (await get(db, context, namespace.id))!.snapshot.partitions[0].id;
@@ -120,4 +123,5 @@ it("accepts real service results across stow, take, repositioning and inventory 
   const removed = await inventories.remove(db, context, namespace.id, inventory.id);
   expect(readInventoryRemoved(removed)).toEqual({ releasedCardIds: [card.id] });
   expect((await get(db, context, namespace.id))!.snapshot.cards[0].inventory).toBeNull();
-});
+  await history.verify();
+}, 30_000);

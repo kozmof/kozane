@@ -32,13 +32,7 @@ afterEach(() => {
   vi.mocked(fs.lstatSync).mockImplementation(actual.lstatSync);
   actual.rmSync(root, { recursive: true, force: true });
 });
-const kinds = [
-  "file removal",
-  "file rename",
-  "directory removal",
-  "directory move",
-  "layout",
-] as const;
+const kinds = ["file removal", "file rename", "directory removal", "layout"] as const;
 for (const kind of kinds) {
   it.each([
     "parent replacement",
@@ -60,12 +54,9 @@ for (const kind of kinds) {
             targetPath: "parent/renamed",
           }
       : {
-          operation: kind === "layout" ? "layout" : kind === "directory move" ? "move" : "remove",
+          operation: kind === "layout" ? "layout" : "remove",
           before: {},
           directory: original.identity,
-          ...(kind === "directory move"
-            ? { name: "destination", targetPath: "parent/destination" }
-            : {}),
           ...(kind === "layout"
             ? { targetPath: "parent/destination", paths: ["parent/source", "parent/destination"] }
             : {}),
@@ -128,3 +119,30 @@ for (const kind of kinds) {
       );
   });
 }
+
+it("refuses the removed combined rename and directory move intent before filesystem inspection", () => {
+  const directory = directoryEvidence(root, "parent/destination", "task");
+  if (directory.state !== "owned") throw Error("Missing fixture identity");
+  vi.mocked(fs.lstatSync).mockClear();
+  expect(
+    inspectTaskspaceDirectoryOperation(
+      {
+        kind: "taskspace.directory",
+        version: 1,
+        taskspaceId: "task",
+        namespaceId: "namespace",
+        path: "parent/source",
+        pathKind: "workspace_relative",
+        intent: JSON.stringify({
+          operation: "move",
+          before: {},
+          directory: directory.identity,
+          name: "destination",
+          targetPath: "parent/destination",
+        }),
+      },
+      root,
+    ),
+  ).toBe("invalid-intent");
+  expect(fs.lstatSync).not.toHaveBeenCalled();
+});

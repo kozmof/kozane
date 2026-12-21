@@ -1189,6 +1189,18 @@ until the final CI evidence is recorded.
   around the final cleanup scope and remove claims about fixtures or adapters
   deleted by this work. Link final validation to the tested revision.
 
+  The first cleanup CI run found stale package recording assertions, unenrolled
+  decoder and directory-recovery fixtures, removed directory-move expectations
+  and incorrect first-version entries for shared taskspace actions. The follow-up
+  uses production capture in those fixtures and verifies their materialization.
+  It checks missing-host refusal before SQL, keeps absence-race checks for the
+  supported operations and explicitly rejects the removed combined move intent.
+  Six multi-step checks have individual 30-second budgets, and native recovery
+  fixture removal has bounded retries for transient filesystem errors.
+  Focused local V8 coverage passed 183 tests, including all 102 recovery run-asset
+  checks. The full production build and Node package verification also passed
+  locally on Node 26.13.1. Full CI on both supported Node versions remains required.
+
 Done when CL-01 through CL-09 have acceptance evidence and the PR materials
 describe the final implementation. Then continue with PR-02 and PR-03.
 

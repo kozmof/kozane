@@ -337,7 +337,7 @@ if (!process.execArgv.includes(flag)) {
       );
     }
   }
-  const { db: cardProbeDb, reads: recordingProbeReads } = createCardProbe("unenrolled");
+  const { db: cardProbeDb, reads: hostProbeReads } = createCardProbe("unenrolled");
   for (const [family, methods] of [
     ["Layer", ["create", "rename", "remove", "reorder"]],
     ["Partition", ["create", "rename", "remove"]],
@@ -446,14 +446,13 @@ if (!process.execArgv.includes(flag)) {
         method === "removeArea"
           ? []
           : [body]),
-        { id: "probe-root", bindings: undefined, persistence: {} },
       ];
       await assert.rejects(
         () => nodeServices[method](...args),
-        new RegExp(`${family} recording requires enter, leave and complete hooks`),
-        `Node ${family.toLowerCase()} adapter must require complete recording before SQL: ${method}`,
+        /Managed service writes require an enrolled action host/,
+        `Node ${family.toLowerCase()} adapter must require an enrolled host before SQL: ${method}`,
       );
-      assert.deepEqual(recordingProbeReads, [], "Incomplete recording must reject before SQL");
+      assert.deepEqual(hostProbeReads, [], "Missing action host must reject before SQL");
     }
   }
   assert.equal(

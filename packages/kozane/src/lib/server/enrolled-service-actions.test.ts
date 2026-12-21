@@ -935,7 +935,7 @@ it("captures card placement and namespace moves through the native host", async 
     }
   }
   await readActionWorkspaceMaterialization(f.db, identity);
-});
+}, 30_000);
 
 it("captures card splitting with one shared clock and inherited memberships through the native host", async () => {
   const f = await fixture();

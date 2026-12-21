@@ -319,11 +319,13 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   closeDatabases();
-  await fs.rm(root, { recursive: true, force: true });
+  // Retry transient ENOTEMPTY while removing native SQLite fixture files.
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
 });
 afterAll(async () => {
   closeDatabases();
-  if (pristineRoot) await fs.rm(pristineRoot, { recursive: true, force: true });
+  if (pristineRoot)
+    await fs.rm(pristineRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
 });
 it("commits protection before reads and preserves origin, superseded, skipped and local images through cleanup", async () => {
   const other = await openDb(`file:${join(root, "db.sqlite")}`),
