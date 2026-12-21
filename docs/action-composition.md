@@ -1470,6 +1470,8 @@ continues to require trusted image publication and remains for CL-03 consolidati
 ## CLI card creation
 
 `kozane card add` uses `cli/lib/card-create-action.ts` for its database step.
+The helper requires a bound action host before reference reads or local
+completion and accepts no recording argument.
 The registered `creationTargets` reader resolves the namespace, partition,
 layer and optional workspace scope inside the root transaction. It reuses the
 CLI reference helpers through a select-only capability. Defaults, exact layer
@@ -1484,22 +1486,33 @@ retain the new card ID and one clock value shared by `created_at` and
 `updated_at`. Replay bypasses reference lookup and reuses those allocations
 after defaults, layer names and printed prefixes change.
 
-Native and Node WASM tests cover exact timestamps on existing cards, retained
-storage, glue and local metadata, global scopes, owned inputs and hooks, and
-SQL, scope-membership, capture and deferred commit rollback. Failed ID or clock
-allocation, including SQL timestamp zero, leaves no partial card. Fresh retries
-use fresh bindings. The portable creation suite is required in browser CI.
+The portable creation suite uses production enrollment, durable capture and
+materialization verification. Native and Node WASM checks cover exact timestamps
+on existing cards, retained storage, glue and local metadata, global scopes and
+owned inputs. Replay uses an independent enrolled destination after defaults,
+layer names and prefixes change. Capture validation and SQL-shaped errors retain
+their identity at child entry, child leave and root completion. SQL,
+scope-membership, publication and commit refusals roll back shared rows and
+history. SQL probes run at child entry so they reach the intended write. Failed
+ID or clock allocation, including timestamp zero, uses the explicit portable
+action boundary with production capture and leaves no partial card. Fresh
+retries use fresh bindings. The suite keeps its path in all three adapter gates.
 
-Live card creation and text edits supply a trusted `completeLocal` callback
-through the shared CLI action setup. It completes referenced local image uploads
-in the same transaction before capture publication. The callback is owned before
-entry and stays outside the serialized child and replay. SQL, local completion,
-publication and commit failures roll back card changes and upload completion
-together. Other local timestamps and unrelated upload pins remain unchanged.
+Live card creation and text edits complete referenced local image uploads through
+the bound host in the same transaction before capture publication. An additional
+trusted `completeLocal` callback is owned before entry and stays outside the
+serialized child and replay. SQL, local completion, publication and commit
+failures roll back card changes and upload completion together. Upload SQL probes
+run inside local completion. Other local timestamps and unrelated upload pins
+remain unchanged. Replay leaves destination upload bookkeeping untouched.
 
-Unenrolled workspaces use in-memory groups. Image commands retain their existing
-upload and cleanup workflows around this database step, including upload
-completion before later deletion can remove image bytes. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+Raw databases and unenrolled workspaces refuse creation before reference reads
+or local completion. Native checks verify resolved targets, generated identities
+and clocks, durable history and retained local evidence. Fresh-process commands
+cover content limits, normalization, coordinates and image upload completion.
+Image commands retain their upload and cleanup workflows around the database
+step. Creation history retains image bytes after a later deletion through
+[production capture](action-stamping-production-routing.md).
 
 ## CLI batch card creation
 

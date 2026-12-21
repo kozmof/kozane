@@ -7,11 +7,7 @@ import {
 import type { DB, Tx, ServiceContext } from "../../db/database.js";
 import { resolvePartitionId, resolveLayerId, resolveScopeId } from "./card-refs.js";
 import { resolveNamespaceId } from "./namespace-selection.js";
-import {
-  runCliAction,
-  prepareCliReferenceAction,
-  type CliActionRecording,
-} from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
 
 export type CardCreationReferences = {
   namespace?: string;
@@ -60,19 +56,18 @@ export async function createCardWithActions(
     readonly content: string;
     readonly x?: number;
     readonly y?: number;
-    readonly recording?: CliActionRecording;
     /** Trusted host-local bookkeeping before capture publication, outside recorded replay. */
     readonly completeLocal?: (tx: Tx) => Promise<void>;
   },
 ): Promise<CardCreationTargets & { readonly id: string; readonly group: ActionGroupResult }> {
-  const { db, context, content, x = 0, y = 0, recording, completeLocal } = options;
+  const { db, context, content, x = 0, y = 0, completeLocal } = options;
   const references = ownCardCreationReferences(options);
   if (typeof content !== "string") throw Error("Invalid card content");
   if (![x, y].every((value) => typeof value === "number" && Number.isFinite(value)))
     throw Error("Invalid card position");
-  const runtime = prepareCliReferenceAction(context, recording, completeLocal);
+  const runtime = prepareCliReferenceAction(context, undefined, completeLocal);
   let resolved: CardCreationTargets | undefined, id: string | undefined;
-  const group = await runCliAction(db, runtime, (persistence) =>
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,

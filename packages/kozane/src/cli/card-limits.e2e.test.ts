@@ -84,7 +84,35 @@ describe("card add", () => {
     const root = tempWorkspace();
     cli(root, "init");
     configureUi(root, { contentMax: ARGV_SAFE_MAX });
-    expect(cli(root, "card", "add", "x".repeat(ARGV_SAFE_MAX))).toContain("Card added.");
+    const content = "x".repeat(ARGV_SAFE_MAX);
+    expect(cli(root, "card", "add", content)).toContain("Card added.");
+    const database = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const child = database
+        .prepare("SELECT root_id,input FROM action WHERE kind='cards.create'")
+        .get()!;
+      const input = JSON.parse(String(child.input));
+      expect(input.body.content).toBe(content);
+      const card = database.prepare("SELECT id,created_at,updated_at FROM card").get()!;
+      const rootAction = database
+        .prepare("SELECT generated FROM action WHERE id=?")
+        .get(String(child.root_id))!;
+      const bindings = Object.values(JSON.parse(String(rootAction.generated))) as {
+        type: string;
+        value: unknown;
+      }[];
+      expect(bindings).toHaveLength(3);
+      expect(bindings.find((binding) => binding.type === "entity-id")!.value).toBe(card.id);
+      expect(bindings.find((binding) => binding.type === "clock")!.value).toBe(card.created_at);
+      expect(card.updated_at).toBe(card.created_at);
+      expect(
+        database
+          .prepare("SELECT complete FROM action_effect_set WHERE id=?")
+          .get(String(child.root_id))!.complete,
+      ).toBe(1);
+    } finally {
+      database.close();
+    }
   });
 
   it("refuses text past the limit, in the same words the API uses", () => {
@@ -369,6 +397,19 @@ describe("card add --type image", () => {
       expect(
         database.prepare("SELECT state FROM local_image_upload WHERE filename=?").get(name)!.state,
       ).toBe("completed");
+      const child = database
+        .prepare("SELECT root_id,input FROM action WHERE kind='cards.create'")
+        .get()!;
+      expect(JSON.parse(String(child.input)).body.content).toBe(content);
+      const owner = database
+        .prepare(
+          "SELECT state,manifest FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=?",
+        )
+        .get(String(child.root_id))!;
+      expect(owner.state).toBe("retained");
+      expect(
+        JSON.parse(String(owner.manifest)).entries.map((entry: { name: string }) => entry.name),
+      ).toEqual([`.kozane/assets/images/${name}`]);
     } finally {
       database.close();
     }

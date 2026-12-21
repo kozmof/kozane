@@ -778,6 +778,92 @@ it("captures CLI card moves and text edits with bound clocks and durable no-ops"
   ).toEqual(local);
 });
 
+it("captures CLI card creation with resolved targets, generated identity and clock", async () => {
+  const f = await fixture();
+  const seeded = await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const layer = await changeStructureWithActions({
+    db: f.db,
+    context,
+    kind: "layer",
+    operation: "create",
+    name: "Review",
+  });
+  const partition = await changeStructureWithActions({
+    db: f.db,
+    context,
+    kind: "partition",
+    operation: "create",
+    name: "Archive",
+  });
+  const scoped = await createScopeWithActions({ db: f.db, context, name: "Alpha" });
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('orphan','local/create','workspace_relative',9223372036854775807)`,
+  );
+  const local = await rows(
+    f.db,
+    sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+  );
+  const result = await createCardWithActions({
+    db: f.db,
+    context: createServiceContext({ canvasWidth: 800, canvasHeight: 600 }),
+    namespace: seeded.namespace.id,
+    layer: "review",
+    partition: partition.targetId,
+    scope: scoped.id,
+    content: "  New  ",
+    x: 999.7,
+    y: -5,
+  });
+  expect(result).toMatchObject({
+    namespaceId: seeded.namespace.id,
+    partitionId: partition.targetId,
+    layerId: layer.targetId,
+    scopeId: scoped.id,
+  });
+  const generated = Object.values(result.group.generated),
+    clock = generated.find((binding) => binding.type === "clock")!.value;
+  expect(generated).toHaveLength(3);
+  expect(generated).toEqual(
+    expect.arrayContaining([
+      { type: "child-id", value: result.group.executions[1].id },
+      { type: "entity-id", value: result.id },
+      { type: "clock", value: clock },
+    ]),
+  );
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT id,partition_id,layer_id,content,pos_x,pos_y,created_at,updated_at FROM card`,
+    ),
+  ).toEqual([[result.id, partition.targetId, layer.targetId, "New", 800, 0, clock, clock]]);
+  expect(await rows(f.db, sql`SELECT scope_id,card_id FROM scope_rel`)).toEqual([
+    [scoped.id, result.id],
+  ]);
+  const recorded = (await readActionHistoryRoot(f.db, result.group.invocation.id))!;
+  expect(recorded.root.input).toEqual(result.group.invocation.input);
+  expect(await manifest(f.db, result.group.invocation.id)).toEqual({ version: 1, entries: [] });
+  expect(
+    await rows(f.db, sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`),
+  ).toEqual(local);
+});
+
+it("refuses unenrolled CLI card creation before references or local completion", async () => {
+  const f = await fixture(false),
+    before = await state(f.db),
+    completeLocal = vi.fn(async () => {});
+  await expect(
+    createCardWithActions({
+      db: f.db,
+      context,
+      namespace: "missing",
+      content: "New",
+      completeLocal,
+    }),
+  ).rejects.toThrow("Managed service writes require workspace enrollment");
+  expect(completeLocal).not.toHaveBeenCalled();
+  expect(await state(f.db)).toEqual(before);
+});
+
 it("rolls back CLI image edits with local completion and retains image history after retry", async () => {
   const f = await fixture();
   await seedNamespaceWithActions({ db: f.db, name: "main" });
@@ -1513,9 +1599,15 @@ it("rolls back a CLI completion failure with pending uploads and retries once wi
   ).rejects.toBe(failure);
   expect(await state(f.db)).toEqual(before);
   expect(await fs.readFile(image.path)).toEqual(imageBytes);
-  await createCardWithActions({ db: f.db, context, content: image.content });
+  const retry = await createCardWithActions({ db: f.db, context, content: image.content });
   expect(await rows(f.db, sql`SELECT state FROM local_image_upload`)).toEqual([["completed"]]);
   expect(await rows(f.db, sql`SELECT 1 FROM card`)).toHaveLength(1);
+  expect((await readActionHistoryRoot(f.db, retry.group.invocation.id))!.root.input).toEqual(
+    retry.group.invocation.input,
+  );
+  expect(
+    (await manifest(f.db, retry.group.invocation.id)).entries.map((entry) => entry.name),
+  ).toEqual([`.kozane/assets/images/${image.filename}`]);
 });
 
 it("retains unrelated local metadata while capturing version 6 reattachment and version 5 pruning", async () => {
@@ -1742,6 +1834,15 @@ it("refuses a raw managed CLI write before a host is installed", async () => {
   expect(local.complete).not.toHaveBeenCalled();
   const completeLocal = vi.fn(async () => {});
   await expect(
+    createCardWithActions({
+      db: raw.db,
+      context,
+      namespace: "missing",
+      content: "New",
+      completeLocal,
+    }),
+  ).rejects.toThrow("Managed CLI writes require an enrolled action host");
+  await expect(
     reattachTaskspaceWithActions({
       db: raw.db,
       context,
@@ -1760,10 +1861,10 @@ it("refuses a CLI recording override without allocating identities or changing c
   const allocateId = vi.fn(() => "override-child");
   const enter = vi.fn(async () => {});
   await expect(
-    createCardWithActions({
+    createCardBatchWithActions({
       db: f.db,
       context,
-      content: "Override",
+      contents: ["Override"],
       recording: {
         id: "explicit-cli",
         bindings: createActionBindings({

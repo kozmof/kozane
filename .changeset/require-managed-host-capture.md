@@ -117,3 +117,8 @@ Remove optional recording arguments from CLI card position and text changes.
 Both helpers require a bound action host. Preserve concrete move coordinates,
 recorded edit clocks, inventory refits and atomic upload completion. Capture
 errors retain their identity instead of becoming CLI service refusals.
+
+Remove the optional recording argument from CLI card creation. The helper
+requires a bound action host before reference reads or local completion. Preserve
+resolved targets, generated identities and clocks, replay, and atomic image
+upload completion. Raw databases and unenrolled workspaces refuse creation.

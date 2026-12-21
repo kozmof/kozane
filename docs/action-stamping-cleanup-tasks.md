@@ -799,6 +799,38 @@ until the final CI evidence is recorded.
   and thirteen native CLI checks, including fresh-process move and edit checks.
   Type checking, lint and whitespace checks passed. Browser runtime checks and
   full CI remain required by CL-09.
+
+  The thirty-third batch removes `recording?` from CLI card creation. The helper
+  requires a host before reference reads or local completion. Its portable suite
+  uses production enrollment, durable capture and materialization verification.
+  It preserves defaults, layer-name priority, short IDs, reference-error order,
+  global scopes, content validation, clamped positions, stacking, owned inputs,
+  exact existing timestamps and retained local evidence. Creation uses UUIDv7
+  root, child and card IDs and binds one clock shared by both timestamps.
+  Replay uses an independent enrolled destination after defaults, names and
+  prefixes change. Allocation and clock refusal checks use the explicit portable
+  action boundary with production capture. Capture validation and SQL-shaped
+  errors retain their identity at child entry, child leave and root completion.
+  SQL, scope-membership, local completion, publication and commit refusals roll
+  back shared rows, upload bookkeeping and history. SQL probes run at child
+  entry for shared inserts and inside local completion for upload writes.
+  Referenced image uploads complete through the host without an extra callback.
+  Replay leaves destination upload bookkeeping unchanged. Native checks verify
+  resolved targets, generated identities and clocks, retained local evidence,
+  host and enrollment refusal, and image completion rollback with fresh retry
+  and retained image history. Fresh-process commands cover content limits,
+  normalization, coordinates and retained text and image history. The native
+  override check uses the remaining CLI batch-creation boundary. Other CLI
+  recording arguments and shared preparation fallbacks remain open.
+
+  Evidence is in the [portable creation suite](../packages/kozane/src/cli/lib/card-create-action.test.ts),
+  [native CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts),
+  [card command checks](../packages/kozane/src/cli/card-limits.e2e.test.ts)
+  and [routing audit](../packages/kozane/src/action-production-routing.test.ts).
+  Validation for this batch passed with 61 source checks, 57 Node WASM checks
+  and sixteen native CLI checks, including fresh-process card creation checks.
+  Type checking, lint and whitespace checks passed. Browser runtime checks and
+  full CI remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -837,7 +869,8 @@ until the final CI evidence is recorded.
   The portable CLI structure-action suite also uses production enrollment and capture.
   The portable CLI card-assignment suite also uses production enrollment and capture.
   The portable CLI card-change suite and six image-edit completion checks also
-  use production enrollment and capture. The remaining CLI creation checks
+  use production enrollment and capture. The portable CLI card-creation suite
+  also uses production enrollment and capture. CLI batch creation and deletion
   still require migration.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
