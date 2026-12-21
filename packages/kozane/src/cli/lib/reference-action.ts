@@ -19,7 +19,7 @@ import {
 } from "@kozane/core/actions";
 import { migrations } from "@kozane/core/migrations";
 import { createServiceContext, type DB, type ServiceContext, type Tx } from "../../db/database.js";
-import { serviceActionHost, serviceWorkspaceFile } from "../../db/service-action-host.js";
+import { serviceActionHost } from "../../db/service-action-host.js";
 import { completeImageUploadsInTx } from "../../db/api/image-upload.js";
 
 export type CliActionRecording = {
@@ -41,7 +41,6 @@ const attempts = new WeakMap<
   CliActionBoundary,
   {
     readonly explicit: boolean;
-    readonly persistence: CompositionPersistence;
     readonly completeLocal?: (tx: Tx) => Promise<void>;
   }
 >();
@@ -52,7 +51,11 @@ export function runHostedCliAction(
   runtime: CliActionBoundary,
   execute: (persistence: CompositionPersistence) => Promise<ActionGroupResult>,
 ): Promise<ActionGroupResult> {
-  if (!serviceActionHost(db)) throw Error("Managed CLI writes require an enrolled action host");
+  const host = serviceActionHost(db);
+  if (!host) throw Error("Managed CLI writes require an enrolled action host");
+  const attempt = attempts.get(runtime);
+  if (!attempt) throw Error("CLI execution requires its prepared action runtime");
+  if (attempt.explicit) throw Error("Managed CLI actions do not accept recording overrides");
   const failures = new Set<unknown>();
   const retain =
     <Args extends unknown[]>(hook: (...args: Args) => Promise<void>) =>
@@ -64,13 +67,19 @@ export function runHostedCliAction(
         throw cause;
       }
     };
-  return runCliAction(db, runtime, (persistence) =>
-    execute({
-      enter: persistence.enter && retain(persistence.enter),
-      leave: persistence.leave && retain(persistence.leave),
-      complete: persistence.complete && retain(persistence.complete),
-    }),
-  ).catch((cause: unknown) => {
+  return host({
+    id: runtime.id,
+    execute: (persistence) =>
+      execute({
+        enter: retain(persistence.enter),
+        leave: retain(persistence.leave),
+        complete: retain(persistence.complete),
+      }),
+    completeLocal: async (tx) => {
+      await attempt.completeLocal?.(tx);
+      if (attempt.completeLocal !== completeImageUploadsInTx) await completeImageUploadsInTx(tx);
+    },
+  }).catch((cause: unknown) => {
     // Restore hook errors after adapters normalize SQL-shaped failures during rollback.
     const seen = new Set<unknown>();
     let current = cause;
@@ -81,30 +90,6 @@ export function runHostedCliAction(
       current = current.cause;
     }
     throw cause;
-  });
-}
-
-/** Execute one prepared root through the connection's host. */
-export function runCliAction(
-  db: DB,
-  runtime: CliActionBoundary,
-  execute: (persistence: CompositionPersistence) => Promise<ActionGroupResult>,
-): Promise<ActionGroupResult> {
-  const attempt = attempts.get(runtime);
-  if (!attempt) throw Error("CLI execution requires its prepared action runtime");
-  const host = serviceActionHost(db);
-  if (!host) {
-    if (serviceWorkspaceFile(db)) throw Error("Managed CLI writes require an enrolled action host");
-    return execute(attempt.persistence);
-  }
-  if (attempt.explicit) throw Error("Managed CLI actions do not accept recording overrides");
-  return host({
-    id: runtime.id,
-    execute,
-    completeLocal: async (tx) => {
-      await attempt.completeLocal?.(tx);
-      if (attempt.completeLocal !== completeImageUploadsInTx) await completeImageUploadsInTx(tx);
-    },
   });
 }
 
@@ -131,39 +116,33 @@ export function prepareCliReferenceAction(
   );
 }
 
-export function prepareCliReferenceActionV4(
-  context: ServiceContext,
-  recording?: CliActionRecording,
-): CliReferenceActionV4 {
-  return prepareCliAction(context, recording, undefined, () =>
+export function prepareCliReferenceActionV4(context: ServiceContext): CliReferenceActionV4 {
+  return prepareCliAction(context, undefined, undefined, () =>
     createServiceActionRegistryV4(localRecoveryHandlers()),
   );
 }
 
 export function prepareCliReferenceActionV5(
   context: ServiceContext,
-  recording?: CliActionRecording,
 ): Pick<CompositionOptionsV5<ServiceContext, CompositionReaders>, keyof CliReferenceAction> {
-  return prepareCliAction(context, recording, undefined, () =>
+  return prepareCliAction(context, undefined, undefined, () =>
     createServiceActionRegistryV5(localRecoveryHandlers()),
   );
 }
 
 export function prepareCliReferenceActionV6(
   context: ServiceContext,
-  recording?: CliActionRecording,
   completeLocal?: (tx: Tx) => Promise<void>,
 ): Pick<CompositionOptionsV6<ServiceContext, CompositionReaders>, keyof CliReferenceAction> {
-  return prepareCliAction(context, recording, completeLocal, () =>
+  return prepareCliAction(context, undefined, completeLocal, () =>
     createServiceActionRegistryV6(localRecoveryHandlers()),
   );
 }
 
 export function prepareCliReferenceActionV8(
   context: ServiceContext,
-  recording?: CliActionRecording,
 ): Pick<CompositionOptionsV8<ServiceContext, CompositionReaders>, keyof CliReferenceAction> {
-  return prepareCliAction(context, recording, undefined, () =>
+  return prepareCliAction(context, undefined, undefined, () =>
     createServiceActionRegistryV8(localRecoveryHandlers()),
   );
 }
@@ -215,7 +194,6 @@ function prepareCliAction<R>(
   attempts.set(runtime, {
     explicit: Boolean(recording),
     completeLocal,
-    persistence: { enter: runtime.enter, leave: runtime.leave, complete: runtime.complete },
   });
   return runtime;
 }

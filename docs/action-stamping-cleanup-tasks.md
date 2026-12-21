@@ -1008,6 +1008,37 @@ until the final CI evidence is recorded.
   Validation for this batch passed with 78 source checks, 74 Node WASM checks
   and twenty-nine native service checks. Type checking, lint and whitespace
   checks passed. Browser runtime checks and full CI remain required by CL-09.
+
+  The thirty-ninth batch consolidates shared CLI execution in
+  `runHostedCliAction`. It removes `runCliAction`, its unbound execution fallback
+  and the unused fallback persistence retained with prepared runtimes. The host
+  is resolved at execution time and owns capture and completion. Missing hosts,
+  copied runtimes and explicit recording overrides refuse execution before the
+  action callback. Capture errors retain their identity after adapter
+  normalization. Preparation for contracts 4, 5, 6 and 8 accepts no recording
+  argument. Contract 6 takes local completion as its second argument, and the
+  reattachment wrapper uses that signature. Prepared roots retain fresh UUIDv7
+  IDs, fresh providers and owned context. The reattachment suite checks shared
+  execution across contracts 3, 4, 5, 6 and 8 with production enrollment, durable
+  capture and materialization verification. It covers unbound refusal, late host
+  installation, copied-runtime refusal, owned completion, rollback of local SQL
+  after SQL-shaped completion errors and replay without local callbacks. The
+  legacy JSON suite retains its existing compatibility checks. Native checks
+  verify mixed contract roots, image handoff, local completion and rollback,
+  enrollment and override refusal, managed imports, the legacy replacement guard
+  and fresh-process startup. The routing audit no longer accepts `runCliAction`
+  as a captured application boundary. Version 3 preparation and the legacy JSON
+  helper still retain their recording arguments until that helper is removed.
+
+  Evidence is in [shared CLI preparation and execution](../packages/kozane/src/cli/lib/reference-action.ts),
+  the [portable reattachment and execution suite](../packages/kozane/src/cli/lib/taskspace-reattach-action.test.ts),
+  [legacy JSON checks](../packages/kozane/src/cli/lib/db-json/import-action.test.ts),
+  [native CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts),
+  [native import checks](../packages/kozane/src/cli/enrolled-import.e2e.test.ts)
+  and [routing audit](../packages/kozane/src/action-production-routing.test.ts).
+  Validation for this batch passed with 87 source checks, 83 Node WASM checks
+  and sixteen native CLI and import checks. Type checking, lint and whitespace
+  checks passed. Browser runtime checks and full CI remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy

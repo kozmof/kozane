@@ -43,7 +43,7 @@ import { deleteWarpWithActions } from "./lib/warp-delete-action.js";
 import { changeInventoryWithActions } from "./lib/inventory-action.js";
 import { transferInventoryWithActions } from "./lib/inventory-transfer-action.js";
 import { glueCardsWithActions, unglueCardsWithActions } from "./lib/card-glue-action.js";
-import { prepareCliReferenceAction, runCliAction } from "./lib/reference-action.js";
+import { prepareCliReferenceAction, runHostedCliAction } from "./lib/reference-action.js";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 const identity = { workspaceId: "workspace", deviceId: "device", epochId: "epoch" };
@@ -2412,7 +2412,7 @@ it("refuses a CLI recording override without allocating identities or changing c
     throw Error("Override executed");
   });
   expect(() =>
-    runCliAction(
+    runHostedCliAction(
       f.db,
       prepareCliReferenceAction(context, {
         id: "explicit-cli",

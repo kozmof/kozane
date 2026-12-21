@@ -1,8 +1,8 @@
 # Action composition
 
 Managed CLI and HTTP writes require enrollment and host capture. The host rejects
-caller-supplied recording overrides. Shared CLI preparation and the legacy JSON
-replacement helper retain optional recording arguments while
+caller-supplied recording overrides. Version 3 CLI preparation and the legacy
+JSON replacement helper retain optional recording arguments while
 [CL-02](action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths)
 continues. Portable integrations use the explicit `@kozane/core/actions` boundary.
 
@@ -1127,6 +1127,34 @@ persistent database. Fresh-process checks cover initialization and the resulting
 database status. Existing CLI output and temporary-database routing remain intact.
 Managed enrolled workspaces use
 [production capture](action-stamping-production-routing.md).
+
+## Shared CLI execution
+
+`cli/lib/reference-action.ts` executes prepared CLI roots through
+`runHostedCliAction`. It resolves the connection's host when execution starts
+and refuses an unbound connection before invoking the action callback. Only
+the runtime returned by preparation can execute. Copying that object does not
+copy its private callback ownership. The host supplies capture hooks and owns
+local completion and image upload completion. Capture errors retain their
+identity after adapter normalization.
+
+The old `runCliAction` entry point and its unbound execution fallback are removed.
+Preparation for contracts 4, 5, 6 and 8 accepts no recording argument. Contract 6
+takes its optional trusted local completion callback as the second argument.
+Fresh prepared roots retain UUIDv7 identities, fresh providers and owned context.
+Version 3 preparation still accepts recording for the legacy JSON replacement
+helper. Hosted execution refuses that override before action entry. Removing
+the legacy helper and the remaining version 3 argument stays open in CL-02 and
+CL-03. Portable integrations use `@kozane/core/actions` with trusted capture.
+
+The reattachment suite checks shared execution across contracts 3, 4, 5, 6 and 8
+with production enrollment, durable capture and materialization verification.
+It covers unbound refusal, late host installation, copied-runtime refusal,
+owned completion, rollback of local SQL after SQL-shaped completion errors and
+replay without local callbacks. Legacy JSON checks preserve its current
+compatibility behavior. Native checks cover mixed contract roots, upload
+completion, rollback, enrollment refusal, managed imports and fresh-process
+startup. The routing audit no longer accepts `runCliAction` as a captured boundary.
 
 ## CLI namespace creation and defaults
 

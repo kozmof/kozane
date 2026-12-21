@@ -53,7 +53,10 @@ CLI card namespace moves also require a host and accept no recording argument.
 CLI glue, additive glue, list alignment and unglue also require a host and accept
 no recording argument.
 Shared resource preparation now uses one host-only entry point and accepts no
-recording argument. Shared CLI preparation and legacy JSON replacement remain open.
+recording argument.
+Shared CLI execution now uses `runHostedCliAction` without an unbound fallback.
+Preparation for contracts 4, 5, 6 and 8 accepts no recording argument. Contract 3
+preparation and legacy JSON replacement remain open.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.
 CLI card layer and partition assignment now require a host and accept no recording

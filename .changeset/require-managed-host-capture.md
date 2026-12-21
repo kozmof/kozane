@@ -156,3 +156,9 @@ fallback. Resolve the host when the prepared operation executes. Preserve owned
 inputs and local callbacks, contract selection, domain conflict errors and
 capture-error identity. Portable integrations use `@kozane/core/actions` with
 trusted capture.
+
+Consolidate shared CLI execution in `runHostedCliAction` and remove `runCliAction`
+and its unbound fallback. Require the original prepared runtime and resolve its
+host at execution time. Remove recording arguments from preparation for contracts
+4, 5, 6 and 8. Contract 6 takes local completion as its second argument. Preserve
+owned completion, image upload handoff and capture-error identity.

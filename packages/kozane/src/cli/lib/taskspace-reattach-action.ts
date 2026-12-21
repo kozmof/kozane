@@ -15,7 +15,7 @@ export async function reattachTaskspaceWithActions(options: {
   if (typeof taskspaceId !== "string" || taskspaceId.length === 0)
     throw Error("Taskspace ID is required");
   const body = prepareInput(input);
-  const runtime = prepareCliReferenceActionV6(context, undefined, completeLocal);
+  const runtime = prepareCliReferenceActionV6(context, completeLocal);
   return runHostedCliAction(db, runtime, (persistence) =>
     runActionGroup({
       db,

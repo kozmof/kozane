@@ -18,6 +18,7 @@ import {
   ActionScopeRequiredError,
   readActionHistoryRoot,
   type ActionBindingMap,
+  type CompositionPersistence,
 } from "@kozane/core/actions";
 import {
   createServiceContext,
@@ -25,6 +26,7 @@ import {
   withReadTx,
   createDatabaseAdapter,
   type DatabaseHandle,
+  type Tx,
 } from "@kozane/core/database";
 import { taskspaces, type TaskspaceReattachInput } from "@kozane/core/services";
 import {
@@ -43,6 +45,14 @@ import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
 import { reattachTaskspaceWithActions } from "./taskspace-reattach-action.js";
+import {
+  prepareCliReferenceAction,
+  prepareCliReferenceActionV4,
+  prepareCliReferenceActionV5,
+  prepareCliReferenceActionV6,
+  prepareCliReferenceActionV8,
+  runHostedCliAction,
+} from "./reference-action.js";
 
 const value = createServiceContext(),
   stamp = 1700000000;
@@ -747,3 +757,157 @@ it("keeps public standalone reattachment shared-only", async () => {
   ).toEqual({ ok: true });
   expect(await f.local()).toEqual(before);
 });
+
+const sharedCliPreparations = [
+  { version: 3, prepare: prepareCliReferenceAction },
+  { version: 4, prepare: prepareCliReferenceActionV4 },
+  { version: 5, prepare: prepareCliReferenceActionV5 },
+  { version: 6, prepare: prepareCliReferenceActionV6 },
+  { version: 8, prepare: prepareCliReferenceActionV8 },
+] as const;
+for (const test of sharedCliPreparations) {
+  it(`shared CLI execution refuses an unbound contract ${test.version} before executing`, async () => {
+    const f = await fixture(false),
+      before = await f.state(),
+      runtime = test.prepare(value),
+      execute = vi.fn(async () => {
+        throw Error("Uncaptured execution");
+      });
+    expect(() => runHostedCliAction(f.db, runtime, execute)).toThrow(
+      "Managed CLI writes require an enrolled action host",
+    );
+    expect(execute).not.toHaveBeenCalled();
+    expect(await f.state()).toEqual(before);
+  });
+  it(`shared CLI execution captures contract ${test.version} with a host installed after preparation`, async () => {
+    const f = await fixture(false),
+      before = await f.state(),
+      context = { ...value },
+      runtime = test.prepare(context),
+      next = test.prepare(value);
+    context.canvasWidth = 1;
+    expect(runtime.value.canvasWidth).toBe(value.canvasWidth);
+    expect(Object.isFrozen(runtime)).toBe(true);
+    expect(runtime.id).not.toBe(next.id);
+    expect(runtime.bindings).not.toBe(next.bindings);
+    expect(await f.state()).toEqual(before);
+    const history = bindCapturedServiceFixture(f.db);
+    await history.initialize();
+    const group = await runHostedCliAction(f.db, runtime, (persistence: CompositionPersistence) =>
+      runActionGroup({
+        db: f.db,
+        ...runtime,
+        ...persistence,
+        invocation: {
+          id: runtime.id,
+          kind: "namespaces.rename",
+          contractVersion: test.version,
+          input: { args: { namespaceId: "n" }, body: { name: " Owned " } },
+        },
+        createContext: (actions, db) => ({ actions, db, value: runtime.value }),
+      }),
+    );
+    expect(group.invocation.contractVersion).toBe(test.version);
+    expect(Object.values(group.generated)).toEqual([]);
+    expect((await f.db.values(sql`SELECT name FROM namespace WHERE id='n'`))[0][0]).toBe("Owned");
+    expect((await readActionHistoryRoot(f.db, group.invocation.id))!.root.input).toEqual(
+      group.invocation.input,
+    );
+    await history.verify();
+  });
+}
+it("shared CLI execution refuses copied runtimes before invoking the action", async () => {
+  const f = await fixture(),
+    before = await f.state(),
+    runtime = prepareCliReferenceActionV6(value),
+    execute = vi.fn(async () => {
+      throw Error("Copied runtime executed");
+    });
+  expect(() => runHostedCliAction(f.db, { ...runtime }, execute)).toThrow(
+    "CLI execution requires its prepared action runtime",
+  );
+  expect(execute).not.toHaveBeenCalled();
+  expect(await f.state()).toEqual(before);
+});
+for (const version of [3, 6] as const) {
+  const prepare = (completeLocal: (tx: Tx) => Promise<void>) =>
+    version === 3
+      ? prepareCliReferenceAction(value, undefined, completeLocal)
+      : prepareCliReferenceActionV6(value, completeLocal);
+  it(`shared CLI execution owns contract ${version} completion and leaves it outside replay`, async () => {
+    const f = await fixture();
+    let completions = 0;
+    let completeLocal = async (tx: Tx) => {
+      completions++;
+      await tx.run(
+        sql`UPDATE taskspace_local SET path='local/completed' WHERE taskspace_id='target'`,
+      );
+    };
+    const runtime = prepare(completeLocal);
+    completeLocal = async () => {
+      throw Error("Changed completion");
+    };
+    const group = await runHostedCliAction(f.db, runtime, (persistence) =>
+      runActionGroup({
+        db: f.db,
+        ...runtime,
+        ...persistence,
+        invocation: {
+          id: runtime.id,
+          kind: "namespaces.rename",
+          contractVersion: version,
+          input: { args: { namespaceId: "n" }, body: { name: "Completed" } },
+        },
+        createContext: (actions, db) => ({ actions, db, value: runtime.value }),
+      }),
+    );
+    expect(completions).toBe(1);
+    expect(
+      (await f.db.values(sql`SELECT path FROM taskspace_local WHERE taskspace_id='target'`))[0][0],
+    ).toBe("local/completed");
+    const destination = await fixture(),
+      before = await destination.local();
+    await withActionReplayTransaction(destination.db, (session) =>
+      session.replay({
+        registry: runtime.registry,
+        schemaVersion: runtime.schemaVersion,
+        invocation: group.invocation,
+        bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
+        createContext: (actions, db) => ({ actions, db, value: runtime.value }),
+        ...destination.persistence("shared-cli-replay"),
+      }),
+    );
+    expect(await destination.local()).toEqual(before);
+    expect(completions).toBe(1);
+    await f.history!.verify();
+    await destination.history!.verify();
+  });
+  it(`shared CLI execution retains contract ${version} completion errors and rolls back local SQL`, async () => {
+    const f = await fixture(),
+      before = await f.state(),
+      failure = Object.assign(Error("Local unique refusal"), { code: "SQLITE_CONSTRAINT_UNIQUE" });
+    const runtime = prepare(async (tx) => {
+      await tx.run(
+        sql`UPDATE taskspace_local SET path='local/changed' WHERE taskspace_id='target'`,
+      );
+      throw failure;
+    });
+    await expect(
+      runHostedCliAction(f.db, runtime, (persistence) =>
+        runActionGroup({
+          db: f.db,
+          ...runtime,
+          ...persistence,
+          invocation: {
+            id: runtime.id,
+            kind: "namespaces.rename",
+            contractVersion: version,
+            input: { args: { namespaceId: "n" }, body: { name: "Refused" } },
+          },
+          createContext: (actions, db) => ({ actions, db, value: runtime.value }),
+        }),
+      ),
+    ).rejects.toBe(failure);
+    expect(await f.state()).toEqual(before);
+  });
+}
