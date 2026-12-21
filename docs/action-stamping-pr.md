@@ -49,8 +49,9 @@ explicit roles. Active guides have been reconciled with that distinction.
 
 ## Validation
 
-The user confirmed all CI checks passed after `d4e3dcff`, which follows the final
-P5 implementation at `d667b06b`. The
+The user confirmed all CI checks passed after `6aaf17f5` in 35m 48s. This
+checkpoint covers CL-01, CL-02, the CI fixes and the selected performance changes.
+The earlier phase 1–5 CI pass followed `d4e3dcff`. The
 [workflow](../.github/workflows/ci.yml) requires package checks and production
 audit, source coverage and merge checks on both Node matrix entries, Node WASM,
 browser capture and browser end-to-end tests. Earlier local checks covered
@@ -58,11 +59,11 @@ production interruption, codec compatibility, native capture, package contracts,
 types, lint and formatting. See the [verification guide](verification.md) for
 commands and artifact checks.
 
-This PR preparation changes documentation and a schema-range comment. All 44
-checks across the contract, production routing and filesystem audit suites passed
-locally for the checkpoint. The reported CI pass applies to the tested
-implementation revision. Elapsed CI time remains dependent on runners and the
-longest shard.
+Earlier PR preparation passed all 44 contract, production routing and filesystem
+audit checks locally. The latest reported CI pass applies to `6aaf17f5`.
+CL-03 through CL-08 remain open, and CL-09 requires final verification after that
+cleanup. The 15-minute CI target remains unmet. Per-job and queue timings from
+several complete runs are still needed for further performance work.
 
 ## Operational limits and follow-up
 

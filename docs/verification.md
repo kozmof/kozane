@@ -57,8 +57,10 @@ as CI artifacts.
 The target is at most 15 minutes from workflow start through all required checks.
 Confirm it with complete passing runs and include queue, setup and coverage merge
 time. Failed runs can stop tests early and do not establish the full runtime.
-The target remains unverified until CI supplies that evidence. Parallel jobs can
-use more total CI minutes.
+After `6aaf17f5`, the user confirmed that all CI checks passed in 35m 48s. The
+15-minute target remains unmet. Collect per-job execution and queue timings from
+several complete passing runs to guide further changes. Parallel jobs can use
+more total CI minutes.
 
 The recovery-staging gate has six independently scheduled suites containing the
 same 84 cases. Each case receives fresh databases, files and a copy of canonical

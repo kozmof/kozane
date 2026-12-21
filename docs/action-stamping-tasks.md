@@ -16,9 +16,13 @@ and maps every original open requirement to a task below.
 The [current cleanup plan](action-stamping-merge-plan.en.md) keeps migrations
 0020–0048 and the compatibility corpus unchanged. CL-06 removes intermediate-epoch
 support code. CL-07 keeps JSON formats 7–9 and 26 and removes readers for 10–25.
-The user will run full CI after implementation and focused local checks are
-complete. Keep CL-09 open until that evidence is recorded. The separate
-[CI time proposals](action-stamping-cleanup-tasks.md#ci-time-proposals) are optional.
+After `6aaf17f5`, the user confirmed that all CI checks passed in 35m 48s. This
+validates the current CL-01 and CL-02 checkpoint, including the CI fixes and
+performance changes. CL-03 through CL-08 remain open. Keep CL-09 open for final
+verification after the remaining cleanup is implemented.
+The selected [CI time improvements](action-stamping-cleanup-tasks.md#ci-time-proposals)
+CI-02 and CI-03 are implemented. The 15-minute target remains unmet, and the other
+proposals remain unselected.
 
 CL-02 implementation and focused checks are complete. Managed service and CLI
 writes require host capture, and preparation accepts no recording arguments.

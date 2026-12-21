@@ -16,9 +16,11 @@ removes support code for unreleased intermediate epochs. CL-07 removes JSON
 readers for formats 10–25 while retaining formats 7–9 and the current format 26.
 Keep the corpus append-only and leave its retention checker unchanged.
 
-Run focused local checks as each task changes behavior. The user will run full CI
-after cleanup implementation and local verification are complete. Keep CL-09 open
-until the final CI evidence is recorded.
+After `6aaf17f5`, the user confirmed that all CI checks passed in 35m 48s. This
+validates the current CL-01 and CL-02 checkpoint and the CI follow-up changes.
+Run focused local checks as each remaining task changes behavior, then rerun full
+CI after cleanup implementation and local verification are complete. Keep CL-09
+open until that final CI evidence is recorded.
 
 ## Remove compatibility and duplicate paths
 
@@ -1201,7 +1203,8 @@ until the final CI evidence is recorded.
   fixture removal has bounded retries for transient filesystem errors.
   Focused local V8 coverage passed 183 tests, including all 102 recovery run-asset
   checks. The full production build and Node package verification also passed
-  locally on Node 26.13.1. Full CI on both supported Node versions remains required.
+  locally on Node 26.13.1. Full CI on both supported Node versions was still pending
+  at that checkpoint.
 
   Further CI failures exposed the remaining unenrolled structure-decoder and root
   page-action fixtures. Both now use production capture and verify materialization.
@@ -1214,6 +1217,12 @@ until the final CI evidence is recorded.
   Node 27 worker exit was not reproduced on Node 26.13.1. Its original signal and
   exit code are absent from the supplied excerpt, so its cause remains unclassified.
 
+  After `6aaf17f5`, the user confirmed that all CI checks passed in 35m 48s,
+  including both Node configurations and the native, Node WASM, browser and package
+  gates. The earlier worker failure did not recur in this passing run. Its
+  original cause remains unclassified. This validates the current checkpoint.
+  CL-09 stays open for verification after CL-03 through CL-08 are complete.
+
 Done when CL-01 through CL-09 have acceptance evidence and the PR materials
 describe the final implementation. Then continue with PR-02 and PR-03.
 
@@ -1224,8 +1233,10 @@ belong to phases 6–9. Implement them with the sync work after the stamping PR.
 
 The user selected a 15-minute target for the complete CI run. The first batch
 implements CI-02 and CI-03, reduces repeated schema work and uses bounded
-parallelism inside the existing capture jobs. CI-01 still needs complete passing
-run timings and queue observations. CI-09 must verify the target in CI.
+parallelism inside the existing capture jobs. After `6aaf17f5`, the user confirmed
+that all CI checks passed in 35m 48s. The 15-minute target remains unmet. CI-01
+still needs per-job timings, queue and memory observations from several complete
+runs. CI-09 remains open for performance validation.
 The remaining proposals from [section 10 of the merge plan](action-stamping-merge-plan.en.md#10-ci-time-improvements)
 remain unselected. Keep both Node versions, merged coverage thresholds and the
 complete capture inventories.
@@ -1239,7 +1250,8 @@ complete capture inventories.
 - [x] CI-03 Balance 16 execution lanes across eight two-worker shards and run
       the longest estimated files first. Deterministic scheduling tests preserve
       the complete inventory and exercise an improved two-worker execution tail.
-      Full CI runtime remains to be measured under CI-09.
+      The first user-confirmed complete passing run after these changes took
+      35m 48s. Further runtime validation remains under CI-09.
 
   The first batch reduces current-schema introspection from 200 queries to five
   while retaining fresh live observations. It reuses bounded pure SQL
@@ -1250,7 +1262,8 @@ complete capture inventories.
   four forks. All 84 recovery cases passed with V8 coverage across the six new
   suites. Their combined local run took 15m 43s with two workers. CI can schedule
   those files across eight shards. These local measurements do not establish the full CI target.
-  Browser runtime and both CI Node versions remain required under CI-09.
+  The later user-confirmed CI pass covers browser runtime and both CI Node
+  versions. Its 35m 48s runtime exceeds the 15-minute target.
 
 - [ ] CI-04 Evaluate a smaller PR Node matrix. Record the coverage tradeoff and
       define pre-merge verification for both supported Node versions before adopting

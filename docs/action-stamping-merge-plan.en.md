@@ -1,6 +1,6 @@
 # action-stamping-and-sync: pre-merge cleanup plan
 
-Target branch: `action-stamping-and-sync` (as of 2026-12-20 08:20 JST; latest commit `b61768ae` on 2026-12-19; 324 commits ahead of main)
+Target branch: `action-stamping-and-sync`. Latest CI checkpoint is `6aaf17f5`, with all checks confirmed passing by the user in 35m 48s on 2026-12-21.
 
 Track cleanup progress in the [pre-PR cleanup checklist](action-stamping-cleanup-tasks.md).
 
@@ -25,6 +25,7 @@ Change log:
 - 2026-12-20 Decided to keep all corpus cohorts as they are. Added "10. CI time improvements"
 - 2026-12-20 Adopted the revised plan and aligned the task lists. Corrected the CI model to two workers and 16 scheduling slots. CI optimizations remain proposals
 - 2026-12-21 Completed CL-02 implementation and focused checks. Removed managed recording options and execution fallbacks, including the legacy application JSON replacement helper required by CL-03. Full CI remains in CL-09
+- 2026-12-21 Recorded the user-confirmed full CI pass after `6aaf17f5` in 35m 48s, covering CL-01, CL-02, CI fixes and the selected performance changes. Remaining cleanup and the 15-minute CI target stay open
 
 ## 1. Assumptions
 
@@ -59,7 +60,9 @@ Total: 27 done, 2 open (PR-02, PR-03).
 Cleanup status: CL-01 and CL-02 implementation and focused checks are complete.
 CL-03 through CL-09 remain open. CL-03's legacy JSON helper removal is complete.
 Continue with the remaining write entry points and repair consolidation in the
-[cleanup checklist](action-stamping-cleanup-tasks.md). Full CI remains in CL-09.
+[cleanup checklist](action-stamping-cleanup-tasks.md). All CI checks passed after
+`6aaf17f5` in 35m 48s, as confirmed by the user. CL-09 remains open for final
+verification after the remaining cleanup.
 
 - Guards became mandatory in P5-05.
 - Completed 12/12–12/13:
@@ -137,7 +140,7 @@ Follow the order in section 9.
 - HTTP error compatibility mappings (after confirming the current client does not depend on them)
 - Note this as a breaking change for `@kozane/client` in the release notes
 
-CL-01 is complete. The first batch removes the read-only page-data fallback and the status 400 overrides for duplicate layer and partition names. The second removes the combined rename endpoint, journal and recovery branches, obsolete rename wrappers and V1 local-only lifecycle declarations. Shared lifecycle handlers remain in versions 2–8 until consolidation. Current loaders supply explicit client metadata, and current clients recognize the conflict header and status 409. Standard HTTP status fallback and resource-specific error wording remain supported. Directory movement uses `kozane doctor --fix`. The UI changes labels only. The [cleanup checklist](action-stamping-cleanup-tasks.md) records acceptance evidence and the incomplete full native gate. Full CI remains required by CL-09.
+CL-01 is complete. The first batch removes the read-only page-data fallback and the status 400 overrides for duplicate layer and partition names. The second removes the combined rename endpoint, journal and recovery branches, obsolete rename wrappers and V1 local-only lifecycle declarations. Shared lifecycle handlers remain in versions 2–8 until consolidation. Current loaders supply explicit client metadata, and current clients recognize the conflict header and status 409. Standard HTTP status fallback and resource-specific error wording remain supported. Directory movement uses `kozane doctor --fix`. The UI changes labels only. The [cleanup checklist](action-stamping-cleanup-tasks.md) records acceptance evidence and the user-confirmed full CI pass after `6aaf17f5`. Final cleanup verification remains required by CL-09.
 
 ### 3.3 Keep migrations 0020–0048 and remove intermediate-schema support (decided not to squash)
 
@@ -325,8 +328,10 @@ Use the [cleanup checklist](action-stamping-cleanup-tasks.md) to record completi
 
 ### 9.3 Verification
 
-The user will run full CI after cleanup implementation and focused local checks
-are complete. Record the final CI evidence under CL-09 before closing that task.
+The user confirmed all CI checks passed after `6aaf17f5` in 35m 48s. This covers
+the current CL-01 and CL-02 checkpoint. Rerun full CI after the remaining cleanup
+implementation and focused local checks are complete. Record that final evidence
+under CL-09 before closing the task.
 
 - Rerun the full CI (native, both Node versions, Node WASM, browser capture and end-to-end, packages, coverage).
 - Redo the P4-08 checks: compatibility corpus, populated database upgrades, restoration constraints, corrupt images and interrupted activation.
@@ -345,9 +350,11 @@ are complete. Record the final CI evidence under CL-09 before closing that task.
 
 ## 10. CI time improvements
 
-The user selected a 15-minute target for all required checks. Reported timings from [the CI run](https://github.com/kozmof/kozane/actions/runs/50779490755) include a source shard at 49m 59s, WASM at 46m 43s and browser capture at 29m 43s. Some jobs failed early, so these durations underestimate a complete passing run. Confirm the target with complete runs, including queue and setup time.
+The user selected a 15-minute target for all required checks. After `6aaf17f5`, the user confirmed that all CI checks passed in 35m 48s. The target remains unmet. Collect per-job, queue and setup timings from several complete passing runs to identify the remaining critical path.
 
-Track the [CI time work](action-stamping-cleanup-tasks.md#ci-time-proposals) separately from CL-01 through CL-09. CI-02 and CI-03 are selected. The first batch also batches live schema introspection, reuses pure SQL normalization and the frozen canonical expectation, and uses four bounded WASM forks and two browser capture pages per job. The current Node matrix, job count and verification guarantees remain in force. The 15-minute target is not yet verified.
+Reported timings from the [earlier failed CI run](https://github.com/kozmof/kozane/actions/runs/50779490755) include a source shard at 49m 59s, WASM at 46m 43s and browser capture at 29m 43s. Some jobs stopped early, so those job durations do not establish a complete passing baseline.
+
+Track the [CI time work](action-stamping-cleanup-tasks.md#ci-time-proposals) separately from CL-01 through CL-09. CI-02 and CI-03 are implemented and covered by the passing checkpoint. The first batch also batches live schema introspection, reuses pure SQL normalization and the frozen canonical expectation, and uses four bounded WASM forks and two browser capture pages per job. The current Node matrix, job count and verification guarantees remain in force. CI-01 and CI-09 remain open for measurement and performance validation.
 
 ### 10.1 Investigate source-tests shard 1
 
