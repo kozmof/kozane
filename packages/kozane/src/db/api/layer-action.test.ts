@@ -14,6 +14,7 @@ import {
   withTx,
   withReadTx,
   type DatabaseHandle,
+  type Tx,
 } from "@kozane/core/database";
 import { migrations } from "@kozane/core/migrations";
 import { createTestDB } from "../../test-utils/db.js";
@@ -27,6 +28,7 @@ import {
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
 import { prepareLayerAction } from "../layer-actions.js";
+import { prepareHostedServiceAction } from "../service-actions.js";
 import * as service from "../../services/layers.js";
 
 const value = createServiceContext();
@@ -40,6 +42,26 @@ const cases = [
   {
     kind: "layers.reorder",
     input: { args: { namespaceId: "n" }, body: { layerIds: ["notes", "base", "draft"] } },
+  },
+] as const;
+const sharedPreparationCases = [
+  {
+    kind: "layers.create",
+    version: 3,
+    input: { args: { namespaceId: "n" }, body: { name: "Shared" } },
+  },
+  {
+    kind: "taskspaces.createExact",
+    version: 7,
+    input: { args: { namespaceId: "n" }, body: { name: "Exact shared", scopeId: null } },
+  },
+  {
+    kind: "cards.move",
+    version: 8,
+    input: {
+      args: { namespaceId: "n" },
+      body: { cardIds: ["moving-a"], targetNamespaceId: "other" },
+    },
   },
 ] as const;
 type Case = { kind: (typeof cases)[number]["kind"]; input: unknown };
@@ -525,3 +547,134 @@ it.each(cases)(
     await f.history!.verify();
   },
 );
+
+for (const test of sharedPreparationCases) {
+  it(`shared service preparation refuses unbound ${test.kind} before local callbacks`, async () => {
+    const f = await fixture(false),
+      before = await f.state(),
+      beforeLocal = vi.fn(async () => {}),
+      completeLocal = vi.fn(async () => {});
+    const execute = prepareHostedServiceAction({
+      db: f.db,
+      context: value,
+      kind: test.kind,
+      input: test.input,
+      beforeLocal,
+      completeLocal,
+    });
+    await expect(execute()).rejects.toThrow(
+      "Managed service writes require an enrolled action host",
+    );
+    expect(beforeLocal).not.toHaveBeenCalled();
+    expect(completeLocal).not.toHaveBeenCalled();
+    expect(await f.state()).toEqual(before);
+  });
+  it(`shared service preparation resolves a host installed later for ${test.kind} and owns inputs and callbacks`, async () => {
+    const f = await fixture(false),
+      before = await f.state(),
+      input = structuredClone(test.input),
+      context = { ...value },
+      order: string[] = [];
+    const options = {
+      db: f.db,
+      context,
+      kind: test.kind,
+      input,
+      beforeLocal: async (tx: Tx) => {
+        order.push("entry");
+        await tx.run(
+          sql`UPDATE taskspace_local SET path='local/prepared' WHERE taskspace_id='attached'`,
+        );
+      },
+      completeLocal: async (tx: Tx) => {
+        order.push("complete");
+        expect(
+          (
+            await tx.values(sql`SELECT path FROM taskspace_local WHERE taskspace_id='attached'`)
+          )[0][0],
+        ).toBe("local/prepared");
+        await tx.run(
+          sql`UPDATE taskspace_local SET path='local/completed' WHERE taskspace_id='attached'`,
+        );
+      },
+    };
+    const execute = prepareHostedServiceAction(options);
+    Object.assign(input.args, { namespaceId: "changed" });
+    Object.assign(input.body, { name: "Changed" });
+    Object.assign(context, { canvasWidth: 1, contentMax: 1 });
+    Object.assign(options, {
+      beforeLocal: async () => {
+        throw Error("Changed entry");
+      },
+      completeLocal: async () => {
+        throw Error("Changed completion");
+      },
+    });
+    expect(await f.state()).toEqual(before);
+    const history = bindCapturedServiceFixture(f.db);
+    await history.initialize();
+    const { group } = await execute();
+    expect(order).toEqual(["entry", "complete"]);
+    expect(group.invocation).toMatchObject({
+      kind: test.kind,
+      contractVersion: test.version,
+      input: test.input,
+    });
+    expect((await readActionHistoryRoot(f.db, group.invocation.id))!.root.input).toEqual(
+      test.input,
+    );
+    expect(
+      (
+        await f.db.values(sql`SELECT path FROM taskspace_local WHERE taskspace_id='attached'`)
+      )[0][0],
+    ).toBe("local/completed");
+    await history.verify();
+  });
+  it(`shared service preparation ignores the removed recording option for ${test.kind}`, async () => {
+    const f = await fixture(),
+      getter = vi.fn(() => {
+        throw Error("Removed recording option was read");
+      });
+    const options = { db: f.db, context: value, kind: test.kind, input: test.input };
+    Object.defineProperty(options, "recording", { get: getter });
+    const { group } = await prepareHostedServiceAction(options)();
+    expect(getter).not.toHaveBeenCalled();
+    expect(group.invocation.contractVersion).toBe(test.version);
+    expect((await readActionHistoryRoot(f.db, group.invocation.id))!.root.input).toEqual(
+      test.input,
+    );
+    await f.history!.verify();
+  });
+  it(`shared service preparation rolls back ${test.kind} and local SQL after completion refusal`, async () => {
+    const f = await fixture(),
+      before = await f.state(),
+      failure = Object.assign(Error("Local unique refusal"), { code: "SQLITE_CONSTRAINT_UNIQUE" });
+    await expect(
+      prepareHostedServiceAction({
+        db: f.db,
+        context: value,
+        kind: test.kind,
+        input: test.input,
+        beforeLocal: async (tx) => {
+          await tx.run(
+            sql`UPDATE taskspace_local SET path='local/changed' WHERE taskspace_id='attached'`,
+          );
+        },
+        completeLocal: async () => {
+          throw failure;
+        },
+      })(),
+    ).rejects.toBe(failure);
+    expect(await f.state()).toEqual(before);
+    const { group } = await prepareHostedServiceAction({
+      db: f.db,
+      context: value,
+      kind: test.kind,
+      input: test.input,
+    })();
+    expect((await readActionHistoryRoot(f.db, group.invocation.id))!.root.input).toEqual(
+      test.input,
+    );
+    await f.history!.verify();
+  });
+}

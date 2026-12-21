@@ -56,7 +56,7 @@ import {
   update as updateWarp,
   remove as removeWarp,
 } from "../../services/warps.js";
-import { prepareServiceAction } from "../../db/service-actions.js";
+import { prepareHostedServiceAction } from "../../db/service-actions.js";
 import { prepareExactTaskspaceCreationAction } from "../../db/taskspace-exact-creation-action.js";
 import { prepareTaskspaceLabelAction } from "../../db/taskspace-label-action.js";
 import { renameTaskspaceLabel } from "./taskspace-service/label.js";
@@ -367,7 +367,7 @@ it("initializes managed image baselines, preserves retention through cleanup and
   expect(await fs.readFile(imageFile, "utf8")).toBe("changed image bytes");
   await fs.writeFile(imageFile, "<svg/>");
   await initializeManagedActionWorkspace(options);
-  await prepareServiceAction({
+  await prepareHostedServiceAction({
     db: f.db,
     context,
     kind: "namespaces.rename",
@@ -412,7 +412,7 @@ it.each([false, true])(
     const f = await fixture();
     const ns = await createNamespace(f.db, context, { name: "Workspace" });
     const scope = scoped
-      ? await prepareServiceAction({
+      ? await prepareHostedServiceAction({
           db: f.db,
           context,
           kind: "scopes.create",
@@ -1367,7 +1367,7 @@ it("automatically captures namespace and layer services and a no-effect root wit
   const ns = await createNamespace(f.db, context, { name: "Workspace" });
   const layer = await createLayer(f.db, context, ns.id, { name: "Draft" });
   await renameLayer(f.db, context, ns.id, layer.id, { name: "Finished" });
-  const scope = await prepareServiceAction({
+  const scope = await prepareHostedServiceAction({
     db: f.db,
     context,
     kind: "scopes.create",
@@ -1377,7 +1377,7 @@ it("automatically captures namespace and layer services and a no-effect root wit
     (await f.db.values(sql`SELECT id FROM partition WHERE namespace_id=${ns.id}`))[0][0],
   );
   const card = await createCard(f.db, context, ns.id, { partitionId, content: "Ungrouped" });
-  const noop = await prepareServiceAction({
+  const noop = await prepareHostedServiceAction({
     db: f.db,
     context,
     kind: "scopes.removeMembers",
@@ -1593,7 +1593,7 @@ it("rolls back rows, history, sequence and manifests after local completion fail
   const before = await state(f.db);
   const failure = Error("Local completion refused");
   await expect(
-    prepareServiceAction({
+    prepareHostedServiceAction({
       db: f.db,
       context,
       kind: "layers.create",
@@ -1657,7 +1657,7 @@ it.each(["service", "exact"])(
     const before = await state(f.db);
     const execute =
       kind === "service"
-        ? prepareServiceAction({
+        ? prepareHostedServiceAction({
             db: raw.db,
             context,
             kind: "namespaces.create",
@@ -1683,7 +1683,7 @@ it("uses the managed host installed after preparing a service action", async () 
   const f = await fixture();
   const raw = await openRawDb(fileDbUrl(f.path));
   connections.add(raw);
-  const execute = prepareServiceAction({
+  const execute = prepareHostedServiceAction({
     db: raw.db,
     context,
     kind: "namespaces.create",
@@ -1714,7 +1714,7 @@ it("preserves domain conflict identity and owns prepared inputs before host admi
   const f = await fixture();
   const ns = await createNamespace(f.db, context, { name: "Workspace" });
   const input = { args: { namespaceId: ns.id }, body: { name: "Owned" } };
-  const prepared = prepareServiceAction({ db: f.db, context, kind: "layers.create", input });
+  const prepared = prepareHostedServiceAction({ db: f.db, context, kind: "layers.create", input });
   const pending = prepared();
   input.args.namespaceId = "changed";
   input.body.name = "Changed";
@@ -1746,32 +1746,30 @@ it("rolls back a rejected outer commit without advancing history or the host clo
   expect(await rows(f.db, sql`SELECT 1 FROM action`)).toHaveLength(1);
 });
 
-it("refuses service recording overrides before allocating shared identities or publishing capture", async () => {
-  const f = await fixture();
-  const id = "explicit";
-  const before = await state(f.db);
-  const allocate = vi.fn(() => "allocated");
-  const enter = vi.fn(async () => {});
-  await expect(
-    prepareServiceAction({
-      db: f.db,
-      context,
-      kind: "namespaces.create",
-      input: { args: {}, body: { name: "Explicit" } },
-      recording: {
-        id,
-        bindings: createActionBindings({
-          mode: "record",
-          allocateId: allocate,
-          now: () => 1,
-        }),
-        persistence: { enter, leave: vi.fn(async () => {}), complete: vi.fn(async () => {}) },
-      },
-    })(),
-  ).rejects.toThrow("Managed service actions do not accept recording overrides");
-  expect(allocate).not.toHaveBeenCalled();
-  expect(enter).not.toHaveBeenCalled();
-  expect(await state(f.db)).toEqual(before);
+it("owns shared service preparation inputs and ignores the removed recording option", async () => {
+  const f = await fixture(),
+    getter = vi.fn(() => {
+      throw Error("Removed recording option was read");
+    });
+  const options = {
+    db: f.db,
+    context,
+    kind: "namespaces.create" as const,
+    input: { args: {}, body: { name: "Captured" } },
+  };
+  Object.defineProperty(options, "recording", { get: getter });
+  const { result, group } = await prepareHostedServiceAction(options)();
+  expect(getter).not.toHaveBeenCalled();
+  expect(result.name).toBe("Captured");
+  expect((await readActionHistoryRoot(f.db, group.invocation.id))!.root.input).toEqual(
+    group.invocation.input,
+  );
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=${group.invocation.id}`,
+    ),
+  ).toEqual([["retained"]]);
 });
 
 it("preserves installed upload pins and changed image evidence after capture refuses bytes", async () => {
@@ -1812,7 +1810,7 @@ it.each(["entry", "completion"])(
     };
     try {
       await expect(
-        prepareServiceAction({
+        prepareHostedServiceAction({
           db: f.db,
           context,
           kind: "layers.create",

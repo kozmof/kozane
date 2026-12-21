@@ -137,6 +137,34 @@ It does not undo an origin's existing materialized rows. Authoritative and rebas
 history selection, baseline restoration and production reconciliation remain
 separate integration work.
 
+## Shared service preparation
+
+`db/service-actions.ts` exposes `prepareHostedServiceAction` for resource
+adapters. It owns the action kind, input, context and local callbacks before
+yielding. The returned operation resolves the connection's host when it runs,
+so a host installed after preparation can own the action. An unbound connection
+refuses execution before shared writes or local callbacks. The helper accepts
+no recording argument and has no uncaptured execution fallback.
+
+The host supplies capture entry, leave and completion hooks. Each root uses a
+fresh UUIDv7 ID. The handler supplies entity IDs and clocks through fresh
+bindings. Shared resource actions select contract 3, exact taskspace creation
+selects contract 7 and card namespace moves select contract 8. Trusted
+`beforeLocal` and `completeLocal` callbacks run in the owning transaction through
+the host. Their errors and capture-hook errors retain their identity after
+adapter normalization. Handler name conflicts retain the existing domain error
+and cannot replace hook failures.
+
+The layer action suite checks preparation directly across contracts 3, 7 and 8.
+It verifies refusal without a host, host installation after preparation, owned
+inputs and callbacks, ignored removed recording options, durable capture and
+rollback of shared rows, local SQL and history after completion refusal.
+Existing layer checks cover replay, domain conflicts, capture-hook errors and
+SQL, publication and commit refusal. Native checks cover managed service
+families, local completion, image manifests, host clock ordering, server cached
+connections, late host installation and enrollment refusal. Portable integrations
+use the explicit `@kozane/core/actions` boundary.
+
 ## HTTP layer writes
 
 The layer HTTP endpoints use `services/layers.ts` and

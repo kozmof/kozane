@@ -149,3 +149,10 @@ member order, concrete list alignment, orphan cleanup and durable no-op unglue.
 Capture errors retain their identity after adapter normalization instead of
 becoming CLI namespace or stored-card refusals. Raw databases and unenrolled
 workspaces refuse glue and unglue.
+
+Consolidate shared resource preparation in `prepareHostedServiceAction`. Remove
+`prepareServiceAction`, `ServiceActionRecording` and the unbound execution
+fallback. Resolve the host when the prepared operation executes. Preserve owned
+inputs and local callbacks, contract selection, domain conflict errors and
+capture-error identity. Portable integrations use `@kozane/core/actions` with
+trusted capture.

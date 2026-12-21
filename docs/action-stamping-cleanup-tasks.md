@@ -976,6 +976,38 @@ until the final CI evidence is recorded.
   and thirteen native CLI checks, including fresh-process glue commands.
   Type checking, lint and whitespace checks passed. Browser runtime checks and
   full CI remain required by CL-09.
+
+  The thirty-eighth batch consolidates shared resource preparation in
+  `prepareHostedServiceAction`. It removes `prepareServiceAction`,
+  `ServiceActionRecording`, the optional recording argument, caller-supplied
+  capture routing and the unbound execution fallback. The single entry point
+  owns inputs, context and local callbacks before yielding and resolves the host
+  when the prepared operation executes. A host installed after preparation can
+  own that action. Missing hosts refuse execution before shared writes or local
+  callbacks. Root IDs and binding providers stay fresh. Contract selection stays
+  at version 3 for shared resources, version 7 for exact taskspace creation and
+  version 8 for card namespace moves. Local callbacks run in the owning
+  transaction through the host. Hook and local callback errors retain their
+  identity after adapter normalization, and handler name conflicts retain their
+  domain errors. The layer action suite checks preparation directly across all
+  three contracts with production enrollment, durable capture and materialization
+  verification. It covers unbound refusal, late host installation, owned inputs
+  and callbacks, ignored removed recording options and rollback of shared rows,
+  local SQL and history after completion refusal. Existing layer checks retain
+  replay, domain conflict, capture-error and SQL, publication and commit coverage.
+  Native service checks use the single entry point and verify managed service
+  families, local completion, image manifests, clock ordering, cached server
+  connections, late host installation, enrollment refusal and retained filesystem
+  evidence. Shared CLI preparation and legacy JSON replacement arguments and
+  fallbacks remain open.
+
+  Evidence is in [shared service preparation](../packages/kozane/src/db/service-actions.ts),
+  the [portable layer and preparation suite](../packages/kozane/src/db/api/layer-action.test.ts),
+  [native service checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts)
+  and [routing audit](../packages/kozane/src/action-production-routing.test.ts).
+  Validation for this batch passed with 78 source checks, 74 Node WASM checks
+  and twenty-nine native service checks. Type checking, lint and whitespace
+  checks passed. Browser runtime checks and full CI remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy

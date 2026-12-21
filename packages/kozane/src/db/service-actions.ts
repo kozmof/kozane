@@ -1,4 +1,4 @@
-/** Prepare HTTP resource writes with owned routing, inputs and capture hooks. */
+/** Prepare managed resource writes with owned inputs and host capture. */
 import { v7 as uuidv7 } from "uuid";
 import {
   createActionBindings,
@@ -6,7 +6,6 @@ import {
   createServiceActionRegistryV7,
   createServiceActionRegistryV8,
   runActionGroup,
-  type ActionBindings,
   type ActionGroupResult,
   type CompositionPersistence,
 } from "@kozane/core/actions";
@@ -27,7 +26,7 @@ import {
 } from "@kozane/core/services";
 import { isUniqueConstraintError } from "./api/utils.js";
 import { createServiceContext, type DB, type Tx, type ServiceContext } from "./database.js";
-import { serviceActionHost, serviceWorkspaceFile } from "./service-action-host.js";
+import { serviceActionHost } from "./service-action-host.js";
 
 export type ServiceActionResults = {
   "taskspaces.create": Awaited<ReturnType<typeof taskspaces.create>>;
@@ -74,11 +73,6 @@ export type ServiceActionResults = {
   "scopes.updateArea": Awaited<ReturnType<typeof scopes.updateArea>>;
   "scopes.removeArea": Awaited<ReturnType<typeof scopes.removeArea>>;
 };
-export type ServiceActionRecording = {
-  readonly id: string;
-  readonly bindings: ActionBindings;
-  readonly persistence: Required<CompositionPersistence>;
-};
 
 function causedBy(error: unknown, original: unknown): boolean {
   const seen = new Set<unknown>();
@@ -92,16 +86,15 @@ function causedBy(error: unknown, original: unknown): boolean {
 }
 
 /** Prepare each attempt before yielding to caller code. Invoke the returned operation once. */
-export function prepareServiceAction<K extends keyof ServiceActionResults>(options: {
+export function prepareHostedServiceAction<K extends keyof ServiceActionResults>(options: {
   readonly db: DB;
   readonly context: ServiceContext;
   readonly kind: K;
   readonly input: unknown;
-  readonly recording?: ServiceActionRecording;
   readonly beforeLocal?: (tx: Tx) => Promise<void>;
   readonly completeLocal?: (tx: Tx, group: ActionGroupResult) => Promise<void>;
 }) {
-  const { db, context, kind, input, recording, beforeLocal, completeLocal } = options;
+  const { db, context, kind, input, beforeLocal, completeLocal } = options;
   if (
     ![
       "taskspaces.create",
@@ -167,14 +160,6 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
   if (completeLocal !== undefined && typeof completeLocal !== "function")
     throw Error("Invalid local completion hook");
   const request = prepareInput(input);
-  const hooks: CompositionPersistence = recording ? { ...recording.persistence } : {};
-  if (
-    recording &&
-    [hooks.enter, hooks.leave, hooks.complete].some((hook) => typeof hook !== "function")
-  )
-    throw Error(`${family} recording requires enter, leave and complete hooks`);
-  const suppliedId = recording?.id,
-    suppliedBindings = recording?.bindings;
   const hookFailures = new Set<unknown>();
   const retainHookFailure =
     <A extends unknown[]>(hook: (...args: A) => Promise<void>) =>
@@ -187,24 +172,7 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
       }
     };
   const finishLocal = completeLocal && retainHookFailure(completeLocal),
-    complete = hooks.complete && retainHookFailure(hooks.complete);
-  const startLocal = beforeLocal && retainHookFailure(beforeLocal),
-    enter = hooks.enter && retainHookFailure(hooks.enter);
-  const persistence: CompositionPersistence = {
-    enter: startLocal
-      ? async (tx, entry) => {
-          await enter?.(tx, entry);
-          if (entry.parentId === null) await startLocal(tx);
-        }
-      : enter,
-    leave: hooks.leave && retainHookFailure(hooks.leave),
-    complete: finishLocal
-      ? async (tx: Tx, group: ActionGroupResult) => {
-          await finishLocal(tx, group);
-          await complete?.(tx, group);
-        }
-      : complete,
-  };
+    startLocal = beforeLocal && retainHookFailure(beforeLocal);
   const value = createServiceContext(context);
   const recover = async () => {
     throw Error("Shared service actions do not perform filesystem recovery");
@@ -249,14 +217,12 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
       }
     },
   };
-  const id = recording ? suppliedId! : uuidv7();
-  const bindings = recording
-    ? suppliedBindings!
-    : createActionBindings({
-        mode: "record",
-        allocateId: uuidv7,
-        now: () => Math.floor(Date.now() / 1000),
-      });
+  const id = uuidv7();
+  const bindings = createActionBindings({
+    mode: "record",
+    allocateId: uuidv7,
+    now: () => Math.floor(Date.now() / 1000),
+  });
   const schemaVersion = migrations.at(-1)!.idx;
   const execute = (persistence: CompositionPersistence) =>
     runActionGroup({
@@ -272,19 +238,13 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
     });
   return async () => {
     const host = serviceActionHost(db);
-    if (!host && serviceWorkspaceFile(db))
-      throw Error("Managed service writes require an enrolled action host");
-    if (host && recording) throw Error("Managed service actions do not accept recording overrides");
-    const group = await (
-      host
-        ? host({
-            id,
-            beforeLocal: startLocal,
-            completeLocal: finishLocal,
-            execute,
-          })
-        : execute(persistence)
-    ).catch((cause: unknown) => {
+    if (!host) throw Error("Managed service writes require an enrolled action host");
+    const group = await host({
+      id,
+      beforeLocal: startLocal,
+      completeLocal: finishLocal,
+      execute,
+    }).catch((cause: unknown) => {
       // Adapters may normalize SQL-shaped hook failures after rollback.
       for (const failure of hookFailures) if (causedBy(cause, failure)) throw failure;
       if (cause instanceof UnavailableError) throw cause;
@@ -296,22 +256,5 @@ export function prepareServiceAction<K extends keyof ServiceActionResults>(optio
       throw cause;
     });
     return { result: group.result as ServiceActionResults[K], group };
-  };
-}
-
-/** Prepare managed adapters with capture owned by their connection's host. */
-export function prepareHostedServiceAction<K extends keyof ServiceActionResults>({
-  db,
-  context,
-  kind,
-  input,
-  beforeLocal,
-  completeLocal,
-}: Omit<Parameters<typeof prepareServiceAction<K>>[0], "recording">) {
-  const execute = prepareServiceAction({ db, context, kind, input, beforeLocal, completeLocal });
-  return async () => {
-    if (!serviceActionHost(db))
-      throw Error("Managed service writes require an enrolled action host");
-    return execute();
   };
 }
