@@ -1565,9 +1565,11 @@ path in all three adapter gates. Managed workspaces use
 
 ## CLI card deletion
 
-`kozane card delete` uses `cli/lib/card-delete-action.ts`. Its registered reader
-resolves workspace-wide card references before one version 3 `cards.remove`
-child at `["delete"]`. The child records the full namespace and card IDs in
+`kozane card delete` uses `cli/lib/card-delete-action.ts`. The helper requires a
+bound action host before reference reads or local callbacks and accepts no
+recording argument. Its registered reader resolves workspace-wide card references
+before one version 3 `cards.remove` child at `["delete"]`. The child records the
+full namespace and card IDs in
 argument order. Existing duplicate, namespace and 2,000-card service refusals
 retain their CLI wording. Deletion removes scope memberships and cleans orphaned
 glue groups while preserving retained cards, inventory rows and local attachments.
@@ -1588,13 +1590,32 @@ restored cards. Local callbacks and image paths stay outside recorded inputs.
 Shared replay removes the recorded cards without queuing or deleting local
 images.
 
-Native and Node WASM tests cover full-ID replay after ambiguous prefixes and
-changed defaults, reversed reads, exact retained timestamps, local metadata,
-owned inputs and callbacks, and rollback with fresh attempts. Native host tests
-also cover last-reference deletion, archived images, retained manifests, memory
-mode, queue failures and replay with unchanged local image bytes and requests.
-The portable suite is required in browser CI. Unenrolled CLI calls use in-memory
-groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+The portable deletion suite uses production enrollment, durable capture and
+materialization verification. It covers full-ID replay after ambiguous prefixes
+and changed defaults, reversed reads, exact retained timestamps, local metadata,
+owned inputs and callbacks, the 2,000-card service limit and rollback with fresh
+attempts. The two service-limit checks allow 30 seconds for production baseline
+preparation and capture. SQL probes run at child entry so the intended card,
+scope-membership and glue writes fail. Allocation refusal checks use the
+explicit portable action boundary with production capture. Capture and local
+callback validation errors retain their identity. SQL-shaped capture and local
+callback errors also retain their identity after adapter normalization instead
+of becoming namespace refusals. Replay uses an independent enrolled destination
+and leaves its local bookkeeping unchanged. The suite keeps its path in all
+three adapter gates.
+
+The filesystem image suite also uses production enrollment and capture. It
+covers shared references, archived images, retained manifests, memory mode,
+queue failures, SQL, publication and commit rollback, and replay with unchanged
+destination image bytes, upload rows and requests. Production baselines protect
+image bytes after the last live reference is removed, so deletion requests
+remain pending while history retains the asset. Native host checks verify
+ordered removal, scope and glue cleanup, retained inventory and timestamps,
+local callback rollback, host and enrollment refusal, and retained image
+history. Fresh-process image creation and deletion preserve protected bytes.
+Raw databases and unenrolled workspaces refuse deletion before reference reads
+or callbacks. Managed workspaces use
+[production capture](action-stamping-production-routing.md).
 
 ## CLI card layer and partition assignment
 

@@ -866,6 +866,44 @@ until the final CI evidence is recorded.
   and twelve native CLI checks, including fresh-process batch commands.
   Type checking, lint and whitespace checks passed. Browser runtime checks and
   full CI remain required by CL-09.
+
+  The thirty-fifth batch removes `recording?` from CLI card deletion. The helper
+  requires a host before reference reads or local callbacks. Its portable suite
+  and filesystem image fixtures use production enrollment, durable capture and
+  materialization verification. Deletion preserves caller order, reference
+  checks, duplicate and namespace refusals, the 2,000-card limit, scope and glue
+  cleanup, retained inventory, exact timestamps and local evidence. The two
+  service-limit checks allow 30 seconds for baseline preparation and capture.
+  Roots and children use UUIDv7 IDs without entity or clock bindings. Replay
+  uses independent enrolled destinations after ambiguous prefixes, changed
+  defaults and reversed reads, and leaves local bookkeeping unchanged.
+  Allocation refusal checks use the explicit portable action boundary with
+  production capture. Capture and local callback validation and SQL-shaped
+  errors retain their identity after adapter normalization instead of becoming
+  namespace refusals. SQL probes run at child entry so the intended card,
+  scope-membership and glue writes fail. SQL, local callback, publication and
+  commit refusals roll back shared rows, local SQL and history. Callback order
+  remains capture before removal and completion before publication.
+  Image fixtures verify shared references, archived bytes, retained manifests,
+  memory mode, queue failure, SQL, publication and commit rollback, safe retry,
+  and replay with unchanged destination upload rows, bytes and requests.
+  Production baselines protect bytes after the last live reference is removed,
+  so cleanup requests remain pending while history retains the image. Native
+  checks verify ordered removal, cleanup, retained rows and timestamps, local
+  callback rollback, host and enrollment refusal, and retained image history.
+  A fresh-process image creation and deletion check preserves protected bytes.
+  The native override check uses the remaining CLI namespace-move boundary.
+  Other CLI recording arguments and shared preparation fallbacks remain open.
+
+  Evidence is in the [portable deletion suite](../packages/kozane/src/cli/lib/card-delete-action.test.ts),
+  [image deletion fixtures](../packages/kozane/src/cli/lib/card-delete-images.test.ts),
+  [native CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts),
+  [image command check](../packages/kozane/src/cli/card-limits.e2e.test.ts)
+  and [routing audit](../packages/kozane/src/action-production-routing.test.ts).
+  Validation for this batch passed with 50 source checks, 37 Node WASM checks
+  and eight native CLI checks, including the fresh-process image command check.
+  Type checking, lint and whitespace checks passed. Browser runtime checks and
+  full CI remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -906,9 +944,10 @@ until the final CI evidence is recorded.
   The portable CLI card-change suite and six image-edit completion checks also
   use production enrollment and capture. The portable CLI card-creation suite
   also uses production enrollment and capture. The portable CLI batch-creation
-  suite also uses production enrollment and capture. CLI deletion still
-  requires migration.
-  These portable suites keep their existing paths in all three adapter gates.
+  suite also uses production enrollment and capture. The portable CLI deletion
+  suite and its filesystem image fixtures also use production enrollment and
+  capture.
+  The portable action suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.
 

@@ -48,6 +48,7 @@ CLI namespace creation, default selection and deletion now require a host and
 accept no recording argument.
 CLI card creation also requires a host and accepts no recording argument.
 CLI batch card creation also requires a host and accepts no recording argument.
+CLI card deletion also requires a host and accepts no recording argument.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.
 CLI card layer and partition assignment now require a host and accept no recording

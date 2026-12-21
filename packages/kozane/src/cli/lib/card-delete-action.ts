@@ -8,11 +8,7 @@ import {
 import type { DB, Tx, ServiceContext } from "../../db/database.js";
 import { resolveCardGroup } from "./card-refs.js";
 import { ownCardReferences } from "./card-reference-input.js";
-import {
-  runCliAction,
-  prepareCliReferenceAction,
-  type CliActionRecording,
-} from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
 
 type Resolution = { allIds: string[]; cardIds: string[]; namespaceId: string };
 type DeletionScope = { readonly namespaceId: string; readonly cardIds: readonly string[] };
@@ -34,17 +30,16 @@ export async function deleteCardsWithActions(options: {
   readonly db: DB;
   readonly context: ServiceContext;
   readonly cards: readonly string[];
-  readonly recording?: CliActionRecording;
   /** Trusted host work stays outside the serialized child and shared replay. */
   readonly local?: CardDeletionLocalWork;
 }): Promise<Resolution & { readonly group: ActionGroupResult }> {
-  const { db, context, recording, local } = options;
+  const { db, context, local } = options;
   const request = ownCardReferences(options.cards),
     before = local?.before,
     complete = local?.complete;
   if (local !== undefined && (typeof before !== "function" || typeof complete !== "function"))
     throw Error("Card deletion requires before and complete local hooks");
-  const runtime = prepareCliReferenceAction(context, recording, complete);
+  const runtime = prepareCliReferenceAction(context, undefined, complete);
   let resolved: Resolution | undefined, dispatchedError: ValidationError | undefined;
   let enteredRemoval = false;
   const hostErrors = new Set<unknown>();
@@ -56,7 +51,7 @@ export async function deleteCardsWithActions(options: {
       throw error;
     }
   };
-  const group = await runCliAction(db, runtime, (persistence) =>
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,
@@ -99,6 +94,15 @@ export async function deleteCardsWithActions(options: {
       },
     }),
   ).catch((error: unknown) => {
+    // Restore local-before failures after adapters normalize SQL-shaped errors.
+    const seen = new Set<unknown>();
+    let current = error;
+    while (!seen.has(current)) {
+      if (hostErrors.has(current)) throw current;
+      seen.add(current);
+      if (!(current instanceof Error) || !("cause" in current)) break;
+      current = current.cause;
+    }
     if (enteredRemoval && dispatchedError && error === dispatchedError && !hostErrors.has(error))
       throw Error("Cards must belong to the same namespace.", { cause: error });
     throw error;

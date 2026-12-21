@@ -128,3 +128,10 @@ requires a bound action host before reference reads. Preserve resolved targets,
 batch layout, inventory naming, generated IDs in input order, one shared clock
 and atomic image upload completion. Raw databases and unenrolled workspaces
 refuse batch creation.
+
+Remove the optional recording argument from CLI card deletion. The helper
+requires a bound action host before reference reads or local callbacks. Preserve
+ordered targets, scope and glue cleanup, service refusals, retained local evidence
+and image cleanup after commit. Capture and local callback errors retain their
+identity after adapter normalization. Raw databases and unenrolled workspaces
+refuse deletion.

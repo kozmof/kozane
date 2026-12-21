@@ -1662,6 +1662,123 @@ it("captures version 4 batch creation and version 8 namespace moves through the 
   await manifest(f.db, moved.group.invocation.id);
 });
 
+it("captures CLI card deletion with ordered targets, glue cleanup and retained local evidence", async () => {
+  const f = await fixture();
+  await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const first = await createCardWithActions({ db: f.db, context, content: "First" }),
+    stored = await createCardWithActions({ db: f.db, context, content: "Stored" }),
+    retained = await createCardWithActions({ db: f.db, context, content: "Retained" });
+  const { inventory } = await createInventoryWithActions({ db: f.db, context, x: 0, y: 0 });
+  await transferInventoryWithActions({
+    db: f.db,
+    context,
+    operation: "put",
+    inventory: inventory.id,
+    cards: [stored.id],
+  });
+  const scope = await createScopeWithActions({ db: f.db, context, name: "Alpha" });
+  await changeScopeWithActions({
+    db: f.db,
+    context,
+    operation: "add",
+    scope: scope.id,
+    cards: [first.id, stored.id, retained.id],
+  });
+  await glueCardsWithActions({ db: f.db, context, cards: [first.id, retained.id] });
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('orphan','local/delete','workspace_relative',9223372036854775807)`,
+  );
+  const local = await rows(
+      f.db,
+      sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+    ),
+    timestamps = await rows(
+      f.db,
+      sql`SELECT id,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card WHERE id=${retained.id}`,
+    );
+  const removed = await deleteCardsWithActions({ db: f.db, context, cards: [stored.id, first.id] });
+  expect(removed.cardIds).toEqual([stored.id, first.id]);
+  expect(removed.group.executions.map((entry) => entry.kind)).toEqual([
+    "system.compose",
+    "cards.remove",
+  ]);
+  expect(Object.values(removed.group.generated)).toEqual([
+    { type: "child-id", value: removed.group.executions[1].id },
+  ]);
+  expect(await rows(f.db, sql`SELECT id FROM card`)).toEqual([[retained.id]]);
+  expect(await rows(f.db, sql`SELECT scope_id,card_id FROM scope_rel`)).toEqual([
+    [scope.id, retained.id],
+  ]);
+  expect(await rows(f.db, sql`SELECT id FROM glue`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT glue_id,card_id FROM glue_rel`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT id FROM inventory`)).toEqual([[inventory.id]]);
+  expect(
+    await rows(f.db, sql`SELECT id,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card`),
+  ).toEqual(timestamps);
+  expect(
+    await rows(f.db, sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`),
+  ).toEqual(local);
+  expect((await readActionHistoryRoot(f.db, removed.group.invocation.id))!.root.input).toEqual(
+    removed.group.invocation.input,
+  );
+  expect(await manifest(f.db, removed.group.invocation.id)).toEqual({ version: 1, entries: [] });
+});
+
+it.each(["before", "complete"] as const)(
+  "rolls back CLI deletion and local SQL after a %s callback refusal",
+  async (stage) => {
+    const f = await fixture();
+    await seedNamespaceWithActions({ db: f.db, name: "main" });
+    const card = await createCardWithActions({
+      db: f.db,
+      context,
+      content: "Retained after failure",
+    });
+    await f.db.run(
+      sql`INSERT INTO taskspace_local VALUES('orphan','local/original','workspace_relative',9223372036854775807)`,
+    );
+    const before = await state(f.db),
+      failure = Object.assign(Error("Local unique refusal"), { code: "SQLITE_CONSTRAINT_UNIQUE" });
+    await expect(
+      deleteCardsWithActions({
+        db: f.db,
+        context,
+        cards: [card.id],
+        local: {
+          before: async (tx) => {
+            await tx.run(
+              sql`UPDATE taskspace_local SET path='local/changed' WHERE taskspace_id='orphan'`,
+            );
+            if (stage === "before") throw failure;
+          },
+          complete: async () => {
+            if (stage === "complete") throw failure;
+          },
+        },
+      }),
+    ).rejects.toBe(failure);
+    expect(await state(f.db)).toEqual(before);
+    const retry = await deleteCardsWithActions({ db: f.db, context, cards: [card.id] });
+    expect(await rows(f.db, sql`SELECT id FROM card`)).toEqual([]);
+    expect((await readActionHistoryRoot(f.db, retry.group.invocation.id))!.root.input).toEqual(
+      retry.group.invocation.input,
+    );
+    expect(await manifest(f.db, retry.group.invocation.id)).toEqual({ version: 1, entries: [] });
+  },
+);
+
+it("refuses unenrolled CLI card deletion before references or local callbacks", async () => {
+  const f = await fixture(false),
+    before = await state(f.db),
+    local = { before: vi.fn(async () => {}), complete: vi.fn(async () => {}) };
+  await expect(
+    deleteCardsWithActions({ db: f.db, context, cards: ["missing"], local }),
+  ).rejects.toThrow("Managed service writes require workspace enrollment");
+  expect(local.before).not.toHaveBeenCalled();
+  expect(local.complete).not.toHaveBeenCalled();
+  expect(await state(f.db)).toEqual(before);
+});
+
 it("hands off upload pins during batch capture and preserves image history through CLI deletion hooks", async () => {
   const f = await fixture();
   await seedNamespaceWithActions({ db: f.db, name: "main" });
@@ -1935,6 +2052,9 @@ it("refuses a raw managed CLI write before a host is installed", async () => {
   ).rejects.toThrow("Managed CLI writes require an enrolled action host");
   const local = { before: vi.fn(async () => {}), complete: vi.fn(async () => {}) };
   await expect(
+    deleteCardsWithActions({ db: raw.db, context, cards: ["missing"], local }),
+  ).rejects.toThrow("Managed CLI writes require an enrolled action host");
+  await expect(
     deleteNamespaceWithActions({ db: raw.db, context, target: "missing", local }),
   ).rejects.toThrow("Managed CLI writes require an enrolled action host");
   expect(local.before).not.toHaveBeenCalled();
@@ -1971,10 +2091,11 @@ it("refuses a CLI recording override without allocating identities or changing c
   const allocateId = vi.fn(() => "override-child");
   const enter = vi.fn(async () => {});
   await expect(
-    deleteCardsWithActions({
+    moveCardsWithActions({
       db: f.db,
       context,
       cards: ["missing"],
+      target: "missing",
       recording: {
         id: "explicit-cli",
         bindings: createActionBindings({
