@@ -2314,55 +2314,23 @@ describe("dumpLimitWarnings", () => {
 
 import { openDb } from "../../db/client.js";
 import { nodeCommitRevision } from "../../db/tx.js";
-import * as importActions from "./db-json/import-action.js";
-import { createActionBindings } from "@kozane/core/actions";
-import { installCapturePrototype } from "../../test-utils/action-capture.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import type { DB as SourceDB } from "../../../../core/src/database.js";
-it("routes retained conversion through an explicitly captured shared root and local completion", async () => {
+it("keeps conversion fixture materialization unavailable after production enrollment", async () => {
   const url = await migratedDbUrl("captured-import.db");
   await seedDb(url);
   const dump = await exportDbJson(url),
     { db, close } = await openDb(url);
-  const prepare = importActions.prepareDbJsonImportAction;
   try {
-    const history = await installCapturePrototype(db as unknown as SourceDB),
-      hooks = history.hooks("live-import");
-    const allocateId = vi.fn(() => {
-      throw Error("Unexpected import allocation");
-    });
-    const now = vi.fn(() => {
-      throw Error("Supplied timestamps require no clock");
-    });
-    const spy = vi.spyOn(importActions, "prepareDbJsonImportAction").mockImplementation((options) =>
-      prepare({
-        ...options,
-        recording: {
-          id: "live-import",
-          bindings: createActionBindings({ mode: "record", allocateId, now }),
-          persistence: hooks,
-        } as unknown as NonNullable<Parameters<typeof prepare>[0]["recording"]>,
-      }),
+    const history = bindCapturedServiceFixture(db);
+    await history.initialize();
+    const before = await captureHistoryWriterState(db as unknown as SourceDB);
+    await expect(importDbJson(url, dump)).rejects.toThrow(
+      "Conversion fixtures require an unenrolled database",
     );
-    try {
-      const counts = await importDbJson(url, dump);
-      expect(counts.card).toBe(dump.tables.card.length);
-      expect((await exportDbJson(url)).tables).toEqual(dump.tables);
-      const runs = await history.runs();
-      expect(runs).toHaveLength(1);
-      expect(JSON.parse(runs[0].invocation!)).toMatchObject({
-        id: "live-import",
-        kind: "system.import",
-        contractVersion: 3,
-      });
-      expect(JSON.parse(runs[0].invocation!).input.body.tables).not.toHaveProperty(
-        "taskspace_local",
-      );
-      expect(now).not.toHaveBeenCalled();
-      expect(allocateId).not.toHaveBeenCalled();
-      await history.verify();
-    } finally {
-      spy.mockRestore();
-    }
+    expect(await captureHistoryWriterState(db as unknown as SourceDB)).toEqual(before);
+    await history.verify();
   } finally {
     close();
   }

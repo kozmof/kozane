@@ -23,6 +23,7 @@ Change log:
 - 2026-12-20 Corrected 3.5, 3.6 and 9.3 after checking how the compatibility corpus is used. The corpus checks browser recovery copies and read-only views, not upgrades
 - 2026-12-20 Decided to keep all corpus cohorts as they are. Added "10. CI time improvements"
 - 2026-12-20 Adopted the revised plan and aligned the task lists. Corrected the CI model to two workers and 16 scheduling slots. CI optimizations remain proposals
+- 2026-12-21 Completed CL-02 implementation and focused checks. Removed managed recording options and execution fallbacks, including the legacy application JSON replacement helper required by CL-03. Full CI remains in CL-09
 
 ## 1. Assumptions
 
@@ -54,7 +55,10 @@ The flow is "complete phases 1–5 → PR → sync". A task closes when its prod
 
 Total: 27 done, 2 open (PR-02, PR-03).
 
-Cleanup status (as of `b61768ae`): CL-01 is complete. CL-02 to CL-09 are open, and CL-02 is next.
+Cleanup status: CL-01 and CL-02 implementation and focused checks are complete.
+CL-03 through CL-09 remain open. CL-03's legacy JSON helper removal is complete.
+Continue with the remaining write entry points and repair consolidation in the
+[cleanup checklist](action-stamping-cleanup-tasks.md). Full CI remains in CL-09.
 
 - Guards became mandatory in P5-05.
 - Completed 12/12–12/13:

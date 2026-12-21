@@ -9,7 +9,7 @@ and maps every original open requirement to a task below.
 | Stage      | Status                        | Completion gate           |
 | ---------- | ----------------------------- | ------------------------- |
 | Phases 1–5 | CI pass confirmed by user     | Passed after `d4e3dcff`   |
-| Cleanup    | CL-01 done, CL-02 in progress | Complete before PR-02     |
+| Cleanup    | CL-01 and CL-02 done           | Complete before PR-02     |
 | PR         | Brief prepared locally        | Open PR, review and merge |
 | Phases 6–9 | Deferred until after the PR   | Separate sync checklist   |
 
@@ -20,9 +20,9 @@ The user will run full CI after implementation and focused local checks are
 complete. Keep CL-09 open until that evidence is recorded. The separate
 [CI time proposals](action-stamping-cleanup-tasks.md#ci-time-proposals) are optional.
 
-CL-02 is in progress. Its first batch removes managed-host unenrolled fallbacks,
-rejects capture overrides and requires the host for managed imports. Removing
-optional wrapper arguments and migrating their fixtures remain open.
+CL-02 implementation and focused checks are complete. Managed service and CLI
+writes require host capture, and preparation accepts no recording arguments.
+Managed imports require enrollment and preserve destination-local rows.
 The label-only helpers, shared taskspace lifecycle services, kept-directory
 removal, managed creation, exact-name creation and managed removal now require a
 host and accept no recording argument. Namespace, layer, partition, warp and glue
@@ -55,8 +55,11 @@ no recording argument.
 Shared resource preparation now uses one host-only entry point and accepts no
 recording argument.
 Shared CLI execution now uses `runHostedCliAction` without an unbound fallback.
-Preparation for contracts 4, 5, 6 and 8 accepts no recording argument. Contract 3
-preparation and legacy JSON replacement remain open.
+Preparation for contracts 3, 4, 5, 6 and 8 accepts no recording argument. Contracts
+3 and 6 take trusted local completion as the second argument. The legacy
+application JSON replacement helper is removed, completing that part of CL-03.
+Conversion-only test setup refuses managed file connections and enrolled databases.
+Other CL-03 work remains open.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.
 CLI card layer and partition assignment now require a host and accept no recording

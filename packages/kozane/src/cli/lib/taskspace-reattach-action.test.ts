@@ -832,7 +832,7 @@ it("shared CLI execution refuses copied runtimes before invoking the action", as
 for (const version of [3, 6] as const) {
   const prepare = (completeLocal: (tx: Tx) => Promise<void>) =>
     version === 3
-      ? prepareCliReferenceAction(value, undefined, completeLocal)
+      ? prepareCliReferenceAction(value, completeLocal)
       : prepareCliReferenceActionV6(value, completeLocal);
   it(`shared CLI execution owns contract ${version} completion and leaves it outside replay`, async () => {
     const f = await fixture();

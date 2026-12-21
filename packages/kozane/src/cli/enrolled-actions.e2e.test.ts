@@ -2403,31 +2403,16 @@ it("refuses a raw managed CLI write before a host is installed", async () => {
   expect(await state(f.db)).toEqual(before);
 });
 
-it("refuses a CLI recording override without allocating identities or changing capture evidence", async () => {
-  const f = await fixture();
-  const before = await state(f.db);
-  const allocateId = vi.fn(() => "override-child");
-  const enter = vi.fn(async () => {});
-  const execute = vi.fn(async () => {
-    throw Error("Override executed");
-  });
-  expect(() =>
-    runHostedCliAction(
-      f.db,
-      prepareCliReferenceAction(context, {
-        id: "explicit-cli",
-        bindings: createActionBindings({
-          mode: "record",
-          allocateId,
-          now: () => 1,
-        }),
-        persistence: { enter, leave: vi.fn(async () => {}), complete: vi.fn(async () => {}) },
-      }),
-      execute,
-    ),
-  ).toThrow("Managed CLI actions do not accept recording overrides");
-  expect(allocateId).not.toHaveBeenCalled();
-  expect(enter).not.toHaveBeenCalled();
+it("refuses a copied CLI runtime before executing or changing capture evidence", async () => {
+  const f = await fixture(),
+    before = await state(f.db),
+    runtime = prepareCliReferenceAction(context),
+    execute = vi.fn(async () => {
+      throw Error("Copied runtime executed");
+    });
+  expect(() => runHostedCliAction(f.db, { ...runtime }, execute)).toThrow(
+    "CLI execution requires its prepared action runtime",
+  );
   expect(execute).not.toHaveBeenCalled();
   expect(await state(f.db)).toEqual(before);
 });

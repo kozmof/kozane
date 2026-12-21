@@ -92,7 +92,7 @@ export async function deleteNamespaceWithActions(options: {
     complete = local?.complete;
   if (local !== undefined && (typeof before !== "function" || typeof complete !== "function"))
     throw Error("Namespace deletion requires before and complete local hooks");
-  const runtime = prepareCliReferenceAction(context, undefined, complete);
+  const runtime = prepareCliReferenceAction(context, complete);
   let resolved: Resolution | undefined;
   const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({

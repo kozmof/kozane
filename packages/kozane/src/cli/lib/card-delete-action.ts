@@ -39,7 +39,7 @@ export async function deleteCardsWithActions(options: {
     complete = local?.complete;
   if (local !== undefined && (typeof before !== "function" || typeof complete !== "function"))
     throw Error("Card deletion requires before and complete local hooks");
-  const runtime = prepareCliReferenceAction(context, undefined, complete);
+  const runtime = prepareCliReferenceAction(context, complete);
   let resolved: Resolution | undefined, dispatchedError: ValidationError | undefined;
   let enteredRemoval = false;
   const hostErrors = new Set<unknown>();

@@ -3,7 +3,7 @@
 ---
 
 Require capture for writes through the managed workspace host. Refuse writes when
-enrollment is missing and reject caller-supplied recording overrides. Managed JSON
+enrollment is missing and keep capture hooks owned by the host. Managed JSON
 imports require the workspace host and preserve destination-local rows instead of
 falling back to legacy replacement. Normal CLI and server startup establish
 enrollment before returning writable connections.
@@ -162,3 +162,10 @@ and its unbound fallback. Require the original prepared runtime and resolve its
 host at execution time. Remove recording arguments from preparation for contracts
 4, 5, 6 and 8. Contract 6 takes local completion as its second argument. Preserve
 owned completion, image upload handoff and capture-error identity.
+
+Remove the legacy application JSON replacement helper and `CliActionRecording`.
+Remove the final recording argument from version 3 CLI preparation. Contracts 3
+and 6 take trusted local completion as their second argument. All application
+JSON imports use the managed boundary and preserve destination-local rows.
+Conversion-only fixture setup refuses managed file connections and enrolled
+databases. Portable integrations use the public core action API with trusted capture.

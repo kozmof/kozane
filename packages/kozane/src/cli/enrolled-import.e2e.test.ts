@@ -28,6 +28,7 @@ import * as retention from "../lib/server/image-manifest-retention.js";
 import * as inventories from "../../../core/src/services/inventories.js";
 import type { DB as SourceDB } from "../../../core/src/database.js";
 import { captureHistoryWriterState } from "../test-utils/action-history-writer.js";
+import { importFixtureDbJson } from "../test-utils/db-json-conversion.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -37,9 +38,6 @@ import { seedNamespaceWithActions } from "./lib/namespace-seed-action.js";
 import { createCardWithActions } from "./lib/card-create-action.js";
 import { importDbJson, importDbJsonWithResult } from "./lib/db-json/import.js";
 import { prepareManagedDbJsonImport } from "./lib/db-json/managed-import.js";
-import { prepareDbJsonImportAction } from "./lib/db-json/import-action.js";
-import { createActionBindings, createActionHistoryCaptureHooks } from "@kozane/core/actions";
-import { migrations } from "@kozane/core/migrations";
 import {
   TABLES,
   EXPORT_KIND,
@@ -232,32 +230,30 @@ it("records a standalone import without implicit repair through the existing cou
   expect(await rows(f.db, sql`SELECT inventory_slot FROM card WHERE id='second'`)).toEqual([[6]]);
 });
 
-it("refuses legacy local replacement after enrollment even with explicit capture", async () => {
-  const f = await fixture();
-  const before = await state(f.db);
-  let next = 0;
-  await expect(
-    prepareDbJsonImportAction({
-      input: dump(),
-      recording: {
-        id: "legacy-enrolled",
-        bindings: createActionBindings({
-          mode: "record",
-          allocateId: () => `legacy-${++next}`,
-          now: () => 1,
-        }),
-        persistence: createActionHistoryCaptureHooks({
-          workspaceId: "workspace",
-          deviceId: "device",
-          epochId: "epoch",
-          id: "legacy-enrolled-set",
-          schemaVersion: migrations.at(-1)!.idx,
-          source: "origin",
-          hlc: "opaque-legacy",
-        }),
-      },
-    })(f.db),
-  ).rejects.toThrow("Legacy JSON replacement is unavailable after enrollment");
+it("preserves destination-local authority and ignores removed recording options", async () => {
+  const f = await fixture(),
+    before = await state(f.db),
+    getter = vi.fn(() => {
+      throw Error("Removed recording option was read");
+    });
+  const options = { repair: "inventories" as const };
+  Object.defineProperty(options, "recording", { get: getter });
+  const result = await prepareManagedDbJsonImport(dump(), options)(f.db);
+  expect(getter).not.toHaveBeenCalled();
+  expect(result.localPolicy).toBe("preserve-existing");
+  expect(result.ignoredLocalCounts.taskspace_local).toBe(1);
+  expect((await state(f.db)).taskspace_local).toEqual(before.taskspace_local);
+  expect((await state(f.db)).local_asset_manifest).toEqual(
+    expect.arrayContaining(before.local_asset_manifest as unknown[]),
+  );
+});
+
+it("refuses conversion-only fixture setup on managed workspace connections", async () => {
+  const f = await fixture(),
+    before = await state(f.db);
+  await expect(importFixtureDbJson(f.url, dump())).rejects.toThrow(
+    "Conversion fixtures require an unbound database",
+  );
   expect(await state(f.db)).toEqual(before);
 });
 

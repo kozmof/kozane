@@ -65,7 +65,7 @@ export async function createCardWithActions(
   if (typeof content !== "string") throw Error("Invalid card content");
   if (![x, y].every((value) => typeof value === "number" && Number.isFinite(value)))
     throw Error("Invalid card position");
-  const runtime = prepareCliReferenceAction(context, undefined, completeLocal);
+  const runtime = prepareCliReferenceAction(context, completeLocal);
   let resolved: CardCreationTargets | undefined, id: string | undefined;
   const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({

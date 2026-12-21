@@ -1,10 +1,9 @@
 # Action composition
 
-Managed CLI and HTTP writes require enrollment and host capture. The host rejects
-caller-supplied recording overrides. Version 3 CLI preparation and the legacy
-JSON replacement helper retain optional recording arguments while
-[CL-02](action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths)
-continues. Portable integrations use the explicit `@kozane/core/actions` boundary.
+Managed CLI and HTTP writes require enrollment and host capture. Service and CLI
+preparation accept no recording arguments. The host supplies capture hooks and
+owns local completion. Portable integrations use the explicit
+`@kozane/core/actions` boundary with trusted capture and recovery.
 
 The composition API records a callback's direct action calls and replays the
 recorded list. CLI workspace commands automatically capture prepared roots after
@@ -1139,20 +1138,19 @@ local completion and image upload completion. Capture errors retain their
 identity after adapter normalization.
 
 The old `runCliAction` entry point and its unbound execution fallback are removed.
-Preparation for contracts 4, 5, 6 and 8 accepts no recording argument. Contract 6
-takes its optional trusted local completion callback as the second argument.
+Preparation for contracts 3, 4, 5, 6 and 8 accepts no recording argument. Contracts
+3 and 6 take their optional trusted local completion callback as the second argument.
 Fresh prepared roots retain UUIDv7 identities, fresh providers and owned context.
-Version 3 preparation still accepts recording for the legacy JSON replacement
-helper. Hosted execution refuses that override before action entry. Removing
-the legacy helper and the remaining version 3 argument stays open in CL-02 and
-CL-03. Portable integrations use `@kozane/core/actions` with trusted capture.
+Prepared runtimes carry no capture hooks or fallback completion functions.
+The legacy application JSON replacement helper is removed. Portable integrations
+use `@kozane/core/actions` with trusted capture.
 
 The reattachment suite checks shared execution across contracts 3, 4, 5, 6 and 8
 with production enrollment, durable capture and materialization verification.
 It covers unbound refusal, late host installation, copied-runtime refusal,
 owned completion, rollback of local SQL after SQL-shaped completion errors and
-replay without local callbacks. Legacy JSON checks preserve its current
-compatibility behavior. Native checks cover mixed contract roots, upload
+replay without local callbacks. Conversion fixtures retain their format checks
+outside managed application imports. Native checks cover mixed contract roots, upload
 completion, rollback, enrollment refusal, managed imports and fresh-process
 startup. The routing audit no longer accepts `runCliAction` as a captured boundary.
 
@@ -1469,22 +1467,32 @@ replacement. The CLI records import and inventory repair as ordered composition
 children. Shared replacement, repair, history, upload completion and image handoff
 commit together. Failed execution retains the earlier staging owner for inspection.
 
-Unenrolled imports replace the 14 portable local tables in dependency order in the
-same transaction as shared replacement. Their inventory repair remains a separate
-post-import transaction. Failed repair leaves the committed import and its backup
-available. The three destination installation authorities remain untouched in both
-policies. Shared replay uses recorded bindings and preserves destination-local rows.
+Application imports require the managed boundary. An unstamped managed destination
+is enrolled before importing. Incoming local rows are ignored, and destination
+installation authority is never transported by JSON. Shared replay uses recorded
+bindings and preserves destination-local rows. The legacy local replacement helper
+and its recording argument are removed.
 
 The CLI retains backups, counts, path permission checks and limit warnings.
 Enrolled imports report preserved local tables and ignored incoming counts.
 
-Native and Node WASM host tests verify owned input and hooks, captured replacement,
-shared-only replay, empty imports and rollback after shared SQL, local deletion,
-later local insert batches, clocks, capture hooks, publication and failed commit.
+The portable import suite uses production enrollment, durable capture and
+materialization verification. It verifies owned shared input and path permissions,
+preserved local rows, shared-only replay, empty and repeated imports, and ignored
+large local batches. SQL, clock, capture-hook, publication and commit refusals
+roll back shared replacement and history. Clock refusal uses an explicit portable
+action boundary. Validation and SQL-shaped capture errors retain their identity.
+
+Conversion-only test setup invokes the public core import action and loads parsed
+local fixture rows in the same fixture transaction. It refuses managed file
+connections and enrolled databases.
 Existing JSON tests cover supported dump versions, all portable local catalogs,
-destination authorities and one commit revision. Native tests exercise the actual
-importer and CLI, including zero timestamp defaults and failed post-import repair.
-The existing portable shared import suites remain required in browser CI.
+destination authorities and one commit revision through that setup. This fixture
+code stays under `test-utils`. Native tests exercise the managed importer and CLI,
+including image staging and handoff, local preservation, ignored removed recording
+fields, atomic repair, rollback and enrollment. The routing audit has no exception
+for an application legacy replacement path. The portable import suite keeps its
+adapter configuration and path.
 
 ## CLI inventory repair
 

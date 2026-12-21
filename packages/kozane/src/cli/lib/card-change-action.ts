@@ -157,7 +157,7 @@ export async function editCardWithActions(
   const { db, context, card, content, completeLocal } = options;
   const requested = ownCard(card);
   if (typeof content !== "string") throw Error("Invalid card content");
-  const runtime = prepareCliReferenceAction(context, undefined, completeLocal);
+  const runtime = prepareCliReferenceAction(context, completeLocal);
   let resolved: Target | undefined;
   let updated: Updated | undefined;
   let dispatchedError: ValidationError | undefined;

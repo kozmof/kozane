@@ -3,7 +3,8 @@
 Complete CL-01 through CL-09 before opening the stamping and restoration PR
 (PR-02 in the [completion checklist](action-stamping-tasks.md)). The
 [merge plan](action-stamping-merge-plan.en.md) defines the scope and rationale.
-CL-01 is complete. CL-02 through CL-09 remain open. Earlier phase 1–5 evidence
+CL-01 and CL-02 implementation and focused checks are complete. CL-03 through
+CL-09 remain open. Earlier phase 1–5 evidence
 does not establish completion of the remaining cleanup.
 
 Follow the order below. Keep task IDs stable and add evidence links when closing
@@ -68,7 +69,7 @@ until the final CI evidence is recorded.
   The full native gate remains incomplete after a worker `EPIPE` on the first
   attempt. The isolated retry passed 20 suites before stalling and was stopped.
   Full native, WASM, browser and CI validation remain required by CL-09.
-- [ ] CL-02 Remove managed-host opt-in branches. Remove optional `recording?`
+- [x] CL-02 Remove managed-host opt-in branches. Remove optional `recording?`
   arguments and unrecorded managed write paths. Keep the explicit
   `@kozane/core/actions` boundary for portable embeddings that supply trusted
   capture and recovery. Verify normal CLI and server startup still establish
@@ -79,8 +80,9 @@ until the final CI evidence is recorded.
   reject recording overrides. Raw connections with managed workspace file
   bindings refuse these writes until a host is installed. Service actions resolve
   the host at execution time. Managed imports require that host and never fall
-  back to the legacy local replacement helper. Conversion fixtures call the
-  legacy helper directly until CL-03 removes it.
+  back to the legacy local replacement helper. Conversion fixtures initially
+  called that helper directly. The final CL-02 batch removes it as a dependency
+  of the remaining CLI preparation cleanup and completes that part of CL-03.
 
   [Managed service checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts),
   [managed CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts)
@@ -88,8 +90,8 @@ until the final CI evidence is recorded.
   cover refusal before shared changes, local completion, staging or publication.
   The [release note](../.changeset/require-managed-host-capture.md) records the
   managed-host behavior change.
-  CL-02 stays open until optional wrapper arguments and the remaining unbound
-  adapter paths are removed with their fixture migrations.
+  The final batch below removes the remaining recording arguments and unbound
+  adapter paths. Full CI remains required by CL-09.
 
   First-batch validation passed with 157 tests across six focused suites,
   `pnpm check` with no errors or warnings, lint and whitespace checks. Markdown
@@ -1039,6 +1041,47 @@ until the final CI evidence is recorded.
   Validation for this batch passed with 87 source checks, 83 Node WASM checks
   and sixteen native CLI and import checks. Type checking, lint and whitespace
   checks passed. Browser runtime checks and full CI remain required by CL-09.
+
+  The fortieth batch removes the application legacy JSON replacement helper and
+  completes CL-02. It removes `CliActionRecording`, the last version 3 recording
+  argument, caller-supplied CLI IDs and providers, prepared capture hooks and the
+  remaining override flag. Contracts 3 and 6 take trusted local completion as
+  their second argument. Updated creation, edit, deletion, namespace deletion
+  and replay checks use that signature. Prepared runtimes retain fresh UUIDv7
+  IDs, fresh providers and private completion ownership. The routing audit has
+  no exception for a legacy application import path.
+
+  The existing portable import suite now uses production enrollment, durable
+  capture and materialization verification. It covers shared-only import and
+  replay, destination-local preservation, zero and negative timestamps, owned
+  shared input and path permissions, empty and repeated imports, ignored large
+  local batches, capture-error identity and rollback with fresh retry. Clock
+  refusal uses an explicit portable action boundary with production capture.
+  Format-conversion setup stays under `test-utils`, invokes the public core
+  import action and loads parsed local fixture rows in the same fixture
+  transaction. It refuses managed file connections and enrolled databases. Its
+  tests retain supported-format conversion, portable local catalogs, destination
+  authority and one commit revision. This removes that production helper as a
+  CL-03 dependency. Other CL-03 work remains open.
+
+  Native checks verify managed import staging, image handoff, repair, rollback,
+  preserved local rows, ignored removed recording fields, enrollment refusal,
+  copied-runtime refusal, version 3 callback ownership and CLI and server startup.
+  No managed `recording?` arguments or uncaptured execution fallbacks remain.
+  The fixed capture inventory, migrations and compatibility corpus are unchanged.
+  Evidence is in [CLI preparation](../packages/kozane/src/cli/lib/reference-action.ts),
+  [managed imports](../packages/kozane/src/cli/lib/db-json/managed-import.ts),
+  the [portable import suite](../packages/kozane/src/cli/lib/db-json/import-action.test.ts),
+  [conversion fixture setup](../packages/kozane/src/test-utils/db-json-conversion.ts),
+  [conversion checks](../packages/kozane/src/cli/lib/db-json.test.ts),
+  [native import checks](../packages/kozane/src/cli/enrolled-import.e2e.test.ts),
+  [native CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts),
+  [native service checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts)
+  and [routing audit](../packages/kozane/src/action-production-routing.test.ts).
+  Validation passed with 138 source checks, 87 Node WASM checks and twenty-nine
+  native CLI, import and server checks. Type checking, lint and whitespace
+  checks passed. Full CI remains required by CL-09 and will be run by the user
+  after cleanup implementation is complete.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -1047,6 +1090,9 @@ until the final CI evidence is recorded.
   remain atomic. Record removed published APIs as an `@kozane/core` breaking change
   in release notes. List affected exports and give migration guidance to the
   supported action boundary while preserving caller-owned transaction needs.
+  The application legacy JSON replacement helper is removed by the final CL-02
+  batch above. Remaining write entry points, exported transaction bypasses,
+  inventory repair consolidation and release guidance stay open.
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
   remove `test-utils/action-capture.ts`, `action-epochs.ts` and
   `action-initialization.ts`. The plan currently identifies 108 affected test
@@ -1085,6 +1131,8 @@ until the final CI evidence is recorded.
   The portable CLI card-namespace suite also uses production enrollment and capture.
   The portable CLI glue suite also uses production enrollment and capture.
   The portable action suites keep their existing paths in all three adapter gates.
+  The JSON import suite also uses production enrollment and capture at its
+  existing parity path. Conversion checks no longer use the capture prototype.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.
 

@@ -253,13 +253,6 @@ it("routes application action producers through managed or explicitly trusted ca
       )
     )
       continue;
-    if (path === resolve("packages/kozane/src/cli/lib/db-json/import-action.ts")) {
-      // Compatibility replacement checks enrollment inside the root writer lock.
-      // The managed import suite also proves supplied capture cannot bypass this refusal.
-      expect(module.text).toContain("SELECT 1 FROM action_workspace_enrollment LIMIT 1");
-      expect(module.text).toContain("Legacy JSON replacement is unavailable after enrollment");
-      continue;
-    }
     unhosted.push(relative(repository, path));
   }
   expect(unhosted).toEqual([]);

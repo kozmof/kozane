@@ -7,7 +7,6 @@ import {
   createServiceActionRegistryV5,
   createServiceActionRegistryV6,
   createServiceActionRegistryV8,
-  type ActionBindings,
   type CompositionPersistence,
   type CompositionOptionsV3,
   type CompositionOptionsV4,
@@ -22,25 +21,18 @@ import { createServiceContext, type DB, type ServiceContext, type Tx } from "../
 import { serviceActionHost } from "../../db/service-action-host.js";
 import { completeImageUploadsInTx } from "../../db/api/image-upload.js";
 
-export type CliActionRecording = {
-  readonly id: string;
-  readonly bindings: ActionBindings;
-  readonly persistence: Required<CompositionPersistence>;
-};
-
 type CliReferenceAction = Pick<
   CompositionOptionsV3<ServiceContext, CompositionReaders>,
-  "id" | "bindings" | "registry" | "value" | "schemaVersion" | "enter" | "leave" | "complete"
+  "id" | "bindings" | "registry" | "value" | "schemaVersion"
 >;
 type CliReferenceActionV4 = Pick<
   CompositionOptionsV4<ServiceContext, CompositionReaders>,
   keyof CliReferenceAction
 >;
-type CliActionBoundary = Pick<CliReferenceAction, "id" | "enter" | "leave" | "complete">;
+type CliActionBoundary = Pick<CliReferenceAction, "id">;
 const attempts = new WeakMap<
   CliActionBoundary,
   {
-    readonly explicit: boolean;
     readonly completeLocal?: (tx: Tx) => Promise<void>;
   }
 >();
@@ -55,7 +47,6 @@ export function runHostedCliAction(
   if (!host) throw Error("Managed CLI writes require an enrolled action host");
   const attempt = attempts.get(runtime);
   if (!attempt) throw Error("CLI execution requires its prepared action runtime");
-  if (attempt.explicit) throw Error("Managed CLI actions do not accept recording overrides");
   const failures = new Set<unknown>();
   const retain =
     <Args extends unknown[]>(hook: (...args: Args) => Promise<void>) =>
@@ -108,16 +99,15 @@ function localRecoveryHandlers() {
 
 export function prepareCliReferenceAction(
   context: ServiceContext,
-  recording?: CliActionRecording,
   completeLocal?: (tx: Tx) => Promise<void>,
 ): CliReferenceAction {
-  return prepareCliAction(context, recording, completeLocal, () =>
+  return prepareCliAction(context, completeLocal, () =>
     createServiceActionRegistryV3(localRecoveryHandlers()),
   );
 }
 
 export function prepareCliReferenceActionV4(context: ServiceContext): CliReferenceActionV4 {
-  return prepareCliAction(context, undefined, undefined, () =>
+  return prepareCliAction(context, undefined, () =>
     createServiceActionRegistryV4(localRecoveryHandlers()),
   );
 }
@@ -125,7 +115,7 @@ export function prepareCliReferenceActionV4(context: ServiceContext): CliReferen
 export function prepareCliReferenceActionV5(
   context: ServiceContext,
 ): Pick<CompositionOptionsV5<ServiceContext, CompositionReaders>, keyof CliReferenceAction> {
-  return prepareCliAction(context, undefined, undefined, () =>
+  return prepareCliAction(context, undefined, () =>
     createServiceActionRegistryV5(localRecoveryHandlers()),
   );
 }
@@ -134,7 +124,7 @@ export function prepareCliReferenceActionV6(
   context: ServiceContext,
   completeLocal?: (tx: Tx) => Promise<void>,
 ): Pick<CompositionOptionsV6<ServiceContext, CompositionReaders>, keyof CliReferenceAction> {
-  return prepareCliAction(context, undefined, completeLocal, () =>
+  return prepareCliAction(context, completeLocal, () =>
     createServiceActionRegistryV6(localRecoveryHandlers()),
   );
 }
@@ -142,58 +132,33 @@ export function prepareCliReferenceActionV6(
 export function prepareCliReferenceActionV8(
   context: ServiceContext,
 ): Pick<CompositionOptionsV8<ServiceContext, CompositionReaders>, keyof CliReferenceAction> {
-  return prepareCliAction(context, undefined, undefined, () =>
+  return prepareCliAction(context, undefined, () =>
     createServiceActionRegistryV8(localRecoveryHandlers()),
   );
 }
 
 function prepareCliAction<R>(
   context: ServiceContext,
-  recording: CliActionRecording | undefined,
   completeLocal: ((tx: Tx) => Promise<void>) | undefined,
   makeRegistry: () => R,
 ): Omit<CliReferenceAction, "registry"> & { readonly registry: R } {
   if (completeLocal !== undefined && typeof completeLocal !== "function")
     throw Error("Invalid local completion hook");
-  const hooks: CompositionPersistence = recording ? { ...recording.persistence } : {};
-  if (
-    recording &&
-    [hooks.enter, hooks.leave, hooks.complete].some((hook) => typeof hook !== "function")
-  )
-    throw Error("CLI recording requires enter, leave and complete hooks");
-  const suppliedId = recording?.id,
-    suppliedBindings = recording?.bindings;
   const value = createServiceContext(context);
   const registry = makeRegistry();
-  const allocate = recording ? undefined : uuidv7;
-  const id = recording ? suppliedId! : allocate!();
-  const bindings = recording
-    ? suppliedBindings!
-    : createActionBindings({
-        mode: "record",
-        allocateId: allocate!,
-        now: () => Math.floor(Date.now() / 1000),
-      });
-  const complete = hooks.complete;
+  const id = uuidv7();
+  const bindings = createActionBindings({
+    mode: "record",
+    allocateId: uuidv7,
+    now: () => Math.floor(Date.now() / 1000),
+  });
   const runtime = Object.freeze({
     id,
     bindings,
     registry,
     value,
     schemaVersion: migrations.at(-1)!.idx,
-    ...hooks,
-    ...(completeLocal
-      ? {
-          complete: async (tx: Tx, group: ActionGroupResult) => {
-            await completeLocal(tx);
-            await complete?.(tx, group);
-          },
-        }
-      : {}),
   });
-  attempts.set(runtime, {
-    explicit: Boolean(recording),
-    completeLocal,
-  });
+  attempts.set(runtime, { completeLocal });
   return runtime;
 }
