@@ -5,23 +5,30 @@ import {
   createActionBindings,
   runActionGroup,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  composeActionsV3,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext } from "@kozane/core/database";
+import {
+  createServiceContext,
+  createDatabaseAdapter,
+  withTx,
+  withReadTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
+import { migrations } from "@kozane/core/migrations";
 import { namespaces } from "@kozane/core/services";
 import { createTestDB } from "../../test-utils/db.js";
-import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
 import { deleteNamespaceWithActions, type NamespaceDeletionLocalWork } from "./namespace-action.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import { prepareCliReferenceAction } from "./reference-action.js";
 
 const namespace = "11111111-1111-4111-8111-111111111111",
   other = "22222222-2222-4222-8222-222222222222",
@@ -30,6 +37,30 @@ const collision = "99999999-9999-4999-8999-111111100000",
   oldest = "00000000-0000-4000-8000-000000000000";
 const value = createServiceContext();
 afterEach(() => vi.restoreAllMocks());
+function commitRefusal(db: Awaited<ReturnType<typeof createTestDB>>) {
+  return createDatabaseAdapter(Object.create(db), {
+    read: (operation) => withReadTx(db, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(db, async (tx) => {
+        await operation(tx);
+        throw Error("Commit refused");
+      }),
+  });
+}
+async function expectSqlRefusal(attempt: Promise<unknown>, message: string) {
+  const failure = await attempt.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    ),
+    messages: string[] = [],
+    seen = new Set<unknown>();
+  for (let cause = failure; cause instanceof Error && !seen.has(cause); ) {
+    seen.add(cause);
+    messages.push(cause.message);
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  expect(messages.join("\n")).toContain(message);
+}
 async function fixture(
   captured = true,
   variant: "populated" | "single" | "empty" | "collision" | "older" = "populated",
@@ -93,35 +124,36 @@ async function fixture(
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('attached','local/attached','workspace_relative',9007199254740993),('foreign-attached','local/foreign','workspace_relative',9223372036854775807),('absent','local/absent','workspace_relative',9223372036854775807)`,
   );
-  const history = captured ? await installCapturePrototype(source) : undefined;
-  const allocate = vi.fn(() => "namespace-delete-child"),
-    now = vi.fn(() => {
-      throw Error("Unexpected clock");
-    });
-  const persistence = (id = "namespace-delete"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(id);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  const persistence = (id = "namespace-delete-portable") => history!.persistence(id);
+  const now = () => {
+    throw Error("Unexpected clock");
   };
-  const recording = (): CliActionRecording => ({
-    id: "namespace-delete-root",
-    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-    persistence: persistence(),
-  });
+  const portable = (allocateId: () => string) =>
+    composeActionsV3({
+      db,
+      id: "namespace-delete-portable-root",
+      registry: prepareCliReferenceAction(value).registry,
+      schemaVersion: migrations.at(-1)!.idx,
+      value,
+      bindings: createActionBindings({ mode: "record", allocateId, now }),
+      ...persistence(),
+      readers: {},
+      operation: async (actions) =>
+        actions.dispatch(["delete"], "namespaces.remove", { args: { namespaceId: namespace } }),
+    });
   const run = (options: Partial<Parameters<typeof deleteNamespaceWithActions>[0]> = {}) =>
     deleteNamespaceWithActions({
       db,
       context: value,
       target: "1111111",
-      recording: captured ? recording() : undefined,
       ...options,
     });
   const local = async () => {
     const output: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -138,14 +170,14 @@ async function fixture(
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
   const registry = () => prepareCliReferenceAction(value).registry;
   const invoke = (id: string, kind: string, input: unknown) =>
     runActionGroup({
       db,
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: registry(),
       invocation: { id, kind, contractVersion: 3, input },
       bindings: createActionBindings({
@@ -166,10 +198,8 @@ async function fixture(
     db,
     source,
     history,
-    allocate,
-    now,
     persistence,
-    recording,
+    portable,
     run,
     state,
     registry,
@@ -183,7 +213,7 @@ it("records the full namespace ID and preserves exact cascades, surviving glue a
     result = await f.run();
   expect(result).toMatchObject({ id: namespace, name: "Main", ids: [namespace, other, third] });
   expect(result.group.invocation).toEqual({
-    id: "namespace-delete-root",
+    id: result.group.invocation.id,
     kind: "system.compose",
     contractVersion: 3,
     input: {
@@ -191,7 +221,7 @@ it("records the full namespace ID and preserves exact cascades, surviving glue a
       body: {
         children: [
           {
-            id: "namespace-delete-child",
+            id: result.group.executions[1].id,
             path: ["delete"],
             kind: "namespaces.remove",
             input: { args: { namespaceId: namespace } },
@@ -205,7 +235,7 @@ it("records the full namespace ID and preserves exact cascades, surviving glue a
     "namespaces.remove",
   ]);
   expect(Object.values(result.group.generated)).toEqual([
-    { type: "child-id", value: "namespace-delete-child" },
+    { type: "child-id", value: result.group.executions[1].id },
   ]);
   const after = await f.state(),
     removed: Record<string, string[]> = {
@@ -241,8 +271,6 @@ it("records the full namespace ID and preserves exact cascades, surviving glue a
   expect(after.rows).toEqual(expected);
   expect(after.local).toEqual(before.local);
   expect(await f.defaults()).toEqual([other]);
-  expect(f.allocate).toHaveBeenCalledOnce();
-  expect(f.now).not.toHaveBeenCalled();
   await f.history!.verify();
 });
 it("retains the existing default when removing a non-default namespace", async () => {
@@ -271,7 +299,7 @@ it("allows deletion of the final namespace while retaining global scopes and det
   await f.history!.verify();
 });
 it("removes namespaces containing more cards than the per-card batch limit", async () => {
-  const f = await fixture(false, "populated", 2101),
+  const f = await fixture(true, "populated", 2101),
     before = await f.state();
   await f.run();
   const after = await f.state();
@@ -280,7 +308,8 @@ it("removes namespaces containing more cards than the per-card batch limit", asy
   ).not.toContain("Bulk");
   expect(after.local).toEqual(before.local);
   expect(await f.defaults()).toEqual([other]);
-});
+  await f.history!.verify();
+}, 60_000);
 it.each([
   { variant: "populated", target: "missing", message: "Namespace not found: missing" },
   { variant: "collision", target: "1111111", message: "Ambiguous namespace ID" },
@@ -292,8 +321,6 @@ it.each([
       before = await f.state();
     await expect(f.run({ target })).rejects.toThrow(message);
     expect(await f.state()).toEqual(before);
-    expect(f.allocate).not.toHaveBeenCalled();
-    expect(f.now).not.toHaveBeenCalled();
   },
 );
 it.each([null, 17])("rejects invalid target %s before entry", async (target) => {
@@ -303,13 +330,14 @@ it.each([null, 17])("rejects invalid target %s before entry", async (target) => 
     "Invalid namespace reference",
   );
   expect(await f.state()).toEqual(before);
-  expect(f.allocate).not.toHaveBeenCalled();
 });
 it("replays full IDs after names, defaults and short prefixes change under reversed reads", async () => {
   const origin = await fixture(),
     original = await origin.run(),
     destination = await fixture(true, "collision");
+  const before = await destination.state();
   await expect(destination.run()).rejects.toThrow("Ambiguous namespace ID");
+  expect(await destination.state()).toEqual(before);
   await destination.invoke("rename", "namespaces.rename", {
     args: { namespaceId: namespace },
     body: { name: "Changed" },
@@ -318,7 +346,7 @@ it("replays full IDs after names, defaults and short prefixes change under rever
   await destination.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
   await withActionReplayTransaction(destination.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: destination.registry(),
       invocation: original.group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: original.group.generated }),
@@ -331,10 +359,8 @@ it("replays full IDs after names, defaults and short prefixes change under rever
   expect(after.rows.filter((row) => row.table !== "namespace")).toEqual(
     expected.rows.filter((row) => row.table !== "namespace"),
   );
-  expect(after.local).toEqual(expected.local);
+  expect(after.local).toEqual(before.local);
   expect(await destination.defaults()).toEqual([third]);
-  expect(destination.allocate).not.toHaveBeenCalled();
-  expect(destination.now).not.toHaveBeenCalled();
   await destination.history!.verify();
 });
 it("replay chooses the oldest current survivor when replacing a deleted default", async () => {
@@ -343,7 +369,7 @@ it("replay chooses the oldest current survivor when replacing a deleted default"
     destination = await fixture(true, "older");
   await withActionReplayTransaction(destination.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: destination.registry(),
       invocation: original.group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: original.group.generated }),
@@ -354,17 +380,14 @@ it("replay chooses the oldest current survivor when replacing a deleted default"
   expect(await destination.defaults()).toEqual([oldest]);
   await destination.history!.verify();
 });
-it("owns target and local and capture callbacks before entry", async () => {
+it("owns target, context and local callbacks before entry", async () => {
   const f = await fixture(),
-    recording = f.recording(),
     before = vi.fn(async () => {}),
     complete = vi.fn(async () => {}),
     local = { before, complete };
-  const options = { db: f.db, context: { ...value }, target: "1111111", recording, local },
-    enter = recording.persistence.enter;
-  Object.assign(recording.persistence, {
-    enter: async (...args: Parameters<typeof enter>) => {
-      await enter(...args);
+  const options = { db: f.db, context: { ...value }, target: "1111111", local };
+  f.history!.after.enter = async (_tx, entry) => {
+    if (entry.parentId === null) {
       Object.assign(options, { target: other });
       Object.assign(options.context, { contentMax: 0 });
       Object.assign(local, {
@@ -375,19 +398,8 @@ it("owns target and local and capture callbacks before entry", async () => {
           throw Error("Changed complete");
         },
       });
-      Object.assign(recording.persistence, {
-        enter: async () => {
-          throw Error("Changed enter");
-        },
-        leave: async () => {
-          throw Error("Changed leave");
-        },
-        complete: async () => {
-          throw Error("Changed complete");
-        },
-      });
-    },
-  });
+    }
+  };
   const result = await deleteNamespaceWithActions(options);
   expect(result.id).toBe(namespace);
   expect(await f.defaults()).toEqual([other]);
@@ -398,31 +410,53 @@ it("owns target and local and capture callbacks before entry", async () => {
   expect(Object.isFrozen(scope)).toBe(true);
   await f.history!.verify();
 });
-it("uses a UUIDv7 in-memory group in ordinary workspaces", async () => {
-  const f = await fixture(false),
+it("captures ordinary namespace deletion with UUIDv7 identities", async () => {
+  const f = await fixture(),
     result = await f.run();
   for (const id of [result.group.invocation.id, result.group.executions[1].id])
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   expect(result.group.invocation.contractVersion).toBe(3);
+  expect(Object.values(result.group.generated)).toEqual([
+    { type: "child-id", value: result.group.executions[1].id },
+  ]);
+  expect(await readActionHistoryRoot(f.db, result.group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
 });
-it("refuses writes through installed guards without capture hooks", async () => {
-  const f = await fixture(),
-    before = await f.state();
-  await expect(f.run({ recording: undefined })).rejects.toThrow();
+it("requires a host before namespace reference reads or local work", async () => {
+  const f = await fixture(false),
+    before = await f.state(),
+    local = { before: vi.fn(async () => {}), complete: vi.fn(async () => {}) };
+  await expect(f.run({ local })).rejects.toThrow(
+    "Managed CLI writes require an enrolled action host",
+  );
+  expect(local.before).not.toHaveBeenCalled();
+  expect(local.complete).not.toHaveBeenCalled();
   expect(await f.state()).toEqual(before);
 });
+it("ignores the removed recording option for namespace deletion", async () => {
+  const f = await fixture(),
+    getter = vi.fn(() => {
+      throw Error("Removed recording option was read");
+    });
+  const options = { db: f.db, context: value, target: "1111111" };
+  Object.defineProperty(options, "recording", { get: getter });
+  await deleteNamespaceWithActions(options);
+  expect(getter).not.toHaveBeenCalled();
+  await f.history!.verify();
+});
 it.each(["enter", "leave", "complete"] as const)(
-  "requires the capture %s hook before entry",
+  "preserves SQL-shaped %s capture errors for namespace deletion",
   async (hook) => {
     const f = await fixture(),
       before = await f.state(),
-      recording = f.recording();
-    Object.assign(recording.persistence, { [hook]: undefined });
-    await expect(f.run({ recording })).rejects.toThrow(
-      "CLI recording requires enter, leave and complete hooks",
-    );
+      failure = Object.assign(Error("Capture unique refusal"), {
+        code: "SQLITE_CONSTRAINT_UNIQUE",
+      });
+    f.history!.after[hook] = async () => {
+      throw failure;
+    };
+    await expect(f.run()).rejects.toBe(failure);
     expect(await f.state()).toEqual(before);
-    expect(f.allocate).not.toHaveBeenCalled();
   },
 );
 it.each(["before", "complete"] as const)(
@@ -436,7 +470,6 @@ it.each(["before", "complete"] as const)(
       "Namespace deletion requires before and complete local hooks",
     );
     expect(await f.state()).toEqual(before);
-    expect(f.allocate).not.toHaveBeenCalled();
   },
 );
 it.each([
@@ -449,39 +482,40 @@ it.each([
   "publication",
   "commit",
 ])("rolls back %s failure and retries with fresh bindings", async (stage) => {
-  const f = await fixture(),
-    recording = f.recording();
-  if (["namespace", "card", "glue", "scope_area", "taskspace"].includes(stage))
-    await f.db.run(
-      sql.raw(
-        `CREATE TRIGGER refuse_delete BEFORE DELETE ON ${stage} BEGIN SELECT RAISE(ABORT,'refused delete'); END`,
-      ),
-    );
-  if (stage === "default")
-    await f.db.run(
-      sql`CREATE TRIGGER refuse_delete BEFORE UPDATE ON namespace WHEN NEW.is_default=1 BEGIN SELECT RAISE(ABORT,'refused default'); END`,
-    );
-  if (stage === "publication" || stage === "commit") {
-    if (stage === "commit") {
-      await f.db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-      await f.db.run(
-        sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
-    }
-    const complete = recording.persistence.complete;
-    Object.assign(recording.persistence, {
-      complete: async (...args: Parameters<typeof complete>) => {
-        await complete(...args);
-        if (stage === "publication") throw Error("Refused publication");
-        await args[0].run(sql`INSERT INTO deferred_child VALUES('missing')`);
-      },
-    });
+  const f = await fixture();
+  let connection = f.db;
+  if (["namespace", "card", "glue", "scope_area", "taskspace", "default"].includes(stage))
+    f.history!.after.enter = async (tx, entry) => {
+      if (entry.parentId !== null)
+        await tx.run(
+          stage === "default"
+            ? sql`CREATE TRIGGER refuse_delete BEFORE UPDATE ON namespace WHEN NEW.is_default=1 BEGIN SELECT RAISE(ABORT,'refused default'); END`
+            : sql.raw(
+                `CREATE TRIGGER refuse_delete BEFORE DELETE ON ${stage} BEGIN SELECT RAISE(ABORT,'refused delete'); END`,
+              ),
+        );
+    };
+  if (stage === "publication")
+    f.history!.publication.run = async () => {
+      throw Error("Refused publication");
+    };
+  if (stage === "commit") {
+    connection = commitRefusal(f.db);
+    bindCapturedServiceFixture(connection);
   }
-  const before = await f.state();
-  await expect(f.run({ recording })).rejects.toThrow();
+  const before = await f.state(),
+    attempt = f.run({ db: connection });
+  if (!["publication", "commit"].includes(stage))
+    await expectSqlRefusal(attempt, stage === "default" ? "refused default" : "refused delete");
+  else
+    await expect(attempt).rejects.toThrow(
+      stage === "publication" ? "Refused publication" : "Commit refused",
+    );
   expect(await f.state()).toEqual(before);
-  if (!["publication", "commit"].includes(stage)) await f.db.run(sql`DROP TRIGGER refuse_delete`);
+  f.history!.after.enter = undefined;
+  f.history!.publication.run = undefined;
   await f.run();
+  expect(f.history!.groups).toHaveLength(1);
   expect(await f.defaults()).toEqual([other]);
   await f.history!.verify();
 });
@@ -490,16 +524,11 @@ it.each(["enter", "leave", "complete"] as const)(
   async (hook) => {
     const f = await fixture(),
       before = await f.state(),
-      recording = f.recording(),
       failure = new ValidationError("Capture refused");
-    const original = recording.persistence[hook];
-    Object.assign(recording.persistence, {
-      [hook]: async (...args: never[]) => {
-        await (original as (...args: never[]) => Promise<void>)(...args);
-        throw failure;
-      },
-    });
-    await expect(f.run({ recording })).rejects.toBe(failure);
+    f.history!.after[hook] = async () => {
+      throw failure;
+    };
+    await expect(f.run()).rejects.toBe(failure);
     expect(await f.state()).toEqual(before);
   },
 );
@@ -529,20 +558,10 @@ it.each([false, true])(
       before = await f.state(),
       failure = validation
         ? new ValidationError("Allocation refused")
-        : Error("Allocation refused"),
-      recording = f.recording();
+        : Error("Allocation refused");
     await expect(
-      f.run({
-        recording: {
-          ...recording,
-          bindings: createActionBindings({
-            mode: "record",
-            allocateId: () => {
-              throw failure;
-            },
-            now: f.now,
-          }),
-        },
+      f.portable(() => {
+        throw failure;
       }),
     ).rejects.toBe(failure);
     expect(await f.state()).toEqual(before);
@@ -552,7 +571,6 @@ it.each([false, true])(
 );
 it("runs local work before removal and publication and keeps it outside shared replay", async () => {
   const f = await fixture(),
-    recording = f.recording(),
     events: string[] = [];
   const local: NamespaceDeletionLocalWork = {
     before: async (tx, scope) => {
@@ -567,25 +585,19 @@ it("runs local work before removal and publication and keeps it outside shared r
       await tx.run(sql`UPDATE taskspace_local SET path='completed' WHERE taskspace_id='attached'`);
     },
   };
-  const publish = recording.persistence.complete;
-  Object.assign(recording.persistence, {
-    complete: async (...args: Parameters<typeof publish>) => {
-      events.push("publish");
-      expect(
-        (
-          await args[0].values(sql`SELECT path FROM taskspace_local WHERE taskspace_id='attached'`)
-        )[0][0],
-      ).toBe("completed");
-      await publish(...args);
-    },
-  });
-  const original = await f.run({ recording, local });
+  f.history!.publication.run = async (tx) => {
+    events.push("publish");
+    expect(
+      (await tx.values(sql`SELECT path FROM taskspace_local WHERE taskspace_id='attached'`))[0][0],
+    ).toBe("completed");
+  };
+  const original = await f.run({ local });
   expect(events).toEqual(["before", "complete", "publish"]);
   const destination = await fixture(),
     before = await destination.state();
   await withActionReplayTransaction(destination.db, (session) =>
     session.replay({
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: destination.registry(),
       invocation: original.group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: original.group.generated }),

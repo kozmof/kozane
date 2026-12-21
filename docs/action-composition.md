@@ -1161,14 +1161,30 @@ leave pending requests while database cascades roll back. Cleanup rechecks live
 references before removing bytes. Local callbacks and filesystem paths stay
 outside recorded inputs and shared replay.
 
-Native and Node WASM tests cover exact cascades, global scopes, surviving glue,
-signed 64-bit timestamps, all local tables and destination authorities, changed
-names and ambiguous prefixes, current-default replacement and reversed reads.
-SQL, local work, capture, allocation and deferred commit failures roll back with
-fresh retries. Native filesystem tests cover images across partitions, foreign
-references, archived images, retained protection, queue failures, memory mode and
-shared replay with unchanged image bytes and requests. The portable suite is
-required in browser CI. Unenrolled calls use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+The helper requires a bound action host before reference resolution or local
+callbacks and accepts no recording argument. Managed workspaces require
+enrollment before these writes. SQL, local work, capture hooks, publication and
+commit failures roll back shared rows, local edits and history. Capture-hook
+errors retain their identity after database error normalization.
+
+Portable fixtures use production enrollment, durable capture and materialization
+verification. Native and Node WASM tests cover exact cascades, global scopes,
+surviving glue, signed 64-bit timestamps, local tables and destination authorities,
+changed names and ambiguous prefixes, replacement defaults and reversed reads.
+The captured bulk case exceeds the per-card batch limit. Replay uses independent
+enrolled destinations. Allocation failures use explicit portable action boundaries
+with production capture. SQL fault probes verify the intended cascade or default
+refusal, and fresh retries succeed. The portable suite is required in browser CI.
+
+Filesystem fixtures use production baselines that retain referenced image bytes.
+They cover images across partitions, foreign references, archived images,
+protected bytes after the last live reference is removed, queue failures, memory
+mode and replay with unchanged destination image bytes and requests. Native-host
+checks verify retained image manifests, surviving cards, local attachments,
+replacement defaults, local callbacks exactly once, and host and enrollment
+refusal. Fresh-process commands cover image retention and deletion of the final
+namespace while preserving global scopes. Managed enrolled workspaces use
+[production capture](action-stamping-production-routing.md).
 
 ## CLI layer movement
 

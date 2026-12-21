@@ -677,6 +677,38 @@ until the final CI evidence is recorded.
   and nine native CLI checks, including fresh-process namespace checks. Type
   checking, lint and whitespace checks passed. Browser runtime checks and full CI
   remain required by CL-09.
+
+  The twenty-ninth batch removes `recording?` from CLI namespace deletion. The
+  helper requires a host before reference resolution or local callbacks. Its
+  portable suite and filesystem fixtures use production enrollment, durable
+  capture and materialization verification. They preserve exact cascades,
+  surviving glue, global scopes, unplaced taskspaces, replacement defaults,
+  signed 64-bit timestamps and local attachment evidence. The captured bulk case
+  removes 2,101 cards. Replay uses independent enrolled destinations with changed
+  names, ambiguous references and current survivors. Local callbacks remain
+  owned and run before removal and publication without entering shared replay.
+  SQL fault probes verify cascade and replacement-default refusals. SQL, local
+  work, publication, capture-hook and commit failures roll back shared rows,
+  local edits and history. Allocation failures use explicit portable action
+  boundaries with production capture. Image baselines retain referenced bytes,
+  including archived bytes and images whose last live reference was deleted.
+  Queue failures, retries, memory modes and replay preserve the intended files
+  and requests. Native checks verify image manifests, surviving cards, local
+  attachments, replacement defaults, callback counts and host and enrollment
+  refusal. Fresh-process checks cover image retention and final-namespace
+  deletion with preserved global scopes. The native override check uses the
+  remaining CLI structure boundary. Other CLI recording arguments and shared
+  preparation fallbacks remain open.
+
+  Evidence is in the [portable namespace-deletion suite](../packages/kozane/src/cli/lib/namespace-delete-action.test.ts),
+  [filesystem checks](../packages/kozane/src/cli/lib/namespace-delete-images.test.ts),
+  [native CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts),
+  [namespace command checks](../packages/kozane/src/cli/api-namespace.e2e.test.ts)
+  and [routing audit](../packages/kozane/src/action-production-routing.test.ts).
+  Validation for this batch passed with 50 source checks, 36 Node WASM checks
+  and eight native CLI checks, including fresh-process namespace checks. Type
+  checking, lint and whitespace checks passed. Browser runtime checks and full CI
+  remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -710,6 +742,8 @@ until the final CI evidence is recorded.
   The portable CLI taskspace-reattachment suite also uses production enrollment and capture.
   The portable namespace-seeding suite also uses production enrollment and capture.
   The portable CLI namespace-action suite also uses production enrollment and capture.
+  The portable CLI namespace-deletion suite and its filesystem image fixtures
+  also use production enrollment and capture.
   These portable suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.

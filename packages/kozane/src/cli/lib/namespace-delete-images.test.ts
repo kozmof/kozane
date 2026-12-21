@@ -7,17 +7,21 @@ import { sql } from "drizzle-orm";
 import {
   createActionBindings,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext } from "@kozane/core/database";
-import { createTestDB } from "../../test-utils/db.js";
 import {
-  installCapturePrototype,
-  captureApplicationRows,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
-import { createNamespace } from "../../db/api/namespace.js";
-import { getDefaultPartition } from "../../db/api/partition.js";
+  createServiceContext,
+  createDatabaseAdapter,
+  withTx,
+  withReadTx,
+  type DatabaseHandle,
+} from "@kozane/core/database";
+import { migrations } from "@kozane/core/migrations";
+import { createTestDB } from "../../test-utils/db.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import { reserveAssetManifest } from "../../db/api/asset-manifest.js";
 import { seedCard } from "../../test-utils/card-fixture.js";
 import { deleteNamespaceWithActions } from "./namespace-action.js";
@@ -40,16 +44,47 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
+function commitRefusal(db: Awaited<ReturnType<typeof createTestDB>>) {
+  return createDatabaseAdapter(Object.create(db), {
+    read: (operation) => withReadTx(db, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(db, async (tx) => {
+        await operation(tx);
+        throw Error("Commit refused");
+      }),
+  });
+}
+async function expectSqlRefusal(attempt: Promise<unknown>, message: string) {
+  const failure = await attempt.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    ),
+    messages: string[] = [],
+    seen = new Set<unknown>();
+  for (let cause = failure; cause instanceof Error && !seen.has(cause); ) {
+    seen.add(cause);
+    messages.push(cause.message);
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  expect(messages.join("\n")).toContain(message);
+}
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "kozane-namespace-delete-image-"));
   roots.push(root);
   const db = await createTestDB(join(root, "db.sqlite")),
     source = db as unknown as SourceDB,
     context = createServiceContext();
-  const namespaceId = await createNamespace({ db, name: "Images" }),
-    otherId = await createNamespace({ db, name: "Other images" });
-  const partition = await getDefaultPartition({ db, namespaceId }),
-    otherPartition = await getDefaultPartition({ db, namespaceId: otherId });
+  const namespaceId = "11111111-1111-4111-8111-111111111111",
+    otherId = "22222222-2222-4222-8222-222222222222";
+  await db.run(
+    sql`INSERT INTO namespace(id,name,is_default) VALUES(${namespaceId},'Images',1),(${otherId},'Other images',0)`,
+  );
+  await db.run(
+    sql`INSERT INTO partition(id,namespace_id,name,is_default) VALUES('p',${namespaceId},'General',1),('op',${otherId},'General',1)`,
+  );
+  await db.run(
+    sql`INSERT INTO layer(id,namespace_id,name,is_default) VALUES('l',${namespaceId},'Base',1),('ol',${otherId},'Base',1)`,
+  );
   await db.run(
     sql`INSERT INTO partition(id,namespace_id,name,is_default) VALUES('extra-p',${namespaceId},'Extra',0)`,
   );
@@ -58,7 +93,7 @@ async function fixture() {
     sharedName = sharedUrl.split("/").pop()!,
     uniqueName = uniqueUrl.split("/").pop()!;
   await seedCard(db, context, namespaceId, {
-    partitionId: partition!.id,
+    partitionId: "p",
     content: "kozane-image:" + sharedUrl,
   });
   await seedCard(db, context, namespaceId, {
@@ -66,7 +101,7 @@ async function fixture() {
     content: "kozane-image:" + uniqueUrl,
   });
   await seedCard(db, context, otherId, {
-    partitionId: otherPartition!.id,
+    partitionId: "op",
     content: "kozane-image:" + sharedUrl,
   });
   const entry = (name: string) => ({
@@ -75,59 +110,43 @@ async function fixture() {
     sha256: createHash("sha256").update(bytes).digest("hex"),
   });
   const catalog = { version: 1 as const, entries: [entry(sharedName), entry(uniqueName)] };
-  const history = await installCapturePrototype(source, catalog);
-  let sequence = 0;
-  const persistence = (id: string): Required<CompositionPersistence> => {
-    const hooks = history.hooks(id);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
+  const history = bindCapturedServiceFixture(db, {
+    assets: catalog,
+    readAsset: (name) => readImage(root, name.split("/").pop()!),
+  });
+  await history.initialize();
+  const persistence = (id: string) => history.persistence(id);
   const run = async (target = namespaceId, stage?: "sql" | "publication" | "commit") => {
-    const attempt = ++sequence;
+    let connection = db;
     if (stage === "sql")
-      await db.run(
-        sql`CREATE TRIGGER refuse_delete BEFORE DELETE ON namespace BEGIN SELECT RAISE(ABORT,'refused namespace deletion'); END`,
-      );
+      history.after.enter = async (tx, entry) => {
+        if (entry.parentId !== null)
+          await tx.run(
+            sql`CREATE TRIGGER refuse_delete BEFORE DELETE ON namespace BEGIN SELECT RAISE(ABORT,'refused namespace deletion'); END`,
+          );
+      };
+    if (stage === "publication")
+      history.publication.run = async () => {
+        throw Error("Publication refused");
+      };
     if (stage === "commit") {
-      await db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-      await db.run(
-        sql`CREATE TABLE deferred_child(id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
+      connection = commitRefusal(db);
+      bindCapturedServiceFixture(connection);
     }
-    const hooks = persistence(`delete-${attempt}`);
-    if (stage && stage !== "sql") {
-      const complete = hooks.complete;
-      Object.assign(hooks, {
-        complete: async (...args: Parameters<typeof complete>) => {
-          await complete(...args);
-          if (stage === "publication") throw Error("Publication refused");
-          await args[0].run(sql`INSERT INTO deferred_child VALUES('missing')`);
-        },
-      });
-    }
-    const images = prepareImageDeletion(root, db),
-      result = await deleteNamespaceWithActions({
-        db,
+    const images = prepareImageDeletion(root, connection);
+    try {
+      const result = await deleteNamespaceWithActions({
+        db: connection,
         context,
         target,
         local: { before: images.capture, complete: images.complete },
-        recording: {
-          id: `namespace-delete-root-${attempt}`,
-          bindings: createActionBindings({
-            mode: "record",
-            allocateId: () => `namespace-delete-child-${attempt}`,
-            now: () => {
-              throw Error("Unexpected clock");
-            },
-          }),
-          persistence: hooks,
-        },
       });
-    await images.committed();
-    return result;
+      await images.committed();
+      return result;
+    } finally {
+      history.after.enter = undefined;
+      history.publication.run = undefined;
+    }
   };
   const pending = async () => {
     try {
@@ -140,7 +159,7 @@ async function fixture() {
   };
   const state = async () => ({
     rows: await captureApplicationRows(source),
-    runs: await history.runs(),
+    writer: await captureHistoryWriterState(source),
     marker: await history.marker(),
   });
   const retainUnique = () =>
@@ -167,7 +186,7 @@ async function fixture() {
     uniqueFile: join(imageDirectory(root), uniqueName),
   };
 }
-it("captures all namespace partitions, preserves foreign references and removes unique bytes after commit", async () => {
+it("captures all namespace partitions and retains image bytes for production history", async () => {
   const f = await fixture(),
     original = await f.run();
   expect(original.group.invocation).toMatchObject({
@@ -180,21 +199,21 @@ it("captures all namespace partitions, preserves foreign references and removes 
     },
   });
   expect(JSON.stringify(original.group.invocation)).not.toContain(f.root);
-  await expect(readImage(f.root, f.uniqueName)).rejects.toThrow();
+  expect(Array.from(await readImage(f.root, f.uniqueName))).toEqual(Array.from(bytes));
   expect(Array.from(await readImage(f.root, f.sharedName))).toEqual(Array.from(bytes));
-  expect(await f.pending()).toEqual([f.sharedName]);
+  expect(await f.pending()).toEqual([f.sharedName, f.uniqueName].sort());
   await f.run(f.otherId);
-  await expect(readImage(f.root, f.sharedName)).rejects.toThrow();
-  expect(await f.pending()).toEqual([]);
+  expect(Array.from(await readImage(f.root, f.sharedName))).toEqual(Array.from(bytes));
+  expect(await f.pending()).toEqual([f.sharedName, f.uniqueName].sort());
   await f.history.verify();
 });
-it("cleans archived images removed by a namespace cascade", async () => {
+it("retains archived images protected by the production baseline after a namespace cascade", async () => {
   const f = await fixture(),
     retained = join(imageDirectory(f.root), ".retained");
   await mkdir(retained);
   await rename(f.uniqueFile, join(retained, f.uniqueName));
   await f.run();
-  await expect(readImage(f.root, f.uniqueName)).rejects.toThrow();
+  expect(Array.from(await readImage(f.root, f.uniqueName))).toEqual(Array.from(bytes));
   expect(Array.from(await readImage(f.root, f.sharedName))).toEqual(Array.from(bytes));
   await f.history.verify();
 });
@@ -203,15 +222,19 @@ it.each(["sql", "publication", "commit"] as const)(
   async (stage) => {
     const f = await fixture(),
       before = await f.state();
-    await expect(f.run(undefined, stage)).rejects.toThrow();
+    if (stage === "sql")
+      await expectSqlRefusal(f.run(undefined, stage), "refused namespace deletion");
+    else
+      await expect(f.run(undefined, stage)).rejects.toThrow(
+        stage === "publication" ? "Publication refused" : "Commit refused",
+      );
     expect(await f.state()).toEqual(before);
     expect(await f.pending()).toEqual(stage === "sql" ? [] : [f.sharedName, f.uniqueName].sort());
     await retryImageDeletions(f.root, f.db);
     for (const name of [f.sharedName, f.uniqueName])
       expect(Array.from(await readImage(f.root, name))).toEqual(Array.from(bytes));
-    if (stage === "sql") await f.db.run(sql`DROP TRIGGER refuse_delete`);
     await f.run();
-    await expect(readImage(f.root, f.uniqueName)).rejects.toThrow();
+    expect(Array.from(await readImage(f.root, f.uniqueName))).toEqual(Array.from(bytes));
     await f.history.verify();
   },
 );
@@ -227,7 +250,7 @@ it("rolls back the cascade when deletion queue publication fails and retries aft
     expect(Array.from(await readImage(f.root, name))).toEqual(Array.from(bytes));
   await rm(queue);
   await f.run();
-  await expect(readImage(f.root, f.uniqueName)).rejects.toThrow();
+  expect(Array.from(await readImage(f.root, f.uniqueName))).toEqual(Array.from(bytes));
   await f.history.verify();
 });
 it("honors retained history protection for cascaded image references", async () => {
@@ -257,31 +280,28 @@ it.each(["environment", "server"] as const)(
   },
 );
 it("replays namespace cascades without queuing or removing destination-local images", async () => {
-  const f = await fixture();
-  await f.retainUnique();
-  const original = await f.run();
-  await f.history.restore(
-    async () => (await createTestDB()) as unknown as SourceDB,
-    [],
-    (name) => readImage(f.root, name.split("/").pop()!),
-  );
-  for (const name of await f.pending())
-    await rm(join(imageDirectory(f.root), ".pending-delete", name));
-  await withActionReplayTransaction(f.db, (session) =>
+  const origin = await fixture(),
+    original = await origin.run(),
+    destination = await fixture();
+  const pending = await destination.pending();
+  await withActionReplayTransaction(destination.db, (session) =>
     session.replay({
-      schemaVersion: 39,
-      registry: prepareCliReferenceAction(f.context).registry,
+      schemaVersion: migrations.at(-1)!.idx,
+      registry: prepareCliReferenceAction(destination.context).registry,
       invocation: original.group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: original.group.generated }),
-      createContext: (actions, db) => ({ actions, db, value: f.context }),
-      ...f.persistence("replay"),
+      createContext: (actions, db) => ({ actions, db, value: destination.context }),
+      ...destination.persistence("replay"),
     }),
   );
   expect(
-    (await f.db.values(sql`SELECT id FROM namespace ORDER BY id`)).map((row) => row[0]),
-  ).toEqual([f.otherId]);
-  expect(await f.pending()).toEqual([]);
-  for (const name of [f.sharedName, f.uniqueName])
-    expect(Array.from(await readImage(f.root, name))).toEqual(Array.from(bytes));
-  await f.history.verify();
+    (await destination.db.values(sql`SELECT id FROM namespace ORDER BY id`)).map((row) => row[0]),
+  ).toEqual([destination.otherId]);
+  expect(await destination.pending()).toEqual(pending);
+  for (const name of [destination.sharedName, destination.uniqueName])
+    expect(Array.from(await readImage(destination.root, name))).toEqual(Array.from(bytes));
+  expect(
+    (await readActionHistoryRoot(destination.db, original.group.invocation.id))!.root.input,
+  ).toEqual(original.group.invocation.input);
+  await destination.history.verify();
 });

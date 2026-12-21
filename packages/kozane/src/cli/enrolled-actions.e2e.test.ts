@@ -290,6 +290,97 @@ it.each(["create", "default"] as const)(
   },
 );
 
+it("captures CLI namespace deletion with retained image history, surviving cards and local attachments", async () => {
+  const f = await fixture();
+  const seeded = await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const other = await changeNamespaceWithActions({
+    db: f.db,
+    context,
+    operation: "create",
+    name: "Other",
+  });
+  const image = await upload(f);
+  await createCardWithActions({ db: f.db, context, content: image.content });
+  const survivor = await createCardWithActions({
+    db: f.db,
+    context,
+    namespace: other.id,
+    content: image.content,
+  });
+  await reattachTaskspaceWithActions({
+    db: f.db,
+    context,
+    taskspaceId: "attached",
+    input: { namespaceId: seeded.namespace.id, name: "Attached" },
+  });
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('attached','local/attached','workspace_relative',9007199254740993),('absent','local/retained','workspace_relative',9223372036854775807)`,
+  );
+  const local = await rows(
+    f.db,
+    sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local ORDER BY taskspace_id`,
+  );
+  const card = await rows(
+    f.db,
+    sql`SELECT id,partition_id,layer_id,content,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card WHERE id=${survivor.id}`,
+  );
+  const images = prepareImageDeletion(f.root, f.db),
+    before = vi.fn(images.capture),
+    complete = vi.fn(images.complete);
+  const removed = await deleteNamespaceWithActions({
+    db: f.db,
+    context,
+    target: seeded.namespace.id,
+    local: { before, complete },
+  });
+  await images.committed();
+  expect(before).toHaveBeenCalledTimes(1);
+  expect(complete).toHaveBeenCalledTimes(1);
+  expect(removed.group.executions[1].input).toEqual({ args: { namespaceId: seeded.namespace.id } });
+  expect(Object.values(removed.group.generated)).toEqual([
+    { type: "child-id", value: removed.group.executions[1].id },
+  ]);
+  expect(await rows(f.db, sql`SELECT id,is_default FROM namespace`)).toEqual([[other.id, 1]]);
+  expect(
+    await rows(f.db, sql`SELECT id FROM partition WHERE namespace_id=${seeded.namespace.id}`),
+  ).toEqual([]);
+  expect(
+    await rows(f.db, sql`SELECT id FROM layer WHERE namespace_id=${seeded.namespace.id}`),
+  ).toEqual([]);
+  expect(await rows(f.db, sql`SELECT id FROM taskspace WHERE id='attached'`)).toEqual([]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT id,partition_id,layer_id,content,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card`,
+    ),
+  ).toEqual(card);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local ORDER BY taskspace_id`,
+    ),
+  ).toEqual(local);
+  expect((await readActionHistoryRoot(f.db, removed.group.invocation.id))!.root.input).toEqual(
+    removed.group.invocation.input,
+  );
+  expect(
+    (await manifest(f.db, removed.group.invocation.id)).entries.map((entry) => entry.name),
+  ).toEqual([`.kozane/assets/images/${image.filename}`]);
+  expect(await fs.readFile(image.path)).toEqual(imageBytes);
+});
+
+it("refuses unenrolled CLI namespace deletion before references or local callbacks", async () => {
+  const f = await fixture(false),
+    before = await state(f.db);
+  const local = { before: vi.fn(async () => {}), complete: vi.fn(async () => {}) };
+  await expect(
+    deleteNamespaceWithActions({ db: f.db, context, target: "missing", local }),
+  ).rejects.toThrow("Managed service writes require workspace enrollment");
+  expect(local.before).not.toHaveBeenCalled();
+  expect(local.complete).not.toHaveBeenCalled();
+  expect(await state(f.db)).toEqual(before);
+});
+
 it("captures finalized CLI compositions with ordered original children and root-owned effects", async () => {
   const f = await fixture();
   const seeded = await seedNamespaceWithActions({ db: f.db, name: "main" });
@@ -1151,6 +1242,12 @@ it("refuses a raw managed CLI write before a host is installed", async () => {
   await expect(
     pruneTaskspaceWithActions({ db: raw.db, context, taskspaceId: "missing" }),
   ).rejects.toThrow("Managed CLI writes require an enrolled action host");
+  const local = { before: vi.fn(async () => {}), complete: vi.fn(async () => {}) };
+  await expect(
+    deleteNamespaceWithActions({ db: raw.db, context, target: "missing", local }),
+  ).rejects.toThrow("Managed CLI writes require an enrolled action host");
+  expect(local.before).not.toHaveBeenCalled();
+  expect(local.complete).not.toHaveBeenCalled();
   const completeLocal = vi.fn(async () => {});
   await expect(
     reattachTaskspaceWithActions({
@@ -1171,10 +1268,12 @@ it("refuses a CLI recording override without allocating identities or changing c
   const allocateId = vi.fn(() => "override-child");
   const enter = vi.fn(async () => {});
   await expect(
-    deleteNamespaceWithActions({
+    changeStructureWithActions({
       db: f.db,
       context,
-      target: "missing",
+      kind: "layer",
+      operation: "create",
+      name: "Override",
       recording: {
         id: "explicit-cli",
         bindings: createActionBindings({

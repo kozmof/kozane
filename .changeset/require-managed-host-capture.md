@@ -97,3 +97,8 @@ startup enroll before recording the atomic creation and default-selection group.
 Remove optional recording arguments from CLI namespace creation and default
 selection. Both operations require a bound action host before writes or reference
 resolution. Preserve name validation, generated structure and recorded targets.
+
+Remove the optional recording argument from CLI namespace deletion. The helper
+requires a bound action host before reference resolution or local callbacks.
+Preserve cascades, replacement defaults, local attachments and image retention.
+Image cleanup still follows the committed deletion and history publication.

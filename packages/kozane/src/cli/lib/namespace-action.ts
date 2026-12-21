@@ -7,12 +7,7 @@ import {
 import type { DB, Tx, ServiceContext } from "../../db/database.js";
 import { namespaceTable } from "../../db/schema.js";
 import { resolveShortId, findById } from "./short-id.js";
-import {
-  runCliAction,
-  runHostedCliAction,
-  prepareCliReferenceAction,
-  type CliActionRecording,
-} from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
 
 type Request = { operation: "create"; name: string } | { operation: "default"; target: string };
 type Resolution = { id: string; name: string; ids: string[] };
@@ -89,18 +84,17 @@ export async function deleteNamespaceWithActions(options: {
   readonly db: DB;
   readonly context: ServiceContext;
   readonly target: string;
-  readonly recording?: CliActionRecording;
   readonly local?: NamespaceDeletionLocalWork;
 }): Promise<Resolution & { readonly group: ActionGroupResult }> {
-  const { db, context, target, recording, local } = options;
+  const { db, context, target, local } = options;
   if (typeof target !== "string") throw Error("Invalid namespace reference");
   const before = local?.before,
     complete = local?.complete;
   if (local !== undefined && (typeof before !== "function" || typeof complete !== "function"))
     throw Error("Namespace deletion requires before and complete local hooks");
-  const runtime = prepareCliReferenceAction(context, recording, complete);
+  const runtime = prepareCliReferenceAction(context, undefined, complete);
   let resolved: Resolution | undefined;
-  const group = await runCliAction(db, runtime, (persistence) =>
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,
