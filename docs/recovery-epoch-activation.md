@@ -355,7 +355,7 @@ separate work. There is no general unblock API for raw writes.
 Run the native process-boundary checks.
 
 ```sh
-pnpm exec vitest run --config vitest.source.config.ts packages/kozane/src/lib/server/action-history-recovery-staging.test.ts -t 'resumes staged|one snapshot while another process activates|recovers activated canonical capture.*at committed' --maxWorkers=1
+pnpm exec vitest run --config vitest.source.config.ts packages/kozane/src/lib/server/action-history-recovery-staging-activation.test.ts packages/kozane/src/lib/server/action-history-recovery-staging-capture-crash.test.ts -t 'resumes staged|one snapshot while another process activates|recovers activated canonical capture.*at committed' --maxWorkers=1
 ```
 
 Fresh inspection workers read the committed phase while activation is paused

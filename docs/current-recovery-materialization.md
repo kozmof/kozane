@@ -88,7 +88,7 @@ transitions and default application capture routing remain separate work.
 Run the activated capture process-death cases.
 
 ```sh
-pnpm exec vitest run --config vitest.source.config.ts packages/kozane/src/lib/server/action-history-recovery-staging.test.ts -t 'recovers activated canonical capture' --maxWorkers=1
+pnpm exec vitest run --config vitest.source.config.ts packages/kozane/src/lib/server/action-history-recovery-staging-capture-crash.test.ts -t 'recovers activated canonical capture' --maxWorkers=1
 ```
 
 Workers acknowledge handler completion, retained image ownership, staging

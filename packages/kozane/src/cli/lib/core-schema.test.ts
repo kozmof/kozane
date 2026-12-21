@@ -8,7 +8,7 @@ import * as coreSchema from "@kozane/core/schema";
 import { createClient } from "@libsql/client";
 import { openDb, type OpenedDb } from "../../db/client.js";
 import { fileDbUrl } from "../../lib/db-url.js";
-import { createDatabaseAdapter } from "../../db/database.js";
+import { createDatabaseAdapter, withReadTx } from "../../db/database.js";
 import {
   applyMigrations,
   validateDatabaseMigrationHistory,
@@ -157,6 +157,40 @@ it("accepts formatting, escaped names, default spacing and SQLite-owned statisti
   } finally {
     for (const client of clients) client.close();
   }
+});
+
+it("reads the complete current schema in bounded round trips and detects later changes", async () => {
+  const db = await fresh();
+  const inspect = () => {
+    const queries: string[] = [];
+    return withReadTx(db, async (tx) => {
+      const manifest = await readSchemaManifest(async (query) => {
+        queries.push(query);
+        return (await tx.values<unknown[]>(sql.raw(query))).map((values) => Array.from(values));
+      });
+      expect(queries.length).toBeLessThanOrEqual(5);
+      return manifest;
+    });
+  };
+  expect(compareSchemaManifests(await inspect()).matches).toBe(true);
+  await db.run(sql`CREATE INDEX unexpected_index ON card(content)`);
+  expect(compareSchemaManifests(await inspect())).toMatchObject({
+    matches: false,
+    unexpected: ["index:unexpected_index"],
+  });
+  await db.run(sql`DROP INDEX unexpected_index`);
+  expect(compareSchemaManifests(await inspect()).matches).toBe(true);
+});
+
+it("keeps normalized SQL independent of caller mutations and changed literal contents", () => {
+  const statement = "CREATE TABLE x(a TEXT DEFAULT 'a b');";
+  const original = normalizeSchemaSql(statement);
+  const expected = [...original];
+  original.fill("changed");
+  expect(normalizeSchemaSql(statement)).toEqual(expected);
+  expect(normalizeSchemaSql(statement.replace("a b", "ab"))).not.toEqual(expected);
+  for (let index = 0; index < 1000; index++) normalizeSchemaSql(`SELECT 'value-${index}'`);
+  expect(normalizeSchemaSql(statement)).toEqual(expected);
 });
 
 it("propagates read failures without labeling them as schema defects", async () => {

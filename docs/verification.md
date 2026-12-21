@@ -48,13 +48,28 @@ job requires every parallel job to pass, merges coverage and enforces the
 original global thresholds. It also requires every source test file exactly once
 and checks the fixed native capture inventory for skipped or missing tests.
 
-Shards use suite durations from the last successful cached run. A shared timing
-snapshot keeps their assignments consistent. The planning job resolves each Node
+Shards balance sixteen execution lanes across eight two-worker jobs, then run the
+longest estimated suites first. They use suite durations from the last successful
+cached run. A shared timing snapshot keeps their assignments consistent. The planning job resolves each Node
 version once. Its shards and merge job use that exact version. The first run
 estimates costs from test file sizes. Merged results and timings remain available
 as CI artifacts.
-The target is about 30 minutes of elapsed time, subject to runner availability
-and the longest shard. Parallel jobs can use more total CI minutes.
+The target is at most 15 minutes from workflow start through all required checks.
+Confirm it with complete passing runs and include queue, setup and coverage merge
+time. Failed runs can stop tests early and do not establish the full runtime.
+The target remains unverified until CI supplies that evidence. Parallel jobs can
+use more total CI minutes.
+
+The recovery-staging gate has six independently scheduled suites containing the
+same 84 cases. Each case receives fresh databases, files and a copy of canonical
+source data prepared once per suite. Schema introspection reads all objects in
+five queries. Only SQL tokenization and the deeply frozen canonical expectation
+are reused. Every validation still reads the live database schema.
+
+The WASM capture gate uses four forks, each capped at 768 MiB of V8 old space.
+Browser capture uses two isolated test pages per job. Both gates still require
+every fixed suite and reject skipped, failed or missing assertions. These worker
+budgets use the existing CI jobs and retain both Node versions.
 
 Source forks set `--max-old-space-size=768` and expose garbage collection to
 recovery fixtures. Those fixtures collect after test-owned database handles close. The
@@ -76,7 +91,7 @@ coverage and WASM tests, which CI requires in separate jobs.
 Browser verification runs in four capture jobs plus independent application,
 restoration and client test jobs. The capture partitions cover every fixed suite
 exactly once and refuse missing or skipped tests. Each browser worker runs files
-sequentially. Restoration cases are split into three jobs with one browser worker
+sequentially, with two files running concurrently in each capture job. Restoration cases are split into three jobs with one browser worker
 per job. One build produces the application and both harnesses for all five test
 jobs. Browser capture runs alongside that build. The required `browser-e2e`
 status requires every capture partition, the build and every browser test job.

@@ -5,6 +5,15 @@ import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
 import { freezeSchema, readSchemaManifest } from "./schema-reader.js";
 import type { SchemaComparison, SchemaManifest } from "../schema-types.js";
 
+// The generated manifest is deeply frozen. Serialize its objects once; live
+// observations and caller-supplied expectations are still compared afresh.
+const canonicalObjects = new Map(
+  canonicalSchemaManifest.map((object) => [
+    `${object.type}:${object.name}`,
+    JSON.stringify(object),
+  ]),
+);
+
 /** Compare deterministic manifests without changing either input. */
 export function compareSchemaManifests(
   actual: SchemaManifest,
@@ -19,7 +28,10 @@ export function compareSchemaManifests(
     .filter(
       (key) =>
         candidate.has(key) &&
-        JSON.stringify(candidate.get(key)) !== JSON.stringify(required.get(key)),
+        JSON.stringify(candidate.get(key)) !==
+          (expected === canonicalSchemaManifest
+            ? canonicalObjects.get(key)
+            : JSON.stringify(required.get(key))),
     )
     .sort();
   return freezeSchema({

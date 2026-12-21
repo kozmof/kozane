@@ -127,7 +127,9 @@ test("all adapters retain the complete capture, restoration, asset and epoch gat
       args[args.indexOf("--config") + 1],
       adapter === "native" ? "vitest.source.config.ts" : "scripts/database-parity/vitest.config.ts",
     );
-    assert.ok(args.includes("--maxWorkers=1"));
+    assert.ok(
+      args.includes(`--maxWorkers=${adapter === "wasm" ? 4 : adapter === "browser" ? 2 : 1}`),
+    );
     assert.ok(args.includes("--allowOnly=false"));
     for (const suite of captureSuites) assert.ok(args.includes(suite));
     assert.equal(

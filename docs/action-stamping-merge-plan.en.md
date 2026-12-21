@@ -345,23 +345,23 @@ are complete. Record the final CI evidence under CL-09 before closing that task.
 
 ## 10. CI time improvements
 
-Reported CI runs take more than 40 minutes, against the target of about 30 minutes in `docs/verification.md`, with source-tests shard 1 reported as the last job to finish. Job timings from the Actions API were not available in this review. Confirm the critical path with artifacts and queue times before choosing an optimization.
+The user selected a 15-minute target for all required checks. Reported timings from [the CI run](https://github.com/kozmof/kozane/actions/runs/50779490755) include a source shard at 49m 59s, WASM at 46m 43s and browser capture at 29m 43s. Some jobs failed early, so these durations underestimate a complete passing run. Confirm the target with complete runs, including queue and setup time.
 
-Track the [CI time proposals](action-stamping-cleanup-tasks.md#ci-time-proposals) separately from CL-01 through CL-09. They are optional and add no pre-PR completion requirement until selected. The current Node matrix and verification guarantees remain in force.
+Track the [CI time work](action-stamping-cleanup-tasks.md#ci-time-proposals) separately from CL-01 through CL-09. CI-02 and CI-03 are selected. The first batch also batches live schema introspection, reuses pure SQL normalization and the frozen canonical expectation, and uses four bounded WASM forks and two browser capture pages per job. The current Node matrix, job count and verification guarantees remain in force. The 15-minute target is not yet verified.
 
 ### 10.1 Investigate source-tests shard 1
 
-- `balanceSourceSuites` sorts suites by duration (longest first) and gives each suite to the shard with the smallest total. All shards start at zero, so the suite with the largest estimated cost goes to shard 1. Cached durations and file-size estimates determine that cost.
-- It balances the sum of suite durations per shard. The coverage runner in `scripts/check-source-coverage.mjs` passes `--maxWorkers=2`, overriding the four-worker default in `vitest.source.config.ts`. `scripts/check-source-shards.mjs` retains that argument. Use half the summed duration as an idealized two-worker estimate.
+- `balanceSourceSuites` sorts suites by duration and assigns them to sixteen execution lanes. It groups those lanes into eight two-worker shards and runs the longest estimated files first. Cached durations and file-size estimates determine the cost. The timing cache starts a new generation after the suite split and scheduling change.
+- The coverage runner in `scripts/check-source-coverage.mjs` retains `--maxWorkers=2`. Use half the summed duration as an idealized two-worker estimate.
 - A single file runs on one worker from start to finish. Shard 1 can never finish sooner than its longest file.
 - The larger of half the summed duration and the longest file is a lower bound on a shard's execution time. Scheduling, setup, coverage and memory pressure can increase it. The bound alone does not establish which shard finishes last.
 
-Confirm with the per-suite timings kept in the CI artifacts (`source-results-*`). Compare the longest measured suites with half of each shard's summed duration and the observed elapsed time. By size, `lib/server/action-history-recovery-staging.test.ts` (121 KB) and `cli/lib/db-json.test.ts` (99 KB) are the likely candidates.
+The recovery-staging suite is split into six files containing the same 84 cases. Shared helpers live in `test-utils/action-history-recovery-staging.ts`. Canonical source data is prepared once per suite and copied for each case, while databases, files, publication and validation remain independent. Compare the per-suite timings in `source-results-*` with each shard's observed elapsed time before splitting another file.
 
 ### 10.2 Proposals to measure
 
-1. Split the longest test files. Vitest runs files in parallel but the tests within one file in order. Splitting a measured bottleneck into two to four files (for example by `describe` block) can lower its execution-time floor. Measure the added setup and fixture costs.
-2. Make shard balancing account for parallel workers. Use the current two-worker budget. Evaluate longest-first assignment to 16 slots (8 shards × 2 workers), grouping two slots per shard. Compare it with the current sum-based assignment using measured suite timings. Treat the larger of "sum ÷ 2" and "its longest file" as a lower bound. Increasing the worker count requires a separate memory and runtime benchmark.
+1. Measure the six recovery-staging suites and verify all 84 cases pass. Compare added setup costs and the longest file with the previous single-suite result.
+2. Measure worker-aware source balancing with the current two-worker budget. Treat the larger of "sum ÷ 2" and "its longest file" as a lower bound. Compare complete CI runs before changing the worker budget further.
 3. Run heavy jobs on one Node version for pull requests. One run has 35 jobs (16 source-test shards, 2 each of package-checks, source-plan, wasm and verify, 4 browser-capture, 1 browser-build, 5 browser-tests and browser-e2e). When source-plan finishes, 21 jobs become eligible together, alongside any package and WASM jobs still running. Compare observed queue times with the repository's actual concurrency limit before attributing delay to queueing.
    - Run source-tests with coverage and verify on Node 24 only.
    - On the newest Node, run package-checks and wasm, or run source tests without coverage.

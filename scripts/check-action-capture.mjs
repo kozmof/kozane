@@ -121,6 +121,7 @@ export function actionCapturePlan(adapter, environment = process.env, shard) {
           browserCaptureShardCount,
           {},
           (file) => statSync(resolve(repository, file)).size,
+          2,
         )[shard - 1];
   return {
     args: [
@@ -128,12 +129,17 @@ export function actionCapturePlan(adapter, environment = process.env, shard) {
       "run",
       "--config",
       parity ? "scripts/database-parity/vitest.config.ts" : "vitest.source.config.ts",
-      "--maxWorkers=1",
+      `--maxWorkers=${adapter === "wasm" ? 4 : adapter === "browser" ? 2 : 1}`,
       "--allowOnly=false",
       ...files,
     ],
     cwd: repository,
-    env: { ...environment, KOZANE_DB_BROWSER: adapter === "browser" ? "1" : "0" },
+    env: {
+      ...environment,
+      UV_THREADPOOL_SIZE: environment.UV_THREADPOOL_SIZE ?? "1",
+      TOKIO_WORKER_THREADS: environment.TOKIO_WORKER_THREADS ?? "1",
+      KOZANE_DB_BROWSER: adapter === "browser" ? "1" : "0",
+    },
   };
 }
 /** A successful process must also prove that every required file ran without skipped checks. */

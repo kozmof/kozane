@@ -49,6 +49,31 @@ test("timed sharding is deterministic, complete and spreads the longest suites",
   assert.throws(() => balanceSourceSuites(files, 0), /Invalid shard count/);
 });
 
+test("worker-aware sharding reduces the execution tail without dropping or duplicating suites", () => {
+  const durations = [19, 18, 17, 14, 14, 13, 13, 12, 10, 7, 1, 1];
+  const files = durations.map((_, index) => `suite-${index}`);
+  const timings = Object.fromEntries(files.map((file, index) => [file, durations[index]]));
+  const elapsed = (shards) =>
+    Math.max(
+      ...shards.map((files) => {
+        const lanes = [0, 0];
+        for (const file of [...files].sort((a, b) => timings[b] - timings[a])) {
+          const worker = lanes[0] <= lanes[1] ? 0 : 1;
+          lanes[worker] += timings[file];
+        }
+        return Math.max(...lanes);
+      }),
+    );
+  const balanced = balanceSourceSuites(files, 3, timings, () => 1, 2);
+  assert.deepEqual(balanced.flat().sort(), [...files].sort());
+  assert.deepEqual(
+    balanced,
+    balanceSourceSuites([...files].reverse(), 3, timings, () => 1, 2),
+  );
+  assert.ok(elapsed(balanced) < elapsed(balanceSourceSuites(files, 3, timings, () => 1)));
+  assert.throws(() => balanceSourceSuites(files, 3, timings, () => 1, 0), /Invalid worker count/);
+});
+
 test("timings reject corrupt inputs and allow a cold cache", () => {
   const directory = mkdtempSync(join(tmpdir(), "kozane-shard-timings-"));
   const file = join(directory, "timings.json");

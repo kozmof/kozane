@@ -59,8 +59,11 @@ export default defineConfig({
       "scripts/database-parity/*.test.ts",
     ],
     environment: "node",
-    maxWorkers: 1,
+    maxWorkers: browser ? 2 : 4,
     testTimeout: 30_000,
+    ...(!browser
+      ? { execArgv: ["--max-old-space-size=768", "--expose-gc", "--v8-pool-size=1"] }
+      : {}),
     ...(browser
       ? {
           browser: {
@@ -68,7 +71,7 @@ export default defineConfig({
             headless: true,
             provider: playwright(),
             instances: [{ browser: "chromium" as const }],
-            fileParallelism: false,
+            fileParallelism: true,
           },
         }
       : {}),

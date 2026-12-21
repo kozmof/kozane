@@ -26,6 +26,11 @@ pnpm exec vitest run --config vitest.source.config.ts --maxWorkers=1 \
   packages/kozane/src/lib/server/action-history-archive-images.test.ts \
   packages/kozane/src/lib/server/action-history-recovery-bundle.test.ts \
   packages/kozane/src/lib/server/action-history-recovery-staging.test.ts \
+  packages/kozane/src/lib/server/action-history-recovery-staging-cli.test.ts \
+  packages/kozane/src/lib/server/action-history-recovery-staging-progress.test.ts \
+  packages/kozane/src/lib/server/action-history-recovery-staging-activation.test.ts \
+  packages/kozane/src/lib/server/action-history-recovery-staging-validation.test.ts \
+  packages/kozane/src/lib/server/action-history-recovery-staging-capture-crash.test.ts \
   packages/kozane/src/cli/lib/action-history-image-capture.test.ts \
   packages/kozane/src/lib/server/image-crash.test.ts
 ```

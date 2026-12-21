@@ -1211,20 +1211,36 @@ belong to phases 6–9. Implement them with the sync work after the stamping PR.
 
 ## CI time proposals
 
-These proposals from [section 10 of the merge plan](action-stamping-merge-plan.en.md#10-ci-time-improvements)
-are unselected. They add no requirement to the CL-01 through CL-09 completion gate.
-Keep the current Node matrix and verification guarantees until a proposal is
-selected and its policy changes are recorded.
+The user selected a 15-minute target for the complete CI run. The first batch
+implements CI-02 and CI-03, reduces repeated schema work and uses bounded
+parallelism inside the existing capture jobs. CI-01 still needs complete passing
+run timings and queue observations. CI-09 must verify the target in CI.
+The remaining proposals from [section 10 of the merge plan](action-stamping-merge-plan.en.md#10-ci-time-improvements)
+remain unselected. Keep both Node versions, merged coverage thresholds and the
+complete capture inventories.
 
 - [ ] CI-01 Collect baseline per-suite and per-job durations, queue times and
       memory observations from several CI runs. Identify the measured critical path
       before choosing an optimization.
-- [ ] CI-02 Split measured bottleneck test files into two to four suites.
-      Preserve independent fixtures and check setup overhead and the full inventory.
-- [ ] CI-03 Evaluate balancing for two workers per shard. Compare the current
-      assignment with 16 scheduling slots grouped into eight shards. Check the lower
-      bound from `max(sum / 2, longest file)` against observed elapsed times. Benchmark
-      memory and runtime separately before increasing workers.
+- [x] CI-02 Split the recovery-staging bottleneck into six suites. Collection
+      confirms the same 84 cases. Each case keeps independent databases, files and
+      canonical source data. The source data is prepared once per suite.
+- [x] CI-03 Balance 16 execution lanes across eight two-worker shards and run
+      the longest estimated files first. Deterministic scheduling tests preserve
+      the complete inventory and exercise an improved two-worker execution tail.
+      Full CI runtime remains to be measured under CI-09.
+
+  The first batch reduces current-schema introspection from 200 queries to five
+  while retaining fresh live observations. It reuses bounded pure SQL
+  tokenization and serialized deeply frozen canonical objects. A local scope
+  workflow with V8 coverage took 7.51 seconds before and 4.37 seconds after these
+  changes. The schema and capture regression run passed 134 tests. The complete
+  WASM gate passed all 3,664 checks across 88 suites in 9m 37s on Node 26.13.1 with
+  four forks. All 84 recovery cases passed with V8 coverage across the six new
+  suites. Their combined local run took 15m 43s with two workers. CI can schedule
+  those files across eight shards. These local measurements do not establish the full CI target.
+  Browser runtime and both CI Node versions remain required under CI-09.
+
 - [ ] CI-04 Evaluate a smaller PR Node matrix. Record the coverage tradeoff and
       define pre-merge verification for both supported Node versions before adopting
       it. Keep full newest-Node coverage on main or a schedule if PR coverage changes.
