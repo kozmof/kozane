@@ -1518,6 +1518,113 @@ it("captures CLI inventory put and take from fresh processes", async () => {
     expect(await manifest(f.db, String(rootId))).toEqual({ version: 1, entries: [] });
 });
 
+it.each([false, true])(
+  "captures CLI batch targets with a shared clock and scope=%s",
+  async (scoped) => {
+    const f = await fixture();
+    const seeded = await seedNamespaceWithActions({ db: f.db, name: "main" });
+    const layer = await changeStructureWithActions({
+      db: f.db,
+      context,
+      kind: "layer",
+      operation: "create",
+      name: "Review",
+    });
+    const partition = await changeStructureWithActions({
+      db: f.db,
+      context,
+      kind: "partition",
+      operation: "create",
+      name: "Archive",
+    });
+    const scope = await createScopeWithActions({ db: f.db, context, name: "Alpha" });
+    await f.db.run(
+      sql`INSERT INTO taskspace_local VALUES('orphan','local/batch','workspace_relative',9223372036854775807)`,
+    );
+    const local = await rows(
+      f.db,
+      sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+    );
+    const contents = [" one ", "two", "三"];
+    const batch = await createCardBatchWithActions({
+      db: f.db,
+      context: createServiceContext({ canvasWidth: 800, canvasHeight: 600 }),
+      contents,
+      x: 999,
+      y: -5,
+      ...(scoped
+        ? {
+            namespace: seeded.namespace.id,
+            layer: "review",
+            partition: partition.targetId,
+            scope: scope.id,
+          }
+        : {}),
+    });
+    expect(batch.namespaceId).toBe(seeded.namespace.id);
+    if (scoped)
+      expect(batch).toMatchObject({
+        layerId: layer.targetId,
+        partitionId: partition.targetId,
+        scopeId: scope.id,
+      });
+    expect(batch.inventory.name).toBe("Squash 1");
+    expect(batch.inventory.posX).toBe(800);
+    expect(batch.inventory.posY).toBe(0);
+    const generated = Object.values(batch.group.generated),
+      clock = generated.find((binding) => binding.type === "clock")!.value;
+    expect(generated).toHaveLength(6);
+    expect(generated).toEqual(
+      expect.arrayContaining([
+        { type: "child-id", value: batch.group.executions[1].id },
+        { type: "entity-id", value: batch.inventory.id },
+        ...batch.ids.map((id) => ({ type: "entity-id", value: id })),
+        { type: "clock", value: clock },
+      ]),
+    );
+    expect(
+      await rows(
+        f.db,
+        sql`SELECT id,partition_id,layer_id,content,pos_x,pos_y,inventory_slot,created_at,updated_at FROM card ORDER BY inventory_slot`,
+      ),
+    ).toEqual(
+      batch.ids.map((id, index) => [
+        id,
+        batch.partitionId,
+        batch.layerId,
+        ["one", "two", "三"][index],
+        800,
+        index * 160,
+        index,
+        clock,
+        clock,
+      ]),
+    );
+    expect(await rows(f.db, sql`SELECT scope_id,card_id FROM scope_rel ORDER BY card_id`)).toEqual(
+      scoped ? batch.ids.toSorted().map((id) => [scope.id, id]) : [],
+    );
+    expect((await readActionHistoryRoot(f.db, batch.group.invocation.id))!.root.input).toEqual(
+      batch.group.invocation.input,
+    );
+    expect(await manifest(f.db, batch.group.invocation.id)).toEqual({ version: 1, entries: [] });
+    expect(
+      await rows(
+        f.db,
+        sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+      ),
+    ).toEqual(local);
+  },
+);
+
+it("refuses unenrolled CLI batch creation before namespace reads", async () => {
+  const f = await fixture(false),
+    before = await state(f.db);
+  await expect(
+    createCardBatchWithActions({ db: f.db, context, namespace: "missing", contents: ["New"] }),
+  ).rejects.toThrow("Managed service writes require workspace enrollment");
+  expect(await state(f.db)).toEqual(before);
+});
+
 it("captures version 4 batch creation and version 8 namespace moves through the same host", async () => {
   const f = await fixture();
   await seedNamespaceWithActions({ db: f.db, name: "main" });
@@ -1834,6 +1941,9 @@ it("refuses a raw managed CLI write before a host is installed", async () => {
   expect(local.complete).not.toHaveBeenCalled();
   const completeLocal = vi.fn(async () => {});
   await expect(
+    createCardBatchWithActions({ db: raw.db, context, namespace: "missing", contents: ["New"] }),
+  ).rejects.toThrow("Managed CLI writes require an enrolled action host");
+  await expect(
     createCardWithActions({
       db: raw.db,
       context,
@@ -1861,10 +1971,10 @@ it("refuses a CLI recording override without allocating identities or changing c
   const allocateId = vi.fn(() => "override-child");
   const enter = vi.fn(async () => {});
   await expect(
-    createCardBatchWithActions({
+    deleteCardsWithActions({
       db: f.db,
       context,
-      contents: ["Override"],
+      cards: ["missing"],
       recording: {
         id: "explicit-cli",
         bindings: createActionBindings({

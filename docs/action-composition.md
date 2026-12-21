@@ -1518,7 +1518,8 @@ step. Creation history retains image bytes after a later deletion through
 
 `kozane card squash` uses `cli/lib/card-batch-action.ts` and the shared creation
 reference reader. Sentence splitting, custom patterns and standard input stay
-in the command adapter. One `cards.createBatch` child at `["create"]` records
+in the command adapter. The helper requires a bound action host before reference
+reads and accepts no recording argument. One `cards.createBatch` child at `["create"]` records
 the parsed fragments, full namespace, partition, layer and optional scope IDs,
 and requested coordinates.
 
@@ -1538,12 +1539,29 @@ batches spanning multiple SQL inserts. Scope memberships commit in the same
 transaction. Replay uses the recorded targets and allocations while deriving
 names and layout from the replay database.
 
-Native and Node WASM tests cover complete shared-state replay under reversed
-reads, changed defaults and layer names, exact existing timestamps, retained
-local metadata, owned inputs and hooks, and nested composition. Invalid fragments,
-inventory overflow, failed allocations, SQL, scope membership, capture and deferred
-commit failures roll back the whole batch. Browser execution of the portable
-suite is required in CI. Unenrolled CLI calls use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+The portable batch suite uses production enrollment, durable capture and
+materialization verification. It covers complete shared-state replay under
+reversed reads, changed defaults and layer names, exact existing timestamps,
+retained local metadata, owned inputs, 300-card insert chunks and nested
+composition. Replay uses independent enrolled destinations and their own local
+baselines. Invalid fragments, inventory overflow, SQL, scope-membership,
+publication and commit refusals roll back the whole batch. SQL probes run at
+child entry so they reach the intended inserts. Allocation and clock refusal
+checks use the explicit portable action boundary with production capture.
+Capture validation and SQL-shaped errors retain their identity at child entry,
+child leave and root completion. Contract and registry selection checks retain
+the existing version and schema gates.
+
+The host completes referenced image uploads before capture publication.
+Publication and commit refusals roll back the batch, upload bookkeeping and
+history together. Replay leaves destination upload bookkeeping unchanged.
+Native checks verify resolved default and explicit targets, scope membership,
+layout, generated IDs, one shared clock, retained local evidence and image
+history after deletion. Fresh-process commands cover content limits, layout,
+standard input and durable batch history. Raw databases and unenrolled
+workspaces refuse batch creation before reference reads. The suite keeps its
+path in all three adapter gates. Managed workspaces use
+[production capture](action-stamping-production-routing.md).
 
 ## CLI card deletion
 

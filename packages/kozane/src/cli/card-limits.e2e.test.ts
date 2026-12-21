@@ -250,6 +250,57 @@ describe("card squash", () => {
     const result = run(root, ["card", "squash"], "one. two. three. four");
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('4 cards added to inventory "Squash 1".');
+    const database = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const child = database
+        .prepare("SELECT root_id,contract_ver,input FROM action WHERE kind='cards.createBatch'")
+        .get()!;
+      expect(child.contract_ver).toBe(4);
+      const input = JSON.parse(String(child.input));
+      const cards = database
+        .prepare(
+          "SELECT id,content,partition_id,layer_id,created_at,updated_at FROM card ORDER BY inventory_slot",
+        )
+        .all();
+      expect(input.body.contents).toEqual(cards.map((card) => card.content));
+      expect(cards).toHaveLength(4);
+      expect(
+        cards.every(
+          (card) =>
+            card.partition_id === input.body.partitionId && card.layer_id === input.body.layerId,
+        ),
+      ).toBe(true);
+      const rootAction = database
+        .prepare("SELECT generated FROM action WHERE id=?")
+        .get(String(child.root_id))!;
+      const bindings = Object.values(JSON.parse(String(rootAction.generated))) as {
+        type: string;
+        value: unknown;
+      }[];
+      expect(bindings).toHaveLength(7);
+      const clock = bindings.find((binding) => binding.type === "clock")!.value;
+      expect(cards.every((card) => card.created_at === clock && card.updated_at === clock)).toBe(
+        true,
+      );
+      const inventory = database.prepare("SELECT id FROM inventory").get()!;
+      expect(
+        bindings.filter((binding) => binding.type === "entity-id").map((binding) => binding.value),
+      ).toEqual(expect.arrayContaining([inventory.id, ...cards.map((card) => card.id)]));
+      expect(
+        database
+          .prepare("SELECT complete FROM action_effect_set WHERE id=?")
+          .get(String(child.root_id))!.complete,
+      ).toBe(1);
+      expect(
+        database
+          .prepare(
+            "SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=?",
+          )
+          .get(String(child.root_id))!.state,
+      ).toBe("retained");
+    } finally {
+      database.close();
+    }
   });
 });
 

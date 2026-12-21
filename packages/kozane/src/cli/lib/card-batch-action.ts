@@ -9,11 +9,7 @@ import {
   type CardCreationTargets,
 } from "./card-create-action.js";
 import { ownStringArray } from "./string-array-input.js";
-import {
-  runCliAction,
-  prepareCliReferenceActionV4,
-  type CliActionRecording,
-} from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceActionV4 } from "./reference-action.js";
 
 export async function createCardBatchWithActions(
   options: CardCreationReferences & {
@@ -22,7 +18,6 @@ export async function createCardBatchWithActions(
     readonly contents: readonly string[];
     readonly x?: number;
     readonly y?: number;
-    readonly recording?: CliActionRecording;
   },
 ): Promise<
   CardCreationTargets & {
@@ -31,15 +26,15 @@ export async function createCardBatchWithActions(
     readonly group: ActionGroupResult;
   }
 > {
-  const { db, context, contents: supplied, x = 0, y = 0, recording } = options;
+  const { db, context, contents: supplied, x = 0, y = 0 } = options;
   const references = ownCardCreationReferences(options),
     contents = ownStringArray(supplied, "Invalid batch card contents");
   if (![x, y].every((value) => typeof value === "number" && Number.isFinite(value)))
     throw Error("Invalid card position");
-  const runtime = prepareCliReferenceActionV4(context, recording);
+  const runtime = prepareCliReferenceActionV4(context);
   let resolved: CardCreationTargets | undefined,
     created: { inventory: Inventory; ids: string[] } | undefined;
-  const group = await runCliAction(db, runtime, (persistence) =>
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV4({
       db,
       ...runtime,

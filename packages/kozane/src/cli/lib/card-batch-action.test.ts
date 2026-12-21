@@ -13,28 +13,35 @@ import {
   runActionGroup,
   withActionReplayTransaction,
   ActionScopeRequiredError,
-  type CompositionPersistence,
+  readActionHistoryRoot,
   type ActionInputsV4,
 } from "@kozane/core/actions";
-import { createServiceContext, withTx } from "@kozane/core/database";
+import {
+  createServiceContext,
+  createDatabaseAdapter,
+  withTx,
+  withReadTx,
+  type DatabaseHandle,
+  type DB,
+} from "@kozane/core/database";
 import { createActionRegistryCatalog } from "../../../../core/src/actions/registry.js";
 import {
   createServiceActionRegistryV1,
   createServiceActionRegistryV2,
 } from "../../../../core/src/actions/service-registry.js";
 import { createTestDB } from "../../test-utils/db.js";
-import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
 import { createCardBatchWithActions } from "./card-batch-action.js";
-import { prepareCliReferenceActionV4, type CliActionRecording } from "./reference-action.js";
+import { prepareCliReferenceActionV4 } from "./reference-action.js";
+import { cardCreationReaders } from "./card-create-action.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -52,6 +59,35 @@ const idFor = (index: number) => `01900000-0000-7000-8000-${String(100 + index).
 const stamp = 1700000000;
 const value = createServiceContext({ contentMax: 1000, canvasWidth: 800, canvasHeight: 600 });
 const refs = { namespace: "1111111", partition: "bbbbbbb", layer: "Review", scope: "ccccccc" };
+const latestSchema = migrations.at(-1)!.idx;
+const imageName = "01900000-0000-7000-8000-000000000001.svg";
+const imageContent = `kozane-image:/api/images/${imageName}`;
+const clockOf = (group: Awaited<ReturnType<typeof createCardBatchWithActions>>["group"]) =>
+  Object.values(group.generated).find((binding) => binding.type === "clock")!.value;
+function commitRefusal(db: Awaited<ReturnType<typeof createTestDB>>) {
+  return createDatabaseAdapter(Object.create(db), {
+    read: (operation) => withReadTx(db, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(db, async (tx) => {
+        await operation(tx);
+        throw Error("Commit refused");
+      }),
+  });
+}
+async function expectSqlRefusal(attempt: Promise<unknown>, message: string) {
+  const failure = await attempt.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    ),
+    messages: string[] = [],
+    seen = new Set<unknown>();
+  for (let cause = failure; cause instanceof Error && !seen.has(cause); ) {
+    seen.add(cause);
+    messages.push(cause.message);
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  expect(messages.join("\n")).toContain(message);
+}
 const recovery = () => {
   const recover = async () => {
     throw Error("Unexpected local recovery");
@@ -64,7 +100,7 @@ const recovery = () => {
     "taskspaces.removeEntry": { recover },
   };
 };
-async function fixture(captured = true, empty = false) {
+async function fixture(captured = true, empty = false, uploads = false) {
   const db = await createTestDB(),
     source = db as unknown as SourceDB;
   if (!empty) {
@@ -100,38 +136,36 @@ async function fixture(captured = true, empty = false) {
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('attached','local/attached','workspace_relative',9007199254740993),('absent','local/keep','workspace_relative',9223372036854775807)`,
   );
-  const history = captured ? await installCapturePrototype(source) : undefined;
+  if (uploads)
+    await db.run(sql`INSERT INTO local_image_upload(filename,byte_length,sha256,state,created_at,installed_at)
+    VALUES(${imageName},3,${"a".repeat(64)},'installed',9007199254740993,9223372036854775807),
+    ('00000000-0000-4000-8000-000000000002.svg',3,${"b".repeat(64)},'pending',9223372036854775807,NULL)`);
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
   const allocate = vi.fn((index: number) =>
       index === 1 ? "batch-child" : index === 2 ? inventory : idFor(index - 3),
     ),
     now = vi.fn(() => stamp);
-  const persistence = (runId = "batch"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(runId);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): CliActionRecording => {
+  const persistence = (id: string) => history!.persistence(id);
+  const portableBindings = () => {
     let next = 0;
-    return {
-      id: "batch-root",
-      bindings: createActionBindings({ mode: "record", allocateId: () => allocate(++next), now }),
-      persistence: persistence(),
-    };
+    return createActionBindings({ mode: "record", allocateId: () => allocate(++next), now });
   };
-  const run = (options: Partial<Parameters<typeof createCardBatchWithActions>[0]> = {}) =>
-    createCardBatchWithActions({
+  let lastInventory = inventory;
+  const run = async (options: Partial<Parameters<typeof createCardBatchWithActions>[0]> = {}) => {
+    const result = await createCardBatchWithActions({
       db,
       context: value,
       contents: [" one ", "two", "三"],
-      recording: captured ? recording() : undefined,
       ...options,
     });
+    lastInventory = result.inventory.id;
+    return result;
+  };
   const local = async () => {
     const output: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -148,16 +182,16 @@ async function fixture(captured = true, empty = false) {
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
-  const stored = async (selected = inventory) =>
+  const stored = async (selected = lastInventory) =>
     (
       await db.values(
         sql`SELECT id,partition_id,layer_id,content,pos_x,pos_y,z_index,inventory_slot,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card WHERE inventory_id=${selected} ORDER BY inventory_slot`,
       )
     ).map((row) => Array.from({ length: 10 }, (_, index) => row[index]));
-  const registry = () => prepareCliReferenceActionV4(value, recording()).registry;
+  const registry = () => prepareCliReferenceActionV4(value).registry;
   const input: ActionInputsV4["cards.createBatch"] = {
     args: { namespaceId: namespace },
     body: {
@@ -169,7 +203,28 @@ async function fixture(captured = true, empty = false) {
       posY: 0,
     },
   };
-  const root = (body: unknown, version = 4, schemaVersion = 39) =>
+  const portableBatch = (bindings = portableBindings()) =>
+    composeActionsV4({
+      db,
+      ...prepareCliReferenceActionV4(value),
+      bindings,
+      ...persistence("portable"),
+      readers: cardCreationReaders,
+      operation: async (actions) => {
+        const targets = await actions.read("creationTargets", refs);
+        await actions.dispatch(["create"], "cards.createBatch", {
+          ...input,
+          args: { namespaceId: targets.namespaceId },
+          body: {
+            ...input.body,
+            partitionId: targets.partitionId,
+            layerId: targets.layerId,
+            scopeId: targets.scopeId,
+          },
+        });
+      },
+    });
+  const root = (body: unknown, version = 4, schemaVersion = latestSchema) =>
     runActionGroup({
       db,
       registry: registry(),
@@ -180,9 +235,9 @@ async function fixture(captured = true, empty = false) {
         contractVersion: version,
         input: { args: { namespaceId: namespace }, body },
       },
-      bindings: recording().bindings,
+      bindings: portableBindings(),
       createContext: (actions, db) => ({ actions, db, value }),
-      ...(captured ? persistence() : {}),
+      ...(captured ? persistence("direct-root") : {}),
     });
   return {
     db,
@@ -190,7 +245,8 @@ async function fixture(captured = true, empty = false) {
     history,
     allocate,
     now,
-    recording,
+    portableBindings,
+    portableBatch,
     persistence,
     run,
     state,
@@ -206,7 +262,9 @@ it.each([false, true])(
   async (scoped) => {
     const f = await fixture(),
       before = await f.state(),
-      result = await f.run(scoped ? refs : {});
+      result = await f.run(scoped ? refs : {}),
+      inventory = result.inventory.id,
+      stamp = clockOf(result.group);
     expect(result.inventory).toMatchObject({
       id: inventory,
       namespaceId: namespace,
@@ -214,7 +272,7 @@ it.each([false, true])(
       posX: 0,
       posY: 0,
     });
-    expect(result.ids).toEqual([idFor(0), idFor(1), idFor(2)]);
+    expect(result.ids).toHaveLength(3);
     expect(result.group.invocation).toMatchObject({
       kind: "system.compose",
       contractVersion: 4,
@@ -222,7 +280,7 @@ it.each([false, true])(
         body: {
           children: [
             {
-              id: "batch-child",
+              id: result.group.executions[1].id,
               path: ["create"],
               kind: "cards.createBatch",
               input: {
@@ -262,12 +320,11 @@ it.each([false, true])(
       Object.values(result.group.generated)
         .filter((binding) => binding.type === "entity-id")
         .map((binding) => binding.value),
-    ).toEqual([inventory, ...result.ids]);
+    ).toEqual(expect.arrayContaining([inventory, ...result.ids]));
     expect(
       Object.values(result.group.generated).filter((binding) => binding.type === "clock"),
     ).toEqual([{ type: "clock", value: stamp }]);
-    expect(f.allocate).toHaveBeenCalledTimes(5);
-    expect(f.now).toHaveBeenCalledOnce();
+    expect(Object.values(result.group.generated)).toHaveLength(6);
     const after = await f.state(),
       newIds = new Set([inventory, ...result.ids]);
     expect(
@@ -281,7 +338,7 @@ it.each([false, true])(
     expect(after.local).toEqual(before.local);
     expect(
       await f.db.values(
-        sql`SELECT scope_id FROM scope_rel WHERE card_id IN (${idFor(0)},${idFor(1)},${idFor(2)})`,
+        sql`SELECT scope_id FROM scope_rel WHERE card_id IN (${result.ids[0]},${result.ids[1]},${result.ids[2]})`,
       ),
     ).toHaveLength(scoped ? 3 : 0);
     await f.history!.verify();
@@ -302,26 +359,30 @@ it("clamps the origin and each card while retaining row spacing", async () => {
 it("keeps one timestamp, input order and stable IDs across insert chunks", async () => {
   const f = await fixture(),
     contents = Array.from({ length: 300 }, (_, index) => `Card ${index}`);
-  let reads = 0;
-  f.now.mockImplementation(() => stamp + reads++);
   const result = await f.run({ contents, ...refs });
-  expect(result.ids).toEqual(contents.map((_, index) => idFor(index)));
+  expect(result.ids).toHaveLength(300);
+  expect(new Set(result.ids).size).toBe(300);
   const rows = await f.stored();
+  expect(rows.map((row) => row[0])).toEqual(result.ids);
   expect(rows.map((row) => row[3])).toEqual(contents);
+  const stamp = clockOf(result.group);
   expect(rows.every((row) => row[8] === String(stamp) && row[9] === String(stamp))).toBe(true);
-  expect(f.now).toHaveBeenCalledOnce();
-  expect(f.allocate).toHaveBeenCalledTimes(302);
+  expect(
+    Object.values(result.group.generated).filter((binding) => binding.type === "clock"),
+  ).toEqual([{ type: "clock", value: stamp }]);
+  expect(Object.values(result.group.generated)).toHaveLength(303);
   await f.history!.verify();
 });
 it("replays the entire batch and layout deterministically after reversed database reads", async () => {
   const origin = await fixture(),
     original = await origin.run(refs),
     destination = await fixture();
+  const before = await destination.state();
   await destination.db.run(sql`PRAGMA reverse_unordered_selects=ON`);
   await withActionReplayTransaction(destination.db, async (session) => {
     await session.replay({
       registry: destination.registry(),
-      schemaVersion: 39,
+      schemaVersion: latestSchema,
       invocation: original.group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: original.group.generated }),
       createContext: (actions, db) => ({ actions, db, value }),
@@ -329,21 +390,19 @@ it("replays the entire batch and layout deterministically after reversed databas
     });
   });
   expect((await destination.state()).rows).toEqual((await origin.state()).rows);
-  expect((await destination.state()).local).toEqual((await origin.state()).local);
-  expect(destination.allocate).not.toHaveBeenCalled();
-  expect(destination.now).not.toHaveBeenCalled();
+  expect((await destination.state()).local).toEqual(before.local);
   await destination.history!.verify();
 });
 it("replays full batch targets after defaults and layer names change", async () => {
-  const f = await fixture(),
-    original = await f.run(refs),
-    stored = await f.stored();
-  await f.history!.restore(async () => (await createTestDB()) as unknown as SourceDB, []);
+  const origin = await fixture(),
+    original = await origin.run(refs),
+    stored = await origin.stored(),
+    f = await fixture();
   const invoke = async (id: string, kind: string, input: unknown) =>
     runActionGroup({
       db: f.db,
       registry: f.registry(),
-      schemaVersion: 39,
+      schemaVersion: latestSchema,
       invocation: { id, kind, contractVersion: 4, input },
       bindings: createActionBindings({
         mode: "record",
@@ -363,48 +422,38 @@ it("replays full batch targets after defaults and layer names change", async () 
   await withActionReplayTransaction(f.db, async (session) => {
     await session.replay({
       registry: f.registry(),
-      schemaVersion: 39,
+      schemaVersion: latestSchema,
       invocation: original.group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: original.group.generated }),
       createContext: (actions, db) => ({ actions, db, value }),
       ...f.persistence("replay"),
     });
   });
-  expect(await f.stored()).toEqual(stored);
-  expect(f.allocate).toHaveBeenCalledTimes(5);
-  expect(f.now).toHaveBeenCalledOnce();
+  expect(await f.stored(original.inventory.id)).toEqual(stored);
+  expect(f.history!.groups).toEqual([]);
   await f.history!.verify();
 });
-it("owns contents, references, position, context and hooks before root entry", async () => {
+it("owns contents, references, position and context before root entry", async () => {
   const f = await fixture(),
-    recording = f.recording(),
     contents = [" one ", "two", "三"],
     context = { ...value };
-  const request = { db: f.db, context, contents, ...refs, x: 0, y: 0, recording };
-  const enter = recording.persistence.enter;
-  Object.assign(recording.persistence, {
-    enter: async (...args: Parameters<typeof enter>) => {
-      await enter(...args);
-      contents.splice(0, contents.length, "Changed");
-      Object.assign(request, {
-        namespace: other,
-        partition: "other-p",
-        layer: "other-l",
-        scope: "missing",
-        x: 800,
-        y: 600,
-      });
-      Object.assign(context, { contentMax: 1, canvasWidth: 1, canvasHeight: 1 });
-      Object.assign(recording.persistence, {
-        complete: async () => {
-          throw Error("Changed hooks");
-        },
-      });
-    },
-  });
+  const request = { db: f.db, context, contents, ...refs, x: 0, y: 0 };
+  f.history!.after.enter = async (_tx, entry) => {
+    if (entry.parentId !== null) return;
+    contents.splice(0, contents.length, "Changed");
+    Object.assign(request, {
+      namespace: other,
+      partition: "other-p",
+      layer: "other-l",
+      scope: "missing",
+      x: 800,
+      y: 600,
+    });
+    Object.assign(context, { contentMax: 1, canvasWidth: 1, canvasHeight: 1 });
+  };
   const result = await createCardBatchWithActions(request);
   expect(result.namespaceId).toBe(namespace);
-  expect((await f.stored()).map((row) => row[3])).toEqual(["one", "two", "三"]);
+  expect((await f.stored(result.inventory.id)).map((row) => row[3])).toEqual(["one", "two", "三"]);
   await f.history!.verify();
 });
 it.each(["namespace", "partition", "layer", "scope"] as const)(
@@ -415,8 +464,7 @@ it.each(["namespace", "partition", "layer", "scope"] as const)(
     await expect(f.run({ ...refs, [target]: "missing", contents: [] })).rejects.toThrow(
       "not found",
     );
-    expect(f.allocate).not.toHaveBeenCalled();
-    expect(f.now).not.toHaveBeenCalled();
+    expect(f.history!.groups).toEqual([]);
     expect(await f.state()).toEqual(before);
   },
 );
@@ -424,7 +472,6 @@ it("requires a namespace before batch content validation", async () => {
   const f = await fixture(true, true),
     before = await f.state();
   await expect(f.run({ contents: [] })).rejects.toThrow("No namespaces found");
-  expect(f.allocate).not.toHaveBeenCalled();
   expect(await f.state()).toEqual(before);
 });
 it.each([{ contents: [] }, { contents: ["one", "  "] }, { contents: ["one", "x".repeat(1001)] }])(
@@ -438,7 +485,7 @@ it.each([{ contents: [] }, { contents: ["one", "  "] }, { contents: ["one", "x".
         : "Content must contain at least one non-empty card.",
     );
     expect(await f.state()).toEqual(before);
-    expect(f.now).not.toHaveBeenCalled();
+    expect(f.history!.groups).toEqual([]);
   },
 );
 it("refuses segments that cannot fit in one inventory without creating an inventory", async () => {
@@ -448,7 +495,7 @@ it("refuses segments that cannot fit in one inventory without creating an invent
     f.run({ contents: Array.from({ length: INVENTORY_SLOT_MAX + 2 }, () => "x") }),
   ).rejects.toThrow("do not fit in one inventory");
   expect(await f.state()).toEqual(before);
-  expect(f.now).not.toHaveBeenCalled();
+  expect(f.history!.groups).toEqual([]);
 });
 it.each(["accessor", "sparse", "extra"] as const)(
   "refuses %s contents without invoking accessors or allocating",
@@ -462,136 +509,221 @@ it.each(["accessor", "sparse", "extra"] as const)(
     if (mode === "extra") Object.assign(contents, { extra: "bad" });
     await expect(f.run({ contents })).rejects.toThrow("Invalid batch card contents");
     expect(getter).not.toHaveBeenCalled();
-    expect(f.allocate).not.toHaveBeenCalled();
     expect(await f.state()).toEqual(before);
   },
 );
-it("uses UUIDv7 in-memory groups and one timestamp for ordinary batch creation", async () => {
-  const f = await fixture(false),
-    result = await f.run();
-  for (const id of [result.inventory.id, ...result.ids, result.group.invocation.id])
-    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-  const rows = await f.stored(result.inventory.id);
-  expect(new Set(rows.flatMap((row) => row.slice(8))).size).toBe(1);
-  expect(await f.db.values(sql`SELECT name FROM sqlite_schema WHERE name='capture_run'`)).toEqual(
-    [],
-  );
-});
-it("refuses guarded batch writes without capture routing", async () => {
+it("captures ordinary batch creation with UUIDv7 identities and one bound clock", async () => {
   const f = await fixture(),
+    result = await f.run();
+  for (const id of [
+    result.inventory.id,
+    ...result.ids,
+    result.group.invocation.id,
+    result.group.executions[1].id,
+  ])
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(
+    new Set([
+      result.inventory.id,
+      ...result.ids,
+      result.group.invocation.id,
+      result.group.executions[1].id,
+    ]).size,
+  ).toBe(6);
+  const stamp = clockOf(result.group),
+    rows = await f.stored();
+  expect(rows.map((row) => row.slice(8))).toEqual(
+    result.ids.map(() => [String(stamp), String(stamp)]),
+  );
+  expect(await readActionHistoryRoot(f.db, result.group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
+});
+it("requires a host before batch reference reads", async () => {
+  const f = await fixture(false),
     before = await f.state();
-  await expect(f.run({ recording: undefined })).rejects.toThrow();
+  await expect(f.run({ namespace: "missing" })).rejects.toThrow(
+    "Managed CLI writes require an enrolled action host",
+  );
   expect(await f.state()).toEqual(before);
 });
-it.each(["enter", "leave", "complete"] as const)(
-  "requires the %s capture hook before batch entry",
-  async (hook) => {
-    const f = await fixture(),
-      before = await f.state(),
-      recording = f.recording();
-    Object.assign(recording.persistence, { [hook]: undefined });
-    await expect(f.run({ recording })).rejects.toThrow(
-      "CLI recording requires enter, leave and complete hooks",
-    );
-    expect(f.allocate).not.toHaveBeenCalled();
-    expect(await f.state()).toEqual(before);
-  },
-);
+it("ignores the removed batch recording option", async () => {
+  const f = await fixture(),
+    getter = vi.fn(() => {
+      throw Error("Removed recording option was read");
+    });
+  const options = { db: f.db, context: value, contents: ["one"] };
+  Object.defineProperty(options, "recording", { get: getter });
+  await createCardBatchWithActions(options);
+  expect(getter).not.toHaveBeenCalled();
+  await f.history!.verify();
+});
 it.each(["inventory", "card", "scope_rel", "capture", "commit"] as const)(
   "rolls back %s failure with a fresh batch retry",
   async (failure) => {
     const f = await fixture();
+    let connection: DB = f.db;
     if (failure === "commit") {
-      await f.db.run(sql`CREATE TABLE batch_parent(id TEXT PRIMARY KEY)`);
-      await f.db.run(
-        sql`CREATE TABLE batch_child(id TEXT REFERENCES batch_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
-      await f.db.run(
-        sql`CREATE TRIGGER fail_batch AFTER INSERT ON card BEGIN INSERT INTO batch_child VALUES('missing'); END`,
-      );
-    } else if (failure !== "capture")
-      await f.db.run(
-        sql.raw(
-          `CREATE TRIGGER fail_batch AFTER INSERT ON ${failure} BEGIN SELECT RAISE(ABORT,'Batch refused'); END`,
-        ),
-      );
+      connection = commitRefusal(f.db);
+      bindCapturedServiceFixture(connection);
+    } else if (failure === "capture")
+      f.history!.publication.run = async () => {
+        throw Error("Capture refused");
+      };
+    else
+      f.history!.after.enter = async (tx, entry) => {
+        if (entry.parentId !== null)
+          await tx.run(
+            sql.raw(
+              `CREATE TRIGGER fail_batch AFTER INSERT ON ${failure} BEGIN SELECT RAISE(ABORT,'Batch SQL refused'); END`,
+            ),
+          );
+      };
     const before = await f.state(),
-      recording = f.recording();
-    if (failure === "capture") {
-      const complete = recording.persistence.complete;
-      Object.assign(recording.persistence, {
-        complete: async (...args: Parameters<typeof complete>) => {
-          await complete(...args);
-          throw Error("Capture refused");
-        },
-      });
-    }
-    await expect(f.run({ ...refs, recording })).rejects.toThrow();
+      attempt = f.run({ ...refs, db: connection });
+    if (failure === "inventory" || failure === "card" || failure === "scope_rel")
+      await expectSqlRefusal(attempt, "Batch SQL refused");
+    else
+      await expect(attempt).rejects.toThrow(
+        failure === "capture" ? "Capture refused" : "Commit refused",
+      );
     expect(await f.state()).toEqual(before);
-    if (failure !== "capture") await f.db.run(sql`DROP TRIGGER fail_batch`);
+    f.history!.after.enter = undefined;
+    f.history!.publication.run = undefined;
     await f.run(refs);
-    expect(await f.history!.runs()).toHaveLength(1);
+    expect(f.history!.groups).toHaveLength(1);
     await f.history!.verify();
   },
 );
 it.each(["inventory", "clock", "card", "zero"] as const)(
-  "rolls back refused %s bindings without partial batch rows",
+  "rolls back refused %s bindings at the explicit portable boundary",
   async (failure) => {
     const f = await fixture(),
-      before = await f.state(),
-      recording = f.recording();
+      before = await f.state();
     let next = 0;
-    Object.assign(recording, {
-      bindings: createActionBindings({
-        mode: "record",
-        allocateId: () => {
-          if (++next === (failure === "inventory" ? 2 : failure === "card" ? 4 : -1))
-            throw Error("Allocation refused");
-          return `refused-${next}`;
-        },
-        now: () => {
-          if (failure === "clock") throw Error("Clock refused");
-          return failure === "zero" ? 0 : stamp;
-        },
-      }),
+    const bindings = createActionBindings({
+      mode: "record",
+      allocateId: () => {
+        if (++next === (failure === "inventory" ? 2 : failure === "card" ? 4 : -1))
+          throw Error("Allocation refused");
+        return `refused-${next}`;
+      },
+      now: () => {
+        if (failure === "clock") throw Error("Clock refused");
+        return failure === "zero" ? 0 : stamp;
+      },
     });
-    await expect(f.run({ ...refs, recording })).rejects.toThrow();
+    await expect(f.portableBatch(bindings)).rejects.toThrow();
     expect(await f.state()).toEqual(before);
     await f.run(refs);
     await f.history!.verify();
   },
 );
-it.each(["enter", "leave", "complete"] as const)(
-  "retains capture %s validation errors",
-  async (phase) => {
-    const f = await fixture(),
-      before = await f.state(),
-      recording = f.recording(),
-      refused = new ValidationError("Capture refused");
-    if (phase === "enter") {
-      const enter = recording.persistence.enter;
-      Object.assign(recording.persistence, {
-        enter: async (...args: Parameters<typeof enter>) => {
-          await enter(...args);
-          if (args[1].parentId) throw refused;
-        },
-      });
-    } else if (phase === "leave") {
-      const leave = recording.persistence.leave;
-      Object.assign(recording.persistence, {
-        leave: async (...args: Parameters<typeof leave>) => {
-          await leave(...args);
-          if (args[2]) throw refused;
-        },
-      });
+for (const shape of ["validation", "SQL-shaped"] as const) {
+  it.each(["enter", "leave", "complete"] as const)(
+    `retains ${shape} capture %s errors during batch creation`,
+    async (phase) => {
+      const f = await fixture(),
+        before = await f.state(),
+        failure =
+          shape === "validation"
+            ? new ValidationError("Capture refused")
+            : Object.assign(Error("Capture unique refusal"), { code: "SQLITE_CONSTRAINT_UNIQUE" });
+      if (phase === "enter")
+        f.history!.after.enter = async (_tx, entry) => {
+          if (entry.parentId !== null) throw failure;
+        };
+      else if (phase === "leave")
+        f.history!.after.leave = async (_tx, _id, parent) => {
+          if (parent !== null) throw failure;
+        };
+      else
+        f.history!.after.complete = async () => {
+          throw failure;
+        };
+      await expect(f.run()).rejects.toBe(failure);
+      expect(await f.state()).toEqual(before);
+    },
+  );
+}
+it("completes referenced batch image uploads before publication and retains unrelated local rows", async () => {
+  const f = await fixture(true, false, true),
+    before = await f.state();
+  f.history!.publication.run = async (tx) => {
+    expect(
+      (
+        await tx.values(sql`SELECT state FROM local_image_upload WHERE filename=${imageName}`)
+      )[0][0],
+    ).toBe("completed");
+  };
+  await f.run({ contents: [imageContent, "Text"] });
+  const pin = (
+    await f.db.values(
+      sql`SELECT state,CAST(created_at AS TEXT),CAST(installed_at AS TEXT),typeof(completed_at) FROM local_image_upload WHERE filename=${imageName}`,
+    )
+  )[0];
+  expect([pin[0], pin[1], pin[2], pin[3]]).toEqual([
+    "completed",
+    "9007199254740993",
+    "9223372036854775807",
+    "integer",
+  ]);
+  expect(
+    (
+      await f.db.values(
+        sql`SELECT state,CAST(created_at AS TEXT) FROM local_image_upload WHERE filename<>${imageName}`,
+      )
+    ).map((row) => [row[0], row[1]]),
+  ).toEqual([["pending", "9223372036854775807"]]);
+  const after = await f.state();
+  for (const table of Object.keys(before.local))
+    if (table !== "local_image_upload") expect(after.local[table]).toEqual(before.local[table]);
+  await f.history!.verify();
+});
+it("replays batch image cards without repeating local upload completion", async () => {
+  const origin = await fixture(true, false, true),
+    result = await origin.run({ contents: [imageContent, "Text"] });
+  const destination = await fixture(true, false, true),
+    before = await destination.state();
+  await withActionReplayTransaction(destination.db, (session) =>
+    session.replay({
+      registry: destination.registry(),
+      schemaVersion: latestSchema,
+      invocation: result.group.invocation,
+      bindings: createActionBindings({ mode: "replay", bindings: result.group.generated }),
+      createContext: (actions, db) => ({ actions, db, value }),
+      ...destination.persistence("image-replay"),
+    }),
+  );
+  expect((await destination.state()).rows).toEqual((await origin.state()).rows);
+  expect((await destination.state()).local).toEqual(before.local);
+  await destination.history!.verify();
+});
+it.each(["publication", "commit"] as const)(
+  "rolls back batch image upload completion after %s refusal",
+  async (failure) => {
+    const f = await fixture(true, false, true);
+    let connection: DB = f.db;
+    if (failure === "commit") {
+      connection = commitRefusal(f.db);
+      bindCapturedServiceFixture(connection);
     } else
-      Object.assign(recording.persistence, {
-        complete: async () => {
-          throw refused;
-        },
-      });
-    await expect(f.run({ recording })).rejects.toBe(refused);
+      f.history!.publication.run = async () => {
+        throw Error("Publication refused");
+      };
+    const before = await f.state();
+    await expect(f.run({ db: connection, contents: [imageContent, "Text"] })).rejects.toThrow(
+      failure === "commit" ? "Commit refused" : "Publication refused",
+    );
     expect(await f.state()).toEqual(before);
+    f.history!.publication.run = undefined;
+    await f.run({ contents: [imageContent, "Text"] });
+    expect(
+      (
+        await f.db.values(sql`SELECT state FROM local_image_upload WHERE filename=${imageName}`)
+      )[0][0],
+    ).toBe("completed");
+    expect(f.history!.groups).toHaveLength(1);
+    await f.history!.verify();
   },
 );
 
@@ -649,7 +781,7 @@ it("refuses unscoped direct batch registry execution", async () => {
   await expect(
     withTx(f.db, (tx) =>
       f.registry().execute("cards.createBatch", f.input, {
-        bindings: f.recording().bindings,
+        bindings: f.portableBindings(),
         context: { db: tx, value, actions: undefined as never },
       }),
     ),
@@ -665,7 +797,7 @@ it("rejects version 4 roots and batch children when selected through version 3",
     runActionGroup({
       db: f.db,
       registry: createServiceActionRegistryV3(recovery()),
-      schemaVersion: 39,
+      schemaVersion: latestSchema,
       invocation: {
         id: "old-compose",
         kind: "system.compose",
@@ -679,7 +811,7 @@ it("rejects version 4 roots and batch children when selected through version 3",
           },
         },
       },
-      bindings: f.recording().bindings,
+      bindings: f.portableBindings(),
       createContext: (actions, db) => ({ actions, db, value }),
       ...f.persistence("old-compose"),
     }),
@@ -694,7 +826,9 @@ it("latches a caught later child failure and rolls back an earlier batch", async
   await expect(
     composeActionsV4({
       db: f.db,
-      ...prepareCliReferenceActionV4(value, f.recording()),
+      ...prepareCliReferenceActionV4(value),
+      bindings: f.portableBindings(),
+      ...f.persistence("caught-failure"),
       readers: {},
       operation: async (actions) => {
         await actions.dispatch(["first"], "cards.createBatch", f.input);
@@ -716,14 +850,13 @@ it("records and replays nested version 4 batch compositions", async () => {
   let next = 0;
   const group = await composeActionsV4({
     db: f.db,
-    ...prepareCliReferenceActionV4(value, {
-      ...f.recording(),
-      bindings: createActionBindings({
-        mode: "record",
-        allocateId: () => `nested-${++next}`,
-        now: () => stamp,
-      }),
+    ...prepareCliReferenceActionV4(value),
+    bindings: createActionBindings({
+      mode: "record",
+      allocateId: () => `nested-${++next}`,
+      now: () => stamp,
     }),
+    ...f.persistence("nested"),
     readers: {},
     operation: async (actions) => {
       await actions.dispatch(["nested"], "system.compose", {
@@ -741,11 +874,12 @@ it("records and replays nested version 4 batch compositions", async () => {
     "system.compose",
     "cards.createBatch",
   ]);
-  const destination = await fixture();
+  const destination = await fixture(),
+    before = await destination.state();
   await withActionReplayTransaction(destination.db, async (session) => {
     await session.replay({
       registry: destination.registry(),
-      schemaVersion: 39,
+      schemaVersion: latestSchema,
       invocation: group.invocation,
       bindings: createActionBindings({ mode: "replay", bindings: group.generated }),
       createContext: (actions, db) => ({ actions, db, value }),
@@ -753,6 +887,7 @@ it("records and replays nested version 4 batch compositions", async () => {
     });
   });
   expect((await destination.state()).rows).toEqual((await f.state()).rows);
+  expect((await destination.state()).local).toEqual(before.local);
   expect(destination.allocate).not.toHaveBeenCalled();
   expect(destination.now).not.toHaveBeenCalled();
   await destination.history!.verify();

@@ -122,3 +122,9 @@ Remove the optional recording argument from CLI card creation. The helper
 requires a bound action host before reference reads or local completion. Preserve
 resolved targets, generated identities and clocks, replay, and atomic image
 upload completion. Raw databases and unenrolled workspaces refuse creation.
+
+Remove the optional recording argument from CLI batch card creation. The helper
+requires a bound action host before reference reads. Preserve resolved targets,
+batch layout, inventory naming, generated IDs in input order, one shared clock
+and atomic image upload completion. Raw databases and unenrolled workspaces
+refuse batch creation.
