@@ -12,11 +12,7 @@ import { namespaceTable, layerTable, partitionTable } from "../../db/schema.js";
 import { pickNamespaceId } from "./namespace-selection.js";
 import { resolveLayerRef } from "./layer-ref.js";
 import { resolveShortId } from "./short-id.js";
-import {
-  runCliAction,
-  prepareCliReferenceAction,
-  type CliActionRecording,
-} from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
 
 type Request = { kind: "layer" | "partition"; namespace?: string } & (
   | { operation: "create"; name: string }
@@ -85,7 +81,6 @@ export async function changeStructureWithActions(
   options: Request & {
     readonly db: DB;
     readonly context: ServiceContext;
-    readonly recording?: CliActionRecording;
   },
 ): Promise<{
   readonly namespaceId: string;
@@ -94,16 +89,33 @@ export async function changeStructureWithActions(
   readonly position: number | null;
   readonly group: ActionGroupResult;
 }> {
-  const { db, context, recording } = options;
+  const { db, context } = options;
   const request = ownRequest(options),
-    runtime = prepareCliReferenceAction(context, recording);
+    runtime = prepareCliReferenceAction(context);
   let resolved: Target | undefined, created: { id: string; position?: number } | undefined;
-  let nameConflict = false;
-  const group = await runCliAction(db, runtime, (persistence) =>
+  let nameConflict = false,
+    captureFailed = false;
+  function protect<Args extends unknown[]>(hook: ((...args: Args) => Promise<void>) | undefined) {
+    return (
+      hook &&
+      (async (...args: Args) => {
+        try {
+          await hook(...args);
+        } catch (error) {
+          captureFailed = true;
+          throw error;
+        }
+      })
+    );
+  }
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV3({
       db,
       ...runtime,
       ...persistence,
+      enter: protect(persistence.enter),
+      leave: protect(persistence.leave),
+      complete: protect(persistence.complete),
       readers,
       operation: async (actions) => {
         resolved = await actions.read("structureTarget", request);
@@ -145,6 +157,7 @@ export async function changeStructureWithActions(
     // The action latch retains the SQL error. Restore the service wording after rollback.
     if (
       nameConflict &&
+      !captureFailed &&
       !(error instanceof UnavailableError) &&
       isUniqueConstraintError(error) &&
       request.operation !== "delete"

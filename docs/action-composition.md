@@ -1234,13 +1234,24 @@ current default layer or partition using the service's existing stacking rules.
 
 Blank and oversized names, duplicate-name errors, default deletion refusals and
 CLI output retain their existing behavior. Duplicate-name wording is restored
-after rollback without replacing capture-hook errors. Native and Node
-WASM tests cover exact card timestamps, local attachments, storage, glue,
-immutable requests and hooks, replay and SQL, capture and deferred commit
-rollback. The fixed capture gate requires the portable suite in browser CI.
+after rollback without replacing capture-hook errors. The helper requires a bound
+action host before reference resolution or writes and accepts no recording
+argument. Managed workspaces require enrollment before these operations.
 
-Unenrolled workspaces use in-memory groups. Trusted recording adapters can supply
-fresh bindings and all persistence hooks. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+Portable fixtures use production enrollment, durable capture and materialization
+verification. Native and Node WASM tests cover generated identities, exact card
+timestamps, local attachments, storage, glue, owned inputs, no-op rename and
+replay into independent enrolled destinations. SQL probes run at child entry and
+verify the intended refusal. SQL, history publication, capture-hook and commit
+failures roll back shared rows, local metadata and history. SQL-shaped capture
+failures at child entry and leave retain their identity through duplicate-name
+translation. The fixed capture gate requires the portable suite in browser CI.
+
+Native-host checks verify all five operations, recorded bindings and inputs,
+card reassignment, retained storage and local evidence, and host and enrollment
+refusal. Fresh-process checks cover creation, rename, deletion, name conflicts,
+default-deletion safeguards and durable layer-deletion history. Managed enrolled
+workspaces use [production capture](action-stamping-production-routing.md).
 
 ## CLI scope changes
 

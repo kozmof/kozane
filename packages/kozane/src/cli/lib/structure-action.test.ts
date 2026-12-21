@@ -5,16 +5,22 @@ import {
   createActionBindings,
   runActionGroup,
   withActionReplayTransaction,
-  type CompositionPersistence,
+  readActionHistoryRoot,
 } from "@kozane/core/actions";
-import { createServiceContext } from "@kozane/core/database";
+import {
+  createServiceContext,
+  createDatabaseAdapter,
+  withTx,
+  withReadTx,
+  type DatabaseHandle,
+  type DB,
+} from "@kozane/core/database";
 import { migrations } from "@kozane/core/migrations";
 import { createTestDB } from "../../test-utils/db.js";
-import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
+import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -22,7 +28,7 @@ import {
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
 import { NAME_MAX } from "../../lib/constants.js";
 import { changeStructureWithActions } from "./structure-action.js";
-import { prepareCliReferenceAction, type CliActionRecording } from "./reference-action.js";
+import { prepareCliReferenceAction } from "./reference-action.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -34,8 +40,7 @@ const basePartition = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   partition = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
   foreign = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const baseLayer = "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
-  layer = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
-  created = "01900000-0000-7000-8000-000000000001";
+  layer = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const cards = [
   "ffffffff-ffff-4fff-8fff-ffffffffffff",
   "99999999-9999-4999-8999-999999999999",
@@ -58,6 +63,30 @@ const cases = [
 ] as const;
 type Case = (typeof cases)[number];
 
+function commitRefusal(db: Awaited<ReturnType<typeof createTestDB>>) {
+  return createDatabaseAdapter(Object.create(db), {
+    read: (operation) => withReadTx(db, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(db, async (tx) => {
+        await operation(tx);
+        throw Error("Commit refused");
+      }),
+  });
+}
+async function expectSqlRefusal(attempt: Promise<unknown>, message: string) {
+  const failure = await attempt.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    ),
+    messages: string[] = [],
+    seen = new Set<unknown>();
+  for (let cause = failure; cause instanceof Error && !seen.has(cause); ) {
+    seen.add(cause);
+    messages.push(cause.message);
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  expect(messages.join("\n")).toContain(message);
+}
 async function fixture(captured = true, collision = false) {
   const db = await createTestDB(),
     source = db as unknown as SourceDB;
@@ -100,46 +129,28 @@ async function fixture(captured = true, collision = false) {
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('attached','local/attached','workspace_relative',9007199254740993),('absent','local/keep','workspace_relative',9223372036854775807)`,
   );
-  const history = captured ? await installCapturePrototype(source) : undefined;
-  const allocate = vi.fn((index: number) => (index === 1 ? "structure-child" : created)),
-    now = vi.fn(() => {
-      throw Error("Structure changes must not allocate clocks");
-    });
-  const persistence = (runId = "structure"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(runId);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): CliActionRecording => {
-    let index = 0;
-    return {
-      id: "structure-root",
-      bindings: createActionBindings({ mode: "record", allocateId: () => allocate(++index), now }),
-      persistence: persistence(),
-    };
-  };
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
+  const persistence = (id = "structure-portable") => history!.persistence(id);
   const run = (
     test: Case,
     options: {
       namespace?: string;
       target?: string;
       name?: string;
-      recording?: CliActionRecording;
+      db?: DB;
     } = {},
   ) =>
     changeStructureWithActions({
       db,
       context: value,
       ...test,
-      recording: captured ? recording() : undefined,
       ...options,
     });
   const local = async () => {
     const result: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -156,7 +167,7 @@ async function fixture(captured = true, collision = false) {
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
   const stored = async () =>
@@ -165,8 +176,8 @@ async function fixture(captured = true, collision = false) {
         sql`SELECT id,partition_id,layer_id,z_index,inventory_id,inventory_slot,pos_x,pos_y,CAST(created_at AS TEXT),CAST(updated_at AS TEXT),taskspace_id FROM card ORDER BY id`,
       )
     ).map((row) => Array.from({ length: 11 }, (_, index) => row[index]));
-  const registry = () => prepareCliReferenceAction(value, recording()).registry;
-  return { db, history, recording, persistence, registry, run, state, stored, allocate, now };
+  const registry = () => prepareCliReferenceAction(value).registry;
+  return { db, history, persistence, registry, run, state, stored };
 }
 
 for (const test of cases) {
@@ -175,7 +186,8 @@ for (const test of cases) {
       before = await f.state(),
       stored = await f.stored(),
       result = await f.run(test);
-    const id = test.operation === "create" ? created : test.kind === "layer" ? layer : partition;
+    const id =
+      test.operation === "create" ? result.targetId : test.kind === "layer" ? layer : partition;
     expect(result.namespaceId).toBe(namespace);
     expect(result.targetId).toBe(id);
     expect(result.position).toBe(test.label === "create-layer" ? 4 : null);
@@ -196,7 +208,7 @@ for (const test of cases) {
         body: {
           children: [
             {
-              id: "structure-child",
+              id: result.group.executions[1].id,
               path: [test.operation],
               kind: `${test.kind === "layer" ? "layers" : "partitions"}.${test.operation === "delete" ? "remove" : test.operation}`,
               input,
@@ -221,34 +233,78 @@ for (const test of cases) {
     expect(rows.map((row) => row[0])).toEqual(
       test.operation === "delete" ? [] : [test.name.trim()],
     );
-    expect(f.allocate).toHaveBeenCalledTimes(test.operation === "create" ? 2 : 1);
-    expect(f.now).not.toHaveBeenCalled();
-    expect(
-      Object.values(result.group.generated).filter((binding) => binding.type === "entity-id"),
-    ).toEqual(test.operation === "create" ? [{ type: "entity-id", value: created }] : []);
+    const generated = Object.values(result.group.generated),
+      child = { type: "child-id", value: result.group.executions[1].id };
+    expect(generated).toHaveLength(test.operation === "create" ? 2 : 1);
+    if (test.operation === "create")
+      expect(generated).toEqual(expect.arrayContaining([child, { type: "entity-id", value: id }]));
+    else expect(generated).toEqual([child]);
+    expect((await readActionHistoryRoot(f.db, result.group.invocation.id))!.root.input).toEqual(
+      result.group.invocation.input,
+    );
     await f.history!.verify();
   });
   it(`refuses missing namespaces before allocating ${test.label}`, async () => {
     const f = await fixture(),
       before = await f.state();
     await expect(f.run(test, { namespace: "missing" })).rejects.toThrow("Namespace not found");
-    expect(f.allocate).not.toHaveBeenCalled();
     expect(await f.state()).toEqual(before);
   });
-  it(`requires capture routing for guarded ${test.label}`, async () => {
-    const f = await fixture(),
-      before = await f.state();
-    await expect(f.run(test, { recording: undefined })).rejects.toThrow();
-    expect(await f.state()).toEqual(before);
-  });
-  it(`uses an in-memory group for ordinary ${test.label}`, async () => {
+  it(`requires a host for ${test.label} before reference reads or writes`, async () => {
     const f = await fixture(false),
+      before = await f.state();
+    await expect(f.run(test)).rejects.toThrow("Managed CLI writes require an enrolled action host");
+    expect(await f.state()).toEqual(before);
+  });
+  it(`captures ordinary ${test.label} with UUIDv7 identities`, async () => {
+    const f = await fixture(),
       { group } = await f.run(test);
     expect(group.executions).toHaveLength(2);
-    expect(await f.db.values(sql`SELECT name FROM sqlite_schema WHERE name='capture_run'`)).toEqual(
-      [],
-    );
+    const ids = [
+      group.invocation.id,
+      ...Object.values(group.generated).map((binding) => binding.value),
+    ];
+    expect(new Set(ids).size).toBe(test.operation === "create" ? 3 : 2);
+    for (const id of ids)
+      expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
+    await f.history!.verify();
   });
+  it(`ignores the removed recording option for ${test.label}`, async () => {
+    const f = await fixture(),
+      getter = vi.fn(() => {
+        throw Error("Removed recording option was read");
+      }),
+      options = { db: f.db, context: value, ...test };
+    Object.defineProperty(options, "recording", { get: getter });
+    await changeStructureWithActions(options);
+    expect(getter).not.toHaveBeenCalled();
+    await f.history!.verify();
+  });
+  it.each(["enter", "leave", "complete"] as const)(
+    `preserves SQL-shaped %s capture errors for ${test.label}`,
+    async (hook) => {
+      const f = await fixture(),
+        before = await f.state(),
+        failure = Object.assign(Error("Capture unique refusal"), {
+          code: "SQLITE_CONSTRAINT_UNIQUE",
+        });
+      if (hook === "enter")
+        f.history!.after.enter = async (_tx, entry) => {
+          if (entry.parentId !== null) throw failure;
+        };
+      else if (hook === "leave")
+        f.history!.after.leave = async (_tx, _id, parent) => {
+          if (parent !== null) throw failure;
+        };
+      else
+        f.history!.after.complete = async () => {
+          throw failure;
+        };
+      await expect(f.run(test)).rejects.toBe(failure);
+      expect(await f.state()).toEqual(before);
+    },
+  );
 }
 
 it.each(
@@ -258,31 +314,20 @@ it.each(
 )("preserves capture $phase conflicts for $label", async (test) => {
   const f = await fixture(),
     before = await f.state(),
-    recording = f.recording(),
     refused = new ConflictError("Capture conflict");
-  if (test.phase === "enter") {
-    const enter = recording.persistence.enter;
-    Object.assign(recording.persistence, {
-      enter: async (...args: Parameters<typeof enter>) => {
-        await enter(...args);
-        if (args[1].id === "structure-child") throw refused;
-      },
-    });
-  } else if (test.phase === "leave") {
-    const leave = recording.persistence.leave;
-    Object.assign(recording.persistence, {
-      leave: async (...args: Parameters<typeof leave>) => {
-        await leave(...args);
-        if (args[1] === "structure-child") throw refused;
-      },
-    });
-  } else
-    Object.assign(recording.persistence, {
-      complete: async () => {
-        throw refused;
-      },
-    });
-  await expect(f.run(test, { recording })).rejects.toBe(refused);
+  if (test.phase === "enter")
+    f.history!.after.enter = async (_tx, entry) => {
+      if (entry.parentId !== null) throw refused;
+    };
+  else if (test.phase === "leave")
+    f.history!.after.leave = async (_tx, _id, parent) => {
+      if (parent !== null) throw refused;
+    };
+  else
+    f.history!.after.complete = async () => {
+      throw refused;
+    };
+  await expect(f.run(test)).rejects.toBe(refused);
   expect(await f.state()).toEqual(before);
 });
 
@@ -299,7 +344,6 @@ it("retains exact layer name priority and refuses ambiguous names and partition 
     before = await f.state();
   await expect(f.run(cases[1], { target: "draft" })).rejects.toThrow("Ambiguous layer name");
   await expect(f.run(cases[4])).rejects.toThrow("Ambiguous partition ID");
-  expect(f.allocate).not.toHaveBeenCalled();
   expect(await f.state()).toEqual(before);
   expect((await f.run(cases[1], { target: "Draft" })).targetId).toBe(layer);
   await f.history!.verify();
@@ -310,7 +354,6 @@ for (const test of [cases[1], cases[2], cases[4]]) {
       before = await f.state();
     await expect(f.run(test, { target: foreign })).rejects.toThrow("not found");
     await expect(f.run(test, { target: "missing" })).rejects.toThrow("not found");
-    expect(f.allocate).not.toHaveBeenCalled();
     expect(await f.state()).toEqual(before);
   });
 }
@@ -328,7 +371,6 @@ it.each([cases[0], cases[1], cases[3]])(
     const f = await fixture(),
       before = await f.state();
     await expect(f.run(test, { name: "  " })).rejects.toThrow("name cannot be empty.");
-    expect(f.allocate).not.toHaveBeenCalled();
     await expect(f.run(test, { name: "x".repeat(NAME_MAX + 1) })).rejects.toThrow("name must");
     await expect(f.run(test, { name: test.kind === "layer" ? "Base" : "Inbox" })).rejects.toThrow(
       new ConflictError(
@@ -352,15 +394,15 @@ for (const test of cases) {
   it(`replays ${test.label} using recorded IDs after namespace and reference changes`, async () => {
     const f = await fixture(),
       original = await f.run(test),
-      registry = f.registry();
-    await f.history!.restore(async () => (await createTestDB()) as unknown as SourceDB, []);
+      destination = await fixture(),
+      registry = destination.registry();
     const invoke = async (
       runId: string,
       invocation: Parameters<typeof runActionGroup>[0]["invocation"],
       allocated = "unexpected",
     ) =>
       runActionGroup({
-        db: f.db,
+        db: destination.db,
         registry,
         schemaVersion: migrations.at(-1)!.idx,
         invocation,
@@ -372,7 +414,7 @@ for (const test of cases) {
           },
         }),
         createContext: (actions, db) => ({ actions, db, value }),
-        ...f.persistence(runId),
+        ...destination.persistence(runId),
       });
     await invoke("default", {
       id: "default-root",
@@ -405,91 +447,75 @@ for (const test of cases) {
         },
         collision,
       );
+      const before = await destination.state();
       await expect(
-        f.run(test, {
-          namespace,
-          target: test.kind === "layer" ? "eeeeeee" : "bbbbbbb",
-          recording: { ...f.recording(), id: "probe-root", persistence: f.persistence("probe") },
-        }),
+        destination.run(test, { namespace, target: test.kind === "layer" ? "eeeeeee" : "bbbbbbb" }),
       ).rejects.toThrow("Ambiguous");
+      expect(await destination.state()).toEqual(before);
     }
-    await withActionReplayTransaction(f.db, async (session) => {
+    await withActionReplayTransaction(destination.db, async (session) => {
       await session.replay({
         registry,
         schemaVersion: migrations.at(-1)!.idx,
         invocation: original.group.invocation,
         bindings: createActionBindings({ mode: "replay", bindings: original.group.generated }),
         createContext: (actions, db) => ({ actions, db, value }),
-        ...f.persistence("replay"),
+        ...destination.persistence("replay"),
       });
     });
-    const rows = await f.db.values(
+    const rows = await destination.db.values(
       sql`SELECT namespace_id,name FROM ${sql.identifier(test.kind)} WHERE id=${original.targetId}`,
     );
     expect(rows.map((row) => [row[0], row[1]])).toEqual(
       test.operation === "delete" ? [] : [[namespace, test.name.trim()]],
     );
-    expect(f.allocate).toHaveBeenCalledTimes(test.operation === "create" ? 2 : 1);
-    expect(f.now).not.toHaveBeenCalled();
-    await f.history!.verify();
+    await destination.history!.verify();
   });
 
-  it(`rolls back ${test.label} on SQL, capture and deferred commit failure with fresh retries`, async () => {
+  it(`rolls back ${test.label} on SQL, publication and commit failure with fresh retries`, async () => {
     const f = await fixture(),
       event =
         test.operation === "create" ? "INSERT" : test.operation === "rename" ? "UPDATE" : "DELETE";
     for (const failure of ["SQL", "capture", "commit"] as const) {
+      let connection: DB = f.db;
       if (failure === "SQL")
-        await f.db.run(
-          sql.raw(
-            `CREATE TRIGGER fail_structure AFTER ${event} ON ${test.kind} BEGIN SELECT RAISE(ABORT,'Refused'); END`,
-          ),
-        );
+        f.history!.after.enter = async (tx, entry) => {
+          if (entry.parentId !== null)
+            await tx.run(
+              sql.raw(
+                `CREATE TRIGGER fail_structure AFTER ${event} ON ${test.kind} BEGIN SELECT RAISE(ABORT,'Refused structure'); END`,
+              ),
+            );
+        };
+      if (failure === "capture")
+        f.history!.publication.run = async () => {
+          throw Error("Capture refused");
+        };
       if (failure === "commit") {
-        await f.db.run(sql`CREATE TABLE structure_parent(id TEXT PRIMARY KEY)`);
-        await f.db.run(
-          sql`CREATE TABLE structure_child(id TEXT REFERENCES structure_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-        );
-        await f.db.run(
-          sql.raw(
-            `CREATE TRIGGER fail_structure AFTER ${event} ON ${test.kind} BEGIN INSERT INTO structure_child VALUES('missing'); END`,
-          ),
-        );
+        connection = commitRefusal(f.db);
+        bindCapturedServiceFixture(connection);
       }
       const before = await f.state(),
-        recording = f.recording();
-      if (failure === "capture") {
-        const complete = recording.persistence.complete;
-        Object.assign(recording.persistence, {
-          complete: async (...args: Parameters<typeof complete>) => {
-            await complete(...args);
-            throw Error("Capture refused");
-          },
-        });
-      }
-      await expect(f.run(test, { recording })).rejects.toThrow();
+        attempt = f.run(test, { db: connection });
+      if (failure === "SQL") await expectSqlRefusal(attempt, "Refused structure");
+      else
+        await expect(attempt).rejects.toThrow(
+          failure === "capture" ? "Capture refused" : "Commit refused",
+        );
       expect(await f.state()).toEqual(before);
-      if (failure !== "capture") await f.db.run(sql`DROP TRIGGER fail_structure`);
+      f.history!.after.enter = undefined;
+      f.history!.publication.run = undefined;
     }
     await f.run(test);
-    expect(await f.history!.runs()).toHaveLength(1);
+    expect(f.history!.groups).toHaveLength(1);
     await f.history!.verify();
   });
 
-  it(`owns ${test.label} inputs and hooks before boundary entry`, async () => {
+  it(`owns ${test.label} inputs before boundary entry`, async () => {
     const f = await fixture(),
-      recording = f.recording();
-    const request = {
-      db: f.db,
-      context: value,
-      ...test,
-      namespace: undefined as string | undefined,
-      recording,
-    };
-    const enter = recording.persistence.enter;
-    Object.assign(recording.persistence, {
-      enter: async (...args: Parameters<typeof enter>) => {
-        await enter(...args);
+      request = { db: f.db, context: value, ...test, namespace: undefined as string | undefined };
+    f.history!.after.enter = async (_tx, entry) => {
+      if (entry.parentId === null)
         Object.assign(request, {
           kind: "partition",
           operation: "delete",
@@ -497,18 +523,17 @@ for (const test of cases) {
           name: "Changed",
           target: foreign,
         });
-        Object.assign(recording.persistence, {
-          complete: async () => {
-            throw Error("Changed hooks");
-          },
-        });
-      },
-    });
+    };
     const result = await changeStructureWithActions(request);
     expect(result.namespaceId).toBe(namespace);
-    expect(result.targetId).toBe(
-      test.operation === "create" ? created : test.kind === "layer" ? layer : partition,
-    );
+    if (test.operation !== "create")
+      expect(result.targetId).toBe(test.kind === "layer" ? layer : partition);
+    else {
+      const rows = await f.db.values(
+        sql`SELECT name FROM ${sql.identifier(test.kind)} WHERE id=${result.targetId}`,
+      );
+      expect(rows[0][0]).toBe(test.name.trim());
+    }
     await f.history!.verify();
   });
 }

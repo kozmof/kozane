@@ -26,6 +26,7 @@ import { defaultConfig } from "./lib/config.js";
 import { seedNamespaceWithActions } from "./lib/namespace-seed-action.js";
 import { changeNamespaceWithActions, deleteNamespaceWithActions } from "./lib/namespace-action.js";
 import { changeStructureWithActions } from "./lib/structure-action.js";
+import { assignCardsWithActions } from "./lib/card-assignment-action.js";
 import { createCardWithActions } from "./lib/card-create-action.js";
 import { createCardBatchWithActions } from "./lib/card-batch-action.js";
 import { moveCardsWithActions } from "./lib/card-namespace-action.js";
@@ -380,6 +381,156 @@ it("refuses unenrolled CLI namespace deletion before references or local callbac
   expect(local.complete).not.toHaveBeenCalled();
   expect(await state(f.db)).toEqual(before);
 });
+
+it("captures CLI layer and partition lifecycle with card reassignment and retained local evidence", async () => {
+  const f = await fixture();
+  const { namespace } = await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const draft = await changeStructureWithActions({
+    db: f.db,
+    context,
+    kind: "layer",
+    operation: "create",
+    name: "  Draft  ",
+  });
+  const archive = await changeStructureWithActions({
+    db: f.db,
+    context,
+    kind: "partition",
+    operation: "create",
+    name: "  Archive  ",
+  });
+  const first = await createCardWithActions({
+    db: f.db,
+    context,
+    content: "First",
+    layer: draft.targetId,
+    partition: archive.targetId,
+    x: 30,
+    y: 40,
+  });
+  const second = await createCardWithActions({
+    db: f.db,
+    context,
+    content: "Stored",
+    layer: draft.targetId,
+    partition: archive.targetId,
+    x: 50,
+    y: 60,
+  });
+  const { inventory } = await createInventoryWithActions({ db: f.db, context, x: 10, y: 20 });
+  await transferInventoryWithActions({
+    db: f.db,
+    context,
+    operation: "put",
+    inventory: inventory.id,
+    cards: [second.id],
+  });
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('orphan','local/structure','workspace_relative',9223372036854775807)`,
+  );
+  const local = await rows(
+    f.db,
+    sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+  );
+  const unchanged = await rows(
+    f.db,
+    sql`SELECT id,content,inventory_id,inventory_slot,pos_x,pos_y,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+  );
+  const renamed = await changeStructureWithActions({
+    db: f.db,
+    context,
+    kind: "layer",
+    operation: "rename",
+    target: "Draft",
+    name: "  Renamed  ",
+  });
+  expect(renamed.targetId).toBe(draft.targetId);
+  const removedLayer = await changeStructureWithActions({
+    db: f.db,
+    context,
+    kind: "layer",
+    operation: "delete",
+    target: "Renamed",
+  });
+  const removedPartition = await changeStructureWithActions({
+    db: f.db,
+    context,
+    kind: "partition",
+    operation: "delete",
+    target: archive.targetId,
+  });
+  const baseLayer = (
+    await rows(f.db, sql`SELECT id FROM layer WHERE namespace_id=${namespace.id} AND is_default=1`)
+  )[0][0];
+  const basePartition = (
+    await rows(
+      f.db,
+      sql`SELECT id FROM partition WHERE namespace_id=${namespace.id} AND is_default=1`,
+    )
+  )[0][0];
+  expect(await rows(f.db, sql`SELECT id,layer_id,partition_id FROM card ORDER BY id`)).toEqual(
+    [first.id, second.id].sort().map((id) => [id, baseLayer, basePartition]),
+  );
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT id,content,inventory_id,inventory_slot,pos_x,pos_y,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+    ),
+  ).toEqual(unchanged);
+  expect(
+    await rows(f.db, sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`),
+  ).toEqual(local);
+  const groups = [
+    draft.group,
+    archive.group,
+    renamed.group,
+    removedLayer.group,
+    removedPartition.group,
+  ];
+  expect(groups.map((group) => group.executions[1].kind)).toEqual([
+    "layers.create",
+    "partitions.create",
+    "layers.rename",
+    "layers.remove",
+    "partitions.remove",
+  ]);
+  for (const [index, group] of groups.entries()) {
+    const child = group.executions[1],
+      generated = Object.values(group.generated);
+    expect(child.input).toMatchObject({ args: { namespaceId: namespace.id } });
+    if (index < 2) {
+      expect(generated).toHaveLength(2);
+      expect(generated).toEqual(
+        expect.arrayContaining([
+          { type: "child-id", value: child.id },
+          { type: "entity-id", value: index === 0 ? draft.targetId : archive.targetId },
+        ]),
+      );
+    } else expect(generated).toEqual([{ type: "child-id", value: child.id }]);
+    expect((await readActionHistoryRoot(f.db, group.invocation.id))!.root.input).toEqual(
+      group.invocation.input,
+    );
+    expect(await manifest(f.db, group.invocation.id)).toEqual({ version: 1, entries: [] });
+  }
+});
+
+it.each([
+  { kind: "layer", operation: "create", name: "New" },
+  { kind: "layer", operation: "rename", target: "missing", name: "New" },
+  { kind: "layer", operation: "delete", target: "missing" },
+  { kind: "partition", operation: "create", name: "New" },
+  { kind: "partition", operation: "delete", target: "missing" },
+] as const)(
+  "refuses unenrolled CLI $kind $operation before reference reads or writes",
+  async (request) => {
+    const f = await fixture(false),
+      before = await state(f.db);
+    await expect(changeStructureWithActions({ db: f.db, context, ...request })).rejects.toThrow(
+      "Managed service writes require workspace enrollment",
+    );
+    expect(await state(f.db)).toEqual(before);
+  },
+);
 
 it("captures finalized CLI compositions with ordered original children and root-owned effects", async () => {
   const f = await fixture();
@@ -1242,6 +1393,24 @@ it("refuses a raw managed CLI write before a host is installed", async () => {
   await expect(
     pruneTaskspaceWithActions({ db: raw.db, context, taskspaceId: "missing" }),
   ).rejects.toThrow("Managed CLI writes require an enrolled action host");
+  await expect(
+    changeStructureWithActions({
+      db: raw.db,
+      context,
+      kind: "layer",
+      operation: "create",
+      name: "New",
+    }),
+  ).rejects.toThrow("Managed CLI writes require an enrolled action host");
+  await expect(
+    changeStructureWithActions({
+      db: raw.db,
+      context,
+      kind: "partition",
+      operation: "delete",
+      target: "missing",
+    }),
+  ).rejects.toThrow("Managed CLI writes require an enrolled action host");
   const local = { before: vi.fn(async () => {}), complete: vi.fn(async () => {}) };
   await expect(
     deleteNamespaceWithActions({ db: raw.db, context, target: "missing", local }),
@@ -1268,12 +1437,12 @@ it("refuses a CLI recording override without allocating identities or changing c
   const allocateId = vi.fn(() => "override-child");
   const enter = vi.fn(async () => {});
   await expect(
-    changeStructureWithActions({
+    assignCardsWithActions({
       db: f.db,
       context,
-      kind: "layer",
-      operation: "create",
-      name: "Override",
+      operation: "layer",
+      cards: ["missing"],
+      target: "missing",
       recording: {
         id: "explicit-cli",
         bindings: createActionBindings({

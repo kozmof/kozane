@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 
 const cliEntry = resolve("packages/kozane/src/cli/index.ts");
 const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
@@ -90,6 +91,30 @@ describe("layer CLI flow", () => {
     // The card was reassigned rather than cascaded away with the layer.
     expect(list).toMatch(/^\S+\s+0\s+1\s+Base \(default\)$/m);
     expect(cli(root, "card", "list")).toContain("Survivor");
+    const history = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const removed = history
+        .prepare("SELECT root_id,input FROM action WHERE kind='layers.remove'")
+        .get()!;
+      const input = JSON.parse(String(removed.input));
+      expect(input.args.layerId).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      );
+      expect(
+        history
+          .prepare("SELECT complete FROM action_effect_set WHERE id=?")
+          .get(String(removed.root_id)),
+      ).toEqual({ complete: 1 });
+      expect(
+        history
+          .prepare(
+            "SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=?",
+          )
+          .get(String(removed.root_id)),
+      ).toEqual({ state: "retained" });
+    } finally {
+      history.close();
+    }
   }, 30_000);
 
   it("renames a layer by name and keeps its cards", () => {
