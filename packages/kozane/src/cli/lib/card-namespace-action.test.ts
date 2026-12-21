@@ -9,16 +9,22 @@ import {
   runActionGroup,
   withActionReplayTransaction,
   type ActionBindingMap,
-  type CompositionPersistence,
+  readActionHistoryRoot,
   type CompositionAccessV8,
 } from "@kozane/core/actions";
-import { createServiceContext } from "@kozane/core/database";
+import {
+  createServiceContext,
+  createDatabaseAdapter,
+  withTx,
+  withReadTx,
+  type DatabaseHandle,
+  type DB,
+} from "@kozane/core/database";
 import { migrations } from "@kozane/core/migrations";
 import { createTestDB } from "../../test-utils/db.js";
-import {
-  captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
+import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
 import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
 import {
   localTableNames,
@@ -36,7 +42,7 @@ import {
   createServiceActionRegistryV8,
 } from "../../../../core/src/actions/service-registry.js";
 import { moveCardsWithActions } from "./card-namespace-action.js";
-import { prepareCliReferenceActionV8, type CliActionRecording } from "./reference-action.js";
+import { prepareCliReferenceActionV8 } from "./reference-action.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -52,6 +58,30 @@ const cards = [
 ];
 const refs = ["fffffff", "9999999", "8888888"];
 const value = createServiceContext();
+function commitRefusal(db: Awaited<ReturnType<typeof createTestDB>>) {
+  return createDatabaseAdapter(Object.create(db), {
+    read: (operation) => withReadTx(db, (tx) => operation(tx as unknown as DatabaseHandle)),
+    write: (operation) =>
+      withTx(db, async (tx) => {
+        await operation(tx);
+        throw Error("Commit refused");
+      }),
+  });
+}
+async function expectSqlRefusal(attempt: Promise<unknown>, message: string) {
+  const failure = await attempt.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    ),
+    messages: string[] = [],
+    seen = new Set<unknown>();
+  for (let cause = failure; cause instanceof Error && !seen.has(cause); ) {
+    seen.add(cause);
+    messages.push(cause.message);
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  expect(messages.join("\n")).toContain(message);
+}
 const recover = async () => {
   throw Error("Unexpected local recovery");
 };
@@ -145,39 +175,28 @@ async function fixture(
       sql`INSERT INTO layer(id,namespace_id,name,position) VALUES('existing-l',${targetId},'',2)`,
     );
   await beforeCapture?.(source);
-  const history = captured ? await installCapturePrototype(source) : undefined;
+  const history = captured ? bindCapturedServiceFixture(db) : undefined;
+  await history?.initialize();
   let next = 0;
   const allocate = vi.fn(() => `namespace-id-${++next}`),
     now = vi.fn(() => {
       throw Error("Unexpected clock");
     });
-  const persistence = (runId = "move"): Required<CompositionPersistence> => {
-    const hooks = history!.hooks(runId);
-    return {
-      enter: (tx, entry) => hooks.enter(tx as unknown as SourceTx, entry),
-      leave: (tx, id, parent) => hooks.leave(tx as unknown as SourceTx, id, parent),
-      complete: (tx, group) => hooks.complete(tx as unknown as SourceTx, group),
-    };
-  };
-  const recording = (): CliActionRecording => ({
-    id: "move-root",
-    bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
-    persistence: persistence(),
-  });
-  const run = (
-    options: { cards?: readonly string[]; target?: string; recording?: CliActionRecording } = {},
-  ) =>
+  const persistence = (id: string) => history!.persistence(id);
+  const portableBindings = () =>
+    createActionBindings({ mode: "record", allocateId: allocate, now });
+  const run = (options: Partial<Parameters<typeof moveCardsWithActions>[0]> = {}) =>
     moveCardsWithActions({
       db,
       context: value,
       cards: refs,
       target: "2222222",
-      recording: captured ? recording() : undefined,
       ...options,
     });
   const local = async () => {
     const result: Record<string, unknown[]> = {};
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+      if (["action_workspace_run_context", "action_workspace_selection"].includes(table)) continue;
       const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
         String(row[1]),
       );
@@ -194,7 +213,7 @@ async function fixture(
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await local(),
-    runs: history ? await history.runs() : [],
+    writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
   const stored = async () =>
@@ -226,13 +245,28 @@ async function fixture(
         ? createActionBindings({ mode: "replay", bindings })
         : createActionBindings({ mode: "record", allocateId: allocate, now }),
       createContext: (actions, db) => ({ actions, db: db as unknown as SourceTx, value }),
-      ...(captured ? persistence() : {}),
+      ...(captured ? persistence("direct-move") : {}),
+    });
+  const portableMove = (bindings: ReturnType<typeof createActionBindings>) =>
+    composeActionsV8({
+      db,
+      ...prepareCliReferenceActionV8(value),
+      bindings,
+      ...persistence("portable"),
+      readers: {},
+      operation: async (actions) => {
+        await actions.dispatch(["move"], "cards.move", {
+          args: { namespaceId: sourceId },
+          body: { cardIds: cards.slice(0, 3), targetNamespaceId: targetId },
+        });
+      },
     });
   return {
     db,
     source,
     history,
-    recording,
+    portableBindings,
+    portableMove,
     persistence,
     run,
     state,
@@ -288,8 +322,13 @@ it("records a namespace move with full IDs and exact historical names", async ()
   expect(await f.db.values(sql`SELECT * FROM glue_rel`)).toEqual([]);
   expect(await f.db.values(sql`SELECT * FROM scope_rel`)).toHaveLength(1);
   expect((await f.state()).local).toEqual(before.local);
-  expect(f.allocate).toHaveBeenCalledTimes(5);
-  expect(f.now).not.toHaveBeenCalled();
+  expect(Object.values(result.group.generated)).toHaveLength(5);
+  expect(
+    Object.values(result.group.generated).filter((binding) => binding.type === "entity-id"),
+  ).toHaveLength(4);
+  expect(
+    Object.values(result.group.generated).filter((binding) => binding.type === "clock"),
+  ).toEqual([]);
   await f.history!.verify();
 });
 
@@ -460,8 +499,9 @@ it("replays a serialized contract 8 composition when matching names skip earlier
     });
   const original = await composeActionsV8({
     db: f.db,
-    ...f.recording(),
-    ...f.persistence(),
+    id: "portable-compose",
+    bindings: f.portableBindings(),
+    ...f.persistence("portable-compose"),
     registry: createPublicServiceActionRegistryV8(localRecovery),
     schemaVersion: migrations.at(-1)!.idx,
     value,
@@ -517,7 +557,7 @@ it.each(["partition", "layer"] as const)(
     expect(paths.filter((path) => path[1] === other).every((path) => path[2] === "move")).toBe(
       true,
     );
-    expect(f.allocate).toHaveBeenCalledTimes(4);
+    expect(Object.values(result.group.generated)).toHaveLength(4);
     await f.history!.verify();
   },
 );
@@ -529,7 +569,9 @@ it("reuses matching destination names without allocating new entities", async ()
   expect(
     Object.values(result.group.generated).filter((binding) => binding.type === "entity-id"),
   ).toEqual([]);
-  expect(f.allocate).toHaveBeenCalledTimes(1);
+  expect(Object.values(result.group.generated)).toEqual([
+    { type: "child-id", value: result.group.executions[1].id },
+  ]);
   const row = (await f.stored()).find((row) => row[0] === cards[2])!;
   expect(row.slice(12)).toEqual(["tp", "tl"]);
   expect(row[4]).toBe(8);
@@ -546,7 +588,7 @@ it("replays recorded full IDs after defaults and printed prefixes become ambiguo
   await expect(destination.run({ cards: [cards[0]] })).rejects.toThrow("Ambiguous namespace ID");
   expect(await destination.state()).toEqual(before);
   expect(destination.allocate).not.toHaveBeenCalled();
-  const selected = prepareCliReferenceActionV8(value, destination.recording()).registry;
+  const selected = prepareCliReferenceActionV8(value).registry;
   await withActionReplayTransaction(destination.db, async (session) => {
     await session.replay({
       registry: selected,
@@ -591,7 +633,7 @@ it.each([
   const f = await fixture(),
     before = await f.state();
   await expect(f.run(request)).rejects.toThrow(request.message);
-  expect(f.allocate).not.toHaveBeenCalled();
+  expect(f.history!.groups).toEqual([]);
   expect(await f.state()).toEqual(before);
 });
 it.each([
@@ -618,126 +660,134 @@ it.each([
   expect(await f.state()).toEqual(before);
 });
 
-it("uses an in-memory group in an ordinary workspace", async () => {
-  const f = await fixture(false),
-    result = await f.run();
-  expect(result.group.executions).toHaveLength(2);
-  expect(await f.db.values(sql`SELECT name FROM sqlite_schema WHERE name='capture_run'`)).toEqual(
-    [],
-  );
-});
-it("refuses guarded moves without complete capture routing", async () => {
+it("captures ordinary namespace moves with UUIDv7 identities and durable history", async () => {
   const f = await fixture(),
+    result = await f.run();
+  for (const id of [
+    result.group.invocation.id,
+    ...Object.values(result.group.generated).map((binding) => binding.value),
+  ])
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(
+    new Set([
+      result.group.invocation.id,
+      ...Object.values(result.group.generated).map((binding) => binding.value),
+    ]).size,
+  ).toBe(6);
+  expect(await readActionHistoryRoot(f.db, result.group.invocation.id)).not.toBeNull();
+  await f.history!.verify();
+});
+it("requires a host before card or destination reference reads", async () => {
+  const f = await fixture(false),
     before = await f.state();
-  await expect(f.run({ recording: undefined })).rejects.toThrow();
+  await expect(f.run({ cards: ["missing"], target: "missing" })).rejects.toThrow(
+    "Managed CLI writes require an enrolled action host",
+  );
   expect(await f.state()).toEqual(before);
 });
-it("owns the request, card array, context and persistence hooks before entry", async () => {
+it("ignores the removed namespace-move recording option", async () => {
   const f = await fixture(),
-    recording = f.recording(),
-    selected = [...refs];
-  const context = { ...value },
-    request = { db: f.db, context, cards: selected, target: "2222222", recording };
-  const enter = recording.persistence.enter;
-  Object.assign(recording.persistence, {
-    enter: async (...args: Parameters<typeof enter>) => {
-      await enter(...args);
-      selected.splice(0, selected.length, cards[3]);
-      request.target = sourceId;
-      Object.assign(context, { contentMax: 0 });
-      Object.assign(recording.persistence, {
-        complete: async () => {
-          throw Error("Changed hooks");
-        },
-      });
-    },
-  });
+    getter = vi.fn(() => {
+      throw Error("Removed recording option was read");
+    });
+  const options = { db: f.db, context: value, cards: refs, target: targetId };
+  Object.defineProperty(options, "recording", { get: getter });
+  await moveCardsWithActions(options);
+  expect(getter).not.toHaveBeenCalled();
+  await f.history!.verify();
+});
+it("owns the request, card array and context before entry", async () => {
+  const f = await fixture(),
+    selected = [...refs],
+    context = { ...value },
+    request = { db: f.db, context, cards: selected, target: "2222222" };
+  f.history!.after.enter = async (_tx, entry) => {
+    if (entry.parentId !== null) return;
+    selected.splice(0, selected.length, cards[3]);
+    request.target = sourceId;
+    Object.assign(context, { contentMax: 0 });
+  };
   expect((await moveCardsWithActions(request)).cardIds).toEqual(cards.slice(0, 3));
   await f.history!.verify();
 });
-
-it.each(["enter", "leave", "complete"] as const)(
-  "retains capture validation errors during %s",
-  async (phase) => {
-    const f = await fixture(),
-      before = await f.state(),
-      recording = f.recording(),
-      refused = new ValidationError("Capture refused");
-    if (phase === "enter") {
-      const enter = recording.persistence.enter;
-      Object.assign(recording.persistence, {
-        enter: async (...args: Parameters<typeof enter>) => {
-          await enter(...args);
-          if (args[1].parentId) throw refused;
-        },
-      });
-    } else if (phase === "leave") {
-      const leave = recording.persistence.leave;
-      Object.assign(recording.persistence, {
-        leave: async (...args: Parameters<typeof leave>) => {
-          await leave(...args);
-          if (args[2]) throw refused;
-        },
-      });
-    } else
-      Object.assign(recording.persistence, {
-        complete: async () => {
+for (const shape of ["validation", "SQL-shaped"] as const) {
+  it.each(["enter", "leave", "complete"] as const)(
+    `retains ${shape} capture errors during namespace-move %s`,
+    async (phase) => {
+      const f = await fixture(),
+        before = await f.state(),
+        refused =
+          shape === "validation"
+            ? new ValidationError("Some cards do not belong to this namespace")
+            : Object.assign(Error("Capture unique refusal"), { code: "SQLITE_CONSTRAINT_UNIQUE" });
+      if (phase === "enter")
+        f.history!.after.enter = async (_tx, entry) => {
+          if (entry.parentId !== null) throw refused;
+        };
+      else if (phase === "leave")
+        f.history!.after.leave = async (_tx, _id, parent) => {
+          if (parent !== null) throw refused;
+        };
+      else
+        f.history!.after.complete = async () => {
           throw refused;
-        },
-      });
-    await expect(f.run({ recording })).rejects.toBe(refused);
-    expect(await f.state()).toEqual(before);
-  },
-);
-
+        };
+      await expect(f.run()).rejects.toBe(refused);
+      expect(await f.state()).toEqual(before);
+    },
+  );
+}
 it.each(["partition", "layer", "card", "capture", "commit", "allocation"] as const)(
   "rolls back %s failure and permits a fresh retry",
   async (failure) => {
     const f = await fixture();
+    let connection: DB = f.db;
     if (failure === "commit") {
-      await f.db.run(sql`CREATE TABLE move_parent(id TEXT PRIMARY KEY)`);
-      await f.db.run(
-        sql`CREATE TABLE move_child(id TEXT REFERENCES move_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
-      await f.db.run(
-        sql`CREATE TRIGGER fail_move AFTER UPDATE ON card BEGIN INSERT INTO move_child VALUES('missing'); END`,
-      );
-    } else if (["partition", "layer", "card"].includes(failure)) {
-      await f.db.run(
-        sql.raw(
-          `CREATE TRIGGER fail_move AFTER ${failure === "card" ? "UPDATE" : "INSERT"} ON ${failure} BEGIN SELECT RAISE(ABORT,'Refused'); END`,
-        ),
-      );
-    }
+      connection = commitRefusal(f.db);
+      bindCapturedServiceFixture(connection);
+    } else if (failure === "capture")
+      f.history!.publication.run = async () => {
+        throw Error("Publication refused");
+      };
+    else if (failure !== "allocation")
+      f.history!.after.enter = async (tx, entry) => {
+        if (entry.parentId !== null)
+          await tx.run(
+            sql.raw(
+              `CREATE TRIGGER fail_move AFTER ${failure === "card" ? "UPDATE" : "INSERT"} ON ${failure} BEGIN SELECT RAISE(ABORT,'Move SQL refused'); END`,
+            ),
+          );
+      };
+    let calls = 0;
     const before = await f.state(),
-      recording = f.recording();
-    if (failure === "capture") {
-      const complete = recording.persistence.complete;
-      Object.assign(recording.persistence, {
-        complete: async (...args: Parameters<typeof complete>) => {
-          await complete(...args);
-          throw Error("Capture refused");
-        },
-      });
-    } else if (failure === "allocation") {
-      let calls = 0;
-      Object.assign(recording, {
-        bindings: createActionBindings({
-          mode: "record",
-          allocateId: () => {
-            if (++calls === 4) throw Error("Allocation refused");
-            return `refused-${calls}`;
-          },
-          now: f.now,
-        }),
-      });
-    }
-    await expect(f.run({ recording })).rejects.toThrow();
+      attempt =
+        failure === "allocation"
+          ? f.portableMove(
+              createActionBindings({
+                mode: "record",
+                allocateId: () => {
+                  if (++calls === 4) throw Error("Allocation refused");
+                  return `refused-${calls}`;
+                },
+                now: f.now,
+              }),
+            )
+          : f.run({ db: connection });
+    if (failure === "partition" || failure === "layer" || failure === "card")
+      await expectSqlRefusal(attempt, "Move SQL refused");
+    else
+      await expect(attempt).rejects.toThrow(
+        failure === "capture"
+          ? "Publication refused"
+          : failure === "commit"
+            ? "Commit refused"
+            : "Allocation refused",
+      );
     expect(await f.state()).toEqual(before);
-    if (["partition", "layer", "card", "commit"].includes(failure))
-      await f.db.run(sql`DROP TRIGGER fail_move`);
+    f.history!.after.enter = undefined;
+    f.history!.publication.run = undefined;
     await f.run();
-    expect(await f.history!.runs()).toHaveLength(1);
+    expect(f.history!.groups).toHaveLength(1);
     await f.history!.verify();
   },
 );

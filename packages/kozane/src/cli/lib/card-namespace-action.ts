@@ -4,17 +4,14 @@ import {
   composeActionsV8,
   defineCompositionReader,
   type ActionGroupResult,
+  type CompositionPersistence,
 } from "@kozane/core/actions";
 import type { DB, ServiceContext } from "../../db/database.js";
 import { namespaceTable } from "../../db/schema.js";
 import { resolveCardGroup } from "./card-refs.js";
 import { ownCardReferences } from "./card-reference-input.js";
 import { resolveShortId } from "./short-id.js";
-import {
-  runCliAction,
-  prepareCliReferenceActionV8,
-  type CliActionRecording,
-} from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceActionV8 } from "./reference-action.js";
 
 type Request = { cards: string[]; target: string };
 type Resolution = {
@@ -49,18 +46,36 @@ export async function moveCardsWithActions(options: {
   readonly context: ServiceContext;
   readonly cards: readonly string[];
   readonly target: string;
-  readonly recording?: CliActionRecording;
 }): Promise<Resolution & { readonly group: ActionGroupResult }> {
-  const { db, context, recording } = options;
+  const { db, context } = options;
   const request = ownRequest(options),
-    runtime = prepareCliReferenceActionV8(context, recording);
+    runtime = prepareCliReferenceActionV8(context);
   let resolved: Resolution | undefined;
   let dispatchedError: ValidationError | undefined;
-  const group = await runCliAction(db, runtime, (persistence) =>
+  let captureFailed = false;
+  function protect<Args extends unknown[]>(hook: ((...args: Args) => Promise<void>) | undefined) {
+    return (
+      hook &&
+      (async (...args: Args) => {
+        try {
+          await hook(...args);
+        } catch (cause) {
+          captureFailed = true;
+          throw cause;
+        }
+      })
+    );
+  }
+  const capture = (persistence: CompositionPersistence) => ({
+    enter: protect(persistence.enter),
+    leave: protect(persistence.leave),
+    complete: protect(persistence.complete),
+  });
+  const group = await runHostedCliAction(db, runtime, (persistence) =>
     composeActionsV8({
       db,
       ...runtime,
-      ...persistence,
+      ...capture(persistence),
       readers,
       operation: async (actions) => {
         resolved = await actions.read("namespaceMove", request);
@@ -86,7 +101,7 @@ export async function moveCardsWithActions(options: {
       },
     }),
   ).catch((error: unknown) => {
-    if (dispatchedError && error === dispatchedError)
+    if (!captureFailed && dispatchedError && error === dispatchedError)
       throw Error(
         dispatchedError.message === "Target namespace not found"
           ? "Target namespace not found."

@@ -1625,6 +1625,180 @@ it("refuses unenrolled CLI batch creation before namespace reads", async () => {
   expect(await state(f.db)).toEqual(before);
 });
 
+it("captures CLI namespace moves with exact structure names, storage release and retained evidence", async () => {
+  const f = await fixture();
+  await seedNamespaceWithActions({ db: f.db, name: "main" });
+  const layer = await changeStructureWithActions({
+      db: f.db,
+      context,
+      kind: "layer",
+      operation: "create",
+      name: "Review",
+    }),
+    partition = await changeStructureWithActions({
+      db: f.db,
+      context,
+      kind: "partition",
+      operation: "create",
+      name: "Archive",
+    });
+  const first = await createCardWithActions({
+      db: f.db,
+      context,
+      layer: layer.targetId,
+      partition: partition.targetId,
+      content: "First",
+      x: 10,
+      y: 20,
+    }),
+    second = await createCardWithActions({ db: f.db, context, content: "Second", x: 50, y: 60 }),
+    third = await createCardWithActions({ db: f.db, context, content: "Third", x: 90, y: 100 });
+  const { inventory } = await createInventoryWithActions({ db: f.db, context, x: 0, y: 0 });
+  await transferInventoryWithActions({
+    db: f.db,
+    context,
+    operation: "put",
+    inventory: inventory.id,
+    cards: [first.id],
+  });
+  await glueCardsWithActions({ db: f.db, context, cards: [second.id, third.id] });
+  const scope = await createScopeWithActions({ db: f.db, context, name: "Alpha" });
+  await changeScopeWithActions({
+    db: f.db,
+    context,
+    operation: "add",
+    scope: scope.id,
+    cards: [first.id, second.id],
+  });
+  const target = await changeNamespaceWithActions({
+    db: f.db,
+    context,
+    operation: "create",
+    name: "Destination",
+  });
+  const retained = await createCardWithActions({
+    db: f.db,
+    context,
+    namespace: target.id,
+    content: "Retained",
+    x: 70,
+    y: 80,
+  });
+  await f.db.run(
+    sql`INSERT INTO taskspace_local VALUES('orphan','local/namespace-move','workspace_relative',9223372036854775807)`,
+  );
+  const before = await rows(
+      f.db,
+      sql`SELECT c.id,p.name,l.name,c.pos_x,c.pos_y,CAST(c.created_at AS TEXT),CAST(c.updated_at AS TEXT) FROM card c JOIN partition p ON p.id=c.partition_id JOIN layer l ON l.id=c.layer_id ORDER BY c.id`,
+    ),
+    local = await rows(
+      f.db,
+      sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
+    );
+  const moved = await moveCardsWithActions({
+    db: f.db,
+    context,
+    cards: [first.id, second.id, third.id],
+    target: target.id,
+  });
+  expect(moved.cardIds).toEqual([first.id, second.id, third.id]);
+  expect(moved.targetNamespaceId).toBe(target.id);
+  expect(moved.group.executions.map((entry) => entry.kind)).toEqual([
+    "system.compose",
+    "cards.move",
+  ]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT DISTINCT p.namespace_id FROM card c JOIN partition p ON p.id=c.partition_id`,
+    ),
+  ).toEqual([[target.id]]);
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT c.id,p.name,l.name,c.pos_x,c.pos_y,CAST(c.created_at AS TEXT),CAST(c.updated_at AS TEXT) FROM card c JOIN partition p ON p.id=c.partition_id JOIN layer l ON l.id=c.layer_id ORDER BY c.id`,
+    ),
+  ).toEqual(before);
+  expect(await rows(f.db, sql`SELECT id FROM card WHERE inventory_id IS NOT NULL`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT id FROM inventory`)).toEqual([[inventory.id]]);
+  expect(await rows(f.db, sql`SELECT id FROM glue`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT glue_id,card_id FROM glue_rel`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT card_id FROM scope_rel ORDER BY card_id`)).toEqual(
+    [first.id, second.id].toSorted().map((id) => [id]),
+  );
+  expect(
+    await rows(f.db, sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`),
+  ).toEqual(local);
+  const generated = Object.values(moved.group.generated);
+  expect(generated).toHaveLength(3);
+  expect(generated.filter((binding) => binding.type === "clock")).toEqual([]);
+  const identities = (
+    await rows(f.db, sql`SELECT partition_id,layer_id FROM card WHERE id=${first.id}`)
+  )[0];
+  expect(generated).toEqual(
+    expect.arrayContaining([
+      { type: "child-id", value: moved.group.executions[1].id },
+      ...identities.map((value) => ({ type: "entity-id", value })),
+    ]),
+  );
+  expect((await readActionHistoryRoot(f.db, moved.group.invocation.id))!.root.input).toEqual(
+    moved.group.invocation.input,
+  );
+  expect(await manifest(f.db, moved.group.invocation.id)).toEqual({ version: 1, entries: [] });
+  expect(await rows(f.db, sql`SELECT id FROM card WHERE id=${retained.id}`)).toEqual([
+    [retained.id],
+  ]);
+});
+
+it.each(["same", "mixed", "duplicate"] as const)(
+  "retains CLI namespace-move %s refusals atomically",
+  async (mode) => {
+    const f = await fixture();
+    await seedNamespaceWithActions({ db: f.db, name: "main" });
+    const first = await createCardWithActions({ db: f.db, context, content: "First" }),
+      target = await changeNamespaceWithActions({
+        db: f.db,
+        context,
+        operation: "create",
+        name: "Destination",
+      }),
+      foreign = await createCardWithActions({
+        db: f.db,
+        context,
+        namespace: target.id,
+        content: "Foreign",
+      });
+    const before = await state(f.db);
+    await expect(
+      moveCardsWithActions({
+        db: f.db,
+        context,
+        cards:
+          mode === "mixed"
+            ? [first.id, foreign.id]
+            : mode === "duplicate"
+              ? [first.id, first.id]
+              : [first.id],
+        target: mode === "same" ? first.namespaceId : target.id,
+      }),
+    ).rejects.toThrow(
+      mode === "same"
+        ? "Target namespace must differ from source"
+        : "Cards must belong to the same source namespace.",
+    );
+    expect(await state(f.db)).toEqual(before);
+  },
+);
+
+it("refuses unenrolled CLI namespace moves before card or destination reads", async () => {
+  const f = await fixture(false),
+    before = await state(f.db);
+  await expect(
+    moveCardsWithActions({ db: f.db, context, cards: ["missing"], target: "missing" }),
+  ).rejects.toThrow("Managed service writes require workspace enrollment");
+  expect(await state(f.db)).toEqual(before);
+});
+
 it("captures version 4 batch creation and version 8 namespace moves through the same host", async () => {
   const f = await fixture();
   await seedNamespaceWithActions({ db: f.db, name: "main" });
@@ -2052,6 +2226,9 @@ it("refuses a raw managed CLI write before a host is installed", async () => {
   ).rejects.toThrow("Managed CLI writes require an enrolled action host");
   const local = { before: vi.fn(async () => {}), complete: vi.fn(async () => {}) };
   await expect(
+    moveCardsWithActions({ db: raw.db, context, cards: ["missing"], target: "missing" }),
+  ).rejects.toThrow("Managed CLI writes require an enrolled action host");
+  await expect(
     deleteCardsWithActions({ db: raw.db, context, cards: ["missing"], local }),
   ).rejects.toThrow("Managed CLI writes require an enrolled action host");
   await expect(
@@ -2091,11 +2268,10 @@ it("refuses a CLI recording override without allocating identities or changing c
   const allocateId = vi.fn(() => "override-child");
   const enter = vi.fn(async () => {});
   await expect(
-    moveCardsWithActions({
+    glueCardsWithActions({
       db: f.db,
       context,
       cards: ["missing"],
-      target: "missing",
       recording: {
         id: "explicit-cli",
         bindings: createActionBindings({

@@ -135,3 +135,10 @@ ordered targets, scope and glue cleanup, service refusals, retained local eviden
 and image cleanup after commit. Capture and local callback errors retain their
 identity after adapter normalization. Raw databases and unenrolled workspaces
 refuse deletion.
+
+Remove the optional recording argument from CLI card namespace moves. The helper
+requires a bound action host before reference reads. Preserve exact structure
+names, versioned allocation bindings, storage and taskspace behavior, replay and
+CLI refusals. Capture errors retain their identity after adapter normalization
+instead of becoming source-namespace errors. Raw databases and unenrolled
+workspaces refuse namespace moves.

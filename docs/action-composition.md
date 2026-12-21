@@ -1707,8 +1707,10 @@ edit history.
 
 ## CLI card namespace moves
 
-`kozane card namespace` uses `cli/lib/card-namespace-action.ts`. Its registered
-reader resolves workspace-wide card references, the source namespace and the
+`kozane card namespace` uses `cli/lib/card-namespace-action.ts`. The helper
+requires a bound action host before card or destination reference reads and
+accepts no recording argument. Its registered reader resolves workspace-wide
+card references, the source namespace and the
 destination namespace. One version 8 `cards.move` child at `["move"]` records their full
 IDs. Replay bypasses CLI reference lookup, so changed defaults or ambiguous
 printed prefixes cannot redirect the selected cards or destination.
@@ -1726,12 +1728,30 @@ and remove selected cards from glue groups. Links to taskspaces placed outside
 the destination are cleared. Unplaced and destination taskspace links, scope
 memberships, canvas positions, exact shared timestamps and local metadata stay
 intact. CLI output, batch limits and service refusals retain their existing
-behavior. Capture-hook errors keep their own messages.
+behavior. Capture-hook errors retain their identity after adapter normalization,
+including validation errors whose wording matches a service refusal. They do
+not become CLI source-namespace errors.
 
-Native and Node WASM tests cover legacy bindings, multiple-name creation,
-reference-independent replay, owned inputs and hooks, and SQL, allocation,
-capture and deferred commit rollback with fresh retries. The portable suite is
-required in browser CI. Unenrolled workspaces use in-memory groups. Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+The portable namespace-move suite uses production enrollment, durable capture
+and materialization verification. It covers legacy bindings for contracts 1–7,
+version 8 name and destination bindings, replay under reversed reads, skipped
+allocations, unbound allocation refusals, serialized composition, ambiguous
+references, owned inputs and local evidence. Replay uses independent enrolled
+destinations and their own local baselines. Allocation refusal uses an explicit
+portable action boundary with production capture. SQL probes run at child entry
+so the intended partition, layer and card writes fail. SQL, allocation,
+publication, capture-hook and commit refusals roll back shared rows and history
+before fresh retries. Validation and SQL-shaped capture errors retain their
+identity at child entry, child leave and root completion. The suite keeps its
+path in all three adapter gates.
+
+Native checks verify exact structure names, storage release, scope and glue
+handling, retained coordinates, timestamps and local metadata, service refusals,
+and host and enrollment refusal. Fresh-process commands retain distinct
+destination structure, recorded full IDs, bound allocations and durable history.
+Raw databases and unenrolled workspaces refuse namespace moves before reference
+reads. Managed workspaces use
+[production capture](action-stamping-production-routing.md).
 
 ## CLI glue and list alignment
 

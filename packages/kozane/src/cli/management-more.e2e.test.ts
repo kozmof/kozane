@@ -119,6 +119,60 @@ describe("additional card lifecycle commands", () => {
     expect(refused.status).toBe(1);
     expect(refused.stderr).toContain("Target namespace must differ from source");
     expect(JSON.parse(cli(root, "db", "export")).tables).toEqual(tables);
+    const history = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const actions = history
+        .prepare("SELECT root_id,contract_ver,input FROM action WHERE kind='cards.move'")
+        .all();
+      expect(actions).toHaveLength(1);
+      const move = actions[0],
+        input = JSON.parse(String(move.input));
+      expect(move.contract_ver).toBe(8);
+      expect(input.args.namespaceId).toBe(
+        tables.namespace.find((row: { name: string }) => row.name === "Source").id,
+      );
+      expect(input.body).toEqual({
+        targetNamespaceId: destination,
+        cardIds: ["First", "Second"].map(
+          (name) => tables.card.find((row: { content: string }) => row.content === name).id,
+        ),
+      });
+      const rootAction = history
+        .prepare("SELECT generated FROM action WHERE id=?")
+        .get(String(move.root_id))!;
+      const bindings = Object.values(JSON.parse(String(rootAction.generated))) as {
+        type: string;
+        value: unknown;
+      }[];
+      expect(bindings).toHaveLength(5);
+      expect(bindings.filter((binding) => binding.type === "clock")).toEqual([]);
+      expect(
+        bindings.filter((binding) => binding.type === "entity-id").map((binding) => binding.value),
+      ).toEqual(
+        expect.arrayContaining([
+          ...partitions
+            .filter((row: { name: string }) => row.name !== "General")
+            .map((row: { id: string }) => row.id),
+          ...layers
+            .filter((row: { name: string }) => row.name !== "Base")
+            .map((row: { id: string }) => row.id),
+        ]),
+      );
+      expect(
+        history
+          .prepare("SELECT complete FROM action_effect_set WHERE id=?")
+          .get(String(move.root_id))!.complete,
+      ).toBe(1);
+      expect(
+        history
+          .prepare(
+            "SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=?",
+          )
+          .get(String(move.root_id))!.state,
+      ).toBe("retained");
+    } finally {
+      history.close();
+    }
   }, 30_000);
 
   it("reassigns a partition batch and refuses mixed namespaces without changing rows", () => {

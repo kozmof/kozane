@@ -904,6 +904,41 @@ until the final CI evidence is recorded.
   and eight native CLI checks, including the fresh-process image command check.
   Type checking, lint and whitespace checks passed. Browser runtime checks and
   full CI remain required by CL-09.
+
+  The thirty-sixth batch removes `recording?` from CLI card namespace moves.
+  The helper requires a host before card or destination reference reads. Its
+  portable suite uses production enrollment, durable capture and materialization
+  verification. It preserves full-ID resolution, exact historical partition and
+  layer names, destination stacking, inventory release, glue cleanup, taskspace
+  link rules, scope membership, coordinates, exact timestamps and local evidence.
+  Contracts 1–7 retain their legacy allocation paths. Contract 8 retains names
+  and destination IDs in allocation paths, including replay that skips matching
+  names, reverses reads or refuses unbound names and destinations. Serialized
+  compositions use explicit portable actions with production capture. Replay
+  uses independent enrolled destinations after defaults and prefixes change and
+  compares local state against each destination's own baseline. Roots and new
+  entities use UUIDv7 IDs without clock bindings. Capture validation and
+  SQL-shaped errors retain their identity at child entry, child leave and root
+  completion instead of becoming CLI source-namespace refusals. SQL probes run
+  at child entry so the intended partition, layer and card writes fail. SQL,
+  publication, capture-hook and commit failures roll back shared rows and
+  history before fresh retries. Allocation refusal uses the explicit portable
+  action boundary with production capture. Native checks verify exact names,
+  storage release, scope and glue handling, retained coordinates, timestamps and
+  local metadata, atomic service refusals, and host and enrollment refusal.
+  Fresh-process commands retain distinct destination structure, recorded full
+  IDs, bound allocations and durable history. The native override check uses the
+  remaining CLI glue boundary. Other CLI recording arguments and shared
+  preparation fallbacks remain open.
+
+  Evidence is in the [portable namespace-move suite](../packages/kozane/src/cli/lib/card-namespace-action.test.ts),
+  [native CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts),
+  [namespace command check](../packages/kozane/src/cli/management-more.e2e.test.ts)
+  and [routing audit](../packages/kozane/src/action-production-routing.test.ts).
+  Validation for this batch passed with 55 source checks, 51 Node WASM checks
+  and nine native CLI checks, including the fresh-process namespace command.
+  Type checking, lint and whitespace checks passed. Browser runtime checks and
+  full CI remain required by CL-09.
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
   production `composeWrite` usage and remove exported `*InTx` bypasses while
   preserving transaction ownership and atomic host bookkeeping. Remove the legacy
@@ -947,6 +982,7 @@ until the final CI evidence is recorded.
   suite also uses production enrollment and capture. The portable CLI deletion
   suite and its filesystem image fixtures also use production enrollment and
   capture.
+  The portable CLI card-namespace suite also uses production enrollment and capture.
   The portable action suites keep their existing paths in all three adapter gates.
   The remaining prototype-dependent suites still require migration before these
   helpers can be removed.
