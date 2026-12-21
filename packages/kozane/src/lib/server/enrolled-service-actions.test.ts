@@ -98,6 +98,9 @@ import {
   publishManagedWorkspaceRecoveryBundle,
 } from "./workspace-recovery.js";
 
+// Native migrations and multi-step capture workflows also run with V8 coverage in CI.
+vi.setConfig({ testTimeout: 30_000 });
+
 const identity = { workspaceId: "workspace", deviceId: "device", epochId: "epoch" };
 const context = createServiceContext();
 const state = (db: OpenedDb["db"]) => captureHistoryWriterState(db as unknown as SourceDB);
@@ -797,7 +800,7 @@ it("retains pending local evidence after captured removal commit failure and rec
   expect(await rows(f.db, sql`SELECT 1 FROM action WHERE kind='taskspaces.remove'`)).toHaveLength(
     1,
   );
-}, 30_000);
+});
 
 it("protects exact-name image references and refuses changed bytes without publishing history", async () => {
   const f = await fixture();
@@ -935,7 +938,7 @@ it("captures card placement and namespace moves through the native host", async 
     }
   }
   await readActionWorkspaceMaterialization(f.db, identity);
-}, 30_000);
+});
 
 it("captures card splitting with one shared clock and inherited memberships through the native host", async () => {
   const f = await fixture();

@@ -6,12 +6,12 @@ take stamping and restoration through a PR, then start
 The [implementation history](action-stamping-progress.md) preserves earlier work
 and maps every original open requirement to a task below.
 
-| Stage      | Status                        | Completion gate           |
-| ---------- | ----------------------------- | ------------------------- |
-| Phases 1–5 | CI pass confirmed by user     | Passed after `d4e3dcff`   |
-| Cleanup    | CL-01 and CL-02 done           | Complete before PR-02     |
-| PR         | Brief prepared locally        | Open PR, review and merge |
-| Phases 6–9 | Deferred until after the PR   | Separate sync checklist   |
+| Stage      | Status                      | Completion gate           |
+| ---------- | --------------------------- | ------------------------- |
+| Phases 1–5 | CI pass confirmed by user   | Passed after `d4e3dcff`   |
+| Cleanup    | CL-01 and CL-02 done        | Complete before PR-02     |
+| PR         | Brief prepared locally      | Open PR, review and merge |
+| Phases 6–9 | Deferred until after the PR | Separate sync checklist   |
 
 The [current cleanup plan](action-stamping-merge-plan.en.md) keeps migrations
 0020–0048 and the compatibility corpus unchanged. CL-06 removes intermediate-epoch

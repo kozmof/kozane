@@ -5,6 +5,7 @@ Target branch: `action-stamping-and-sync` (as of 2026-12-20 08:20 JST; latest co
 Track cleanup progress in the [pre-PR cleanup checklist](action-stamping-cleanup-tasks.md).
 
 Change log:
+
 - 2026-12-11 First version
 - 2026-12-13 Reflected the task document restructure (`ad6d50c8`) and migrations 0041–0045
 - 2026-12-14 Added "8. Capture trigger design" (replacing temporary triggers with persistent triggers)
@@ -44,14 +45,14 @@ The [pre-PR cleanup checklist](action-stamping-cleanup-tasks.md) tracks CL-01 to
 
 The flow is "complete phases 1–5 → PR → sync". A task closes when its production path and acceptance checks are in place (passing a prototype alone does not close it).
 
-| Group | Done | Open | Open tasks |
-|---|---|---|---|
-| Phase 1 | 4 (P1-01 to P1-04) | 0 | — |
-| Phase 2 | 4 (P2-01 to P2-04) | 0 | — |
-| Phase 3 | 5 (P3-01 to P3-05) | 0 | — |
-| Phase 4 | 8 (P4-01 to P4-08) | 0 | — |
-| Phase 5 | 5 (P5-01 to P5-05) | 0 | — |
-| PR | 1 (PR-01) | 2 | PR-02 open the PR, PR-03 review and CI follow-up |
+| Group   | Done               | Open | Open tasks                                       |
+| ------- | ------------------ | ---- | ------------------------------------------------ |
+| Phase 1 | 4 (P1-01 to P1-04) | 0    | —                                                |
+| Phase 2 | 4 (P2-01 to P2-04) | 0    | —                                                |
+| Phase 3 | 5 (P3-01 to P3-05) | 0    | —                                                |
+| Phase 4 | 8 (P4-01 to P4-08) | 0    | —                                                |
+| Phase 5 | 5 (P5-01 to P5-05) | 0    | —                                                |
+| PR      | 1 (PR-01)          | 2    | PR-02 open the PR, PR-03 review and CI follow-up |
 
 Total: 27 done, 2 open (PR-02, PR-03).
 
@@ -230,10 +231,10 @@ The fill behavior of the 0019 trigger `card_stamp_missing_timestamps`, originall
 
 Migration 0047 added persistent `BEFORE` guards. The current setup combines two mechanisms.
 
-| Role | Mechanism | Scope |
-|---|---|---|
-| Refusal (guard) | Persistent triggers (0047, 12 tables) | All connections to an enrolled workspace. Refuses writes from anything other than an active recording handler |
-| Recording (capture) | Temporary triggers (8.1) | Only inside the recording transaction. Collects before and after rows into a temporary store |
+| Role                | Mechanism                             | Scope                                                                                                         |
+| ------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Refusal (guard)     | Persistent triggers (0047, 12 tables) | All connections to an enrolled workspace. Refuses writes from anything other than an active recording handler |
+| Recording (capture) | Temporary triggers (8.1)              | Only inside the recording transaction. Collects before and after rows into a temporary store                  |
 
 Code also requires a capture-enabled handler for shared services after enrollment (SQL guards cannot see services that do not write). Since phase 3, Node services and CLI root actions run with capture hooks automatically in enrolled workspaces.
 
@@ -310,17 +311,17 @@ Remove what will be removed first, then consolidate what remains.
 
 Use the [cleanup checklist](action-stamping-cleanup-tasks.md) to record completion and evidence.
 
-| ID | Work | Section |
-|---|---|---|
-| CL-01 | Remove compatibility for old clients (combined rename `PATCH`, directory movement in `renameTaskspace`, legacy combined rename journal and recovery, `managed-taskspace-rename-action.ts`, V1 local-only taskspace lifecycle, small compatibility behaviors, HTTP error compatibility mappings) | 3.2 |
-| CL-02 | Remove opt-in branches from managed hosts (optional arguments such as `recording?`). Keep the explicit boundary for portable embeddings | 5 |
-| CL-03 | Clean up write entry points that bypass actions (`composeWrite`, exported `*InTx` functions) and merge duplicate implementations (legacy local replacement helper, standalone inventory repair runner). Record published core API removals as breaking changes and provide migration guidance | 5 |
-| CL-04 | Remove test-only prototypes (`test-utils/action-capture.ts`, `action-epochs.ts`, `action-initialization.ts`). Move the 108 test files that use them to the production implementation | 5 |
-| CL-05 | Merge contract versions V1–V8 into one, restarting as version 1. Also rename public APIs whose names include a version (such as `createServiceActionRegistryV3` and `composeActionsV3` in `@kozane/core/actions`) | 3.1 |
-| CL-06 | Keep migrations 0020–0048 (no squash). Remove intermediate-schema support code (schema lists, schema 44/47 epoch handling in startup and maintenance, intermediate epoch upgrade tests) | 3.3 |
-| CL-07 | Stop reading unreleased JSON export formats 10–25 (keep 7–9 and the current 26). Keep the compatibility corpus as is | 3.4, 3.5 |
-| CL-08 | Decide a minimal retention and purge policy and record it in the operational limits of `docs/action-stamping-pr.md` | 7 |
-| CL-09 | Verification and record updates (9.3) | 3.6 |
+| ID    | Work                                                                                                                                                                                                                                                                                            | Section  |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| CL-01 | Remove compatibility for old clients (combined rename `PATCH`, directory movement in `renameTaskspace`, legacy combined rename journal and recovery, `managed-taskspace-rename-action.ts`, V1 local-only taskspace lifecycle, small compatibility behaviors, HTTP error compatibility mappings) | 3.2      |
+| CL-02 | Remove opt-in branches from managed hosts (optional arguments such as `recording?`). Keep the explicit boundary for portable embeddings                                                                                                                                                         | 5        |
+| CL-03 | Clean up write entry points that bypass actions (`composeWrite`, exported `*InTx` functions) and merge duplicate implementations (legacy local replacement helper, standalone inventory repair runner). Record published core API removals as breaking changes and provide migration guidance   | 5        |
+| CL-04 | Remove test-only prototypes (`test-utils/action-capture.ts`, `action-epochs.ts`, `action-initialization.ts`). Move the 108 test files that use them to the production implementation                                                                                                            | 5        |
+| CL-05 | Merge contract versions V1–V8 into one, restarting as version 1. Also rename public APIs whose names include a version (such as `createServiceActionRegistryV3` and `composeActionsV3` in `@kozane/core/actions`)                                                                               | 3.1      |
+| CL-06 | Keep migrations 0020–0048 (no squash). Remove intermediate-schema support code (schema lists, schema 44/47 epoch handling in startup and maintenance, intermediate epoch upgrade tests)                                                                                                         | 3.3      |
+| CL-07 | Stop reading unreleased JSON export formats 10–25 (keep 7–9 and the current 26). Keep the compatibility corpus as is                                                                                                                                                                            | 3.4, 3.5 |
+| CL-08 | Decide a minimal retention and purge policy and record it in the operational limits of `docs/action-stamping-pr.md`                                                                                                                                                                             | 7        |
+| CL-09 | Verification and record updates (9.3)                                                                                                                                                                                                                                                           | 3.6      |
 
 ### 9.3 Verification
 
@@ -365,7 +366,7 @@ Confirm with the per-suite timings kept in the CI artifacts (`source-results-*`)
    - Run source-tests with coverage and verify on Node 24 only.
    - On the newest Node, run package-checks and wasm, or run source tests without coverage.
    - Run the full newest-Node matrix on pushes to main or on a schedule.
-   The coverage-on-Node-24 option reduces the matrix to about 25 jobs. Running source tests without coverage on the newest Node retains those shard jobs. A reduced PR matrix changes coverage policy, so define pre-merge validation for both Node versions before adopting it.
+     The coverage-on-Node-24 option reduces the matrix to about 25 jobs. Running source tests without coverage on the newest Node retains those shard jobs. A reduced PR matrix changes coverage policy, so define pre-merge validation for both Node versions before adopting it.
 4. Evaluate a Playwright browser cache or a matching official container image. Nine jobs run `playwright install --with-deps chromium`. Measure their setup times and the savings from each option.
 5. Raise workers for the restoration browser tests. They run with `workers: 1` in three jobs. If they are on the critical path, benchmark two workers before trying four. Measure memory use and preserve per-case isolation.
 6. Build packages once. package-checks (`pnpm verify --package-checks-only`) and browser-build (`pnpm build:packages`) both build packages. Sharing one build as an artifact removes the duplicate.
@@ -417,28 +418,28 @@ Use these three rules without last-writer-wins exceptions.
 
 The same-result check applies to every target below before an overlap is declared. Accept the whole root only after all remaining checks pass.
 
-| Target | Overlap unit | No overlap | Overlap |
-|---|---|---|---|
-| Card text | The card's text field | Apply both | Refuse the later one. Keep the text for recovery |
-| Card position and size | The card's position and size | Apply both | Refuse the later one |
-| Card `z_index` | The card's `z_index` | Apply both | Refuse the later one |
-| Moving a card between partitions or layers | The card's parent | Apply both | Refuse the later one (also refuse if the target is gone) |
-| Inventory slot | Slot | Apply both | Refuse the later one |
-| Stack and unstack | The card's stack | Apply both | Refuse the later one (adding to the same stack is success) |
-| Glue membership | The card's group | Apply both | Refuse the later one (adding to the same group is success) |
-| Scope membership (`scope_rel`, manual and frame-driven) | Card and scope pair (one row) | Apply both | Check before and desired values for the same row key. Refuse an incompatible change. An already-present add or already-absent remove succeeds |
-| Scope name (unique in the workspace) | Name | Apply both | Refuse the later one |
-| Partition and layer names | Name within the namespace | Apply both | Refuse the later one |
-| Default namespace, partition and layer | The default setting | Apply both | Refuse the later one (the same setting is success) |
-| Layer order (`position`) | Order within the namespace | Apply both | Refuse the later one |
-| Scope frame (`scope_area`) | The frame's position and size | Keep both | Refuse the later one |
-| Warp | The warp's position | Create both | Refuse the later one. The number is derived from ID order and is not a conflict target |
-| Taskspace label | Label | Apply both | Refuse the later one (the same label is success) |
-| Card deletion and edit | Card | — | First writer wins (if the deletion came first, refuse the edit; if the edit came first, refuse the deletion) |
-| Deleting a parent (namespace, partition, layer) and work under it | Complete expected and actual deletion footprint, including cascades | Apply when all remaining affected rows match the expected footprint | Refuse extra affected rows or incompatible before-images. If the hub confirmed the deletion first, refuse edits under it |
-| Deleting a scope or taskspace and adding references | Scope or taskspace | — | First writer wins |
-| Squash and editing the source card | Source card | Apply both | Refuse the later one |
-| `updated_at` | Not a target (binding) | Reproduce the recorded value for an applied mutation. Preserve the hub value when already satisfied | Reproduce the recorded value for an applied mutation. Preserve the hub value when already satisfied |
+| Target                                                            | Overlap unit                                                        | No overlap                                                                                          | Overlap                                                                                                                                       |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Card text                                                         | The card's text field                                               | Apply both                                                                                          | Refuse the later one. Keep the text for recovery                                                                                              |
+| Card position and size                                            | The card's position and size                                        | Apply both                                                                                          | Refuse the later one                                                                                                                          |
+| Card `z_index`                                                    | The card's `z_index`                                                | Apply both                                                                                          | Refuse the later one                                                                                                                          |
+| Moving a card between partitions or layers                        | The card's parent                                                   | Apply both                                                                                          | Refuse the later one (also refuse if the target is gone)                                                                                      |
+| Inventory slot                                                    | Slot                                                                | Apply both                                                                                          | Refuse the later one                                                                                                                          |
+| Stack and unstack                                                 | The card's stack                                                    | Apply both                                                                                          | Refuse the later one (adding to the same stack is success)                                                                                    |
+| Glue membership                                                   | The card's group                                                    | Apply both                                                                                          | Refuse the later one (adding to the same group is success)                                                                                    |
+| Scope membership (`scope_rel`, manual and frame-driven)           | Card and scope pair (one row)                                       | Apply both                                                                                          | Check before and desired values for the same row key. Refuse an incompatible change. An already-present add or already-absent remove succeeds |
+| Scope name (unique in the workspace)                              | Name                                                                | Apply both                                                                                          | Refuse the later one                                                                                                                          |
+| Partition and layer names                                         | Name within the namespace                                           | Apply both                                                                                          | Refuse the later one                                                                                                                          |
+| Default namespace, partition and layer                            | The default setting                                                 | Apply both                                                                                          | Refuse the later one (the same setting is success)                                                                                            |
+| Layer order (`position`)                                          | Order within the namespace                                          | Apply both                                                                                          | Refuse the later one                                                                                                                          |
+| Scope frame (`scope_area`)                                        | The frame's position and size                                       | Keep both                                                                                           | Refuse the later one                                                                                                                          |
+| Warp                                                              | The warp's position                                                 | Create both                                                                                         | Refuse the later one. The number is derived from ID order and is not a conflict target                                                        |
+| Taskspace label                                                   | Label                                                               | Apply both                                                                                          | Refuse the later one (the same label is success)                                                                                              |
+| Card deletion and edit                                            | Card                                                                | —                                                                                                   | First writer wins (if the deletion came first, refuse the edit; if the edit came first, refuse the deletion)                                  |
+| Deleting a parent (namespace, partition, layer) and work under it | Complete expected and actual deletion footprint, including cascades | Apply when all remaining affected rows match the expected footprint                                 | Refuse extra affected rows or incompatible before-images. If the hub confirmed the deletion first, refuse edits under it                      |
+| Deleting a scope or taskspace and adding references               | Scope or taskspace                                                  | —                                                                                                   | First writer wins                                                                                                                             |
+| Squash and editing the source card                                | Source card                                                         | Apply both                                                                                          | Refuse the later one                                                                                                                          |
+| `updated_at`                                                      | Not a target (binding)                                              | Reproduce the recorded value for an applied mutation. Preserve the hub value when already satisfied | Reproduce the recorded value for an applied mutation. Preserve the hub value when already satisfied                                           |
 
 ### Overlap decisions
 

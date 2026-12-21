@@ -23,13 +23,13 @@ until the final CI evidence is recorded.
 ## Remove compatibility and duplicate paths
 
 - [x] CL-01 Remove old-client compatibility. Remove the combined taskspace rename
-  `PATCH`, directory movement in `renameTaskspace`, its legacy combined journal
-  and recovery, `managed-taskspace-rename-action.ts`, and V1 local-only lifecycle
-  handlers. Remove the read-only fallback and HTTP error mappings after checking
-  current-client usage. Resolve whether CLI layout movement is sufficient when
-  directory rename leaves the UI. Record the `@kozane/client` breaking change in
-  release notes. Preserve the filesystem recovery and legacy layout handling
-  listed in [what stays](action-stamping-merge-plan.en.md#6-what-stays).
+      `PATCH`, directory movement in `renameTaskspace`, its legacy combined journal
+      and recovery, `managed-taskspace-rename-action.ts`, and V1 local-only lifecycle
+      handlers. Remove the read-only fallback and HTTP error mappings after checking
+      current-client usage. Resolve whether CLI layout movement is sufficient when
+      directory rename leaves the UI. Record the `@kozane/client` breaking change in
+      release notes. Preserve the filesystem recovery and legacy layout handling
+      listed in [what stays](action-stamping-merge-plan.en.md#6-what-stays).
 
   The first batch (`9193e465`) removes the page-data fallback and duplicate-name status 400
   overrides. [Client selection checks](../packages/kozane/src/lib/client-session.test.ts)
@@ -69,11 +69,12 @@ until the final CI evidence is recorded.
   The full native gate remains incomplete after a worker `EPIPE` on the first
   attempt. The isolated retry passed 20 suites before stalling and was stopped.
   Full native, WASM, browser and CI validation remain required by CL-09.
+
 - [x] CL-02 Remove managed-host opt-in branches. Remove optional `recording?`
-  arguments and unrecorded managed write paths. Keep the explicit
-  `@kozane/core/actions` boundary for portable embeddings that supply trusted
-  capture and recovery. Verify normal CLI and server startup still establish
-  mandatory enrollment and capture.
+      arguments and unrecorded managed write paths. Keep the explicit
+      `@kozane/core/actions` boundary for portable embeddings that supply trusted
+      capture and recovery. Verify normal CLI and server startup still establish
+      mandatory enrollment and capture.
 
   The first batch removes the managed host's `withoutCapture` callback and both
   unenrolled fallback branches. Managed service, exact-creation and CLI writes
@@ -1082,23 +1083,24 @@ until the final CI evidence is recorded.
   native CLI, import and server checks. Type checking, lint and whitespace
   checks passed. Full CI remains required by CL-09 and will be run by the user
   after cleanup implementation is complete.
+
 - [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
-  production `composeWrite` usage and remove exported `*InTx` bypasses while
-  preserving transaction ownership and atomic host bookkeeping. Remove the legacy
-  local JSON replacement helper. Merge standalone inventory repair into captured
-  production repair. Verify shared replacement, image handoff and requested repair
-  remain atomic. Record removed published APIs as an `@kozane/core` breaking change
-  in release notes. List affected exports and give migration guidance to the
-  supported action boundary while preserving caller-owned transaction needs.
-  The application legacy JSON replacement helper is removed by the final CL-02
-  batch above. Remaining write entry points, exported transaction bypasses,
-  inventory repair consolidation and release guidance stay open.
+      production `composeWrite` usage and remove exported `*InTx` bypasses while
+      preserving transaction ownership and atomic host bookkeeping. Remove the legacy
+      local JSON replacement helper. Merge standalone inventory repair into captured
+      production repair. Verify shared replacement, image handoff and requested repair
+      remain atomic. Record removed published APIs as an `@kozane/core` breaking change
+      in release notes. List affected exports and give migration guidance to the
+      supported action boundary while preserving caller-owned transaction needs.
+      The application legacy JSON replacement helper is removed by the final CL-02
+      batch above. Remaining write entry points, exported transaction bypasses,
+      inventory repair consolidation and release guidance stay open.
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
-  remove `test-utils/action-capture.ts`, `action-epochs.ts` and
-  `action-initialization.ts`. The plan currently identifies 108 affected test
-  files. Resolve whether persistent recording is included now or deferred before
-  removing the persistent-capture prototype. Preserve the fixed native, Node WASM
-  and browser gate coverage and update suite inventories when paths change.
+      remove `test-utils/action-capture.ts`, `action-epochs.ts` and
+      `action-initialization.ts`. The plan currently identifies 108 affected test
+      files. Resolve whether persistent recording is included now or deferred before
+      removing the persistent-capture prototype. Preserve the fixed native, Node WASM
+      and browser gate coverage and update suite inventories when paths change.
 
   CL-02 also migrates the portable taskspace label, lifecycle, kept-directory
   removal, managed creation, exact-name creation and managed removal suites,
@@ -1139,55 +1141,55 @@ until the final CI evidence is recorded.
 ## Consolidate contracts and formats
 
 - [ ] CL-05 Consolidate contracts V1–V8 into contract version 1 using the latest
-  semantics. Resolve which local-only kinds remain in the registry. Switch
-  production callers and client operation kinds to the consolidated registry and
-  types. Rename public APIs whose names include a version. Keep persisted
-  `contract_ver` and version-based selection for future contracts. Replace obsolete
-  per-version tests with final-behavior coverage.
+      semantics. Resolve which local-only kinds remain in the registry. Switch
+      production callers and client operation kinds to the consolidated registry and
+      types. Rename public APIs whose names include a version. Keep persisted
+      `contract_ver` and version-based selection for future contracts. Replace obsolete
+      per-version tests with final-behavior coverage.
 - [ ] CL-06 Remove support code for unreleased intermediate schemas. Keep
-  migrations 0020–0048, their metadata and handwritten DDL unchanged. Narrow the
-  consolidated registry's supported schema list to schemas where released records
-  can exist. Remove schema 44/47 epoch handling from managed startup and workspace
-  maintenance, along with tests and notes for those unreleased source epochs.
-  Preserve trusted migrate mode, resumable transitions and future upgrades from
-  released enrolled schemas. Verify populated main schema 19 and supported 0.1.0
-  rc databases upgrade to the current schema (currently 48) without data loss.
-  Verify current enrollment, restoration, transition interruption and refusal of
-  unsupported epochs. Use migration and upgrade tests for this evidence, since
-  the corpus does not apply upgrades. Document that development databases enrolled
-  at removed intermediate epochs may need to be recreated.
+      migrations 0020–0048, their metadata and handwritten DDL unchanged. Narrow the
+      consolidated registry's supported schema list to schemas where released records
+      can exist. Remove schema 44/47 epoch handling from managed startup and workspace
+      maintenance, along with tests and notes for those unreleased source epochs.
+      Preserve trusted migrate mode, resumable transitions and future upgrades from
+      released enrolled schemas. Verify populated main schema 19 and supported 0.1.0
+      rc databases upgrade to the current schema (currently 48) without data loss.
+      Verify current enrollment, restoration, transition interruption and refusal of
+      unsupported epochs. Use migration and upgrade tests for this evidence, since
+      the corpus does not apply upgrades. Document that development databases enrolled
+      at removed intermediate epochs may need to be recreated.
 - [ ] CL-07 Remove readers for unreleased JSON formats 10–25. Keep
-  `EXPORT_VERSION = 26` and accept formats 7–9 and 26. Simplify version gating in
-  `TABLE_ORDER` and `COLUMNS_SINCE` while preserving the pre-10 taskspace path and
-  observation conversion. Verify legacy imports and current-format round trips,
-  and refuse formats 10–25 with a clear message. Keep all 34 corpus cohorts,
-  manifests, producer archives and fixture bytes unchanged. Keep the append-only
-  policy and `scripts/compatibility/retention.mjs` unchanged. Run the existing
-  corpus, retention and package checks for current-ID views, refusal of earlier-ID
-  recovery copies and Chromium restoration. Add a new cohort only when a future
-  migration changes the current migration ID.
+      `EXPORT_VERSION = 26` and accept formats 7–9 and 26. Simplify version gating in
+      `TABLE_ORDER` and `COLUMNS_SINCE` while preserving the pre-10 taskspace path and
+      observation conversion. Verify legacy imports and current-format round trips,
+      and refuse formats 10–25 with a clear message. Keep all 34 corpus cohorts,
+      manifests, producer archives and fixture bytes unchanged. Keep the append-only
+      policy and `scripts/compatibility/retention.mjs` unchanged. Run the existing
+      corpus, retention and package checks for current-ID views, refusal of earlier-ID
+      recovery copies and Chromium restoration. Add a new cohort only when a future
+      migration changes the current migration ID.
 
 ## Set operational limits and verify completion
 
 - [ ] CL-08 Decide a minimal retention and purge policy for deletions and text.
-  Address retained copies in baselines, history/effects, inputs, recovery records
-  and assets where applicable. Record supported behavior and limits in
-  [the PR brief](action-stamping-pr.md) before opening the PR. Keep remaining
-  protocol policy work in the [sync checklist](action-sync-tasks.md).
+      Address retained copies in baselines, history/effects, inputs, recovery records
+      and assets where applicable. Record supported behavior and limits in
+      [the PR brief](action-stamping-pr.md) before opening the PR. Keep remaining
+      protocol policy work in the [sync checklist](action-sync-tasks.md).
 - [ ] CL-09 Verify the final cleanup and update its evidence. Rerun full CI,
-  including native, both Node versions, Node WASM, browser capture and end-to-end,
-  package checks and coverage. Repeat P4-08 checks for the corpus, populated
-  upgrades, restoration constraints, corrupt images and interrupted activation.
-  Verify main schema 19 and supported 0.1.0 rc upgrades to the current schema with
-  migration tests. Verify current enrollment, restoration and epoch transitions
-  after removing intermediate-schema code. Check JSON imports of formats 7–9 and
-  26 and refusal of 10–25. Run corpus checks unchanged for current-ID views and
-  earlier-ID recovery refusal. The corpus does not verify database upgrades.
-  Rerun the contract, production routing and filesystem audit suites (44 checks at
-  the previous checkpoint). Update the completion checklist, PR validation record
-  and review map, migration references and contract names. Rewrite the PR brief
-  around the final cleanup scope and remove claims about fixtures or adapters
-  deleted by this work. Link final validation to the tested revision.
+      including native, both Node versions, Node WASM, browser capture and end-to-end,
+      package checks and coverage. Repeat P4-08 checks for the corpus, populated
+      upgrades, restoration constraints, corrupt images and interrupted activation.
+      Verify main schema 19 and supported 0.1.0 rc upgrades to the current schema with
+      migration tests. Verify current enrollment, restoration and epoch transitions
+      after removing intermediate-schema code. Check JSON imports of formats 7–9 and
+      26 and refusal of 10–25. Run corpus checks unchanged for current-ID views and
+      earlier-ID recovery refusal. The corpus does not verify database upgrades.
+      Rerun the contract, production routing and filesystem audit suites (44 checks at
+      the previous checkpoint). Update the completion checklist, PR validation record
+      and review map, migration references and contract names. Rewrite the PR brief
+      around the final cleanup scope and remove claims about fixtures or adapters
+      deleted by this work. Link final validation to the tested revision.
 
   The first cleanup CI run found stale package recording assertions, unenrolled
   decoder and directory-recovery fixtures, removed directory-move expectations
@@ -1215,27 +1217,27 @@ Keep the current Node matrix and verification guarantees until a proposal is
 selected and its policy changes are recorded.
 
 - [ ] CI-01 Collect baseline per-suite and per-job durations, queue times and
-  memory observations from several CI runs. Identify the measured critical path
-  before choosing an optimization.
+      memory observations from several CI runs. Identify the measured critical path
+      before choosing an optimization.
 - [ ] CI-02 Split measured bottleneck test files into two to four suites.
-  Preserve independent fixtures and check setup overhead and the full inventory.
+      Preserve independent fixtures and check setup overhead and the full inventory.
 - [ ] CI-03 Evaluate balancing for two workers per shard. Compare the current
-  assignment with 16 scheduling slots grouped into eight shards. Check the lower
-  bound from `max(sum / 2, longest file)` against observed elapsed times. Benchmark
-  memory and runtime separately before increasing workers.
+      assignment with 16 scheduling slots grouped into eight shards. Check the lower
+      bound from `max(sum / 2, longest file)` against observed elapsed times. Benchmark
+      memory and runtime separately before increasing workers.
 - [ ] CI-04 Evaluate a smaller PR Node matrix. Record the coverage tradeoff and
-  define pre-merge verification for both supported Node versions before adopting
-  it. Keep full newest-Node coverage on main or a schedule if PR coverage changes.
+      define pre-merge verification for both supported Node versions before adopting
+      it. Keep full newest-Node coverage on main or a schedule if PR coverage changes.
 - [ ] CI-05 Evaluate a Playwright browser cache or a matching official container
-  image. Measure setup savings and preserve the required browser checks.
+      image. Measure setup savings and preserve the required browser checks.
 - [ ] CI-06 Benchmark restoration browser jobs with two workers, then consider
-  four if memory and isolation permit. Compare against the current three jobs.
+      four if memory and isolation permit. Compare against the current three jobs.
 - [ ] CI-07 Evaluate sharing package build artifacts between package checks and
-  browser builds. Preserve exact Node-version expectations and isolated consumer
-  verification.
+      browser builds. Preserve exact Node-version expectations and isolated consumer
+      verification.
 - [ ] CI-08 Use shallow history only in jobs that do not run corpus retention or
-  another full-history check. Preserve complete history for all retention checks.
+      another full-history check. Preserve complete history for all retention checks.
 - [ ] CI-09 Validate selected optimizations over several runs. Compare execution
-  and queue times, require every source suite exactly once per retained Node
-  configuration, enforce merged coverage thresholds and preserve complete native,
-  Node WASM and browser capture inventories without skipped checks.
+      and queue times, require every source suite exactly once per retained Node
+      configuration, enforce merged coverage thresholds and preserve complete native,
+      Node WASM and browser capture inventories without skipped checks.
