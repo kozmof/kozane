@@ -110,6 +110,80 @@ it("keeps nonempty archives when the current checkpoint selects only the live ba
   expect(captured.actionArchive.payload.actions).toHaveLength(5);
   expect(captured.runArchive.payload.effectSets).toHaveLength(4);
 });
+it("checks selected before-states in materialization order independently of archive order", async () => {
+  const f = await fixture(),
+    before = await state(f.db);
+  const captured = await captureActionHistoryArchives(f.db, f.identity, async (tx) => {
+    const selected = await f.read(tx);
+    const applied = ["run-1-set", "run-3-set"].map(
+      (id) => selected.runs.find((run) => run.id === id)!,
+    );
+    return {
+      ...selected,
+      checkpoint: {
+        baseline: applied[0].baseline,
+        effectSets: applied.map(({ id, rootId, effectCount, executionCount }) => ({
+          id,
+          rootId,
+          effectCount,
+          executionCount,
+        })),
+      },
+    };
+  });
+  expect(captured.executions.payload.effectSets.map((set) => set.id)).toEqual([
+    "run-1-set",
+    "run-3-set",
+  ]);
+  expect(captured.runArchive.payload.effectSets.map((set) => set.id)).toEqual([
+    "run-4-set",
+    "run-2-set",
+    "run-1-set",
+    "run-3-set",
+  ]);
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("refuses selected effects against matching but incorrect before-states before hashing", async () => {
+  const f = await fixture(),
+    before = await state(f.db),
+    digest = vi.spyOn(globalThis.crypto.subtle, "digest");
+  await expect(
+    captureActionHistoryArchives(f.db, f.identity, async (tx) => {
+      const selected = structuredClone(await f.read(tx));
+      const current = selected.runs.find((run) => run.id === selected.checkpoint.effectSets[0].id)!;
+      const initial = selected.checkpoint.baseline;
+      const baseline = {
+        ...initial,
+        projection: {
+          ...initial.projection,
+          tables: initial.projection.tables.map((table) =>
+            table.name !== "namespace"
+              ? table
+              : {
+                  ...table,
+                  rows: table.rows.map((row, index) =>
+                    index
+                      ? row
+                      : {
+                          ...row,
+                          name: ["text", "Incorrect prior state"] as const,
+                        },
+                  ),
+                },
+          ),
+        },
+      };
+      return {
+        ...selected,
+        checkpoint: { ...selected.checkpoint, baseline },
+        runs: selected.runs.map((run) => (run.id === current.id ? { ...run, baseline } : run)),
+      };
+    }),
+  ).rejects.toThrow("Before image mismatch");
+  expect(digest).not.toHaveBeenCalled();
+  expect(await state(f.db)).toEqual(before);
+});
 it("exports the host's run inventory while retaining complete originals for each declared root", async () => {
   const f = await fixture();
   const captured = await captureActionHistoryArchives(f.db, f.identity, async (tx) => {

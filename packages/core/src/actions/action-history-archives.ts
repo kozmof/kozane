@@ -160,6 +160,7 @@ export async function captureActionHistoryArchives(
       selected.originals.rootIds,
       expected,
     );
+    const applied = new Set(selected.checkpoint.effectSets.map(({ id }) => id));
     const runs = selected.runs.map((entry) => {
       const set = roots.get(entry.rootId)!.effectSets.find((set) => set.id === entry.id);
       if (
@@ -187,10 +188,13 @@ export async function captureActionHistoryArchives(
       };
       if (entry.baseline.projection.schemaId !== expected.schemaId)
         throw new SharedRecoveryError("Canonical archive baseline schema mismatch");
-      reconstructSharedRecoveryProjection(history, {
-        baselineId: entry.baseline.id,
-        effectSets: [{ id: entry.id, effectCount: entry.effectCount }],
-      });
+      // Selected runs are reconstructed below in materialization order, after
+      // checking each before-state. Independent archived branches are checked here.
+      if (!applied.has(entry.id))
+        reconstructSharedRecoveryProjection(history, {
+          baselineId: entry.baseline.id,
+          effectSets: [{ id: entry.id, effectCount: entry.effectCount }],
+        });
       requireRecoveryActionOriginals(actions, { effectSets: [set.execution] });
       return { entry, history, execution: set.execution };
     });
