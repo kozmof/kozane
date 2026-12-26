@@ -28,7 +28,7 @@ import {
 } from "../../db/api/asset-manifest.js";
 import { retainImageManifestInTx } from "./image-manifest-retention.js";
 import { loadRegisteredRecoveryBundle } from "./recovery-bundle.js";
-import { publishRecoveryImage } from "./recovery-image-files.js";
+import { publishRecoveryImage, readRecoveryImageBytes } from "./recovery-image-files.js";
 export interface RecoveryImageInstallation {
   readonly checkpoint: RecoveryBundleCheckpoint;
   readonly destinationIdentity: LocalRecoveryIdentity;
@@ -190,6 +190,17 @@ export async function installRegisteredRecoveryBundleImages(
     await verifyActionConnection((query) => tx.values(sql.raw(query)));
     return reserved.changed;
   });
+  // Prepare a bounded amount of source data after the pin commits, before taking
+  // the destination writer lock again. Retries keep their existing lazy reads.
+  const prepared = new Map<string, Uint8Array>();
+  let remaining = 8 * 1024 * 1024;
+  if (reservation)
+    for (const image of manifest.entries) {
+      if (image.byteLength > remaining) continue;
+      const bytes = await readRecoveryImageBytes(sourceRoot, image);
+      prepared.set(image.name, bytes);
+      remaining -= bytes.byteLength;
+    }
   const result = await withTx(destination, async (tx) => {
     await lockImageAssetWork(tx);
     await configureActionConnection((query) => tx.values(sql.raw(query)));
@@ -206,6 +217,7 @@ export async function installRegisteredRecoveryBundleImages(
         async () => {
           await requireOwner(tx, owner, manifest);
         },
+        prepared.get(image.name),
       );
       if (published.changed) copied++;
       else reused++;

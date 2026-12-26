@@ -1,0 +1,655 @@
+{
+  "baselineRevision": "08bfa68c",
+  "operationMeasurementsDate": "2026-12-21",
+  "publicationComparisonDate": "2026-12-26",
+  "statementCounting": "Client and transaction execute/batch calls. Driver-owned BEGIN/COMMIT are excluded.",
+  "history": {
+    "before": {
+      "node": "v26.13.1",
+      "platform": "linux",
+      "samples": 3,
+      "results": [
+        {
+          "name": "projection",
+          "tables": 1,
+          "rowsPerTable": 1000,
+          "effectSets": 200,
+          "medianMs": 8.948673999999983,
+          "observations": [
+            {
+              "elapsedMs": 9.562109999999961,
+              "cpuMs": 13.504,
+              "queries": 0
+            },
+            {
+              "elapsedMs": 8.948673999999983,
+              "cpuMs": 10.858,
+              "queries": 0
+            },
+            {
+              "elapsedMs": 8.675172999999972,
+              "cpuMs": 14.013,
+              "queries": 0
+            }
+          ]
+        },
+        {
+          "name": "projection",
+          "tables": 12,
+          "rowsPerTable": 1000,
+          "effectSets": 200,
+          "medianMs": 8.39424699999995,
+          "observations": [
+            {
+              "elapsedMs": 8.322424999999953,
+              "cpuMs": 12.241,
+              "queries": 0
+            },
+            {
+              "elapsedMs": 10.785505999999941,
+              "cpuMs": 13.536,
+              "queries": 0
+            },
+            {
+              "elapsedMs": 8.39424699999995,
+              "cpuMs": 11.329,
+              "queries": 0
+            }
+          ]
+        },
+        {
+          "name": "materialization",
+          "roots": 10,
+          "medianMs": 35.06363400000009,
+          "observations": [
+            {
+              "elapsedMs": 45.255609999999706,
+              "cpuMs": 53.383,
+              "queries": 59
+            },
+            {
+              "elapsedMs": 35.06363400000009,
+              "cpuMs": 43.129,
+              "queries": 59
+            },
+            {
+              "elapsedMs": 32.6572900000001,
+              "cpuMs": 40.571,
+              "queries": 59
+            }
+          ]
+        },
+        {
+          "name": "captured-edit",
+          "rootsBeforeFirstSample": 10,
+          "medianMs": 218.70028000000002,
+          "observations": [
+            {
+              "elapsedMs": 217.25317300000006,
+              "cpuMs": 229.356,
+              "queries": 601
+            },
+            {
+              "elapsedMs": 218.70028000000002,
+              "cpuMs": 233.331,
+              "queries": 601
+            },
+            {
+              "elapsedMs": 237.1303399999997,
+              "cpuMs": 257.286,
+              "queries": 601
+            }
+          ]
+        },
+        {
+          "name": "materialization",
+          "roots": 100,
+          "medianMs": 62.52500599999985,
+          "observations": [
+            {
+              "elapsedMs": 63.90236999999979,
+              "cpuMs": 77.025,
+              "queries": 59
+            },
+            {
+              "elapsedMs": 58.756067000002076,
+              "cpuMs": 72.846,
+              "queries": 59
+            },
+            {
+              "elapsedMs": 62.52500599999985,
+              "cpuMs": 77.801,
+              "queries": 59
+            }
+          ]
+        },
+        {
+          "name": "captured-edit",
+          "rootsBeforeFirstSample": 100,
+          "medianMs": 411.3471449999997,
+          "observations": [
+            {
+              "elapsedMs": 408.73669399999926,
+              "cpuMs": 438.652,
+              "queries": 601
+            },
+            {
+              "elapsedMs": 424.22430299999905,
+              "cpuMs": 460.52,
+              "queries": 601
+            },
+            {
+              "elapsedMs": 411.3471449999997,
+              "cpuMs": 449.854,
+              "queries": 601
+            }
+          ]
+        }
+      ]
+    },
+    "after": {
+      "node": "v26.13.1",
+      "platform": "linux",
+      "samples": 3,
+      "results": [
+        {
+          "name": "projection",
+          "tables": 1,
+          "rowsPerTable": 1000,
+          "effectSets": 200,
+          "medianMs": 8.369741999999974,
+          "observations": [
+            {
+              "elapsedMs": 8.697135000000003,
+              "cpuMs": 12.157,
+              "queries": 0
+            },
+            {
+              "elapsedMs": 8.369741999999974,
+              "cpuMs": 10.36,
+              "queries": 0
+            },
+            {
+              "elapsedMs": 8.235567999999944,
+              "cpuMs": 12.893,
+              "queries": 0
+            }
+          ]
+        },
+        {
+          "name": "projection",
+          "tables": 12,
+          "rowsPerTable": 1000,
+          "effectSets": 200,
+          "medianMs": 8.442556999999965,
+          "observations": [
+            {
+              "elapsedMs": 8.724456999999916,
+              "cpuMs": 12.948,
+              "queries": 0
+            },
+            {
+              "elapsedMs": 8.357323999999949,
+              "cpuMs": 11.483,
+              "queries": 0
+            },
+            {
+              "elapsedMs": 8.442556999999965,
+              "cpuMs": 11.388,
+              "queries": 0
+            }
+          ]
+        },
+        {
+          "name": "materialization",
+          "roots": 10,
+          "medianMs": 33.27216200000021,
+          "observations": [
+            {
+              "elapsedMs": 47.15674499999977,
+              "cpuMs": 54.901,
+              "queries": 59
+            },
+            {
+              "elapsedMs": 33.27216200000021,
+              "cpuMs": 41.305,
+              "queries": 59
+            },
+            {
+              "elapsedMs": 32.72379799999999,
+              "cpuMs": 40.342,
+              "queries": 59
+            }
+          ]
+        },
+        {
+          "name": "captured-edit",
+          "rootsBeforeFirstSample": 10,
+          "medianMs": 187.1231929999999,
+          "observations": [
+            {
+              "elapsedMs": 193.51779799999986,
+              "cpuMs": 204.439,
+              "queries": 480
+            },
+            {
+              "elapsedMs": 185.91310599999997,
+              "cpuMs": 202.011,
+              "queries": 480
+            },
+            {
+              "elapsedMs": 187.1231929999999,
+              "cpuMs": 196.841,
+              "queries": 480
+            }
+          ]
+        },
+        {
+          "name": "materialization",
+          "roots": 100,
+          "medianMs": 56.51088399999935,
+          "observations": [
+            {
+              "elapsedMs": 66.82417599999826,
+              "cpuMs": 79.506,
+              "queries": 59
+            },
+            {
+              "elapsedMs": 55.99969200000123,
+              "cpuMs": 69.607,
+              "queries": 59
+            },
+            {
+              "elapsedMs": 56.51088399999935,
+              "cpuMs": 70.65,
+              "queries": 59
+            }
+          ]
+        },
+        {
+          "name": "captured-edit",
+          "rootsBeforeFirstSample": 100,
+          "medianMs": 278.5251680000001,
+          "observations": [
+            {
+              "elapsedMs": 277.1839970000001,
+              "cpuMs": 300.732,
+              "queries": 480
+            },
+            {
+              "elapsedMs": 278.5251680000001,
+              "cpuMs": 314.173,
+              "queries": 480
+            },
+            {
+              "elapsedMs": 291.5273620000007,
+              "cpuMs": 320.685,
+              "queries": 480
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "operations": {
+    "before": {
+      "node": "v26.13.1",
+      "platform": "linux",
+      "samples": 3,
+      "results": [
+        {
+          "name": "restore-1000-cards",
+          "medianMs": 315.03513699999985,
+          "observations": [
+            {
+              "elapsedMs": 330.5703780000001,
+              "cpuMs": 386.703,
+              "statements": 1023
+            },
+            {
+              "elapsedMs": 315.03513699999985,
+              "cpuMs": 352.621,
+              "statements": 1023
+            },
+            {
+              "elapsedMs": 314.2292829999999,
+              "cpuMs": 332.999,
+              "statements": 1023
+            }
+          ]
+        },
+        {
+          "name": "restore-10000-cards",
+          "medianMs": 3093.7914590000005,
+          "observations": [
+            {
+              "elapsedMs": 3093.7914590000005,
+              "cpuMs": 3206.911,
+              "statements": 10023
+            },
+            {
+              "elapsedMs": 3151.030420000001,
+              "cpuMs": 3258.577,
+              "statements": 10023
+            },
+            {
+              "elapsedMs": 3045.506868999999,
+              "cpuMs": 3162.139,
+              "statements": 10023
+            }
+          ]
+        },
+        {
+          "name": "repair-100-inventories-overlap",
+          "medianMs": 104.8623889999999,
+          "observations": [
+            {
+              "elapsedMs": 106.82472600000074,
+              "cpuMs": 124.583,
+              "statements": 1521
+            },
+            {
+              "elapsedMs": 104.8623889999999,
+              "cpuMs": 110.521,
+              "statements": 1521
+            },
+            {
+              "elapsedMs": 98.00442499999917,
+              "cpuMs": 115.992,
+              "statements": 1521
+            }
+          ]
+        },
+        {
+          "name": "repair-1000-inventories-clean",
+          "medianMs": 110.050432,
+          "observations": [
+            {
+              "elapsedMs": 116.1399169999986,
+              "cpuMs": 134.714,
+              "statements": 1021
+            },
+            {
+              "elapsedMs": 110.050432,
+              "cpuMs": 125.949,
+              "statements": 1021
+            },
+            {
+              "elapsedMs": 100.38464600000043,
+              "cpuMs": 117.437,
+              "statements": 1021
+            }
+          ]
+        }
+      ]
+    },
+    "after": {
+      "node": "v26.13.1",
+      "platform": "linux",
+      "samples": 3,
+      "results": [
+        {
+          "name": "restore-1000-cards",
+          "medianMs": 141.16029600000002,
+          "observations": [
+            {
+              "elapsedMs": 141.16029600000002,
+              "cpuMs": 184.189,
+              "statements": 30
+            },
+            {
+              "elapsedMs": 151.26863300000002,
+              "cpuMs": 182.371,
+              "statements": 30
+            },
+            {
+              "elapsedMs": 140.66516899999988,
+              "cpuMs": 156.581,
+              "statements": 30
+            }
+          ]
+        },
+        {
+          "name": "restore-10000-cards",
+          "medianMs": 1322.1043250000002,
+          "observations": [
+            {
+              "elapsedMs": 1322.73231,
+              "cpuMs": 1423.382,
+              "statements": 89
+            },
+            {
+              "elapsedMs": 1313.3697310000002,
+              "cpuMs": 1393.119,
+              "statements": 89
+            },
+            {
+              "elapsedMs": 1322.1043250000002,
+              "cpuMs": 1440.329,
+              "statements": 89
+            }
+          ]
+        },
+        {
+          "name": "repair-100-inventories-overlap",
+          "medianMs": 98.82547599999998,
+          "observations": [
+            {
+              "elapsedMs": 98.82547599999998,
+              "cpuMs": 114.689,
+              "statements": 1422
+            },
+            {
+              "elapsedMs": 98.94539200000054,
+              "cpuMs": 105.801,
+              "statements": 1422
+            },
+            {
+              "elapsedMs": 90.51760099999956,
+              "cpuMs": 97.527,
+              "statements": 1422
+            }
+          ]
+        },
+        {
+          "name": "repair-1000-inventories-clean",
+          "medianMs": 55.300960999999916,
+          "observations": [
+            {
+              "elapsedMs": 57.293807000000015,
+              "cpuMs": 75.145,
+              "statements": 22
+            },
+            {
+              "elapsedMs": 53.63772400000016,
+              "cpuMs": 63.536,
+              "statements": 22
+            },
+            {
+              "elapsedMs": 55.300960999999916,
+              "cpuMs": 65.802,
+              "statements": 22
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "completeImageInstallation": {
+    "before": {
+      "node": "v26.13.1",
+      "platform": "linux",
+      "samples": 3,
+      "observations": [
+        {
+          "sample": 1,
+          "images": 10,
+          "elapsedMs": 1914.7475950000007,
+          "cpuMs": 1963.438,
+          "maxWriterMs": 80.2217610000007,
+          "totalWriterMs": 95.731706999999,
+          "writerPhases": [15.509945999998308, 80.2217610000007]
+        },
+        {
+          "sample": 2,
+          "images": 10,
+          "elapsedMs": 2068.0047250000025,
+          "cpuMs": 2231.493,
+          "maxWriterMs": 59.98760599999514,
+          "totalWriterMs": 74.11777799999254,
+          "writerPhases": [14.130171999997401, 59.98760599999514]
+        },
+        {
+          "sample": 3,
+          "images": 10,
+          "elapsedMs": 2056.3095820000017,
+          "cpuMs": 2225.706,
+          "maxWriterMs": 64.03602599999431,
+          "totalWriterMs": 78.79196899999079,
+          "writerPhases": [14.755942999996478, 64.03602599999431]
+        }
+      ]
+    },
+    "after": {
+      "node": "v26.13.1",
+      "platform": "linux",
+      "samples": 3,
+      "observations": [
+        {
+          "sample": 1,
+          "images": 10,
+          "elapsedMs": 2095.010173999999,
+          "cpuMs": 2192.055,
+          "maxWriterMs": 336.14954699999726,
+          "totalWriterMs": 350.06390699999974,
+          "writerPhases": [13.914360000002489, 336.14954699999726]
+        },
+        {
+          "sample": 2,
+          "images": 10,
+          "elapsedMs": 2143.6435789999996,
+          "cpuMs": 2322.224,
+          "maxWriterMs": 55.217757000002166,
+          "totalWriterMs": 70.53405600000042,
+          "writerPhases": [15.316298999998253, 55.217757000002166]
+        },
+        {
+          "sample": 3,
+          "images": 10,
+          "elapsedMs": 2036.0184880000015,
+          "cpuMs": 2209.355,
+          "maxWriterMs": 56.46396200000163,
+          "totalWriterMs": 69.77989600000001,
+          "writerPhases": [13.315933999998379, 56.46396200000163]
+        }
+      ]
+    }
+  },
+  "pairedImagePublication": {
+    "node": "v26.13.1",
+    "platform": "linux",
+    "samples": 5,
+    "observations": [
+      {
+        "sample": 1,
+        "prepared": false,
+        "images": 8,
+        "totalBytes": 8388608,
+        "elapsedMs": 90.51316500000007,
+        "writerMs": 89.70004100000006,
+        "cpuMs": 92.697,
+        "statements": 45
+      },
+      {
+        "sample": 1,
+        "prepared": true,
+        "images": 8,
+        "totalBytes": 8388608,
+        "elapsedMs": 83.780889,
+        "writerMs": 66.61304599999994,
+        "cpuMs": 85.348,
+        "statements": 45
+      },
+      {
+        "sample": 2,
+        "prepared": true,
+        "images": 8,
+        "totalBytes": 8388608,
+        "elapsedMs": 80.00485500000013,
+        "writerMs": 65.81429900000012,
+        "cpuMs": 90.619,
+        "statements": 45
+      },
+      {
+        "sample": 2,
+        "prepared": false,
+        "images": 8,
+        "totalBytes": 8388608,
+        "elapsedMs": 82.2310829999999,
+        "writerMs": 81.41938600000003,
+        "cpuMs": 93.262,
+        "statements": 45
+      },
+      {
+        "sample": 3,
+        "prepared": false,
+        "images": 8,
+        "totalBytes": 8388608,
+        "elapsedMs": 97.68134699999996,
+        "writerMs": 96.92485499999998,
+        "cpuMs": 109.748,
+        "statements": 45
+      },
+      {
+        "sample": 3,
+        "prepared": true,
+        "images": 8,
+        "totalBytes": 8388608,
+        "elapsedMs": 101.09134300000005,
+        "writerMs": 86.00390500000003,
+        "cpuMs": 121.373,
+        "statements": 45
+      },
+      {
+        "sample": 4,
+        "prepared": true,
+        "images": 8,
+        "totalBytes": 8388608,
+        "elapsedMs": 99.11577199999988,
+        "writerMs": 84.26188599999978,
+        "cpuMs": 120.351,
+        "statements": 45
+      },
+      {
+        "sample": 4,
+        "prepared": false,
+        "images": 8,
+        "totalBytes": 8388608,
+        "elapsedMs": 107.76407399999994,
+        "writerMs": 107.06152900000006,
+        "cpuMs": 129.802,
+        "statements": 45
+      },
+      {
+        "sample": 5,
+        "prepared": false,
+        "images": 8,
+        "totalBytes": 8388608,
+        "elapsedMs": 89.81641200000013,
+        "writerMs": 89.12493300000028,
+        "cpuMs": 99.71,
+        "statements": 45
+      },
+      {
+        "sample": 5,
+        "prepared": true,
+        "images": 8,
+        "totalBytes": 8388608,
+        "elapsedMs": 87.57789899999989,
+        "writerMs": 72.34306500000002,
+        "cpuMs": 106.809,
+        "statements": 45
+      }
+    ]
+  }
+}

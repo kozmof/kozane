@@ -208,26 +208,31 @@ async function read(tx: Tx | ReadTx, expected: ActionWorkspaceIdentity) {
 
 /** Exact ownership receipt checked around local publication callbacks. */
 export async function workspaceCaptureAuthorityReceipt(tx: Tx | ReadTx) {
-  const result = [];
-  for (const table of [
+  const names = [
     "action_workspace_baseline",
     "action_workspace_transition",
     "action_workspace_boundary",
     "action_workspace_selection",
     "action_workspace_run_context",
-  ]) {
-    const columns = (await tx.values(sql.raw(`PRAGMA table_info(${table})`))).map((row) =>
-      String(row[1]),
-    );
-    const rows = await tx.values(
-      sql`SELECT ${sql.raw(captureRowSql(columns))} FROM ${sql.identifier(table)}`,
-    );
-    result.push(rows.map((row) => String(row[0])).sort());
-  }
-  const owners = await tx.values(
-    sql`SELECT ${sql.raw(captureRowSql(["owner_kind", "owner_id", "manifest", "state", "created_at", "verified_at", "released_at", "release_reason"]))} FROM local_asset_manifest WHERE owner_kind='baseline'`,
+  ];
+  // Read live columns together. Receipt boundaries never reuse an earlier schema observation.
+  const metadata = await tx.values(
+    sql`${sql.join(
+      names.map((name, index) => sql`SELECT ${index},name,cid FROM pragma_table_info(${name})`),
+      sql` UNION ALL `,
+    )} ORDER BY 1,3`,
   );
-  result.push(owners.map((row) => String(row[0])).sort());
+  const queries = names.map((name, index) => {
+    const columns = metadata.filter((row) => Number(row[0]) === index).map((row) => String(row[1]));
+    return sql`SELECT ${index},${sql.raw(captureRowSql(columns))} FROM ${sql.identifier(name)}`;
+  });
+  queries.push(
+    sql`SELECT ${names.length},${sql.raw(captureRowSql(["owner_kind", "owner_id", "manifest", "state", "created_at", "verified_at", "released_at", "release_reason"]))} FROM local_asset_manifest WHERE owner_kind='baseline'`,
+  );
+  const result: string[][] = Array.from({ length: names.length + 1 }, () => []);
+  for (const row of await tx.values(sql.join(queries, sql` UNION ALL `)))
+    result[Number(row[0])].push(String(row[1]));
+  for (const rows of result) rows.sort();
   return JSON.stringify(result);
 }
 export async function appendWorkspaceMaterialization(

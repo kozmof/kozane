@@ -6,6 +6,7 @@ import {
   type TaggedRow,
   type TaggedValue,
 } from "./row-codec.js";
+import { INSERT_CHUNK_MAX, STATEMENT_PARAMS_MAX } from "../constants/limits.js";
 
 const identifier = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
@@ -117,4 +118,40 @@ export function installationInsert(table: string, input: TaggedRow): Installatio
     sql: `INSERT INTO ${identifier(table)} (${columns.map(identifier).join(",")}) VALUES (${values.map((value) => value.sql).join(",")})`,
     args: values.flatMap((value) => [...value.args]),
   };
+}
+
+/** Bound exact installation expressions by their actual binding count, including REAL cells. */
+export function* installationInsertBatches(
+  table: string,
+  inputs: readonly TaggedRow[],
+): Generator<InstallationValue> {
+  if (!inputs.length) return;
+  const columns = Object.keys(parseTaggedRow(inputs[0])).sort();
+  if (!columns.length) throw new RowEncodingError("Cannot install an empty row");
+  const prefix = `INSERT INTO ${identifier(table)} (${columns.map(identifier).join(",")}) VALUES `;
+  let tuples: string[] = [],
+    args: (string | number | null | Uint8Array)[] = [];
+  for (const input of inputs) {
+    const row = parseTaggedRow(input);
+    if (
+      Object.keys(row).length !== columns.length ||
+      columns.some((column) => !Object.hasOwn(row, column))
+    )
+      throw new RowEncodingError("Installation rows require identical columns");
+    const values = columns.map((column) => installationValue(row[column]));
+    const rowArgs = values.flatMap((value) => [...value.args]);
+    if (rowArgs.length > STATEMENT_PARAMS_MAX)
+      throw new RowEncodingError("Installation row exceeds the statement parameter limit");
+    if (
+      tuples.length &&
+      (tuples.length >= INSERT_CHUNK_MAX || args.length + rowArgs.length > STATEMENT_PARAMS_MAX)
+    ) {
+      yield { sql: prefix + tuples.join(","), args };
+      tuples = [];
+      args = [];
+    }
+    tuples.push(`(${values.map((value) => value.sql).join(",")})`);
+    args.push(...rowArgs);
+  }
+  if (tuples.length) yield { sql: prefix + tuples.join(","), args };
 }

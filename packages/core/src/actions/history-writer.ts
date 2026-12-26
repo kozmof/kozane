@@ -39,6 +39,25 @@ export class ActionHistoryError extends Error {
   override readonly name = "ActionHistoryError";
 }
 type Receipt = Record<string, string[]>;
+// Cache only the pure conversion of exact observed bytes, never a database read or
+// admission decision. Each transaction owns a bounded cache that dies with its handle.
+const encodedReceipts = new WeakMap<object, { rows: Map<string, string>; bytes: number }>();
+function receiptRow(tx: Tx | ReadTx, observed: string): string {
+  let cache = encodedReceipts.get(tx);
+  if (!cache) {
+    cache = { rows: new Map(), bytes: 0 };
+    encodedReceipts.set(tx, cache);
+  }
+  const cached = cache.rows.get(observed);
+  if (cached !== undefined) return cached;
+  const encoded = taggedRowKey(decodeCapturedRow(observed));
+  const bytes = 2 * (observed.length + encoded.length);
+  if (cache.rows.size < 4096 && cache.bytes + bytes <= 4 * 1024 * 1024) {
+    cache.rows.set(observed, encoded);
+    cache.bytes += bytes;
+  }
+  return encoded;
+}
 type StoredRow = Record<string, string | number | bigint | null>;
 const tables = canonicalSchemaManifest.filter(
   (entry) => entry.type === "table" && actionHistoryTableNames.includes(entry.name),
@@ -60,13 +79,18 @@ function stored(row: StoredRow): string {
   );
 }
 export async function readActionHistoryReceipt(tx: Tx | ReadTx): Promise<Receipt> {
-  const result: Receipt = {};
-  for (const table of tables) {
-    const rows = await tx.values(
-      sql`SELECT ${sql.raw(captureRowSql(table.columns!.map((column) => String(column[1]))))} FROM ${sql.identifier(table.name)}`,
-    );
-    result[table.name] = rows.map((row) => taggedRowKey(decodeCapturedRow(String(row[0])))).sort();
-  }
+  const result: Receipt = Object.fromEntries(tables.map(({ name }) => [name, []]));
+  const rows = await tx.values(
+    sql.join(
+      tables.map(
+        (table) =>
+          sql`SELECT ${table.name},${sql.raw(captureRowSql(table.columns!.map((column) => String(column[1]))))} FROM ${sql.identifier(table.name)}`,
+      ),
+      sql` UNION ALL `,
+    ),
+  );
+  for (const row of rows) result[String(row[0])].push(receiptRow(tx, String(row[1])));
+  for (const entries of Object.values(result)) entries.sort();
   return result;
 }
 function own(input: OriginHistoryPublication | LaterHistoryPublication, origin: boolean) {

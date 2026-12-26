@@ -41,7 +41,7 @@ async function setup() {
   const inventory = await addInventory({ db, namespaceId, posX: 100, posY: 200 });
   const card = (content: string, posX = 0, posY = 0) =>
     addCard({ db, partitionId, content, posX, posY });
-  return { db, namespaceId, inventory, card };
+  return { db, namespaceId, partitionId, inventory, card };
 }
 
 async function placement(db: DB, cardId: string) {
@@ -493,6 +493,44 @@ async function brokenInventory() {
 }
 
 describe("repairInventories", () => {
+  it("repairs independent inventories across namespaces and leaves empty inventories unchanged", async () => {
+    const f = await setup();
+    const second = await addInventory({ db: f.db, namespaceId: f.namespaceId, posX: 0, posY: 0 });
+    await addInventory({ db: f.db, namespaceId: f.namespaceId, posX: 0, posY: 0 });
+    const other = await addBoard(f.db, "Other");
+    const third = await addInventory({
+      db: f.db,
+      namespaceId: other.namespaceId,
+      posX: 0,
+      posY: 0,
+    });
+    const expected: { cardId: string; inventoryId: string }[] = [];
+    for (const [inventory, partitionId] of [
+      [f.inventory, f.partitionId],
+      [second, f.partitionId],
+      [third, other.partitionId],
+    ] as const) {
+      for (let slot = 0; slot < 2; slot++) {
+        const cardId = await addCard({ db: f.db, partitionId, content: "x".repeat(100) });
+        await f.db
+          .update(cardTable)
+          .set({ inventoryId: inventory.id, inventorySlot: slot * INVENTORY_COLUMNS })
+          .where(eq(cardTable.id, cardId));
+        if (slot) expected.push({ cardId, inventoryId: inventory.id });
+      }
+    }
+    const repaired = await repairInventories({ db: f.db });
+    expect(repaired.moved.map(({ cardId, inventoryId }) => ({ cardId, inventoryId }))).toEqual(
+      expected,
+    );
+    expect(await findInventoryConflicts({ db: f.db })).toEqual({
+      overlapping: [],
+      glued: [],
+      halfPlaced: [],
+    });
+    expect(await repairInventories({ db: f.db })).toEqual({ moved: [], unglued: [], cleared: [] });
+  });
+
   it("moves overlapping cards apart and ungroups stored cards, leaving nothing to find", async () => {
     const { db, inventory, tall, below, glued } = await brokenInventory();
 

@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import type { NeedsDB } from "../../database-types.js";
 import {
   cardSpan,
+  planRepair,
   overlappingCards,
   type Footprint,
   type InventoryPlacement,
@@ -12,7 +13,7 @@ import {
 import { halfPlaced, inventoryColumns, isStored } from "../card.js";
 import { unglueCardsInTx } from "../glue.js";
 import { withTx, type DB, type Tx } from "../../database.js";
-import { SPAN_TEXT, settledFootprints, writePlacements } from "./slots.js";
+import { SPAN_TEXT, writePlacements } from "./slots.js";
 
 /** What {@link repairInventories} changed. */
 export type InventoryRepair = {
@@ -46,9 +47,25 @@ export async function repairInventoriesInTx({ db: tx }: { db: Tx }): Promise<Inv
         .returning({ cardId: cardTable.id })
     ).map(({ cardId }) => cardId);
     const inventories = await tx.select({ id: inventoryTable.id }).from(inventoryTable);
+    const rows = await tx
+      .select({
+        cardId: cardTable.id,
+        inventoryId: cardTable.inventoryId,
+        slot: cardTable.inventorySlot,
+        text: SPAN_TEXT,
+      })
+      .from(cardTable)
+      .where(isStored);
+    const held = new Map<string, Footprint[]>();
+    for (const { cardId, inventoryId, slot, text } of rows) {
+      if (inventoryId === null || slot === null) continue;
+      const inventory = held.get(inventoryId) ?? [];
+      inventory.push({ cardId, slot, span: cardSpan(text) });
+      held.set(inventoryId, inventory);
+    }
     const moved: InventoryPlacement[] = [];
     for (const { id: inventoryId } of inventories) {
-      const { repaired } = await settledFootprints(tx, inventoryId);
+      const repaired = planRepair(held.get(inventoryId) ?? []);
       if (repaired.length > 0) await writePlacements(tx, inventoryId, repaired);
       moved.push(...repaired.map((p) => ({ ...p, inventoryId })));
     }

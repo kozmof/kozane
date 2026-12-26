@@ -42,6 +42,7 @@ export async function publishRecoveryImage(
   checkpointHash: string,
   input: AssetManifestEntry,
   requireReservation: () => Promise<void>,
+  preparedSource?: Uint8Array,
 ) {
   const value = parseAssetManifest({ version: 1, entries: [input] }).entries[0];
   if (!/^[a-f0-9]{64}$/.test(checkpointHash))
@@ -76,7 +77,9 @@ export async function publishRecoveryImage(
     await requireReservation();
     return Object.freeze({ changed: false, path: join(archive, name) });
   }
-  const bytes = await sourceBytes(sourceRoot, value);
+  // Prepared bytes are only a read-ahead optimization. The temporary and published
+  // files still pass the same exact content and identity checks below.
+  const bytes = preparedSource ?? (await sourceBytes(sourceRoot, value));
   const handle = await fs.open(
     temporary,
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0),

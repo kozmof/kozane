@@ -151,6 +151,51 @@ it("validates an explicitly empty shared projection without installing local att
   await f.unchanged();
 });
 
+it("round-trips multi-batch restoration with adjacent REAL bits, unsafe integers and Unicode", async () => {
+  const f = await fixture();
+  const template = f.projection.tables
+    .find((table) => table.name === "card")!
+    .rows.find((row) => row.id[1] === "canvas")!;
+  const input: SharedRecoveryProjection = {
+    ...f.projection,
+    tables: f.projection.tables.map((table) =>
+      table.name !== "card"
+        ? table
+        : {
+            ...table,
+            rows: [
+              ...table.rows,
+              ...Array.from(
+                { length: 401 },
+                (_, n): TaggedRow => ({
+                  ...template,
+                  id: ["text", `batch-${n}`],
+                  content: ["text", `\ufeff${n}\0🪁`],
+                  pos_x: ["integer", "9007199254740993"],
+                  width: ["real", "3ff8000000000001"],
+                }),
+              ),
+            ],
+          },
+    ),
+  };
+  expect(await f.validate(input)).toEqual(parseSharedRecoveryProjection(input));
+  await f.unchanged();
+  const invalid = {
+    ...input,
+    tables: input.tables.map((table) => ({
+      ...table,
+      rows: table.rows.map((row) =>
+        table.name === "card" && row.id?.[1] === "batch-400"
+          ? { ...row, layer_id: ["text", "missing"] }
+          : row,
+      ),
+    })),
+  };
+  await expect(f.validate(invalid)).rejects.toThrow();
+  await f.unchanged();
+});
+
 it("preserves BLOB cells and the minimum signed 64-bit integer without driver coercion", async () => {
   const f = await fixture();
   const input = changed(f.projection, "card", "canvas", {

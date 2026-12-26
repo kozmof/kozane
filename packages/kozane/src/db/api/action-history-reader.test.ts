@@ -19,6 +19,7 @@ import {
   type ActionHistoryOriginExpectation,
 } from "../../../../core/src/actions/history-reader.js";
 import type { ActionGroupResult } from "../../../../core/src/actions/execution.js";
+import { readActionHistoryReceipt } from "../../../../core/src/actions/history-writer.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
 import { createRowProjection } from "../../../../core/src/actions/projection.js";
 import { sharedRecoveryPlan } from "../../../../core/src/actions/shared-recovery.js";
@@ -446,6 +447,29 @@ async function corrupt(tx: Tx, table: string, statement: ReturnType<typeof sql>)
   await tx.run(statement);
   for (const guard of guards) await tx.run(sql.raw(String(guard[1])));
 }
+it("reuses pure receipt encoding while observing changed and restored history bytes in one transaction", async () => {
+  const f = await fixture(),
+    original = await f.run();
+  await withTx(f.db, async (tx) => {
+    const input = (
+      await tx.values(sql`SELECT input FROM action WHERE id=${original.invocation.id}`)
+    )[0][0];
+    const before = await readActionHistoryReceipt(tx);
+    expect(await readActionHistoryReceipt(tx)).toEqual(before);
+    await corrupt(
+      tx,
+      "action",
+      sql`UPDATE action SET input='{"changed":true}' WHERE id=${original.invocation.id}`,
+    );
+    expect((await readActionHistoryReceipt(tx)).action).not.toEqual(before.action);
+    await corrupt(
+      tx,
+      "action",
+      sql`UPDATE action SET input=${String(input)} WHERE id=${original.invocation.id}`,
+    );
+    expect(await readActionHistoryReceipt(tx)).toEqual(before);
+  });
+});
 it.each([
   [
     "binding",

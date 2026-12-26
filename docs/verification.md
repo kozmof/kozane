@@ -65,6 +65,8 @@ more total CI minutes.
 The [action history performance report](action-history-performance.md) records
 local production-code measurements and a repeatable benchmark. Those operation
 timings do not establish the complete CI runtime.
+The [production operation report](production-operations-performance.md) adds
+receipt, restoration, inventory-repair and image-publication measurements.
 
 The recovery-staging gate has six independently scheduled suites containing the
 same 84 cases. Each case receives fresh databases, files and a copy of canonical

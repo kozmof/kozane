@@ -9,7 +9,11 @@ import {
   taggedRowsEqual,
   type StorageValue,
 } from "../../../core/src/actions/row-codec.js";
-import { decodeCapturedRow } from "../../../core/src/actions/sql-codec.js";
+import {
+  decodeCapturedRow,
+  installationInsertBatches,
+} from "../../../core/src/actions/sql-codec.js";
+import { STATEMENT_PARAMS_MAX } from "../../../core/src/constants/limits.js";
 
 it.each([-(1n << 63n), (1n << 63n) - 1n, -9007199254740993n, 9007199254740993n, 0n])(
   "preserves INTEGER %s through JSON without a number conversion",
@@ -176,4 +180,41 @@ it("preserves a captured BOM, embedded NUL and combining characters through UTF-
   expect(decodeCapturedRow('{"content":["text-utf8","efbbbf6500cc81"]}')).toEqual({
     content: ["text", "\ufeffe\0\u0301"],
   });
+});
+
+it("bounds installation batches by real-cell bindings and preserves reordered row columns", () => {
+  const rows = Array.from({ length: 401 }, (_, n) =>
+    parseTaggedRow(
+      Object.fromEntries([
+        ["id", ["text", `row-${n}`]],
+        ...Array.from({ length: 10 }, (_, column) => [
+          `value_${column}`,
+          ["real", "3ff8000000000001"],
+        ]),
+      ]),
+    ),
+  );
+  const batches = [...installationInsertBatches("rows", rows)];
+  expect(batches.length).toBeGreaterThan(6);
+  for (const batch of batches) {
+    expect(batch.args.length).toBeLessThanOrEqual(STATEMENT_PARAMS_MAX);
+    expect(batch.sql.split("?").length - 1).toBe(batch.args.length);
+  }
+  expect(
+    batches.flatMap((batch) =>
+      batch.args.filter((value) => typeof value === "string" && value.startsWith("row-")),
+    ),
+  ).toEqual(rows.map((_, n) => `row-${n}`));
+  expect(
+    [
+      ...installationInsertBatches("rows", [
+        { id: ["text", "a"], value: ["blob", "00ff"] },
+        { value: ["integer", "9007199254740993"], id: ["text", "b"] },
+      ]),
+    ][0].args,
+  ).toEqual(["a", new Uint8Array([0, 255]), "b", "9007199254740993"]);
+  expect([...installationInsertBatches("rows", [])]).toEqual([]);
+  expect(() => [
+    ...installationInsertBatches("rows", [{ id: ["text", "a"] }, { other: ["text", "b"] }]),
+  ]).toThrow("identical columns");
 });

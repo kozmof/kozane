@@ -23,6 +23,7 @@ import {
 import { runActionGroup, type ActionFrameAccess } from "../../../../core/src/actions/execution.js";
 import { defineActionRegistry } from "../../../../core/src/actions/registry.js";
 import { createActionBindings } from "../../../../core/src/actions/bindings.js";
+import { workspaceCaptureAuthorityReceipt } from "../../../../core/src/actions/workspace-materialization.js";
 import { withActionRecordingTransaction } from "../../../../core/src/actions/replay.js";
 import { sharedRecoveryPlan } from "../../../../core/src/actions/shared-recovery.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
@@ -144,6 +145,35 @@ async function fixture() {
       runActionGroup({ db, ...options(label, configuration) }),
   };
 }
+
+it("preserves exact workspace receipts when adapter index values are big integers", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.run("big-integer-receipt");
+  await withReadTx(f.db, async (tx) => {
+    const expected = await workspaceCaptureAuthorityReceipt(tx);
+    expect(JSON.parse(expected)[0].length).toBeGreaterThan(0);
+    const reader = new Proxy(
+      { ...tx },
+      {
+        get(target, property) {
+          if (property === "values")
+            return async (query: Parameters<typeof tx.values>[0]) => {
+              const rows = await target.values(query);
+              return rows.map((row) =>
+                typeof row[0] === "number" && Number.isInteger(row[0])
+                  ? [BigInt(row[0]), ...Array.from(row).slice(1)]
+                  : row,
+              );
+            };
+          const value = Reflect.get(target, property, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      },
+    );
+    expect(await workspaceCaptureAuthorityReceipt(reader)).toBe(expected);
+  });
+});
 async function markers(db: DB) {
   expect(await db.values(sql`SELECT 1 FROM action_capture_scope`)).toHaveLength(0);
   expect(

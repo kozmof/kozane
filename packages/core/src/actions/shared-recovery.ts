@@ -17,7 +17,7 @@ import { parseTaggedRow, taggedRowKey, ROW_ENCODING_VERSION, type TaggedRow } fr
 import {
   captureRowSql,
   decodeCapturedRow,
-  installationInsert,
+  installationInsertBatches,
   type InstallationValue,
 } from "./sql-codec.js";
 
@@ -376,8 +376,8 @@ async function loadSharedRecoveryProjection(
   if (replace)
     for (const name of plan.deleteOrder) await tx.run(sql`DELETE FROM ${sql.identifier(name)}`);
   for (const table of plan.loadOrder)
-    for (const row of target.rows(table.name))
-      await tx.run(statement(installationInsert(table.name, row)));
+    for (const batch of installationInsertBatches(table.name, target.rows(table.name)))
+      await tx.run(statement(batch));
   for (const trigger of triggers) await tx.run(sql.raw(trigger));
   await verifySharedRecoveryProjection(tx, snapshot);
 }

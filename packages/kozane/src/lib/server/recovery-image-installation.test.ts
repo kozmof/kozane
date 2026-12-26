@@ -41,11 +41,15 @@ import {
   registeredRecoveryDestinationImageOwner,
 } from "./recovery-image-installation.js";
 import { recoveryImageTemporaryName } from "./recovery-image-files.js";
+import * as imageFiles from "./recovery-image-files.js";
 vi.mock("node:fs/promises", async (original) => ({
   ...(await original<typeof import("node:fs/promises")>()),
 }));
 vi.mock("./run-archive-asset-payload.js", async (original) => ({
   ...(await original<typeof import("./run-archive-asset-payload.js")>()),
+}));
+vi.mock("./recovery-image-files.js", async (original) => ({
+  ...(await original<typeof import("./recovery-image-files.js")>()),
 }));
 // Hook setup publishes the same complete bundle that the tests verify.
 vi.setConfig(recoveryTestTimeouts);
@@ -412,6 +416,69 @@ it("copies images for shared-only recovery without creating source paths, upload
   ).toBe(true);
   expect(snapshot.tables.find((t) => t.name === "local_asset_manifest")!.rows).toHaveLength(1);
   expect(await recovery.inspectLocalRecoveryInstallation(destination)).toBeNull();
+});
+
+it("prepares source bytes after the pin commits while allowing another destination writer", async () => {
+  await stageDestination("shared-only");
+  const second = await openDb(`file:${join(root, "destination.sqlite")}`);
+  validationDatabases.push(second);
+  const key = await destinationOwner("shared-only");
+  const read = imageFiles.readRecoveryImageBytes;
+  let checked = false;
+  const preparing = vi
+    .spyOn(imageFiles, "readRecoveryImageBytes")
+    .mockImplementation(async (...args) => {
+      if (!checked) {
+        expect((await inspectAssetManifest(second.db, key)).record.state).toBe("pending");
+        await withTx(second.db, (tx) =>
+          tx.run(sql`UPDATE local_image_upload SET state=state WHERE 0`),
+        );
+        checked = true;
+      }
+      return read(...args);
+    });
+  const result = await installRegisteredRecoveryBundleImages(imageOptions("shared-only"));
+  expect(checked).toBe(true);
+  expect(result.copied).toBe(imageCount());
+  preparing.mockClear();
+  const retry = await installRegisteredRecoveryBundleImages(imageOptions("shared-only"));
+  expect(retry.reused).toBe(imageCount());
+  expect(preparing).not.toHaveBeenCalled();
+});
+
+it("rechecks prepared bytes before publication and retains review evidence after corruption", async () => {
+  await stageDestination("shared-only");
+  const first = requiredIndex(0);
+  const read = imageFiles.readRecoveryImageBytes;
+  vi.spyOn(imageFiles, "readRecoveryImageBytes").mockImplementationOnce(async (...args) => {
+    const bytes = await read(...args);
+    bytes[0] ^= 1;
+    return bytes;
+  });
+  await expect(installRegisteredRecoveryBundleImages(imageOptions("shared-only"))).rejects.toThrow(
+    "Temporary destination image bytes changed",
+  );
+  expect(
+    (await inspectAssetManifest(destination, await destinationOwner("shared-only"))).record.state,
+  ).toBe("pending");
+  expect((await fs.lstat(temporary(first))).isFile()).toBe(true);
+  await expect(fs.lstat(target(first))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("refuses a destination owner released during source preparation before publishing files", async () => {
+  await stageDestination("shared-only");
+  const key = await destinationOwner("shared-only"),
+    read = imageFiles.readRecoveryImageBytes;
+  vi.spyOn(imageFiles, "readRecoveryImageBytes").mockImplementationOnce(async (...args) => {
+    const bytes = await read(...args);
+    await releaseAssetManifest(destination, key, "Released during preparation");
+    return bytes;
+  });
+  await expect(installRegisteredRecoveryBundleImages(imageOptions("shared-only"))).rejects.toThrow(
+    "protection was released",
+  );
+  expect(await fs.readdir(destinationRoot)).toEqual([]);
+  expect((await inspectAssetManifest(destination, key)).record.state).toBe("released");
 });
 it("reuses verified final files on explicit retry and rechecks physical bytes", async () => {
   await stageDestination();
