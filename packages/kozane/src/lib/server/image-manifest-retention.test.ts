@@ -1,3 +1,4 @@
+import { withUnrecordedImageDeletionFixture } from "../../test-utils/image-deletion-fixture.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as crypto from "node:crypto";
@@ -25,7 +26,6 @@ import {
   imageDirectory,
   collectUnusedImages,
   retryImageDeletions,
-  withImageDeletion,
   readImage,
 } from "./image-assets.js";
 import { abandonImageUpload } from "./image-upload-recovery.js";
@@ -86,7 +86,7 @@ async function uploaded(card = true) {
   };
 }
 async function removeCard(id: string) {
-  await withImageDeletion(root, db, async (tx, capture) => {
+  await withUnrecordedImageDeletionFixture(root, db, async (tx, capture) => {
     await capture({ namespaceId, cardIds: [id] });
     return removeInTx(tx, createServiceContext(), namespaceId, { cardIds: [id] });
   });
@@ -163,7 +163,7 @@ it("keeps manifest-protected temporary and published bytes after upload abandonm
 
 it("verifies readable archived bytes without copying them back to the live directory", async () => {
   const f = await uploaded();
-  // No deletion wrapper, so ordinary collection archives this unreferenced legacy image.
+  // Skip deletion queue publication so collection archives this unreferenced legacy image.
   await withTx(db, (tx) => tx.run(sql`DELETE FROM card`));
   await fs.utimes(f.file, new Date(0), new Date(0));
   await collectUnusedImages(root, db);

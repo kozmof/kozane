@@ -1,3 +1,4 @@
+import { withUnrecordedImageDeletionFixture } from "../../test-utils/image-deletion-fixture.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -12,7 +13,6 @@ import {
   imageDirectory,
   readImage,
   retryImageDeletions,
-  withImageDeletion,
   storeImage,
 } from "./image-assets.js";
 import { abandonImageUpload } from "./image-upload-recovery.js";
@@ -56,7 +56,7 @@ async function reference() {
   });
 }
 function removeCard(failCommit = false) {
-  return withImageDeletion(root, db, async (tx, capture) => {
+  return withUnrecordedImageDeletionFixture(root, db, async (tx, capture) => {
     await capture({ namespaceId, cardIds: ["card"] });
     await tx.delete(cardTable).where(eq(cardTable.id, "card"));
     if (failCommit) await tx.run(sql`INSERT INTO deferred_child VALUES('missing')`);

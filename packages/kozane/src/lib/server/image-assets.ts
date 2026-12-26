@@ -275,25 +275,6 @@ export function prepareImageDeletion(root: string | null, db: DB) {
   return Object.freeze({ capture, complete, committed });
 }
 
-/** Capture deleted references under the same writer lock as the deletion. */
-export async function withImageDeletion<T>(
-  root: string | null,
-  db: DB,
-  removeCards: (
-    tx: Tx,
-    capture: (scope: { namespaceId: string; cardIds?: unknown }) => Promise<void>,
-  ) => Promise<T>,
-): Promise<T> {
-  const deletion = prepareImageDeletion(root, db);
-  const result = await withTx(db, async (tx) => {
-    const result = await removeCards(tx, (scope) => deletion.capture(tx, scope));
-    await deletion.complete(tx);
-    return result;
-  });
-  await deletion.committed();
-  return result;
-}
-
 export async function retryImageDeletions(root: string, db: DB): Promise<void> {
   if (process.env.KOZANE_MEMORY_MODE === "1" || activeServerProcess(root)?.memory) return;
   let directories: Awaited<ReturnType<typeof imageCleanupDirectories>>;

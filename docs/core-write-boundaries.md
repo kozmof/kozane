@@ -82,7 +82,10 @@ deletion-request checks. Shared deletion records its local completion before
 publication and performs cleanup after commit. Do not move filesystem work into
 serialized action inputs or repeat file operations during shared replay.
 
-This batch removes only the `composeWrite` export. Existing transaction-bound
-record and service exports, the legacy test deletion wrapper and standalone
-inventory repair remain tracked under
+The unused server `withImageDeletion` wrapper is also removed. Managed deletion
+continues through captured card and namespace actions. Keep reference capture
+and local completion in the owning transaction, then run cleanup after commit.
+
+Existing transaction-bound record and service exports and standalone inventory
+repair remain tracked under
 [CL-03](action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths).

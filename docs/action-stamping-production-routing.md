@@ -71,9 +71,11 @@ runs the migrated CLI composition suites and their callback-free replay checks.
 
 `composeWrite` is removed from the public database entry. Image maintenance uses
 `withTx` for local protection and shared-reference reads while retaining the same
-writer locks. Its legacy deletion callback has no application callers and
-remains a separate CL-03 removal. Shared deletion commands use the recorded
-deletion helper and its owned local completion callbacks. See the
+writer locks. The unused `withImageDeletion` callback wrapper is also removed.
+Shared deletion commands use the recorded deletion helper and its owned local
+completion callbacks. Low-level filesystem fault fixtures live under `test-utils`
+and refuse managed, recorded and recovery databases. They are not shipped with
+the CLI. See the
 [write boundary migration guide](core-write-boundaries.md) for compositions and
 caller-owned recording sessions.
 

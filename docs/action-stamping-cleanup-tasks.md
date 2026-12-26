@@ -1095,9 +1095,9 @@ open until that final CI evidence is recorded.
       in release notes. List affected exports and give migration guidance to the
       supported action boundary while preserving caller-owned transaction needs.
       The application legacy JSON replacement helper is removed by the final CL-02
-      batch above. The first CL-03 batch below removes `composeWrite`. Remaining
-      exported transaction bypasses, the legacy image deletion wrapper and inventory
-      repair consolidation stay open. Extend the release guidance as more APIs are removed.
+      batch above. The CL-03 batches below remove `composeWrite` and the legacy
+      image deletion wrapper. Exported transaction bypasses and inventory repair
+      consolidation stay open. Extend the release guidance as more APIs are removed.
 
   The first batch removes `composeWrite` from the public core database entry.
   Image collection and deletion retries use explicit local `withTx` boundaries
@@ -1130,6 +1130,36 @@ open until that final CI evidence is recorded.
   corpus cohorts and fixed capture inventories are unchanged. CL-03 remains open
   for the other removals. Browser runtime checks and full CI remain required by
   CL-09 after cleanup implementation is complete.
+
+  The second batch removes the unused `withImageDeletion` callback wrapper from
+  shipping server code. Managed card and namespace deletion keep their captured
+  host boundary, owned reference capture, queue publication and post-commit
+  cleanup. Low-level filesystem fault checks now use the production deletion
+  phases through an isolated fixture under `test-utils`. That fixture refuses
+  bound hosts, managed file bindings, enrollment, recorded history and recovery
+  authority before invoking its callback. It rechecks admission before queue
+  publication and commit. It is not part of the CLI output.
+
+  [Fixture admission checks](../packages/kozane/src/lib/server/image-deletion-fixture.test.ts)
+  verify unchanged SQL and files after refusal and rollback after a host appears
+  during a fixture callback. The existing image asset, cleanup, retention and
+  process-interruption checks retain their physical byte and identity checks.
+  The [release note](../.changeset/remove-legacy-image-deletion.md) records the
+  server cleanup. Fixed capture inventories, migrations and compatibility corpus
+  cohorts remain unchanged.
+
+  Validation passed with 132 source checks across seven suites and 34 focused
+  Node WASM checks across two suites. An additional native selection passed all
+  ten [deletion interruption boundaries](../packages/kozane/src/lib/server/image-crash.test.ts)
+  and one [captured host deletion case](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts),
+  leaving 105 other tests outside that selection. The
+  [CLI namespace image suite](../packages/kozane/src/cli/lib/namespace-delete-images.test.ts)
+  retains captured cascades, queue failure, replay and memory-mode coverage.
+  Type checking, lint and CLI compilation passed. CLI output excludes both the
+  fixture and the removed wrapper. Formatting and all 333 local documentation
+  links and anchors passed. Exported transaction bypasses and standalone repair
+  consolidation remain open under CL-03. Browser runtime checks and full CI remain
+  required by CL-09 after cleanup implementation is complete.
 
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
       remove `test-utils/action-capture.ts`, `action-epochs.ts` and

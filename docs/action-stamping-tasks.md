@@ -68,6 +68,9 @@ Shared service composition checks use registered captured children. Local image
 maintenance keeps explicit transaction ownership. The
 [migration guide](core-write-boundaries.md) preserves caller-owned recording
 sessions and identifies the remaining exports and repair consolidation.
+The second CL-03 batch removes the unused server image deletion wrapper.
+Filesystem fault fixtures refuse managed and recorded databases. Captured
+deletion keeps queue publication in the transaction and cleanup after commit.
 Other CL-03 work remains open.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.

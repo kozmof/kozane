@@ -1645,8 +1645,9 @@ The command supplies owned `before` and `complete` host callbacks from
 the same write transaction. Completion queues requests for removed references
 before capture publication. After commit, cleanup checks remaining references,
 upload pins and retained manifests before removing live or archived bytes.
-Legacy `withImageDeletion` callers share this image workflow. Memory workspaces
-skip filesystem cleanup.
+The unused `withImageDeletion` wrapper is removed. Shared writes use the captured
+deletion boundary and its owned local callbacks. Memory workspaces skip
+filesystem cleanup.
 
 SQL, callback, queue publication, capture and commit failures roll back shared
 deletion. A failed capture or commit can leave a pending filesystem request.

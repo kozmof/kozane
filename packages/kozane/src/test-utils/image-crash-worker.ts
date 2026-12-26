@@ -110,8 +110,9 @@ Object.assign(fs.promises, {
 // Update both named and namespace imports before loading the application modules.
 syncBuiltinESMExports();
 
-const { storeImage, collectUnusedImages, retryImageDeletions, withImageDeletion } =
+const { storeImage, collectUnusedImages, retryImageDeletions } =
   await import("../lib/server/image-assets.js");
+const { withUnrecordedImageDeletionFixture } = await import("./image-deletion-fixture.js");
 const { recoverImageUpload } = await import("../lib/server/image-upload-recovery.js");
 const cards = await import("../services/cards.js");
 const { createServiceContext } = await import("../services/context.js");
@@ -181,7 +182,7 @@ try {
   } else if (operation === "delete") {
     const [namespace] = await db.select().from(schema.namespaceTable);
     const [card] = await db.select().from(schema.cardTable);
-    await withImageDeletion(root, db, async (tx, capture) => {
+    await withUnrecordedImageDeletionFixture(root, db, async (tx, capture) => {
       await capture({ namespaceId: namespace.id, cardIds: [card.id] });
       await tx.delete(schema.cardTable).where(eq(schema.cardTable.id, card.id));
     });

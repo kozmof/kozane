@@ -27,6 +27,7 @@ Change log:
 - 2026-12-21 Completed CL-02 implementation and focused checks. Removed managed recording options and execution fallbacks, including the legacy application JSON replacement helper required by CL-03. Full CI remains in CL-09
 - 2026-12-21 Recorded the user-confirmed full CI pass after `6aaf17f5` in 35m 48s, covering CL-01, CL-02, CI fixes and the selected performance changes. Remaining cleanup and the 15-minute CI target stay open
 - 2026-12-26 Resumed CL-03 after measured performance work. Removed the public `composeWrite` alias, moved service composition checks to production capture and added migration guidance for shared writes and caller-owned recording sessions. Other CL-03 removals remain open
+- 2026-12-26 Removed the unused server image deletion wrapper. Isolated filesystem fault fixtures refuse managed and recorded databases. Captured production deletion keeps its existing transaction and cleanup boundaries
 
 ## 1. Assumptions
 
@@ -60,8 +61,8 @@ Total: 27 done, 2 open (PR-02, PR-03).
 
 Cleanup status: CL-01 and CL-02 implementation and focused checks are complete.
 CL-03 through CL-09 remain open. CL-03's legacy JSON helper and public
-`composeWrite` alias removals are complete. Continue with the remaining
-transaction-bound exports, legacy image deletion wrapper and repair consolidation in the
+`composeWrite` alias removals are complete. The legacy image deletion wrapper is
+also removed. Continue with the remaining transaction-bound exports and repair consolidation in the
 [cleanup checklist](action-stamping-cleanup-tasks.md). All CI checks passed after
 `6aaf17f5` in 35m 48s, as confirmed by the user. CL-09 remains open for final
 verification after the remaining cleanup.
@@ -206,7 +207,7 @@ Done in P5-05 (`d667b06b`). All tasks and verification for phases 1–5 have pas
 Guards are now mandatory, so remove these before opening the PR, following the plan in section 9.
 
 - Opt-in branches: optional arguments such as `recording?` in the HTTP and CLI wrappers, and paths that do not record. Keep the explicit `@kozane/core/actions` boundary published for portable embeddings that supply their own capture and recovery host (`docs/action-execution-scopes.md`)
-- Write entry points that bypass actions. The first CL-03 batch removes `composeWrite` and replaces image maintenance uses with explicit local transactions. Exported `*InTx` bypasses and the legacy image deletion wrapper still require cleanup
+- Write entry points that bypass actions. CL-03 removes `composeWrite`, replaces image maintenance uses with explicit local transactions and removes the unused image deletion wrapper. Exported `*InTx` bypasses still require cleanup
 - Record removal of published exports as an `@kozane/core` breaking change in release notes. Existing exports include `records.cardUpdate.updateCardInTx` through `@kozane/core/database`. List each removed export and document how callers migrate to the supported action boundary while preserving caller-owned transaction needs.
 - Test-only prototypes: `test-utils/action-capture.ts`, `action-epochs.ts` and `action-initialization.ts` (after moving the 108 test files that use them to the production implementation)
 - Merge duplicate implementations:
