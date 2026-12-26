@@ -4,7 +4,7 @@ import {
   type ProjectionEffect,
   type ProjectionRow,
 } from "../../../core/src/actions/projection.js";
-import type { TaggedRow } from "../../../core/src/actions/row-codec.js";
+import { parseTaggedRow, type TaggedRow } from "../../../core/src/actions/row-codec.js";
 
 const schema = [{ name: "card", columns: ["id", "value"], primaryKey: ["id"] }];
 const key: TaggedRow = { id: ["text", "a"] };
@@ -135,4 +135,29 @@ it("copies baseline rows and rejects unsupported schemas and duplicate keys", ()
   ).toThrow("Invalid projection schema");
   expect(() => baseline.rows("unknown")).toThrow("Unknown projection table");
   expect(Object.isFrozen(baseline.rows("card"))).toBe(true);
+});
+
+it("checks table coverage and complete keys even for codec-owned row images", () => {
+  const owned = parseTaggedRow(image("0"));
+  const baseline = createRowProjection(schema, [{ table: "card", row: owned }]);
+  expect(() =>
+    createRowProjection(schema, [{ table: "card", row: parseTaggedRow({ id: owned.id }) }]),
+  ).toThrow("Incomplete row image");
+  expect(() =>
+    baseline.apply([
+      {
+        ...update(0, "0", "1"),
+        key: parseTaggedRow({ id: owned.id, value: owned.value }),
+      },
+    ]),
+  ).toThrow("Incomplete effect key");
+  expect(() =>
+    baseline.apply([
+      {
+        ...update(0, "0", "1"),
+        before: parseTaggedRow(image("2")),
+      },
+    ]),
+  ).toThrow("Before image mismatch");
+  expect(baseline.rows("card")).toEqual([image("0")]);
 });

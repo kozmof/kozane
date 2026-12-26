@@ -30,6 +30,10 @@ const hex = (bytes: Uint8Array) =>
 const unhex = (value: string) =>
   Uint8Array.from(value.match(/../g) ?? [], (byte) => Number.parseInt(byte, 16));
 
+// Only this module's deeply frozen outputs are reusable. Caller-owned objects,
+// including frozen ones and proxies around owned values, still pass every check.
+const ownedRows = new WeakSet<TaggedRow>();
+
 /** Validate canonical tuples from JSON transport. Return an immutable copy. */
 export function parseTaggedValue(input: unknown): TaggedValue {
   if (!Array.isArray(input)) throw new RowEncodingError("Row value must be a tagged tuple");
@@ -126,9 +130,12 @@ export function decodeStorageValue(input: unknown): StorageValue {
   }
 }
 
+/** Own caller rows and reuse only this module's deeply immutable row outputs. */
 export function parseTaggedRow(input: unknown, encodingVersion = ROW_ENCODING_VERSION): TaggedRow {
   if (encodingVersion !== ROW_ENCODING_VERSION)
     throw new RowEncodingError(`Unsupported row encoding: ${encodingVersion}`);
+  if (input !== null && typeof input === "object" && ownedRows.has(input as TaggedRow))
+    return input as TaggedRow;
   if (
     input === null ||
     typeof input !== "object" ||
@@ -150,7 +157,9 @@ export function parseTaggedRow(input: unknown, encodingVersion = ROW_ENCODING_VE
       throw error;
     }
   }
-  return Object.freeze(Object.fromEntries(columns));
+  const owned = Object.freeze(Object.fromEntries(columns));
+  ownedRows.add(owned);
+  return owned;
 }
 
 /** Property order is irrelevant. Storage classes and the complete REAL bit pattern must match. */

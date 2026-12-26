@@ -36,9 +36,11 @@ const sizes = (process.env.KOZANE_BENCHMARK_ROOTS ?? "10,100")
   .map(Number)
   .sort((a, b) => a - b);
 const workspaceRootLimit = Number(process.env.KOZANE_BENCHMARK_WORKSPACE_ROOT_LIMIT ?? 10);
+const extraNamespaces = Number(process.env.KOZANE_BENCHMARK_EXTRA_NAMESPACES ?? 0);
 assert.ok(Number.isSafeInteger(samples) && samples > 0);
 assert.ok(sizes.length && sizes.every((size) => Number.isSafeInteger(size) && size > 0));
 assert.ok(Number.isSafeInteger(workspaceRootLimit) && workspaceRootLimit >= 0);
+assert.ok(Number.isSafeInteger(extraNamespaces) && extraNamespaces >= 0);
 
 type Captured =
   | Awaited<ReturnType<typeof captureActionWorkspaceCheckpoint>>
@@ -84,12 +86,17 @@ it("measures complete checkpoint and archive capture without changing source sta
       edit: {
         eligibility: "syncable",
         prepare: (input) => input as { name: string },
-        replay: ({ name }, { context }) =>
-          context.db.run(
+        replay: async ({ name }, { context }) => {
+          await context.db.run(
             name === "Name 1"
               ? sql`INSERT INTO namespace(id,name) VALUES('benchmark',${name})`
               : sql`UPDATE namespace SET name=${name} WHERE id='benchmark'`,
-          ),
+          );
+          if (name === "Name 1" && extraNamespaces)
+            await context.db.run(sql`WITH RECURSIVE ids(n) AS (
+              SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<${extraNamespaces}
+            ) INSERT INTO namespace(id,name) SELECT 'retained-'||n,'Retained '||n FROM ids`);
+        },
       },
     },
   });
@@ -159,7 +166,7 @@ it("measures complete checkpoint and archive capture without changing source sta
         rootId: `root-${n}`,
         source: "origin",
         baseline,
-        effectCount: 1,
+        effectCount: 1 + (n === 1 ? extraNamespaces : 0),
         executionCount: 1,
       });
     }
@@ -247,6 +254,7 @@ it("measures complete checkpoint and archive capture without changing source sta
           platform: process.platform,
           samples,
           workspaceRootLimit,
+          extraNamespaces,
           metadataClockMs: 1700000000000,
           results,
         },

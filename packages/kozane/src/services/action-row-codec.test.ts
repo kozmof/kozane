@@ -167,6 +167,63 @@ it("refuses tuple accessors and extra tuple properties without invoking them", (
   );
 });
 
+it("reuses only owned deeply frozen rows and still checks the requested encoding", () => {
+  const source = { id: ["text", "a"], value: ["integer", "9007199254740993"] };
+  const owned = parseTaggedRow(source);
+  expect(owned).not.toBe(source);
+  expect(Object.isFrozen(owned)).toBe(true);
+  expect(Object.values(owned).every(Object.isFrozen)).toBe(true);
+  expect(parseTaggedRow(owned)).toBe(owned);
+  expect(() => parseTaggedRow(owned, 2)).toThrow("Unsupported row encoding: 2");
+  expect(Reflect.set(owned, "id", ["text", "other"])).toBe(false);
+  expect(Reflect.set(owned.value, "1", "1")).toBe(false);
+  expect(() => Object.setPrototypeOf(owned, null)).toThrow(TypeError);
+  source.id[1] = "changed";
+  source.value[1] = "0";
+  expect(owned.id).toEqual(["text", "a"]);
+  expect(parseTaggedRow(source).id).toEqual(["text", "changed"]);
+  // Tuple parsing retains its independent copy contract.
+  expect(parseTaggedValue(owned.value)).not.toBe(owned.value);
+});
+
+it("revalidates frozen caller rows, shallow frozen cells and proxies around owned rows", () => {
+  const cells = ["integer", "1"];
+  const shallow = Object.freeze({ id: cells });
+  const first = parseTaggedRow(shallow);
+  expect(first).not.toBe(shallow);
+  cells[1] = "2";
+  expect(first.id).toEqual(["integer", "1"]);
+  expect(parseTaggedRow(shallow).id).toEqual(["integer", "2"]);
+  cells[1] = "01";
+  expect(() => parseTaggedRow(shallow)).toThrow("Invalid canonical integer");
+  const malformed = Object.freeze({ id: Object.freeze(["integer", "01"]) });
+  expect(() => parseTaggedRow(malformed)).toThrow("Invalid canonical integer");
+  let observations = 0;
+  const wrapped = new Proxy(first, {
+    ownKeys(target) {
+      observations++;
+      return Reflect.ownKeys(target);
+    },
+  });
+  expect(parseTaggedRow(wrapped)).toEqual(first);
+  expect(parseTaggedRow(wrapped)).not.toBe(first);
+  expect(observations).toBe(2);
+});
+
+it("refuses frozen caller accessors without invoking them after owned rows were reused", () => {
+  const owned = parseTaggedRow({ id: ["text", "a"] });
+  expect(parseTaggedRow(owned)).toBe(owned);
+  let called = false;
+  const accessor = Object.freeze({
+    get id() {
+      called = true;
+      return owned.id;
+    },
+  });
+  expect(() => parseTaggedRow(accessor)).toThrow("Row columns must be enumerable values");
+  expect(called).toBe(false);
+});
+
 it.each(["80", "c080", "eda080", "f4908080", "e282", "ff"])(
   "refuses captured UTF-8 bytes %s instead of replacing or normalizing them",
   (bytes) => {

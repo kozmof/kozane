@@ -79,6 +79,8 @@ The [workspace archive report](workspace-archive-performance.md) measures durabl
 run-context reconstruction and its remaining scaling costs.
 The [selection batch report](workspace-selection-batch-performance.md) measures
 shared reads across prior selections while retaining per-selection reconstruction.
+The [owned row report](owned-row-performance.md) measures repeated row parsing,
+fresh-input overhead and wider workspace capture.
 
 The recovery-staging gate has six independently scheduled suites containing the
 same 84 cases. Each case receives fresh databases, files and a copy of canonical
