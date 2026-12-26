@@ -1161,6 +1161,39 @@ open until that final CI evidence is recorded.
   consolidation remain open under CL-03. Browser runtime checks and full CI remain
   required by CL-09 after cleanup implementation is complete.
 
+  The third batch removes `inventories.repair` and `inventories.repairInTx` from
+  `@kozane/core/services` and removes their application aliases. The registered
+  `system.repair` handler calls the shared repair kernel directly. Action and
+  kernel admission remain in place. Action admission runs before input validation,
+  and the kernel checks ownership even for no-effect repairs. Failures still latch.
+
+  The repair algorithm, recorded envelope, registry versions and timestamp behavior
+  are unchanged.
+
+  [Enrollment checks](../packages/kozane/src/db/api/action-workspace-enrollment.test.ts)
+  now exercise the internal requested-repair handler for captured, nested,
+  uncaptured, transition-blocked and historical-schema calls. The
+  [managed import suite](../packages/kozane/src/cli/enrolled-import.e2e.test.ts)
+  injects repair failure at the action handler and keeps staging, shared rows,
+  image ownership and history rollback checks. The
+  [release note](../.changeset/remove-inventory-repair-services.md) and
+  [migration guide](core-write-boundaries.md#request-inventory-repair-through-an-action)
+  list both removed exports and retain caller-owned recording sessions. Packed
+  runtime and declaration checks refuse both methods.
+
+  Validation passed with 275 source checks across six suites and 216 Node WASM
+  checks across three repair and enrollment suites. Native source checks include
+  managed import rollback, supplied and discovered image ownership, and
+  caller-owned recording sessions. Packed core runtime, declarations, native and
+  WASM consumers, browser exports and the unchanged compatibility corpus passed.
+  Both same-ID view outcomes and all 336 earlier-ID envelope outcomes passed.
+  Type checking, lint, CLI compilation and Node/core integration checks passed.
+  Formatting and all 321 local documentation links and anchors passed. Migrations,
+  registry versions, corpus cohorts and fixed capture inventories are unchanged.
+  The standalone Node repair runner and remaining record-level and service
+  transaction exports still require consolidation. CL-03 stays open. Browser
+  runtime checks and full CI remain required by CL-09 after cleanup implementation.
+
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
       remove `test-utils/action-capture.ts`, `action-epochs.ts` and
       `action-initialization.ts`. The plan currently identifies 108 affected test

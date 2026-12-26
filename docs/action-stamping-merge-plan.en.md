@@ -28,6 +28,7 @@ Change log:
 - 2026-12-21 Recorded the user-confirmed full CI pass after `6aaf17f5` in 35m 48s, covering CL-01, CL-02, CI fixes and the selected performance changes. Remaining cleanup and the 15-minute CI target stay open
 - 2026-12-26 Resumed CL-03 after measured performance work. Removed the public `composeWrite` alias, moved service composition checks to production capture and added migration guidance for shared writes and caller-owned recording sessions. Other CL-03 removals remain open
 - 2026-12-26 Removed the unused server image deletion wrapper. Isolated filesystem fault fixtures refuse managed and recorded databases. Captured production deletion keeps its existing transaction and cleanup boundaries
+- 2026-12-26 Removed the public inventory repair service wrappers and their application aliases. The requested repair action calls the shared kernel directly. Standalone Node runner consolidation and other transaction-bound exports remain open
 
 ## 1. Assumptions
 
@@ -66,6 +67,10 @@ also removed. Continue with the remaining transaction-bound exports and repair c
 [cleanup checklist](action-stamping-cleanup-tasks.md). All CI checks passed after
 `6aaf17f5` in 35m 48s, as confirmed by the user. CL-09 remains open for final
 verification after the remaining cleanup.
+
+Inventory repair service wrappers are removed. Portable integrations dispatch
+`system.repair` through the captured registry. CL-03 still tracks the standalone
+Node runner and other transaction-bound exports.
 
 - Guards became mandatory in P5-05.
 - Completed 12/12–12/13:

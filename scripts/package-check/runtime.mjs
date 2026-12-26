@@ -31,7 +31,7 @@ export async function checkCoreRuntime({
     [
       "--input-type=module",
       "--eval",
-      'import assert from "node:assert/strict"; import * as database from "@kozane/core/database"; assert.equal(Object.hasOwn(database, "composeWrite"), false);',
+      'import assert from "node:assert/strict"; import * as database from "@kozane/core/database"; import { inventories } from "@kozane/core/services"; assert.equal(Object.hasOwn(database, "composeWrite"), false); for (const name of ["repair", "repairInTx"]) assert.equal(Object.hasOwn(inventories, name), false);',
     ],
     temporary,
   );

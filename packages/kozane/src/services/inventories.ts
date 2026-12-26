@@ -83,8 +83,6 @@ export async function take(
     })()
   ).result;
 }
-export const repairInTx: typeof service.repairInTx = service.repairInTx;
-export const repair: typeof service.repair = service.repair;
 export type InventoryCreateInput = service.InventoryCreateInput;
 export type InventoryUpdateInput = service.InventoryUpdateInput;
 export type InventoryStowInput = service.InventoryStowInput;

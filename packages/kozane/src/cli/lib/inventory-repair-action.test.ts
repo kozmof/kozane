@@ -15,7 +15,6 @@ import {
   type DatabaseHandle,
 } from "@kozane/core/database";
 import { migrations } from "@kozane/core/migrations";
-import { inventories } from "@kozane/core/services";
 import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
@@ -97,7 +96,7 @@ async function fixture(captured = true, mode: "dirty" | "consistent" | "empty" |
     await db.run(
       sql`INSERT INTO glue_rel VALUES('broken','c'),('broken','d'),('keep','retained'),('keep','other-canvas')`,
     );
-    if (mode === "consistent") await inventories.repair(db, value);
+    if (mode === "consistent") await records.inventory.repairInventories({ db });
   }
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('attached','local/attached','workspace_relative',9007199254740993),('absent','local/keep','workspace_relative',9223372036854775807)`,

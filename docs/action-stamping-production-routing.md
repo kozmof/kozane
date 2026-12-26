@@ -43,6 +43,12 @@ Managed JSON imports require both the workspace file binding and its capture hos
 They preserve destination-local rows and never fall back to local replacement.
 Normal service openers establish enrollment before admitting imports.
 
+Inventory repair service wrappers are removed. Registered `system.repair`
+dispatch calls the shared repair kernel directly while retaining action-frame
+admission and failure latching. Managed CLI repair and import-requested repair
+use that same handler. Standalone Node runner consolidation remains tracked
+under CL-03.
+
 The legacy application JSON replacement helper was removed in CL-02. Conversion
 fixtures use test-only setup that refuses managed connections and enrolled
 databases. Remaining write-entry cleanup is tracked under

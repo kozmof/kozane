@@ -53,7 +53,7 @@ import {
 import { createServiceContext, withTx, withReadTx, records, type DB } from "@kozane/core/database";
 // @ts-expect-error composeWrite was removed. Captured writes use the actions entry.
 import { composeWrite } from "@kozane/core/database";
-import { cards, namespaces, taskspaces } from "@kozane/core/services";
+import { cards, namespaces, taskspaces, inventories } from "@kozane/core/services";
 import {
   createActionBindings,
   createActionHistoryCaptureHooks,
@@ -340,6 +340,10 @@ import {
   type MigrationRecord,
 } from "@kozane/core/migrations";
 void composeWrite;
+// @ts-expect-error Standalone service repair was removed. Dispatch system.repair.
+void inventories.repair;
+// @ts-expect-error Transaction-bound service repair was removed. Use a recording session.
+void inventories.repairInTx;
 declare const db: DB;
 declare const retainedAssetLocalSnapshot: LocalRecoverySnapshot;
 declare const retainedAssetCurrentPayload: RecoveryAssetPayload;

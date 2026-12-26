@@ -7,6 +7,7 @@ to the work that must commit together.
 | Work                                                         | Supported boundary                                                                 |
 | ------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
 | Shared resource writes with reference resolution             | `composeActionsV8` with a service registry, registered readers and trusted capture |
+| Explicit inventory repair                                    | Dispatch `system.repair` through the captured service registry                     |
 | Sequential recorded roots with caller-owned host bookkeeping | `withActionRecordingTransaction` and `session.record`                              |
 | Device-local metadata or adapter transaction work            | `withTx`                                                                           |
 | Consistent reads                                             | `withReadTx`                                                                       |
@@ -46,6 +47,30 @@ See [action composition](action-composition.md) for reader registration, finaliz
 inputs, failure handling and replay. Managed CLI and HTTP callers use their
 existing captured host adapters. Portable integrations supply their own trusted
 capture and recovery host.
+
+## Request inventory repair through an action
+
+`inventories.repair` and `inventories.repairInTx` are removed from
+`@kozane/core/services`. Request a workspace-wide repair through `system.repair`
+with the exact target body. Inside a captured composition, dispatch it as a child.
+
+```ts
+await actions.dispatch(["repair"], "system.repair", {
+  args: {},
+  body: { target: "inventories" },
+});
+```
+
+Managed CLI repair already uses this action through its enrolled host. Imports
+can dispatch repair in the same composition as shared replacement. Repair keeps
+card timestamps and uses no entity ID or clock bindings. A no-op still records
+the requested repair. Exact restoration continues to preserve existing rows
+without invoking repair.
+
+For a caller-owned outer transaction, record a `system.repair` root with
+`session.record`, its matching registry contract version, fresh bindings and
+trusted capture hooks. Use the same envelope shown above. Local host bookkeeping
+and repair history commit together through the recording session below.
 
 ## Keep a caller-owned outer commit
 

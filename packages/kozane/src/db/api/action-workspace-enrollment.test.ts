@@ -31,7 +31,7 @@ import { applyMigrations } from "../../../../core/src/migrations/apply.js";
 import { INVENTORY_COLUMNS } from "../../../../core/src/constants/inventory.js";
 import { findInventoryConflicts } from "../../../../core/src/api/inventory.js";
 import { createServiceContext } from "../../../../core/src/services/context.js";
-import { repairInTx } from "../../../../core/src/services/inventories.js";
+import { runRequestedRepairInTx } from "../../../../core/src/actions/repair.js";
 import { createInTx as createLayerInTx } from "../../../../core/src/services/layers.js";
 import { updateTaskspaceLocationInTx } from "../../../../core/src/api/taskspace.js";
 import { UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL } from "../../test-utils/legacy-migrations.js";
@@ -842,10 +842,14 @@ it("requires the owning captured service frame after enrollment, including no-ef
   const f = await fixture();
   const context = createServiceContext();
   const empty = { moved: [], unglued: [], cleared: [] };
-  expect(await withTx(f.db, (tx) => repairInTx(tx, context))).toEqual(empty);
+  expect(
+    await withTx(f.db, (tx) => runRequestedRepairInTx(tx, context, { target: "inventories" })),
+  ).toEqual(empty);
   await enrollEmptyActionWorkspace(f.db, identity);
   const before = await state(f.db);
-  await expect(withTx(f.db, (tx) => repairInTx(tx, context))).rejects.toMatchObject({
+  await expect(
+    withTx(f.db, (tx) => runRequestedRepairInTx(tx, context, { target: "inventories" })),
+  ).rejects.toMatchObject({
     code: "action-scope-required",
   });
   const input = {
@@ -859,9 +863,13 @@ it("requires the owning captured service frame after enrollment, including no-ef
     code: "action-scope-required",
   });
   expect(await state(f.db)).toEqual(before);
-  expect((await f.run("service-noop", { work: (tx) => repairInTx(tx, context) })).result).toEqual(
-    empty,
-  );
+  expect(
+    (
+      await f.run("service-noop", {
+        work: (tx) => runRequestedRepairInTx(tx, context, { target: "inventories" }),
+      })
+    ).result,
+  ).toEqual(empty);
   expect(await f.db.values(sql`SELECT 1 FROM action_effect`)).toHaveLength(0);
   expect(await f.db.values(sql`SELECT 1 FROM action`)).toHaveLength(1);
   await markers(f.db);
@@ -873,7 +881,9 @@ it("refuses service calls in an uncaptured action group and latches caught admis
   const before = await state(f.db);
   const options = f.options("uncaptured-service", {
     work: async (tx) => {
-      await expect(repairInTx(tx, createServiceContext())).rejects.toMatchObject({
+      await expect(
+        runRequestedRepairInTx(tx, createServiceContext(), { target: "inventories" }),
+      ).rejects.toMatchObject({
         code: "action-scope-required",
       });
     },
@@ -897,7 +907,9 @@ it.each(["root_id", "action_id", "device_id", "epoch_id"])(
         work: async (tx) => {
           await tx.run(sql`INSERT INTO namespace VALUES('earlier','Earlier captured write',0)`);
           await tx.run(sql`UPDATE action_capture_scope SET ${sql.identifier(column)}='other'`);
-          await expect(repairInTx(tx, createServiceContext())).rejects.toMatchObject({
+          await expect(
+            runRequestedRepairInTx(tx, createServiceContext(), { target: "inventories" }),
+          ).rejects.toMatchObject({
             code: "action-scope-required",
           });
         },
@@ -939,13 +951,17 @@ it("keeps local taskspace observations writable outside shared service capture",
   expect((await state(f.db)).taskspace).toEqual(before.taskspace);
 });
 
-it("preserves ordinary service calls on schemas before workspace enrollment", async () => {
+it("preserves explicit repair handler calls on schemas before workspace enrollment", async () => {
   const f = await fixture();
   await withMigration(f.db, async () => [
     ...UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL.map((text) => ({ sql: text, args: [] })),
     { sql: "DELETE FROM __drizzle_migrations WHERE created_at=?", args: [migrations.at(-1)!.when] },
   ]);
-  expect(await withTx(f.db, (tx) => repairInTx(tx, createServiceContext()))).toEqual({
+  expect(
+    await withTx(f.db, (tx) =>
+      runRequestedRepairInTx(tx, createServiceContext(), { target: "inventories" }),
+    ),
+  ).toEqual({
     moved: [],
     unglued: [],
     cleared: [],
@@ -965,9 +981,13 @@ it("admits each nested service through its own captured handler frame", async ()
         eligibility: "syncable",
         prepare: () => ({}),
         replay: async (_input, { context }) => {
-          await repairInTx(context.db, createServiceContext());
+          await runRequestedRepairInTx(context.db, createServiceContext(), {
+            target: "inventories",
+          });
           await context.actions.child(["repair"], "child", {});
-          await repairInTx(context.db, createServiceContext());
+          await runRequestedRepairInTx(context.db, createServiceContext(), {
+            target: "inventories",
+          });
           calls("root");
         },
       },
@@ -975,7 +995,9 @@ it("admits each nested service through its own captured handler frame", async ()
         eligibility: "syncable",
         prepare: () => ({}),
         replay: async (_input, { context }) => {
-          await repairInTx(context.db, createServiceContext());
+          await runRequestedRepairInTx(context.db, createServiceContext(), {
+            target: "inventories",
+          });
           calls("child");
         },
       },
@@ -1394,7 +1416,11 @@ it("stages a populated production baseline and blocks all shared boundaries unti
   await expect(f.run("blocked", { work: async () => {} })).rejects.toThrow(
     "blocked by a transition",
   );
-  await expect(repairInTx(f.db as unknown as Tx, createServiceContext())).rejects.toMatchObject({
+  await expect(
+    runRequestedRepairInTx(f.db as unknown as Tx, createServiceContext(), {
+      target: "inventories",
+    }),
+  ).rejects.toMatchObject({
     code: "action-scope-required",
   });
   expect((await inspectActionWorkspaceTransition(f.db, staged.request)).phase).toBe(

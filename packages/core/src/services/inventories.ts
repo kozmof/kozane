@@ -199,13 +199,3 @@ export async function take(
   const prepared = prepareInput(body);
   return withTx(db, (tx) => takeInTx(tx, context, namespaceId, prepared));
 }
-
-import { repairInventoriesInTx } from "../api/inventory.js";
-export function repairInTx(tx: Tx, _context: ServiceContext) {
-  return withActionService(tx, async () => {
-    return repairInventoriesInTx({ db: tx });
-  });
-}
-export function repair(db: DB, context: ServiceContext) {
-  return withTx(db, (tx) => repairInTx(tx, context));
-}

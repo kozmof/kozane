@@ -71,6 +71,10 @@ sessions and identifies the remaining exports and repair consolidation.
 The second CL-03 batch removes the unused server image deletion wrapper.
 Filesystem fault fixtures refuse managed and recorded databases. Captured
 deletion keeps queue publication in the transaction and cleanup after commit.
+The third CL-03 batch removes the public inventory repair service wrappers and
+their application aliases. `system.repair` calls the shared kernel directly.
+Standalone Node repair runner consolidation and other transaction-bound exports
+remain open.
 Other CL-03 work remains open.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.

@@ -293,6 +293,12 @@ lookups and Node compatibility, but does not apply configured service validation
 or record history. `withTx` remains available for adapter infrastructure and local
 bookkeeping. It does not replace captured shared writes.
 
+Inventory repair uses the registered `system.repair` action with
+`{ args: {}, body: { target: "inventories" } }`. The service exports
+`inventories.repair` and `inventories.repairInTx` are removed. Dispatch repair
+through the captured registry, including when an import and repair must share a
+transaction. See the [repair migration guidance](../../docs/core-write-boundaries.md#request-inventory-repair-through-an-action).
+
 Layer and partition creation and rename expose `createInTx` and `renameInTx`.
 Scopes also expose `createAreaInTx`, `updateAreaInTx`, and `removeAreaInTx`.
 Use these variants inside registered handlers on the action-owned transaction. Their ordinary service

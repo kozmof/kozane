@@ -25,7 +25,7 @@ import { fileDbUrl } from "../lib/db-url.js";
 import { storeImage, imageDirectory } from "../lib/server/image-assets.js";
 import * as handoff from "../lib/server/shared-import-images.js";
 import * as retention from "../lib/server/image-manifest-retention.js";
-import * as inventories from "../../../core/src/services/inventories.js";
+import * as repairActions from "../../../core/src/actions/repair.js";
 import type { DB as SourceDB } from "../../../core/src/database.js";
 import { captureHistoryWriterState } from "../test-utils/action-history-writer.js";
 import { importFixtureDbJson } from "../test-utils/db-json-conversion.js";
@@ -278,7 +278,7 @@ it("rolls back imported rows and history when repair fails and preserves committ
   const f = await fixture();
   const before = await state(f.db),
     failure = Error("Repair refused");
-  const repair = vi.spyOn(inventories, "repairInTx").mockRejectedValueOnce(failure);
+  const repair = vi.spyOn(repairActions, "runRequestedRepairInTx").mockRejectedValueOnce(failure);
   await expect(importDbJsonWithResult(f.url, dump(), { repair: "inventories" })).rejects.toBe(
     failure,
   );

@@ -199,6 +199,11 @@ if (!process.execArgv.includes(flag)) {
     assert.equal(legacyServices[name], services[name]);
     const filename = name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
     const aliases = await legacy(`services/${filename}.js`);
+    if (name === "inventories")
+      for (const removed of ["repair", "repairInTx"]) {
+        assert.equal(Object.hasOwn(aliases, removed), false);
+        assert.equal(Object.hasOwn(services.inventories, removed), false);
+      }
     for (const [key, value] of Object.entries(aliases)) {
       if (
         name === "cards" &&
