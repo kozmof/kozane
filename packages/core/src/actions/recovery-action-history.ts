@@ -30,7 +30,7 @@ import {
   withRecoveryInstallationScope,
 } from "./recovery-destination.js";
 import { workspaceDigest } from "./workspace-baseline.js";
-import { readActionHistoryRoot, requireActionHistoryReadState } from "./history-reader.js";
+import { readActionHistoryRootsInTx, requireActionHistoryReadState } from "./history-reader.js";
 import { readActionHistoryReceipt } from "./history-writer.js";
 import { hasEmptyActionHistory } from "./history-storage.js";
 import { actionHistoryTableNames } from "./history-tables.js";
@@ -223,6 +223,12 @@ function materializationSelection(request: Request) {
   });
 }
 
+/** Release decoded roots between groups and observe live admission in every owning phase. */
+async function verifyHistoryRoots(tx: Tx | ReadTx, rootIds: readonly string[]) {
+  for (let start = 0; start < rootIds.length; start += 200)
+    await readActionHistoryRootsInTx(tx, rootIds.slice(start, start + 200));
+}
+
 export type RecoveryMaterializationOptions = Omit<RecoveryActionHistoryOptions, "verify">;
 export interface RecoveryMaterializationInspection extends RecoveryStagingDestination {
   readonly selection: ActionHistoryCheckpointSelection;
@@ -255,8 +261,7 @@ export async function inspectRecoveryMaterialization(
       throw new RecoveryActionHistoryError(
         "Materialization inspection requires restored canonical history",
       );
-    for (const rootId of request.contents.actionArchive.selection.rootIds)
-      await readActionHistoryRoot(tx, rootId);
+    await verifyHistoryRoots(tx, request.contents.actionArchive.selection.rootIds);
     await verifySharedRecoveryProjection(tx, projection);
     return Object.freeze({ ...staging, selection });
   });
@@ -315,8 +320,7 @@ export async function inspectRecoveryActivationProgress(
       );
     let selection = record.selection;
     if (active) {
-      for (const rootId of request.contents.actionArchive.selection.rootIds)
-        await readActionHistoryRoot(tx, rootId);
+      await verifyHistoryRoots(tx, request.contents.actionArchive.selection.rootIds);
       selection = await verifiedRecoveryMaterialization(tx, request.destinationExpected);
     } else {
       if ((await recoveryMaterializationReceipt(tx)).length)
@@ -418,8 +422,7 @@ async function verifyActivation(
     if (activate && active) {
       if (!(await state(tx, wanted)))
         throw new RecoveryActionHistoryError("Activated recovery history is missing");
-      for (const rootId of request.contents.actionArchive.selection.rootIds)
-        await readActionHistoryRoot(tx, rootId);
+      await verifyHistoryRoots(tx, request.contents.actionArchive.selection.rootIds);
       await verifiedRecoveryMaterialization(tx, request.destinationExpected);
     } else await verifyRows(tx, wanted);
     const sequence = await sequences(tx),
@@ -592,8 +595,7 @@ export async function installRecoveryMaterialization(
       throw new RecoveryActionHistoryError(
         "Destination has conflicting materialization bookkeeping",
       );
-    for (const rootId of request.contents.actionArchive.selection.rootIds)
-      await readActionHistoryRoot(tx, rootId);
+    await verifyHistoryRoots(tx, request.contents.actionArchive.selection.rootIds);
     if (!existing)
       await verifySharedRecoveryProjection(
         tx,
@@ -751,8 +753,10 @@ async function verifyRows(tx: Tx | ReadTx, wanted: Plan) {
     throw new RecoveryActionHistoryError(
       "Restored history did not preserve exact sequence integers",
     );
-  for (const row of wanted.rows.action.filter((row) => row.parent_id[0] === "null"))
-    await readActionHistoryRoot(tx, String(row.id[1]));
+  await verifyHistoryRoots(
+    tx,
+    wanted.rows.action.filter((row) => row.parent_id[0] === "null").map((row) => String(row.id[1])),
+  );
   if ((await tx.values(sql`PRAGMA foreign_key_check`)).length)
     throw new RecoveryActionHistoryError("Restored history foreign-key check failed");
 }

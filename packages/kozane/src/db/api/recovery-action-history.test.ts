@@ -1205,6 +1205,57 @@ it("keeps a baseline-only materialization empty while retaining archived history
   expect((await readActionHistoryRoot(f.destination, "image-root"))!.effectSets.length).toBe(2);
   expect(await snapshot(f.destination)).toEqual(before);
 });
+it.each(["complete", "shared-only"] as const)(
+  "validates unselected archived roots during %s materialization inspection and installation",
+  async (mode) => {
+    const f = await fixture(mode, { baselineOnly: true });
+    await installRecoveryActionHistory(f.destination, f.factory, f.request);
+    await f.destination.run(sql`INSERT INTO action_effect_set(id,root_id,source)
+      VALUES('unselected-pending','unselected-image-root','rebase')`);
+    const before = await snapshot(f.destination);
+    await expect(inspectRecoveryMaterialization(f.destination, f.request)).rejects.toThrow(
+      "completed execution sets",
+    );
+    await expect(installRecoveryMaterialization(f.destination, f.request)).rejects.toThrow(
+      "completed execution sets",
+    );
+    expect(await snapshot(f.destination)).toEqual(before);
+    await f.destination.run(sql`DELETE FROM action_effect_set WHERE id='unselected-pending'`);
+    expect(
+      (await inspectRecoveryMaterialization(f.destination, f.request)).selection.effectSets,
+    ).toEqual([]);
+    expect((await installRecoveryMaterialization(f.destination, f.request)).changed).toBe(true);
+  },
+);
+it("checks unselected archived roots during active progress even when the applied selection is empty", async () => {
+  const f = await fixture("shared-only", { baselineOnly: true });
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  await blockRecoveryWrites(f.destination, f.request);
+  await activateRecoveryEpoch(f.destination, f.request);
+  const before = await snapshot(f.destination);
+  const rollback = Error("Roll back the deliberate history corruption");
+  await expect(
+    withTx(f.destination, async (tx) => {
+      const guards = await tx.values(sql`SELECT sql FROM sqlite_schema
+      WHERE name='recovery_write_block_action_effect_set_insert'`);
+      expect(guards).toHaveLength(1);
+      await tx.run(sql`DROP TRIGGER recovery_write_block_action_effect_set_insert`);
+      await tx.run(sql`INSERT INTO action_effect_set(id,root_id,source)
+      VALUES('unselected-pending','unselected-image-root','rebase')`);
+      await tx.run(sql.raw(String(guards[0][0])));
+      expect(
+        (await readActiveRecoveryMaterialization(tx, f.request.destinationExpected)).effectSets,
+      ).toEqual([]);
+      await expect(inspectRecoveryActivationProgress(tx, f.request)).rejects.toThrow(
+        "completed execution sets",
+      );
+      throw rollback;
+    }),
+  ).rejects.toBe(rollback);
+  expect(await snapshot(f.destination)).toEqual(before);
+  expect((await inspectRecoveryActivationProgress(f.destination, f.request)).phase).toBe("active");
+});
 it("refuses changed shared rows instead of assigning the bundle selection to later edits", async () => {
   const f = await fixture();
   await installRecoveryActionHistory(f.destination, f.factory, f.request);
