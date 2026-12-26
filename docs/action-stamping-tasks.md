@@ -73,8 +73,9 @@ Filesystem fault fixtures refuse managed and recorded databases. Captured
 deletion keeps queue publication in the transaction and cleanup after commit.
 The third CL-03 batch removes the public inventory repair service wrappers and
 their application aliases. `system.repair` calls the shared kernel directly.
-Standalone Node repair runner consolidation and other transaction-bound exports
-remain open.
+The fourth CL-03 batch removes the standalone Node repair runner. Its callers
+exercise public recording sessions and production image capture through test-only
+orchestration. Other transaction-bound exports remain open.
 Other CL-03 work remains open.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.
@@ -83,8 +84,8 @@ argument.
 CLI card position and text changes now require a host and accept no recording
 argument.
 Their portable and HTTP tests and native claim, directory and recovery fixtures
-use production enrollment and capture. Standalone inventory repair remains for
-CL-03.
+use production enrollment and capture. Inventory repair now uses the enrolled CLI
+entry or the portable captured action boundary.
 
 Existing opt-in primitives are evidence for these tasks, not completion of a
 whole phase. Close each task only when its production path and acceptance checks

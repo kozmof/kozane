@@ -72,6 +72,13 @@ For a caller-owned outer transaction, record a `system.repair` root with
 trusted capture hooks. Use the same envelope shown above. Local host bookkeeping
 and repair history commit together through the recording session below.
 
+The application-only `runCapturedInventoryRepair` and
+`runCapturedInventoryRepairInSession` runners are removed. Use the managed CLI
+repair entry for an enrolled workspace. Portable hosts record the repair envelope
+through the public action API and own image publication in that transaction.
+The application no longer provides a second repair entry that accepts arbitrary
+capture hooks and binding providers.
+
 ## Keep a caller-owned outer commit
 
 Use `withActionRecordingTransaction` from `@kozane/core/actions` when a host must
@@ -111,6 +118,5 @@ The unused server `withImageDeletion` wrapper is also removed. Managed deletion
 continues through captured card and namespace actions. Keep reference capture
 and local completion in the owning transaction, then run cleanup after commit.
 
-Existing transaction-bound record and service exports and standalone inventory
-repair remain tracked under
+Remaining transaction-bound record and service exports are tracked under
 [CL-03](action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths).

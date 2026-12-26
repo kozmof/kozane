@@ -172,7 +172,7 @@ it.each([
   "repair-before-commit",
   "repair-committed",
 ])(
-  "recovers standalone inventory repair after process death at %s",
+  "recovers requested inventory repair after process death at %s",
   async (stop) => {
     await run("repair-setup");
     const before = await initializationState();

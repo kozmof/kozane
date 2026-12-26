@@ -1528,9 +1528,10 @@ Native-host checks cover missing-image rollback, successful retries, retained
 image protection and preserved timestamps and local metadata. Fresh-process
 checks cover dirty and no-op repair output and their durable roots.
 [Managed Node routing](action-workspace-enrollment.md#capture-cli-action-roots)
-publishes durable history and retained image protection after enrollment. The separate
-[captured repair runner](action-execution-scopes.md#run-standalone-inventory-repair-through-capture)
-continues to require trusted image publication and remains for CL-03 consolidation.
+publishes durable history and retained image protection after enrollment. The
+separate application repair runner is removed. Portable hosts use
+[public recording sessions](action-execution-scopes.md#run-standalone-inventory-repair-through-capture)
+with trusted capture and image publication.
 
 ## CLI card creation
 

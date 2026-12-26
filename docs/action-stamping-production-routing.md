@@ -46,8 +46,10 @@ Normal service openers establish enrollment before admitting imports.
 Inventory repair service wrappers are removed. Registered `system.repair`
 dispatch calls the shared repair kernel directly while retaining action-frame
 admission and failure latching. Managed CLI repair and import-requested repair
-use that same handler. Standalone Node runner consolidation remains tracked
-under CL-03.
+use that same handler. The standalone Node runner is removed. Its filesystem,
+recording-session and process-interruption checks now dispatch repair through
+the public action API with the production image boundary. Test-only orchestration
+is excluded from shipping CLI code. Prototype capture fixtures remain for CL-04.
 
 The legacy application JSON replacement helper was removed in CL-02. Conversion
 fixtures use test-only setup that refuses managed connections and enrolled

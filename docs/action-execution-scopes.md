@@ -362,44 +362,52 @@ this staging bridge to production capture and image publication.
 
 ### Run standalone inventory repair through capture
 
-The internal `cli/lib/action-repair.ts` runner records an explicit inventory
-repair through the public version 3 service boundary. Supply a workspace root,
-action ID, numeric schema index, effect-set ID, fresh recording bindings and the
-five local recovery registrations.
+Managed CLI repair uses its enrolled action host. The internal
+`cli/lib/action-repair.ts` runner and its session variant are removed. Portable
+hosts record `system.repair` through the public action API with trusted capture
+and image publication. Register all five local recovery handlers, supply fresh
+recording bindings and use the matching registry contract version.
+
+For a Node host, record repair inside the production image boundary. The host's
+`commitImages` callback must reserve and verify the selected manifest, retain its
+effect-set owner and return the ownership receipt in the supplied transaction.
 
 ```ts
-const group = await runCapturedInventoryRepair({
-  db,
-  root,
-  id: actionId,
-  schemaVersion: actionSchemaVersion,
-  effectSetId,
-  bindings: freshRecordingBindings,
-  recoveryHandlers,
-  capture: captureFactory,
+const group = await withActionRecordingTransaction(db, async (session) => {
+  await trustedPreflight(session.db);
+  return runWithCapturedActionImages({
+    root,
+    effectSetId,
+    capture: captureFactory,
+    commitImages,
+    execute: (persistence) =>
+      session.record({
+        registry: createServiceActionRegistryV3(recoveryHandlers),
+        schemaVersion: actionSchemaVersion,
+        bindings: freshRecordingBindings,
+        invocation: {
+          id: actionId,
+          kind: "system.repair",
+          contractVersion: 3,
+          input: { args: {}, body: { target: "inventories" } },
+        },
+        createContext: (actions, db) => ({ actions, db, value: context }),
+        ...persistence,
+      }),
+  });
 });
 ```
 
 The trusted factory supplies `enter`, `leave` and `complete` hooks. Completion
 must await exactly one image publication for the declared effect set in its own
-transaction. The runner retains the complete
-captured manifest and commits it with repair rows and history. It preserves
+transaction. The host retains the complete captured manifest and commits it with
+repair rows and history. It preserves
 existing local metadata, upload records, other owners and card timestamps.
 Repair requests no generated ID or clock bindings. A no-op still records one
 execution and publishes an empty image manifest.
 
-To join host preflight and repair in one outer transaction, use
-`runCapturedInventoryRepairInSession`. Prepare the same repair options without
-`db`, then supply the live recording session.
-
-```ts
-const group = await withActionRecordingTransaction(db, (session) =>
-  runCapturedInventoryRepairInSession({ ...repairOptions, session }),
-);
-```
-
-The session runner records through the caller's root savepoint and retains images
-in that same transaction. Preflight reads can use `session.db` before recording.
+The session records through the caller's root savepoint and retains images in
+that same transaction. Preflight reads can use `session.db` before recording.
 A root result remains provisional until the outer recording transaction resolves.
 An outer callback or commit failure rolls back repair, canonical history and image
 ownership together. See [recording sessions](#record-roots-inside-one-transaction)
@@ -412,7 +420,7 @@ describes required live or archived bytes under the owning writer lock. Repair
 then reserves and verifies those descriptors in the same transaction. Existing
 immutable name identities continue to apply. Discovery installs no files.
 
-Standalone repair and staged import share the host publication guard in
+Managed repair, portable Node hosts and staged import share the host publication guard in
 `lib/server/captured-action-images.ts`. It binds the workspace directory across
 the attempt, holds the image writer lock before capture entry, preserves exact
 protection evidence and drains pending publication before rollback. Missing,

@@ -1,18 +1,23 @@
-/** Exercise standalone captured repair in a native process killed by its parent. */
+/** Exercise public requested repair in a native process killed by its parent. */
 import { strict as assert } from "node:assert";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
-import { createActionBindings, type CompositionPersistence } from "@kozane/core/actions";
+import {
+  createActionBindings,
+  createServiceActionRegistryV3,
+  type CompositionPersistence,
+} from "@kozane/core/actions";
 import {
   createDatabaseAdapter,
+  createServiceContext,
   withTx,
   withReadTx,
   type DB,
   type Tx,
   type DatabaseHandle,
 } from "../db/database.js";
-import { runCapturedInventoryRepair } from "../cli/lib/action-repair.js";
+import { recordImageActionFixture } from "./record-image-action.js";
 import { reserveAssetManifestInTx } from "../db/api/asset-manifest.js";
 import {
   retainImageManifestInTx,
@@ -103,27 +108,35 @@ export async function runImageRepairCrash(
     throw Error("File recovery is unavailable in this fixture");
   };
   const repair = () =>
-    runCapturedInventoryRepair({
+    recordImageActionFixture({
       db: observed,
       root,
-      id: "repair-crash-root",
       effectSetId: effectOwner.id,
-      schemaVersion: 39,
-      bindings: createActionBindings({
-        mode: "record",
-        allocateId: () => {
-          throw Error("Repair must not allocate IDs");
+      action: {
+        schemaVersion: 39,
+        bindings: createActionBindings({
+          mode: "record",
+          allocateId: () => {
+            throw Error("Repair must not allocate IDs");
+          },
+          now: () => {
+            throw Error("Repair must not allocate clocks");
+          },
+        }),
+        registry: createServiceActionRegistryV3({
+          "taskspaces.createFile": { recover },
+          "taskspaces.saveFile": { recover },
+          "taskspaces.createDirectory": { recover },
+          "taskspaces.renameEntry": { recover },
+          "taskspaces.removeEntry": { recover },
+        }),
+        invocation: {
+          id: "repair-crash-root",
+          kind: "system.repair",
+          contractVersion: 3,
+          input: { args: {}, body: { target: "inventories" } },
         },
-        now: () => {
-          throw Error("Repair must not allocate clocks");
-        },
-      }),
-      recoveryHandlers: {
-        "taskspaces.createFile": { recover },
-        "taskspaces.saveFile": { recover },
-        "taskspaces.createDirectory": { recover },
-        "taskspaces.renameEntry": { recover },
-        "taskspaces.removeEntry": { recover },
+        createContext: (actions, db) => ({ actions, db, value: createServiceContext() }),
       },
       capture: async (publish) => {
         const opened = await openCapturePrototype(core, catalog, async (tx, publication) => {

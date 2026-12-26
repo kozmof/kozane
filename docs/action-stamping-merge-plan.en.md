@@ -29,6 +29,7 @@ Change log:
 - 2026-12-26 Resumed CL-03 after measured performance work. Removed the public `composeWrite` alias, moved service composition checks to production capture and added migration guidance for shared writes and caller-owned recording sessions. Other CL-03 removals remain open
 - 2026-12-26 Removed the unused server image deletion wrapper. Isolated filesystem fault fixtures refuse managed and recorded databases. Captured production deletion keeps its existing transaction and cleanup boundaries
 - 2026-12-26 Removed the public inventory repair service wrappers and their application aliases. The requested repair action calls the shared kernel directly. Standalone Node runner consolidation and other transaction-bound exports remain open
+- 2026-12-26 Removed the standalone Node repair runner and its session variant. Image and repair fault checks use public recording sessions and the production image boundary. The enrolled CLI remains the managed repair entry. Other transaction-bound exports remain open
 
 ## 1. Assumptions
 
@@ -63,14 +64,15 @@ Total: 27 done, 2 open (PR-02, PR-03).
 Cleanup status: CL-01 and CL-02 implementation and focused checks are complete.
 CL-03 through CL-09 remain open. CL-03's legacy JSON helper and public
 `composeWrite` alias removals are complete. The legacy image deletion wrapper is
-also removed. Continue with the remaining transaction-bound exports and repair consolidation in the
+also removed. The standalone Node repair runner is removed. Continue with the remaining transaction-bound exports in the
 [cleanup checklist](action-stamping-cleanup-tasks.md). All CI checks passed after
 `6aaf17f5` in 35m 48s, as confirmed by the user. CL-09 remains open for final
 verification after the remaining cleanup.
 
 Inventory repair service wrappers are removed. Portable integrations dispatch
-`system.repair` through the captured registry. CL-03 still tracks the standalone
-Node runner and other transaction-bound exports.
+`system.repair` through the captured registry. The managed CLI owns the production
+Node repair entry. Portable hosts retain caller-owned recording sessions through
+the public action API. CL-03 still tracks other transaction-bound exports.
 
 - Guards became mandatory in P5-05.
 - Completed 12/12–12/13:
@@ -131,7 +133,7 @@ Follow the order in section 9.
   - Namespace move bindings: the method stabilized in V8.
 - Switch production code to the consolidated registry.
   - `db/service-actions.ts`, `db/taskspace-label-action.ts`, `db/taskspace-exact-creation-action.ts`
-  - `cli/lib/reference-action.ts`, `cli/lib/action-repair.ts`, `cli/lib/db-json/action-import-execution.ts`
+  - `cli/lib/reference-action.ts`, `cli/lib/inventory-repair-action.ts`, `cli/lib/db-json/action-import-execution.ts`
 - Switch the client's `operation-kinds.ts` (currently type-checked against `ActionKindV3`) to the consolidated type.
 - Keep `contract_ver` persistence and version-based registry selection for future changes.
 - Delete tests that check per-version differences, or replace them with tests for the final behavior.
@@ -217,7 +219,7 @@ Guards are now mandatory, so remove these before opening the PR, following the p
 - Test-only prototypes: `test-utils/action-capture.ts`, `action-epochs.ts` and `action-initialization.ts` (after moving the 108 test files that use them to the production implementation)
 - Merge duplicate implementations:
   - JSON import: the production path became captured in P3-02. The legacy application local replacement helper was removed in the final CL-02 batch. Conversion-only fixture setup remains under `test-utils`
-  - Inventory repair: merge the production CLI path and the standalone repair runner into the captured one
+  - Inventory repair: standalone Node runner removed. Keep the enrolled CLI path and public captured action dispatch
 
 The fill behavior of the 0019 trigger `card_stamp_missing_timestamps`, originally listed here, was already replaced with refusal in P1-03 (migration 0046).
 

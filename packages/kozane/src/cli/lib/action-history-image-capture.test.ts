@@ -19,6 +19,7 @@ import {
   inspectActionHistoryOrigin,
   readActionHistoryRoot,
   type ActionRecordingSession,
+  type ActionBindings,
 } from "@kozane/core/actions";
 import { migrations } from "@kozane/core/migrations";
 import {
@@ -27,12 +28,10 @@ import {
   withTx,
   withReadTx,
   type DatabaseHandle,
+  type DB,
 } from "@kozane/core/database";
 import { createTestDB } from "../../test-utils/db.js";
-import {
-  runCapturedInventoryRepair,
-  runCapturedInventoryRepairInSession,
-} from "./action-repair.js";
+import { recordImageActionFixture } from "../../test-utils/record-image-action.js";
 import {
   inspectAssetManifest,
   reserveAssetManifest,
@@ -43,7 +42,10 @@ import { createActionHistoryImageCapture } from "../../lib/server/action-history
 import { createDiscoveredActionHistoryImageCapture } from "../../lib/server/discovered-action-history-image-capture.js";
 import * as discovery from "../../lib/server/image-manifest-discovery.js";
 import { defineActionRegistry } from "../../../../core/src/actions/registry.js";
-import { runWithCapturedActionImages } from "../../lib/server/captured-action-images.js";
+import {
+  runWithCapturedActionImages,
+  type ActionCaptureFactory,
+} from "../../lib/server/captured-action-images.js";
 import { retainImageManifestInTx } from "../../lib/server/image-manifest-retention.js";
 import { collectUnusedImages } from "../../lib/server/image-assets.js";
 import { captureHistoryWriterState as state } from "../../test-utils/action-history-writer.js";
@@ -131,20 +133,47 @@ describe.each(["supplied", "discovered"] as const)("%s image catalog", (mode) =>
       "taskspaces.removeEntry": { recover },
     };
     const options = () => ({
-      root,
       id: "repair-root",
       schemaVersion: metadata.schemaVersion,
       effectSetId: "repair-set",
       bindings: createActionBindings({ mode: "record", now, allocateId: allocate }),
-      recoveryHandlers,
       capture: capture({ ...metadata, id: "repair-set" }),
     });
-    const repair = (overrides: Partial<Parameters<typeof runCapturedInventoryRepair>[0]> = {}) =>
-      runCapturedInventoryRepair({ db, ...options(), ...overrides });
-    const repairInSession = (
-      session: ActionRecordingSession,
-      overrides: Partial<Parameters<typeof runCapturedInventoryRepairInSession>[0]> = {},
-    ) => runCapturedInventoryRepairInSession({ session, ...options(), ...overrides });
+    type Overrides = Partial<{
+      id: string;
+      effectSetId: string;
+      schemaVersion: number;
+      bindings: ActionBindings;
+      capture: ActionCaptureFactory;
+    }>;
+    const record = (
+      owner: { db: DB } | { session: ActionRecordingSession },
+      overrides: Overrides,
+    ) => {
+      const value = { ...options(), ...overrides };
+      return recordImageActionFixture({
+        ...owner,
+        root,
+        effectSetId: value.effectSetId,
+        capture: value.capture,
+        action: {
+          registry: createServiceActionRegistryV3(recoveryHandlers),
+          schemaVersion: value.schemaVersion,
+          bindings: value.bindings,
+          invocation: {
+            id: value.id,
+            kind: "system.repair",
+            contractVersion: 3,
+            input: { args: {}, body: { target: "inventories" } },
+          },
+          createContext: (actions, db) => ({ actions, db, value: createServiceContext() }),
+        },
+      });
+    };
+    const repair = ({ db: owner = db, ...overrides }: Overrides & { db?: DB } = {}) =>
+      record({ db: owner }, overrides);
+    const repairInSession = (session: ActionRecordingSession, overrides: Overrides = {}) =>
+      record({ session }, overrides);
     return { now, allocate, recover, recoveryHandlers, repair, repairInSession };
   }
   const snapshot = () => state(db as unknown as SourceDB);

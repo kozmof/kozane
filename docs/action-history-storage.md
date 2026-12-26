@@ -206,8 +206,9 @@ separate integration work. Browser execution of this path runs in CI.
 
 The Node host's `createActionHistoryImageCapture(metadata, catalog)` connects
 these public hooks to the serialized image publication boundary. Pass its
-`ActionCaptureFactory` to `runWithCapturedActionImages` or
-`runCapturedInventoryRepair`. Create a fresh factory for each root attempt.
+`ActionCaptureFactory` to `runWithCapturedActionImages` and execute a public action
+group or recording-session root through its hooks. Create a fresh factory for
+each root attempt. The application-only standalone repair runner is removed.
 The factory owns the metadata and validates and copies the complete catalog
 before asynchronous work. It accepts one owning publisher.
 
@@ -227,7 +228,7 @@ from cleanup after their last live reference disappears.
 
 The supplied-catalog adapter requires independently trusted descriptors and
 workspace and epoch metadata. Initial baseline retention remains separate work.
-See [captured standalone repair](action-execution-scopes.md#run-standalone-inventory-repair-through-capture)
+See [captured repair](action-execution-scopes.md#run-standalone-inventory-repair-through-capture)
 for the owning host boundary.
 
 ### Discover existing image descriptors

@@ -1096,8 +1096,9 @@ open until that final CI evidence is recorded.
       supported action boundary while preserving caller-owned transaction needs.
       The application legacy JSON replacement helper is removed by the final CL-02
       batch above. The CL-03 batches below remove `composeWrite` and the legacy
-      image deletion wrapper. Exported transaction bypasses and inventory repair
-      consolidation stay open. Extend the release guidance as more APIs are removed.
+      image deletion wrapper. The standalone Node inventory repair runner is also
+      removed. Exported transaction bypasses stay open. Extend the release guidance
+      as more APIs are removed.
 
   The first batch removes `composeWrite` from the public core database entry.
   Image collection and deletion retries use explicit local `withTx` boundaries
@@ -1193,6 +1194,41 @@ open until that final CI evidence is recorded.
   The standalone Node repair runner and remaining record-level and service
   transaction exports still require consolidation. CL-03 stays open. Browser
   runtime checks and full CI remain required by CL-09 after cleanup implementation.
+
+  The fourth batch removes the standalone Node repair runner and its
+  caller-owned-session variant from shipping CLI code. The enrolled CLI remains
+  the managed repair entry. Portable hosts dispatch the same `system.repair`
+  envelope through the public action API. There is no second application repair
+  runner that accepts a capture factory, schema and bindings from its caller.
+
+  Existing image and repair checks use a
+  [generic recording fixture](../packages/kozane/src/test-utils/record-image-action.ts)
+  that accepts complete action options and delegates to public recording sessions
+  and the production image boundary. It defines no repair contract, registry or
+  binding policy. Schema, identity and recording-mode admission come from the
+  supported boundaries. Caller-owned sessions keep one outer writer, failed-root
+  savepoints and atomic local bookkeeping. The
+  [repair fault suite](../packages/kozane/src/cli/lib/action-repair.test.ts),
+  [canonical image suite](../packages/kozane/src/cli/lib/action-history-image-capture.test.ts)
+  and all six
+  [repair interruption boundaries](../packages/kozane/src/lib/server/image-crash.test.ts)
+  keep their existing cases and physical image checks. Prototype capture in the
+  fault and crash fixtures remains tracked under CL-04. The
+  [release note](../.changeset/consolidate-node-inventory-repair.md) and
+  [migration guide](core-write-boundaries.md#request-inventory-repair-through-an-action)
+  describe the removed runners and supported replacements.
+
+  Validation passed with 65 source checks across the repair fault, canonical
+  image and managed CLI repair suites. A native selection passed all six repair
+  interruption boundaries, leaving 55 unrelated cases outside that selection.
+  An additional 36 Node WASM checks passed across managed repair and portable
+  image capture. Type checking, lint, CLI compilation and Node/core integration
+  checks passed. CLI output excludes the removed runner and test orchestration.
+  Formatting and all 407 local documentation links and anchors passed. Core
+  exports, migrations, registry versions, corpus cohorts and fixed gate inventories
+  are unchanged. CL-03 stays open for remaining record-level and service
+  transaction exports. Browser runtime checks and full CI remain required by
+  CL-09 after cleanup implementation.
 
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
       remove `test-utils/action-capture.ts`, `action-epochs.ts` and

@@ -4,9 +4,13 @@ import { createHash, webcrypto } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
-import { createActionBindings, type CompositionPersistence } from "@kozane/core/actions";
+import {
+  createActionBindings,
+  createServiceActionRegistryV3,
+  type CompositionPersistence,
+} from "@kozane/core/actions";
 import { createTestDB } from "../../test-utils/db.js";
-import type { Tx } from "../../db/database.js";
+import { createServiceContext, type Tx } from "../../db/database.js";
 import {
   inspectAssetManifest,
   reserveAssetManifest,
@@ -17,7 +21,7 @@ import type {
   ActionCaptureFactory,
   ActionImagePublisher,
 } from "../../lib/server/captured-action-images.js";
-import { runCapturedInventoryRepair } from "./action-repair.js";
+import { recordImageActionFixture } from "../../test-utils/record-image-action.js";
 import {
   installCapturePrototype,
   openCapturePrototype,
@@ -140,18 +144,42 @@ async function fixture() {
       };
       return persistence;
     };
-  const run = (overrides: Partial<Parameters<typeof runCapturedInventoryRepair>[0]> = {}) =>
-    runCapturedInventoryRepair({
-      db,
-      root,
+  const run = (
+    overrides: Partial<{
+      id: string;
+      effectSetId: string;
+      schemaVersion: number;
+      bindings: ReturnType<typeof bindings>;
+      capture: ActionCaptureFactory;
+    }> = {},
+  ) => {
+    const options = {
       id: "repair-request",
       effectSetId: effectId,
       schemaVersion: 39,
       bindings: bindings(),
-      recoveryHandlers,
       capture: captureFor(),
       ...overrides,
+    };
+    return recordImageActionFixture({
+      db,
+      root,
+      effectSetId: options.effectSetId,
+      capture: options.capture,
+      action: {
+        registry: createServiceActionRegistryV3(recoveryHandlers),
+        schemaVersion: options.schemaVersion,
+        bindings: options.bindings,
+        invocation: {
+          id: options.id,
+          kind: "system.repair",
+          contractVersion: 3,
+          input: { args: {}, body: { target: "inventories" } },
+        },
+        createContext: (actions, db) => ({ actions, db, value: createServiceContext() }),
+      },
     });
+  };
   const state = async () => ({
     rows: await captureApplicationRows(source),
     local: await localState(),
@@ -173,7 +201,7 @@ async function fixture() {
   };
 }
 
-it("records a standalone repair with retained images and preserves local authorities and card timestamps", async () => {
+it("records requested repair with retained images and preserves local authorities and card timestamps", async () => {
   const f = await fixture(),
     local = await localState();
   const group = await f.run();
@@ -308,7 +336,7 @@ it.each(["schema", "id", "effect ID", "replay", "missing hook", "early publicati
   async (failure) => {
     const f = await fixture(),
       before = await f.state();
-    type Options = Parameters<typeof runCapturedInventoryRepair>[0];
+    type Options = NonNullable<Parameters<typeof f.run>[0]>;
     const overrides: { -readonly [K in keyof Options]?: Options[K] } = {};
     if (failure === "schema") overrides.schemaVersion = 19;
     if (failure === "id") overrides.id = "\0";
