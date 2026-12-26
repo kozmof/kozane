@@ -1,0 +1,84 @@
+/** Private handlers used by the service registry and database wrappers. */
+import { withActionService } from "../../actions/service-frame.js";
+import type { Tx } from "../../database.js";
+import type { ServiceContext } from "../context.js";
+import { prepareInput } from "../prepare-input.js";
+import { requireBoundedName, requireStringArray } from "../validation.js";
+import { ConflictError, ValidationError } from "../errors.js";
+import { isUniqueConstraintError } from "../../api/utils.js";
+import {
+  addLayer,
+  updateLayerName,
+  reorderLayersInTx,
+  type ReorderRejection,
+} from "../../api/layer.js";
+import { deleteLayerWithReassignInTx } from "../../api/composite.js";
+
+export function createInTx(
+  db: Tx,
+  _context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+) {
+  return withActionService(db, async () => {
+    body = prepareInput(body);
+    const name = requireBoundedName(body);
+    try {
+      const { id, position } = await addLayer({ db, namespaceId, name });
+      return { id, name, position, isDefault: false };
+    } catch (error) {
+      if (isUniqueConstraintError(error))
+        throw new ConflictError(`A layer named "${name}" already exists`, { cause: error });
+      throw error;
+    }
+  });
+}
+
+export function renameInTx(
+  db: Tx,
+  _context: ServiceContext,
+  namespaceId: string,
+  layerId: string,
+  body: Record<string, unknown>,
+) {
+  return withActionService(db, async () => {
+    body = prepareInput(body);
+    const name = requireBoundedName(body);
+    try {
+      await updateLayerName({ db, namespaceId, layerId, name });
+    } catch (error) {
+      if (isUniqueConstraintError(error))
+        throw new ConflictError(`A layer named "${name}" already exists`, { cause: error });
+      throw error;
+    }
+    return { ok: true as const };
+  });
+}
+
+export function removeInTx(db: Tx, _context: ServiceContext, namespaceId: string, layerId: string) {
+  return withActionService(db, async () => {
+    const result = await deleteLayerWithReassignInTx({ db, namespaceId, layerId });
+    return { ok: true as const, ...result };
+  });
+}
+
+const REORDER_REJECTION_MESSAGE: Record<ReorderRejection, string> = {
+  duplicate: "layerIds must not name the same layer twice",
+  stale: "The namespace's layers changed elsewhere. Reload to see the current order.",
+  foreign: "layerIds must only name layers of this namespace",
+};
+
+export function reorderInTx(
+  db: Tx,
+  _context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+) {
+  return withActionService(db, async () => {
+    body = prepareInput(body);
+    const layerIds = requireStringArray(body, "layerIds");
+    const result = await reorderLayersInTx({ db, namespaceId, layerIds });
+    if (!result.ok) throw new ValidationError(REORDER_REJECTION_MESSAGE[result.reason]);
+    return { ok: true as const };
+  });
+}

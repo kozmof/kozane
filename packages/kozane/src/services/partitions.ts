@@ -50,6 +50,3 @@ export async function remove(
 }
 export type PartitionCreateInput = service.PartitionCreateInput;
 export type PartitionRenameInput = service.PartitionRenameInput;
-export const createInTx: typeof service.createInTx = service.createInTx;
-export const renameInTx: typeof service.renameInTx = service.renameInTx;
-export const removeInTx = service.removeInTx;

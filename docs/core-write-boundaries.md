@@ -48,6 +48,33 @@ inputs, failure handling and replay. Managed CLI and HTTP callers use their
 existing captured host adapters. Portable integrations supply their own trusted
 capture and recovery host.
 
+## Replace transaction-bound service calls
+
+The following exports are removed from `@kozane/core/services` and their
+application aliases. Their handlers are internal to the registry.
+
+| Service namespace | Removed exports                                            | Recorded action kinds                                                                  |
+| ----------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `namespaces`      | `createInTx`, `renameInTx`, `removeInTx`, `setDefaultInTx` | `namespaces.create`, `namespaces.rename`, `namespaces.remove`, `namespaces.setDefault` |
+| `layers`          | `createInTx`, `renameInTx`, `removeInTx`, `reorderInTx`    | `layers.create`, `layers.rename`, `layers.remove`, `layers.reorder`                    |
+| `partitions`      | `createInTx`, `renameInTx`, `removeInTx`                   | `partitions.create`, `partitions.rename`, `partitions.remove`                          |
+
+Dispatch these kinds through a registered composition with trusted capture. Use
+their complete envelopes from the [contract inventory](action-contract-inventory.md).
+Layer and partition removal keep card reassignment inside the owning action.
+Namespace creation keeps both default rows in that action. Reordering and default
+selection keep their existing validation and no-op behavior.
+
+For several roots and local bookkeeping under a caller-owned commit, use
+`withActionRecordingTransaction` and `session.record` as shown below. Direct
+transaction-handler calls have no replacement through a private package subpath.
+The handlers and their source paths are not published API.
+
+DB-level service methods, namespace readers and input types are unchanged. The
+DB-level methods open their own adapter transaction and do not supply action
+capture. They cannot replace the recorded composition or recording session.
+Other service families and transaction-bound record exports remain under CL-03.
+
 ## Request inventory repair through an action
 
 `inventories.repair` and `inventories.repairInTx` are removed from

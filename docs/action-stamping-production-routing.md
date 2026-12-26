@@ -51,6 +51,12 @@ recording-session and process-interruption checks now dispatch repair through
 the public action API with the production image boundary. Test-only orchestration
 is excluded from shipping CLI code. Prototype capture fixtures remain for CL-04.
 
+Namespace, layer and partition `*InTx` service exports and application aliases
+are removed. Their registry handlers are internal. Managed writes still use the
+captured host. Portable hosts use registered compositions or recording sessions
+to preserve caller-owned commits. Other transaction-bound exports remain under
+CL-03. See the [export migration list](core-write-boundaries.md#replace-transaction-bound-service-calls).
+
 The legacy application JSON replacement helper was removed in CL-02. Conversion
 fixtures use test-only setup that refuses managed connections and enrolled
 databases. Remaining write-entry cleanup is tracked under

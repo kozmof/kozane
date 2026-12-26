@@ -1,3 +1,5 @@
+import * as partitionsActions from "../../../../core/src/services/internal/partitions.js";
+import * as layersActions from "../../../../core/src/services/internal/layers.js";
 import { expect, it, vi } from "vitest";
 import { eq, inArray, notInArray, sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
@@ -8,7 +10,6 @@ import {
   glues,
   inventories,
   layers,
-  partitions,
   scopes,
   warps,
   createServiceContext,
@@ -306,7 +307,7 @@ it.each([" ", "entity\0id", "bad\ud800", "bad\udc00", "x".repeat(1001)])(
         .set({ content: "pending edit" })
         .where(eq(schema.cardTable.id, "first"));
       try {
-        await layers.createInTx(execution.db, context, "n", { name: "Invalid" });
+        await layersActions.createInTx(execution.db, context, "n", { name: "Invalid" });
       } catch (cause) {
         caught(cause);
       }
@@ -382,12 +383,12 @@ const cases = [
   {
     name: "layer",
     table: schema.layerTable,
-    create: (db: Tx) => layers.createInTx(db, context, "n", { name: "New" }),
+    create: (db: Tx) => layersActions.createInTx(db, context, "n", { name: "New" }),
   },
   {
     name: "partition",
     table: schema.partitionTable,
-    create: (db: Tx) => partitions.createInTx(db, context, "n", { name: "New" }),
+    create: (db: Tx) => partitionsActions.createInTx(db, context, "n", { name: "New" }),
   },
   {
     name: "scope",
@@ -589,7 +590,7 @@ it("keeps child card allocations attached to stable paths when replay changes ch
 
 it("recomputes layer position during replay while preserving the bound entity ID", async () => {
   const f = await fixture((_input, { context: execution }) =>
-    layers.createInTx(execution.db, context, "n", { name: "Recorded" }),
+    layersActions.createInTx(execution.db, context, "n", { name: "Recorded" }),
   );
   const origin = await f.run();
   await f.db.delete(schema.layerTable).where(eq(schema.layerTable.id, "allocated-1"));

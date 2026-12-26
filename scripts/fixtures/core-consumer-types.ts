@@ -53,7 +53,16 @@ import {
 import { createServiceContext, withTx, withReadTx, records, type DB } from "@kozane/core/database";
 // @ts-expect-error composeWrite was removed. Captured writes use the actions entry.
 import { composeWrite } from "@kozane/core/database";
-import { cards, namespaces, taskspaces, inventories } from "@kozane/core/services";
+import {
+  cards,
+  namespaces,
+  layers,
+  partitions,
+  taskspaces,
+  inventories,
+} from "@kozane/core/services";
+// @ts-expect-error Internal handlers have no published package subpath.
+import { createInTx as privateLayerHandler } from "@kozane/core/services/internal/layers";
 import {
   createActionBindings,
   createActionHistoryCaptureHooks,
@@ -344,6 +353,45 @@ void composeWrite;
 void inventories.repair;
 // @ts-expect-error Transaction-bound service repair was removed. Use a recording session.
 void inventories.repairInTx;
+// @ts-expect-error Namespace transaction handlers are private. Record a namespace action.
+void namespaces.createInTx;
+// @ts-expect-error Namespace transaction handlers are private. Record a namespace action.
+void namespaces.renameInTx;
+// @ts-expect-error Namespace transaction handlers are private. Record a namespace action.
+void namespaces.removeInTx;
+// @ts-expect-error Namespace transaction handlers are private. Record a namespace action.
+void namespaces.setDefaultInTx;
+// @ts-expect-error Layer transaction handlers are private. Record a layer action.
+void layers.createInTx;
+// @ts-expect-error Layer transaction handlers are private. Record a layer action.
+void layers.renameInTx;
+// @ts-expect-error Layer transaction handlers are private. Record a layer action.
+void layers.removeInTx;
+// @ts-expect-error Layer transaction handlers are private. Record a layer action.
+void layers.reorderInTx;
+// @ts-expect-error Partition transaction handlers are private. Record a partition action.
+void partitions.createInTx;
+// @ts-expect-error Partition transaction handlers are private. Record a partition action.
+void partitions.renameInTx;
+// @ts-expect-error Partition transaction handlers are private. Record a partition action.
+void partitions.removeInTx;
+void privateLayerHandler;
+const retainedStructureInputs: [
+  namespaces.NamespaceCreateInput,
+  layers.LayerCreateInput,
+  layers.LayerRenameInput,
+  layers.LayerReorderInput,
+  partitions.PartitionCreateInput,
+  partitions.PartitionRenameInput,
+] = [
+  { name: "Namespace" },
+  { name: "Layer" },
+  { name: "Renamed layer" },
+  { layerIds: ["l"] },
+  { name: "Partition" },
+  { name: "Renamed partition" },
+];
+void retainedStructureInputs;
 declare const db: DB;
 declare const retainedAssetLocalSnapshot: LocalRecoverySnapshot;
 declare const retainedAssetCurrentPayload: RecoveryAssetPayload;

@@ -1,3 +1,6 @@
+import * as namespacesActions from "../../../../core/src/services/internal/namespaces.js";
+import * as partitionsActions from "../../../../core/src/services/internal/partitions.js";
+import * as layersActions from "../../../../core/src/services/internal/layers.js";
 import { expect, it, vi } from "vitest";
 import { eq, getTableName, sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
@@ -5,14 +8,7 @@ import { createDatabaseAdapter, withTx, type DB, type Tx } from "../../../../cor
 import { createNamespace } from "../../../../core/src/api/namespace.js";
 import { squashNamespaceCard } from "../../../../core/src/api/composite.js";
 import * as tables from "../../../../core/src/schema.js";
-import {
-  cards,
-  layers,
-  partitions,
-  scopes,
-  namespaces,
-  createServiceContext,
-} from "../../../../core/src/services.js";
+import { cards, scopes, createServiceContext } from "../../../../core/src/services.js";
 import {
   createActionBindings,
   ActionBindingError,
@@ -193,21 +189,24 @@ const mutations = [
     run: (tx: Tx) =>
       cards.setStackingInTx(tx, context, "n", { cardIds: ["partner"], direction: "front" }),
   },
-  { name: "layer removal", run: (tx: Tx) => layers.removeInTx(tx, context, "n", "alt-l") },
-  { name: "partition removal", run: (tx: Tx) => partitions.removeInTx(tx, context, "n", "alt-p") },
+  { name: "layer removal", run: (tx: Tx) => layersActions.removeInTx(tx, context, "n", "alt-l") },
+  {
+    name: "partition removal",
+    run: (tx: Tx) => partitionsActions.removeInTx(tx, context, "n", "alt-p"),
+  },
   { name: "board scope removal", run: (tx: Tx) => scopes.removeInTx(tx, context, "n", "scope") },
   {
     name: "namespace creation",
-    run: (tx: Tx) => namespaces.createInTx(tx, context, { name: "Created" }),
+    run: (tx: Tx) => namespacesActions.createInTx(tx, context, { name: "Created" }),
   },
   {
     name: "namespace rename",
-    run: (tx: Tx) => namespaces.renameInTx(tx, context, "n", { name: "Renamed" }),
+    run: (tx: Tx) => namespacesActions.renameInTx(tx, context, "n", { name: "Renamed" }),
   },
-  { name: "namespace removal", run: (tx: Tx) => namespaces.removeInTx(tx, context, "n") },
+  { name: "namespace removal", run: (tx: Tx) => namespacesActions.removeInTx(tx, context, "n") },
   {
     name: "default namespace change",
-    run: (tx: Tx) => namespaces.setDefaultInTx(tx, context, "other"),
+    run: (tx: Tx) => namespacesActions.setDefaultInTx(tx, context, "other"),
   },
 ];
 it.each(mutations)(
@@ -237,21 +236,30 @@ const failures = [
     run: (tx: Tx) =>
       cards.setStackingInTx(tx, context, "n", { cardIds: ["partner"], direction: "sideways" }),
   },
-  { name: "default layer removal", run: (tx: Tx) => layers.removeInTx(tx, context, "n", "l") },
+  {
+    name: "default layer removal",
+    run: (tx: Tx) => layersActions.removeInTx(tx, context, "n", "l"),
+  },
   {
     name: "default partition removal",
-    run: (tx: Tx) => partitions.removeInTx(tx, context, "n", "p"),
+    run: (tx: Tx) => partitionsActions.removeInTx(tx, context, "n", "p"),
   },
   { name: "missing board scope", run: (tx: Tx) => scopes.removeInTx(tx, context, "n", "missing") },
-  { name: "namespace creation", run: (tx: Tx) => namespaces.createInTx(tx, context, { name: "" }) },
+  {
+    name: "namespace creation",
+    run: (tx: Tx) => namespacesActions.createInTx(tx, context, { name: "" }),
+  },
   {
     name: "namespace rename",
-    run: (tx: Tx) => namespaces.renameInTx(tx, context, "n", { name: "" }),
+    run: (tx: Tx) => namespacesActions.renameInTx(tx, context, "n", { name: "" }),
   },
-  { name: "namespace removal", run: (tx: Tx) => namespaces.removeInTx(tx, context, "missing") },
+  {
+    name: "namespace removal",
+    run: (tx: Tx) => namespacesActions.removeInTx(tx, context, "missing"),
+  },
   {
     name: "default namespace change",
-    run: (tx: Tx) => namespaces.setDefaultInTx(tx, context, "missing"),
+    run: (tx: Tx) => namespacesActions.setDefaultInTx(tx, context, "missing"),
   },
 ];
 it.each(failures)(
@@ -413,7 +421,8 @@ it("recomputes the squash inventory name and layout while preserving original bi
 });
 
 it("creates a namespace and both default rows through bound service allocations during replay", async () => {
-  const operation: Operation = (tx) => namespaces.createInTx(tx, context, { name: "Created" });
+  const operation: Operation = (tx) =>
+    namespacesActions.createInTx(tx, context, { name: "Created" });
   const origin = await fixture(operation);
   const recorded = await origin.run();
   const target = await fixture(operation);

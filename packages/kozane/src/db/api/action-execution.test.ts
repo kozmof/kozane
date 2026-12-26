@@ -1,6 +1,7 @@
+import * as layersActions from "../../../../core/src/services/internal/layers.js";
 import { expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { layers, createServiceContext } from "../../../../core/src/services.js";
+import { createServiceContext } from "../../../../core/src/services.js";
 import { layerTable } from "../../../../core/src/schema.js";
 import { createNamespace } from "../../../../core/src/api/namespace.js";
 import { createTestDB } from "../../test-utils/db.js";
@@ -971,9 +972,14 @@ it("reuses stable child IDs when replay changes query order or skips a branch", 
 it("supports transaction-bound resource services and relational reads through the guarded handle", async () => {
   const f = await fixture({
     root: async (_input, { context }) => {
-      const created = await layers.createInTx(context.db, createServiceContext(), namespaceId, {
-        name: "Scoped layer",
-      });
+      const created = await layersActions.createInTx(
+        context.db,
+        createServiceContext(),
+        namespaceId,
+        {
+          name: "Scoped layer",
+        },
+      );
       const rows = await context.db.query.layerTable.findMany({
         where: eq(layerTable.id, created.id),
       });
@@ -1024,7 +1030,9 @@ it("rolls back when a handler catches a service validation error before SQL", as
     root: async (_input, { context }) => {
       await context.db.run(sql`INSERT INTO execution_value VALUES('parent',1)`);
       try {
-        await layers.createInTx(context.db, createServiceContext(), namespaceId, { name: "" });
+        await layersActions.createInTx(context.db, createServiceContext(), namespaceId, {
+          name: "",
+        });
       } catch {}
     },
   });
@@ -1087,7 +1095,7 @@ it("observes an unawaited service validation failure and rolls back the root", a
   const f = await fixture({
     root: async (_input, { context }) => {
       await context.db.run(sql`INSERT INTO execution_value VALUES('parent',1)`);
-      void layers.createInTx(context.db, createServiceContext(), namespaceId, { name: "" });
+      void layersActions.createInTx(context.db, createServiceContext(), namespaceId, { name: "" });
     },
   });
   const namespaceId = await createNamespace({ db: f.db, name: "main" });

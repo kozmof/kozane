@@ -24,8 +24,9 @@ contract version's syncable kinds and complete envelopes.
 The table describes version 8. The first-version column records when each kind
 was introduced. Syncable handlers use the owning action transaction. Local-only
 handlers enter explicit host journal recovery. Service handler names refer to
-`packages/core/src/services`. Import and composition
-handlers refer to `packages/core/src/actions`.
+`packages/core/src/services`. Namespace, layer and partition handlers live in
+its `internal` directory and are not public service exports. Import and
+composition handlers refer to `packages/core/src/actions`.
 
 | Kind                         | First version | Routing keys                   | Body                           | Eligibility | Replay or recovery handler                              |
 | ---------------------------- | ------------- | ------------------------------ | ------------------------------ | ----------- | ------------------------------------------------------- |

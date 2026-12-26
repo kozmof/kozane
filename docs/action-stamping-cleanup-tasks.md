@@ -1097,8 +1097,9 @@ open until that final CI evidence is recorded.
       The application legacy JSON replacement helper is removed by the final CL-02
       batch above. The CL-03 batches below remove `composeWrite` and the legacy
       image deletion wrapper. The standalone Node inventory repair runner is also
-      removed. Exported transaction bypasses stay open. Extend the release guidance
-      as more APIs are removed.
+      removed. Namespace, layer and partition transaction handlers are internal.
+      Other service families and transaction-bound record exports stay open.
+      Extend the release guidance as more APIs are removed.
 
   The first batch removes `composeWrite` from the public core database entry.
   Image collection and deletion retries use explicit local `withTx` boundaries
@@ -1229,6 +1230,41 @@ open until that final CI evidence is recorded.
   are unchanged. CL-03 stays open for remaining record-level and service
   transaction exports. Browser runtime checks and full CI remain required by
   CL-09 after cleanup implementation.
+
+  The fifth batch removes eleven `*InTx` service exports across namespaces,
+  layers and partitions, along with their application aliases. The registered
+  handlers move to private modules without changing their bodies. Public DB-level
+  methods keep their existing signatures and use those handlers internally.
+  Namespace readers and input types remain public. No private package subpath
+  exposes the removed handlers.
+
+  Low-level frame, allocation, nested-failure and enrollment checks exercise
+  those internal handlers directly. The
+  [caller-owned boundary suite](../packages/kozane/src/db/api/service-boundaries.test.ts)
+  now records complete registered roots through production enrollment and capture.
+  It checks rollback of renames, creations and area removal, including history
+  and materialization. A successful session records two roots and exact local
+  bookkeeping under one adapter writer. The
+  [release note](../.changeset/remove-structure-service-transactions.md) and
+  [migration guide](core-write-boundaries.md#replace-transaction-bound-service-calls)
+  list each removed export and preserve caller-owned composition and session
+  needs. Packed runtime and declaration checks require the removals, retained
+  DB-level methods and blocked private subpaths.
+
+  Validation passed with 617 source checks across ten suites and the same 617
+  Node WASM checks. All 25 contract-inventory checks passed separately. A native
+  host selection passed the namespace and layer case and the partition
+  reassignment case, leaving 53 unrelated cases outside that selection.
+  Function comparison confirmed unchanged declarations and bodies for all eleven
+  moved handlers and thirteen retained public methods. Packed runtime,
+  declarations, native and WASM consumers, browser exports and the unchanged
+  compatibility corpus passed. The corpus retains both same-ID view outcomes
+  and all 336 earlier-ID envelope outcomes. Type checking, lint, CLI compilation
+  and Node/core integration checks passed. Formatting and all 347 local
+  documentation links and anchors passed. Migrations, registry versions, corpus
+  cohorts and fixed gate inventories are unchanged. CL-03 stays open for other
+  service families and transaction-bound record exports. Browser runtime checks
+  and full CI remain required by CL-09 after cleanup implementation.
 
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
       remove `test-utils/action-capture.ts`, `action-epochs.ts` and

@@ -1,8 +1,19 @@
 import { expect, it } from "vitest";
+import { sql } from "drizzle-orm";
+import { v7 as uuidv7 } from "uuid";
 import { createTestDB } from "../../test-utils/db.js";
+import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
 import { createDatabaseAdapter, withTx, type DB, type DatabaseHandle } from "@kozane/core/database";
 import { DEFAULT_PARTITION_NAME } from "@kozane/core";
 import { layers, partitions, scopes, createServiceContext } from "@kozane/core/services";
+import {
+  createActionBindings,
+  createServiceActionRegistryV8,
+  withActionRecordingTransaction,
+  type ActionInputsV8,
+  type ActionRecordingSession,
+} from "@kozane/core/actions";
+import { migrations } from "@kozane/core/migrations";
 import { createNamespace } from "./namespace.js";
 import { getAllLayers } from "./layer.js";
 import { getAllPartitions } from "./partition.js";
@@ -27,6 +38,42 @@ function transactionalOnly(db: DB) {
       throw new Error("Fixture does not use adapter.read");
     },
   });
+}
+
+async function recording(db: DB) {
+  const history = bindCapturedServiceFixture(db);
+  await history.initialize();
+  const recover = async () => {
+    throw Error("Service boundary checks do not recover files");
+  };
+  const registry = createServiceActionRegistryV8({
+    "taskspaces.createFile": { recover },
+    "taskspaces.saveFile": { recover },
+    "taskspaces.createDirectory": { recover },
+    "taskspaces.renameEntry": { recover },
+    "taskspaces.removeEntry": { recover },
+  });
+  return {
+    history,
+    record: <K extends keyof ActionInputsV8>(
+      session: ActionRecordingSession,
+      id: string,
+      kind: K,
+      input: ActionInputsV8[K],
+    ) =>
+      session.record({
+        registry,
+        schemaVersion: migrations.at(-1)!.idx,
+        bindings: createActionBindings({
+          mode: "record",
+          allocateId: uuidv7,
+          now: () => 1700000000,
+        }),
+        invocation: { id, kind, contractVersion: 8, input },
+        createContext: (actions, db) => ({ actions, db, value: createServiceContext() }),
+        ...history.persistence(id),
+      }),
+  };
 }
 
 it("routes layer, partition, scope and area writes through the adapter transaction", async () => {
@@ -66,34 +113,50 @@ it("routes layer, partition, scope and area writes through the adapter transacti
   expect(await getScopeAreasInNamespace({ db, namespaceId })).toEqual([]);
 });
 
-it("keeps transaction-bound creation and rename within a caller's rollback boundary", async () => {
+it("keeps captured creation and rename within a caller's rollback boundary", async () => {
   const db = await createTestDB();
   const namespaceId = await createNamespace({ db, name: "main" });
   const context = createServiceContext();
   const layer = await layers.create(db, context, namespaceId, { name: "Keep layer" });
   const partition = await partitions.create(db, context, namespaceId, { name: "Keep partition" });
   const scope = await scopes.create(db, context, { name: "Keep scope" });
+  const f = await recording(db);
+  const before = await f.history.verify();
   await expect(
-    withTx(db, async (tx) => {
-      await layers.renameInTx(tx, context, namespaceId, layer.id, { name: "Changed layer" });
-      await partitions.renameInTx(tx, context, namespaceId, partition.id, {
-        name: "Changed partition",
+    withActionRecordingTransaction(db, async (session) => {
+      await f.record(session, "rename-layer", "layers.rename", {
+        args: { namespaceId, layerId: layer.id },
+        body: { name: "Changed layer" },
       });
-      await scopes.renameInTx(tx, context, namespaceId, scope.id, { name: "Changed scope" });
-      await layers.createInTx(tx, context, namespaceId, { name: "Discard layer" });
-      await partitions.createInTx(tx, context, namespaceId, { name: "Discard partition" });
-      const temporaryScope = await scopes.createInTx(tx, context, { name: "Discard scope" });
-      const area = await scopes.createAreaInTx(tx, context, namespaceId, temporaryScope.id, {
-        posX: 0,
-        posY: 0,
-        width: 100,
-        height: 100,
+      await f.record(session, "rename-partition", "partitions.rename", {
+        args: { namespaceId, partitionId: partition.id },
+        body: { name: "Changed partition" },
       });
-      await scopes.updateAreaInTx(tx, context, namespaceId, temporaryScope.id, area.id, {
-        posX: 10,
-        posY: 20,
-        width: 200,
-        height: 200,
+      await f.record(session, "rename-scope", "scopes.rename", {
+        args: { namespaceId, scopeId: scope.id },
+        body: { name: "Changed scope" },
+      });
+      await f.record(session, "create-layer", "layers.create", {
+        args: { namespaceId },
+        body: { name: "Discard layer" },
+      });
+      await f.record(session, "create-partition", "partitions.create", {
+        args: { namespaceId },
+        body: { name: "Discard partition" },
+      });
+      const created = await f.record(session, "create-scope", "scopes.create", {
+        args: { namespaceId },
+        body: { name: "Discard scope" },
+      });
+      const temporaryScope = created.result as Awaited<ReturnType<typeof scopes.create>>;
+      const createdArea = await f.record(session, "create-area", "scopes.createArea", {
+        args: { namespaceId, scopeId: temporaryScope.id },
+        body: { posX: 0, posY: 0, width: 100, height: 100 },
+      });
+      const area = createdArea.result as Awaited<ReturnType<typeof scopes.createArea>>;
+      await f.record(session, "update-area", "scopes.updateArea", {
+        args: { namespaceId, scopeId: temporaryScope.id, areaId: area.id },
+        body: { posX: 10, posY: 20, width: 200, height: 200 },
       });
       throw new Error("Abort composed writes");
     }),
@@ -108,6 +171,8 @@ it("keeps transaction-bound creation and rename within a caller's rollback bound
   ]);
   expect((await getScope({ db, scopeId: scope.id }))?.name).toBe("Keep scope");
   expect(await getScopeAreasInNamespace({ db, namespaceId })).toEqual([]);
+  expect(await f.history.verify()).toEqual(before);
+  expect(await db.values(sql`SELECT id FROM action`)).toEqual([]);
 });
 
 it("rolls back an area removal when the caller's transaction fails", async () => {
@@ -121,11 +186,66 @@ it("rolls back an area removal when the caller's transaction fails", async () =>
     width: 100,
     height: 100,
   });
+  const f = await recording(db);
+  const before = await f.history.verify();
   await expect(
-    withTx(db, async (tx) => {
-      await scopes.removeAreaInTx(tx, context, namespaceId, scope.id, area.id);
+    withActionRecordingTransaction(db, async (session) => {
+      await f.record(session, "remove-area", "scopes.removeArea", {
+        args: { namespaceId, scopeId: scope.id, areaId: area.id },
+      });
       throw new Error("Abort removal");
     }),
   ).rejects.toThrow("Abort removal");
   expect(await getScopeAreasInNamespace({ db, namespaceId })).toMatchObject([{ id: area.id }]);
+  expect(await f.history.verify()).toEqual(before);
+  expect(await db.values(sql`SELECT id FROM action`)).toEqual([]);
+});
+
+it("commits captured roots and local bookkeeping through one caller-owned writer", async () => {
+  const db = await createTestDB();
+  const namespaceId = await createNamespace({ db, name: "main" });
+  const f = await recording(db);
+  let writers = 0;
+  const owning = createDatabaseAdapter(new Proxy(db, {}), {
+    write: (work) => {
+      writers++;
+      return withTx(db, work);
+    },
+    read: async () => {
+      throw Error("Recording uses the owning writer");
+    },
+  });
+  await withActionRecordingTransaction(owning, async (session) => {
+    await f.record(session, "create-layer", "layers.create", {
+      args: { namespaceId },
+      body: { name: "Recorded layer" },
+    });
+    await f.record(session, "create-partition", "partitions.create", {
+      args: { namespaceId },
+      body: { name: "Recorded partition" },
+    });
+    await session.db.run(
+      sql`INSERT INTO taskspace_local VALUES('retained-local','Local only','workspace_relative',9007199254740993)`,
+    );
+  });
+  expect(writers).toBe(1);
+  expect((await getAllLayers({ db, namespaceId })).map(({ name }) => name)).toContain(
+    "Recorded layer",
+  );
+  expect((await getAllPartitions({ db, namespaceId })).map(({ name }) => name)).toContain(
+    "Recorded partition",
+  );
+  expect((await db.values(sql`SELECT id FROM action ORDER BY id`)).map((row) => row[0])).toEqual([
+    "create-layer",
+    "create-partition",
+  ]);
+  expect(
+    (
+      await db.values(
+        sql`SELECT path,CAST(last_seen_at AS TEXT) FROM taskspace_local WHERE taskspace_id='retained-local'`,
+      )
+    ).map((row) => [row[0], row[1]]),
+  ).toEqual([["Local only", "9007199254740993"]]);
+  await f.history.verify();
+  expect(await f.history.marker()).toEqual([]);
 });

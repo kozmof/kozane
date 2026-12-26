@@ -21,7 +21,7 @@ import { sharedRecoveryPlan } from "../../../core/src/actions/shared-recovery.js
 import { canonicalSchemaManifest } from "../../../core/src/generated/schema-manifest.js";
 import { migrations } from "../../../core/src/generated/migrations.js";
 import { captureRowSql, decodeCapturedRow } from "../../../core/src/actions/sql-codec.js";
-import { renameInTx } from "../../../core/src/services/namespaces.js";
+import { renameInTx } from "../../../core/src/services/internal/namespaces.js";
 import {
   withActionReplayTransaction,
   type ActionReplaySession,

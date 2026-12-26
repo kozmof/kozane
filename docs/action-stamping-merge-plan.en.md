@@ -30,6 +30,7 @@ Change log:
 - 2026-12-26 Removed the unused server image deletion wrapper. Isolated filesystem fault fixtures refuse managed and recorded databases. Captured production deletion keeps its existing transaction and cleanup boundaries
 - 2026-12-26 Removed the public inventory repair service wrappers and their application aliases. The requested repair action calls the shared kernel directly. Standalone Node runner consolidation and other transaction-bound exports remain open
 - 2026-12-26 Removed the standalone Node repair runner and its session variant. Image and repair fault checks use public recording sessions and the production image boundary. The enrolled CLI remains the managed repair entry. Other transaction-bound exports remain open
+- 2026-12-26 Removed the eleven namespace, layer and partition `*InTx` service exports and their application aliases. Registries use internal handlers. Caller-owned rollback and commit checks use captured recording sessions. Other transaction-bound exports remain open
 
 ## 1. Assumptions
 
@@ -72,7 +73,9 @@ verification after the remaining cleanup.
 Inventory repair service wrappers are removed. Portable integrations dispatch
 `system.repair` through the captured registry. The managed CLI owns the production
 Node repair entry. Portable hosts retain caller-owned recording sessions through
-the public action API. CL-03 still tracks other transaction-bound exports.
+the public action API. Namespace, layer and partition transaction handlers are
+internal and their public `*InTx` exports are removed. CL-03 still tracks other
+service families and transaction-bound record exports.
 
 - Guards became mandatory in P5-05.
 - Completed 12/12–12/13:
@@ -214,7 +217,7 @@ Done in P5-05 (`d667b06b`). All tasks and verification for phases 1–5 have pas
 Guards are now mandatory, so remove these before opening the PR, following the plan in section 9.
 
 - Opt-in branches: optional arguments such as `recording?` in the HTTP and CLI wrappers, and paths that do not record. Keep the explicit `@kozane/core/actions` boundary published for portable embeddings that supply their own capture and recovery host (`docs/action-execution-scopes.md`)
-- Write entry points that bypass actions. CL-03 removes `composeWrite`, replaces image maintenance uses with explicit local transactions and removes the unused image deletion wrapper. Exported `*InTx` bypasses still require cleanup
+- Write entry points that bypass actions. CL-03 removes `composeWrite`, replaces image maintenance uses with explicit local transactions and removes the unused image deletion wrapper. Namespace, layer and partition `*InTx` service exports are removed. Other service families and transaction-bound record exports still require cleanup
 - Record removal of published exports as an `@kozane/core` breaking change in release notes. Existing exports include `records.cardUpdate.updateCardInTx` through `@kozane/core/database`. List each removed export and document how callers migrate to the supported action boundary while preserving caller-owned transaction needs.
 - Test-only prototypes: `test-utils/action-capture.ts`, `action-epochs.ts` and `action-initialization.ts` (after moving the 108 test files that use them to the production implementation)
 - Merge duplicate implementations:

@@ -53,12 +53,12 @@ import * as cardBatch from "../services/card-batch.js";
 import { importSharedRowsInTx } from "./import-shared.js";
 import * as cards from "../services/cards.js";
 import * as glues from "../services/glues.js";
-import * as layers from "../services/layers.js";
-import * as partitions from "../services/partitions.js";
+import * as layers from "../services/internal/layers.js";
+import * as partitions from "../services/internal/partitions.js";
 import * as scopes from "../services/scopes.js";
 import * as warps from "../services/warps.js";
 import * as inventories from "../services/inventories.js";
-import * as namespaces from "../services/namespaces.js";
+import * as namespaces from "../services/internal/namespaces.js";
 import type { ServiceContext } from "../services/context.js";
 import {
   actionContractsV1,

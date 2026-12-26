@@ -48,7 +48,6 @@ export async function remove(
     })()
   ).result;
 }
-export const reorderInTx: typeof service.reorderInTx = service.reorderInTx;
 export async function reorder(
   db: DB,
   context: ServiceContext,
@@ -67,7 +66,3 @@ export async function reorder(
 export type LayerCreateInput = service.LayerCreateInput;
 export type LayerRenameInput = service.LayerRenameInput;
 export type LayerReorderInput = service.LayerReorderInput;
-
-export const createInTx: typeof service.createInTx = service.createInTx;
-export const renameInTx: typeof service.renameInTx = service.renameInTx;
-export const removeInTx = service.removeInTx;

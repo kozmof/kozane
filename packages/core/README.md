@@ -299,15 +299,19 @@ Inventory repair uses the registered `system.repair` action with
 through the captured registry, including when an import and repair must share a
 transaction. See the [repair migration guidance](../../docs/core-write-boundaries.md#request-inventory-repair-through-an-action).
 
-Layer and partition creation and rename expose `createInTx` and `renameInTx`.
-Scopes also expose `createAreaInTx`, `updateAreaInTx`, and `removeAreaInTx`.
-Use these variants inside registered handlers on the action-owned transaction. Their ordinary service
-entry points open an adapter write transaction.
+Namespace, layer and partition `*InTx` service exports are removed. Dispatch their
+registered action kinds through a captured composition or caller-owned recording
+session. Internal registry handlers preserve namespace defaults, card reassignment
+and layer ordering. DB-level methods, namespace readers and input types remain
+available. See the [removed export list](../../docs/core-write-boundaries.md#replace-transaction-bound-service-calls)
+for each method and its replacement.
+
+Scopes still expose `createAreaInTx`, `updateAreaInTx`, and `removeAreaInTx`.
+These and the remaining transaction-bound exports stay tracked under CL-03.
 
 Card stacking and squash expose `setStackingInTx` and `squashInTx`.
-Layers, partitions and scopes expose `removeInTx`, including each removal's
-reassignment or membership cleanup. Namespaces expose `createInTx`, `renameInTx`,
-`removeInTx` and `setDefaultInTx`. These variants reuse the caller's transaction.
+Scopes expose `removeInTx`, including membership cleanup.
+These remaining variants reuse the caller's transaction.
 Ordinary service entry points open one adapter transaction and call the same
 implementation. Transaction-bound record variants are available through
 `records.card`, `records.composite`, `records.scope` and `records.namespace`.

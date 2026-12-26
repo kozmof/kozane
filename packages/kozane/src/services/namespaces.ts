@@ -47,7 +47,6 @@ export async function setDefault(
   ).result;
 }
 export type NamespaceCreateInput = service.NamespaceCreateInput;
-export const createInTx = service.createInTx;
 export async function rename(
   db: DB,
   context: ServiceContext,
@@ -63,6 +62,3 @@ export async function rename(
     })()
   ).result;
 }
-export const renameInTx = service.renameInTx;
-export const removeInTx = service.removeInTx;
-export const setDefaultInTx = service.setDefaultInTx;

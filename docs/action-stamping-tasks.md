@@ -76,6 +76,10 @@ their application aliases. `system.repair` calls the shared kernel directly.
 The fourth CL-03 batch removes the standalone Node repair runner. Its callers
 exercise public recording sessions and production image capture through test-only
 orchestration. Other transaction-bound exports remain open.
+The fifth CL-03 batch removes namespace, layer and partition `*InTx` service
+exports and their application aliases. Registry handlers are internal. Captured
+recording sessions preserve caller-owned rollback and commit. Other service
+families and transaction-bound record exports remain open.
 Other CL-03 work remains open.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.

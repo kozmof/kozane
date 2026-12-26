@@ -32,7 +32,7 @@ import { INVENTORY_COLUMNS } from "../../../../core/src/constants/inventory.js";
 import { findInventoryConflicts } from "../../../../core/src/api/inventory.js";
 import { createServiceContext } from "../../../../core/src/services/context.js";
 import { runRequestedRepairInTx } from "../../../../core/src/actions/repair.js";
-import { createInTx as createLayerInTx } from "../../../../core/src/services/layers.js";
+import { createInTx as createLayerInTx } from "../../../../core/src/services/internal/layers.js";
 import { updateTaskspaceLocationInTx } from "../../../../core/src/api/taskspace.js";
 import { UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL } from "../../test-utils/legacy-migrations.js";
 import { composeActionsV3 } from "../../../../core/src/actions/composition-v3.js";
