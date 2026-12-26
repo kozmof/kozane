@@ -1,9 +1,6 @@
 import { warps as service } from "@kozane/core/services";
 import type { DB, ServiceContext } from "../db/database.js";
 import { prepareWarpAction } from "../db/warp-actions.js";
-export const createInTx: typeof service.createInTx = service.createInTx;
-export const updateInTx: typeof service.updateInTx = service.updateInTx;
-export const removeInTx: typeof service.removeInTx = service.removeInTx;
 export async function create(
   db: DB,
   context: ServiceContext,

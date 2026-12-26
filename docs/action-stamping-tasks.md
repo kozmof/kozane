@@ -80,6 +80,10 @@ The fifth CL-03 batch removes namespace, layer and partition `*InTx` service
 exports and their application aliases. Registry handlers are internal. Captured
 recording sessions preserve caller-owned rollback and commit. Other service
 families and transaction-bound record exports remain open.
+The sixth CL-03 batch removes the nineteen scope, warp, inventory and glue
+`*InTx` service exports and their application aliases. Their registry handlers
+are internal. CLI result types use the retained DB-level service methods. Card,
+card batch, taskspace and record transaction exports remain open.
 Other CL-03 work remains open.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.

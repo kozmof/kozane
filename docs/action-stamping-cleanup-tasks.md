@@ -1097,8 +1097,9 @@ open until that final CI evidence is recorded.
       The application legacy JSON replacement helper is removed by the final CL-02
       batch above. The CL-03 batches below remove `composeWrite` and the legacy
       image deletion wrapper. The standalone Node inventory repair runner is also
-      removed. Namespace, layer and partition transaction handlers are internal.
-      Other service families and transaction-bound record exports stay open.
+      removed. Namespace, layer, partition, scope, warp, inventory and glue
+      transaction handlers are internal. Card, card batch, taskspace and record
+      transaction exports stay open.
       Extend the release guidance as more APIs are removed.
 
   The first batch removes `composeWrite` from the public core database entry.
@@ -1265,6 +1266,39 @@ open until that final CI evidence is recorded.
   cohorts and fixed gate inventories are unchanged. CL-03 stays open for other
   service families and transaction-bound record exports. Browser runtime checks
   and full CI remain required by CL-09 after cleanup implementation.
+
+  The sixth batch removes nineteen `*InTx` service exports across scopes,
+  warps, inventories and glues, along with their application aliases. Registered
+  handlers and private geometry helpers move into internal modules. All nineteen
+  handler bodies, five helper bodies and nineteen retained public DB-level
+  methods are unchanged. Service input types remain public. CLI glue and inventory
+  transfer result types now derive from the retained service methods.
+
+  Existing allocation, capture, nested-failure and enrollment checks keep
+  exercising the internal handlers. Portable action suites retain configured
+  geometry, scope lifecycle and membership, inventory displacement, glue cleanup,
+  no-op capture and publication rollback coverage. Caller-owned session checks
+  retain shared and local atomicity. The
+  [release note](../.changeset/remove-resource-service-transactions.md) and
+  [migration guide](core-write-boundaries.md#replace-transaction-bound-service-calls)
+  list each removed export and its action replacement. Packed runtime and
+  declaration checks require export removal, retained methods and input types,
+  and blocked internal package subpaths.
+
+  Validation passed with 739 source checks across twelve suites and the same
+  739 Node WASM checks. All 25 contract-inventory checks passed separately. A
+  native host selection passed scope, warp, inventory and glue capture, leaving
+  51 unrelated cases outside that selection. Function comparison confirmed
+  unchanged declarations and bodies for all nineteen handlers, five helpers and
+  nineteen retained public methods. Packed runtime, declarations, native and
+  WASM consumers, browser exports and the unchanged compatibility corpus passed.
+  Both same-ID view outcomes and all 336 earlier-ID envelope outcomes passed.
+  Type checking, lint, CLI compilation and Node/core integration checks passed.
+  Formatting and all 349 local documentation links and anchors passed. Migrations,
+  registry versions, corpus cohorts and fixed gate inventories are unchanged.
+  CL-03 stays open for card, card batch, taskspace and record transaction exports.
+  Browser runtime checks and full CI remain required by CL-09 after cleanup
+  implementation.
 
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
       remove `test-utils/action-capture.ts`, `action-epochs.ts` and

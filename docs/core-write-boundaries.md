@@ -53,17 +53,26 @@ capture and recovery host.
 The following exports are removed from `@kozane/core/services` and their
 application aliases. Their handlers are internal to the registry.
 
-| Service namespace | Removed exports                                            | Recorded action kinds                                                                  |
-| ----------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `namespaces`      | `createInTx`, `renameInTx`, `removeInTx`, `setDefaultInTx` | `namespaces.create`, `namespaces.rename`, `namespaces.remove`, `namespaces.setDefault` |
-| `layers`          | `createInTx`, `renameInTx`, `removeInTx`, `reorderInTx`    | `layers.create`, `layers.rename`, `layers.remove`, `layers.reorder`                    |
-| `partitions`      | `createInTx`, `renameInTx`, `removeInTx`                   | `partitions.create`, `partitions.rename`, `partitions.remove`                          |
+| Service namespace | Removed exports                                                                                                                                              | Recorded action kinds                                                                                                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `namespaces`      | `createInTx`, `renameInTx`, `removeInTx`, `setDefaultInTx`                                                                                                   | `namespaces.create`, `namespaces.rename`, `namespaces.remove`, `namespaces.setDefault`                                                                                                  |
+| `layers`          | `createInTx`, `renameInTx`, `removeInTx`, `reorderInTx`                                                                                                      | `layers.create`, `layers.rename`, `layers.remove`, `layers.reorder`                                                                                                                     |
+| `partitions`      | `createInTx`, `renameInTx`, `removeInTx`                                                                                                                     | `partitions.create`, `partitions.rename`, `partitions.remove`                                                                                                                           |
+| `scopes`          | `createInTx`, `renameInTx`, `removeInTx`, `removeWorkspaceInTx`, `addMembersInTx`, `removeMembersInTx`, `createAreaInTx`, `updateAreaInTx`, `removeAreaInTx` | `scopes.create`, `scopes.rename`, `scopes.remove`, `scopes.removeWorkspace`, `scopes.addMembers`, `scopes.removeMembers`, `scopes.createArea`, `scopes.updateArea`, `scopes.removeArea` |
+| `warps`           | `createInTx`, `updateInTx`, `removeInTx`                                                                                                                     | `warps.create`, `warps.update`, `warps.remove`                                                                                                                                          |
+| `inventories`     | `createInTx`, `updateInTx`, `removeInTx`, `stowInTx`, `takeInTx`                                                                                             | `inventories.create`, `inventories.update`, `inventories.remove`, `inventories.stow`, `inventories.take`                                                                                |
+| `glues`           | `createInTx`, `removeInTx`                                                                                                                                   | `glues.create`, `glues.remove`                                                                                                                                                          |
 
 Dispatch these kinds through a registered composition with trusted capture. Use
 their complete envelopes from the [contract inventory](action-contract-inventory.md).
 Layer and partition removal keep card reassignment inside the owning action.
 Namespace creation keeps both default rows in that action. Reordering and default
 selection keep their existing validation and no-op behavior.
+
+Scope placement removal remains separate from workspace-wide scope deletion.
+Warp positions and scope areas use the service context's configured limits.
+Inventory transfers retain placement repair and glue cleanup in the action.
+Glue changes retain their complete cleared-card results and no-op history.
 
 For several roots and local bookkeeping under a caller-owned commit, use
 `withActionRecordingTransaction` and `session.record` as shown below. Direct
@@ -73,7 +82,8 @@ The handlers and their source paths are not published API.
 DB-level service methods, namespace readers and input types are unchanged. The
 DB-level methods open their own adapter transaction and do not supply action
 capture. They cannot replace the recorded composition or recording session.
-Other service families and transaction-bound record exports remain under CL-03.
+Card, card batch and taskspace service exports and transaction-bound record
+exports remain under CL-03.
 
 ## Request inventory repair through an action
 

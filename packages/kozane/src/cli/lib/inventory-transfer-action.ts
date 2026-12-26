@@ -8,7 +8,7 @@ import {
 import type { DB, ServiceContext } from "../../db/database.js";
 import type { Inventory } from "../../db/api/types.js";
 import type { StowResult, TakeResult } from "../../db/api/inventory.js";
-import type { stowInTx } from "../../services/inventories.js";
+import type { stow } from "../../services/inventories.js";
 import { BatchValidationError } from "../../services/rejection.js";
 import { cardTable, partitionTable, inventoryTable } from "../../db/schema.js";
 import { clamp } from "../../lib/constants.js";
@@ -26,7 +26,7 @@ type CommonOptions = {
 type CardTargets = { allIds: string[]; cardIds: string[]; namespaceId: string };
 type InventoryTarget = { inventory: Inventory; ids: string[] };
 type Position = { posX: number; posY: number };
-type PutOutput = CardTargets & InventoryTarget & { result: Awaited<ReturnType<typeof stowInTx>> };
+type PutOutput = CardTargets & InventoryTarget & { result: Awaited<ReturnType<typeof stow>> };
 type TakeOutput = CardTargets & { position?: Position };
 
 const PUT_REFUSAL: Record<Extract<StowResult, { ok: false }>["reason"], string> = {

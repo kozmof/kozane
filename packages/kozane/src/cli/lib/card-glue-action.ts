@@ -8,7 +8,7 @@ import {
   type CompositionPersistence,
 } from "@kozane/core/actions";
 import type { DB, ServiceContext } from "../../db/database.js";
-import type { createInTx } from "../../services/glues.js";
+import type { create } from "../../services/glues.js";
 import { glueRelTable, cardTable, partitionTable } from "../../db/schema.js";
 import { clamp } from "../../lib/constants.js";
 import { estimateCardHeight } from "../../lib/warp-list.js";
@@ -26,7 +26,7 @@ type Options = {
   readonly context: ServiceContext;
   readonly cards: readonly string[];
 };
-type Glued = Awaited<ReturnType<typeof createInTx>>;
+type Glued = Awaited<ReturnType<typeof create>>;
 
 function protectCapture(
   persistence: CompositionPersistence,

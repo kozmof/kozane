@@ -1,8 +1,6 @@
 import { glues as service } from "@kozane/core/services";
 import type { DB, ServiceContext } from "../db/database.js";
 import { prepareGlueAction } from "../db/glue-actions.js";
-export const createInTx: typeof service.createInTx = service.createInTx;
-export const removeInTx: typeof service.removeInTx = service.removeInTx;
 export async function create(
   db: DB,
   context: ServiceContext,

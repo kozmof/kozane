@@ -60,6 +60,9 @@ import {
   partitions,
   taskspaces,
   inventories,
+  scopes,
+  warps,
+  glues,
 } from "@kozane/core/services";
 // @ts-expect-error Internal handlers have no published package subpath.
 import { createInTx as privateLayerHandler } from "@kozane/core/services/internal/layers";
@@ -376,6 +379,78 @@ void partitions.renameInTx;
 // @ts-expect-error Partition transaction handlers are private. Record a partition action.
 void partitions.removeInTx;
 void privateLayerHandler;
+// @ts-expect-error Transaction handlers are private. Record the matching scopes action.
+void scopes.createInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching scopes action.
+void scopes.renameInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching scopes action.
+void scopes.removeInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching scopes action.
+void scopes.removeWorkspaceInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching scopes action.
+void scopes.addMembersInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching scopes action.
+void scopes.removeMembersInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching scopes action.
+void scopes.createAreaInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching scopes action.
+void scopes.updateAreaInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching scopes action.
+void scopes.removeAreaInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching warps action.
+void warps.createInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching warps action.
+void warps.updateInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching warps action.
+void warps.removeInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching inventories action.
+void inventories.createInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching inventories action.
+void inventories.updateInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching inventories action.
+void inventories.removeInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching inventories action.
+void inventories.stowInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching inventories action.
+void inventories.takeInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching glues action.
+void glues.createInTx;
+// @ts-expect-error Transaction handlers are private. Record the matching glues action.
+void glues.removeInTx;
+const retainedResourceInputs: [
+  scopes.ScopeCreateInput,
+  scopes.ScopeRenameInput,
+  scopes.ScopeAddMembersInput,
+  scopes.ScopeRemoveMembersInput,
+  scopes.ScopeCreateAreaInput,
+  scopes.ScopeUpdateAreaInput,
+  warps.WarpCreateInput,
+  warps.WarpUpdateInput,
+  inventories.InventoryCreateInput,
+  inventories.InventoryUpdateInput,
+  inventories.InventoryStowInput,
+  inventories.InventoryTakeCardInput,
+  inventories.InventoryTakeInput,
+  glues.GlueCreateInput,
+  glues.GlueRemoveInput,
+] = [
+  { name: "Scope" },
+  { name: "Renamed scope" },
+  { cardIds: ["c"] },
+  { cardIds: ["c"] },
+  { posX: 0, posY: 0, width: 100, height: 100 },
+  { posX: 10, posY: 20, width: 200, height: 300 },
+  { posX: 0, posY: 0 },
+  { posX: 10, posY: 20 },
+  { posX: 0, posY: 0, name: "Inventory" },
+  { name: "Renamed inventory" },
+  { cardIds: ["c"], slot: 0 },
+  { cardId: "c" },
+  { cards: [{ cardId: "c" }] },
+  { cardIds: ["a", "b"] },
+  { cardIds: ["a", "b"] },
+];
+void retainedResourceInputs;
 const retainedStructureInputs: [
   namespaces.NamespaceCreateInput,
   layers.LayerCreateInput,

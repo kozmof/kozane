@@ -204,14 +204,29 @@ if (!process.execArgv.includes(flag)) {
         assert.equal(Object.hasOwn(aliases, removed), false);
         assert.equal(Object.hasOwn(services.inventories, removed), false);
       }
-    if (["namespaces", "layers", "partitions"].includes(name)) {
-      const removed = ["createInTx", "renameInTx", "removeInTx"];
-      if (name === "namespaces") removed.push("setDefaultInTx");
-      if (name === "layers") removed.push("reorderInTx");
-      for (const key of removed) {
-        assert.equal(Object.hasOwn(aliases, key), false, `${name}.${key} application alias`);
-        assert.equal(Object.hasOwn(services[name], key), false, `${name}.${key} core export`);
-      }
+    const removedHandlers =
+      {
+        namespaces: ["createInTx", "renameInTx", "removeInTx", "setDefaultInTx"],
+        layers: ["createInTx", "renameInTx", "removeInTx", "reorderInTx"],
+        partitions: ["createInTx", "renameInTx", "removeInTx"],
+        scopes: [
+          "createInTx",
+          "renameInTx",
+          "removeInTx",
+          "removeWorkspaceInTx",
+          "addMembersInTx",
+          "removeMembersInTx",
+          "createAreaInTx",
+          "updateAreaInTx",
+          "removeAreaInTx",
+        ],
+        warps: ["createInTx", "updateInTx", "removeInTx"],
+        inventories: ["createInTx", "updateInTx", "removeInTx", "stowInTx", "takeInTx"],
+        glues: ["createInTx", "removeInTx"],
+      }[name] ?? [];
+    for (const key of removedHandlers) {
+      assert.equal(Object.hasOwn(aliases, key), false, `${name}.${key} application alias`);
+      assert.equal(Object.hasOwn(services[name], key), false, `${name}.${key} core export`);
     }
     for (const [key, value] of Object.entries(aliases)) {
       if (

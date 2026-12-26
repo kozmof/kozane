@@ -1,3 +1,4 @@
+import * as scopesActions from "../../../../core/src/services/internal/scopes.js";
 import * as namespacesActions from "../../../../core/src/services/internal/namespaces.js";
 import * as partitionsActions from "../../../../core/src/services/internal/partitions.js";
 import * as layersActions from "../../../../core/src/services/internal/layers.js";
@@ -8,7 +9,7 @@ import { createDatabaseAdapter, withTx, type DB, type Tx } from "../../../../cor
 import { createNamespace } from "../../../../core/src/api/namespace.js";
 import { squashNamespaceCard } from "../../../../core/src/api/composite.js";
 import * as tables from "../../../../core/src/schema.js";
-import { cards, scopes, createServiceContext } from "../../../../core/src/services.js";
+import { cards, createServiceContext } from "../../../../core/src/services.js";
 import {
   createActionBindings,
   ActionBindingError,
@@ -194,7 +195,10 @@ const mutations = [
     name: "partition removal",
     run: (tx: Tx) => partitionsActions.removeInTx(tx, context, "n", "alt-p"),
   },
-  { name: "board scope removal", run: (tx: Tx) => scopes.removeInTx(tx, context, "n", "scope") },
+  {
+    name: "board scope removal",
+    run: (tx: Tx) => scopesActions.removeInTx(tx, context, "n", "scope"),
+  },
   {
     name: "namespace creation",
     run: (tx: Tx) => namespacesActions.createInTx(tx, context, { name: "Created" }),
@@ -244,7 +248,10 @@ const failures = [
     name: "default partition removal",
     run: (tx: Tx) => partitionsActions.removeInTx(tx, context, "n", "p"),
   },
-  { name: "missing board scope", run: (tx: Tx) => scopes.removeInTx(tx, context, "n", "missing") },
+  {
+    name: "missing board scope",
+    run: (tx: Tx) => scopesActions.removeInTx(tx, context, "n", "missing"),
+  },
   {
     name: "namespace creation",
     run: (tx: Tx) => namespacesActions.createInTx(tx, context, { name: "" }),

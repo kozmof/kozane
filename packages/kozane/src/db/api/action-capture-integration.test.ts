@@ -10,7 +10,7 @@ import type { DB, Tx } from "../../../../core/src/database.js";
 import * as tables from "../../../../core/src/schema.js";
 import { createServiceContext } from "../../../../core/src/services/context.js";
 import * as cards from "../../../../core/src/services/cards.js";
-import * as scopes from "../../../../core/src/services/scopes.js";
+import * as scopes from "../../../../core/src/services/internal/scopes.js";
 import {
   createActionBindings,
   type ActionBindingMap,

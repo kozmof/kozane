@@ -1,3 +1,7 @@
+import * as gluesActions from "../../../../core/src/services/internal/glues.js";
+import * as inventoriesActions from "../../../../core/src/services/internal/inventories.js";
+import * as warpsActions from "../../../../core/src/services/internal/warps.js";
+import * as scopesActions from "../../../../core/src/services/internal/scopes.js";
 import * as partitionsActions from "../../../../core/src/services/internal/partitions.js";
 import * as layersActions from "../../../../core/src/services/internal/layers.js";
 import { expect, it, vi } from "vitest";
@@ -5,15 +9,7 @@ import { eq, inArray, notInArray, sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
 import type { DB, Tx } from "../../../../core/src/database.js";
 import * as schema from "../../../../core/src/schema.js";
-import {
-  cards,
-  glues,
-  inventories,
-  layers,
-  scopes,
-  warps,
-  createServiceContext,
-} from "../../../../core/src/services.js";
+import { cards, layers, createServiceContext } from "../../../../core/src/services.js";
 import { addNamespace } from "../../../../core/src/api/namespace.js";
 import { addLayer } from "../../../../core/src/api/layer.js";
 import { addPartition } from "../../../../core/src/api/partition.js";
@@ -393,24 +389,29 @@ const cases = [
   {
     name: "scope",
     table: schema.scopeTable,
-    create: (db: Tx) => scopes.createInTx(db, context, { name: "New" }),
+    create: (db: Tx) => scopesActions.createInTx(db, context, { name: "New" }),
   },
   {
     name: "scope_area",
     table: schema.scopeAreaTable,
     create: (db: Tx) =>
-      scopes.createAreaInTx(db, context, "n", "s", { posX: 0, posY: 0, width: 100, height: 100 }),
+      scopesActions.createAreaInTx(db, context, "n", "s", {
+        posX: 0,
+        posY: 0,
+        width: 100,
+        height: 100,
+      }),
   },
   {
     name: "warp",
     table: schema.warpTable,
-    create: (db: Tx) => warps.createInTx(db, context, "n", { posX: 10, posY: 20 }),
+    create: (db: Tx) => warpsActions.createInTx(db, context, "n", { posX: 10, posY: 20 }),
   },
   {
     name: "inventory",
     table: schema.inventoryTable,
     create: (db: Tx) =>
-      inventories.createInTx(db, context, "n", { name: "New", posX: 10, posY: 20 }),
+      inventoriesActions.createInTx(db, context, "n", { name: "New", posX: 10, posY: 20 }),
   },
 ];
 it.each(cases)(
@@ -478,7 +479,7 @@ it("keeps IDs stable when namespace default rows are created in a different orde
 
 it("reuses glue IDs through the real service and preserves membership", async () => {
   const f = await fixture((_input, { context: execution }) =>
-    glues.createInTx(execution.db, context, "n", { cardIds: seedIds }),
+    gluesActions.createInTx(execution.db, context, "n", { cardIds: seedIds }),
   );
   const origin = await f.run();
   const before = await f.db.select().from(schema.glueRelTable).orderBy(schema.glueRelTable.cardId);

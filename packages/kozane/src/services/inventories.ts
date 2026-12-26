@@ -1,11 +1,6 @@
 import { inventories as service } from "@kozane/core/services";
 import type { DB, ServiceContext } from "../db/database.js";
 import { prepareInventoryAction } from "../db/inventory-actions.js";
-export const createInTx: typeof service.createInTx = service.createInTx;
-export const updateInTx: typeof service.updateInTx = service.updateInTx;
-export const removeInTx: typeof service.removeInTx = service.removeInTx;
-export const stowInTx: typeof service.stowInTx = service.stowInTx;
-export const takeInTx: typeof service.takeInTx = service.takeInTx;
 export async function create(
   db: DB,
   context: ServiceContext,
