@@ -59,6 +59,7 @@ import {
   layers,
   partitions,
   taskspaces,
+  cardBatch,
   inventories,
   scopes,
   warps,
@@ -379,6 +380,34 @@ void partitions.renameInTx;
 // @ts-expect-error Partition transaction handlers are private. Record a partition action.
 void partitions.removeInTx;
 void privateLayerHandler;
+// @ts-expect-error Taskspace transaction handlers are private. Record taskspaces.create.
+void taskspaces.createInTx;
+// @ts-expect-error Taskspace transaction handlers are private. Record taskspaces.rename.
+void taskspaces.renameInTx;
+// @ts-expect-error Taskspace transaction handlers are private. Record taskspaces.remove.
+void taskspaces.removeInTx;
+// @ts-expect-error Taskspace transaction handlers are private. Record taskspaces.prune.
+void taskspaces.pruneInTx;
+// @ts-expect-error Taskspace transaction handlers are private. Record taskspaces.reattach.
+void taskspaces.reattachInTx;
+// @ts-expect-error Taskspace transaction handlers are private. Record taskspaces.createExact.
+void taskspaces.createExactInTx;
+// @ts-expect-error The batch namespace exposes types. Record cards.createBatch.
+void cardBatch.createInTx;
+const retainedTaskspaceInputs: [
+  taskspaces.TaskspaceCreateInput,
+  taskspaces.TaskspaceRenameInput,
+  taskspaces.TaskspaceReattachInput,
+  taskspaces.TaskspaceExactCreateInput,
+  cardBatch.CardBatchCreateInput,
+] = [
+  { name: "Taskspace", scopeId: "s" },
+  { name: "Renamed" },
+  { name: " Exact ", namespaceId: null },
+  { name: " Exact ", scopeId: null },
+  { partitionId: "p", layerId: "l", contents: ["One", "Two"] },
+];
+void retainedTaskspaceInputs;
 // @ts-expect-error Transaction handlers are private. Record the matching scopes action.
 void scopes.createInTx;
 // @ts-expect-error Transaction handlers are private. Record the matching scopes action.
@@ -557,15 +586,18 @@ void invalidBatch;
 void cards.create(db, context, "n", input);
 void namespaces.list(db, context).then((rows: Namespace[]) => rows);
 void withTx(db, (tx) => cards.createInTx(tx, context, "n", input));
-void withTx(db, async (tx) => {
-  const shared: SharedTaskspace = await taskspaces.createInTx(tx, context, "n", {
+void taskspaces
+  .create(db, context, "n", {
     name: "Shared label",
     scopeId: "s",
+  })
+  .then((shared: SharedTaskspace) => {
+    // @ts-expect-error Shared taskspace service responses exclude device-local attachments.
+    void shared.path;
+    void taskspaces.rename(db, context, "n", shared.id, { name: "Renamed" });
+    void taskspaces.remove(db, context, "n", shared.id);
   });
-  // @ts-expect-error Shared taskspace service responses exclude device-local attachments.
-  void shared.path;
-  await taskspaces.renameInTx(tx, context, "n", shared.id, { name: "Renamed" });
-  await taskspaces.removeInTx(tx, context, "n", shared.id);
+void withTx(db, async (tx) => {
   const envelope: ActionInputsV2["taskspaces.create"] = {
     args: { namespaceId: "n" },
     body: { name: "Shared", scopeId: "s" },
@@ -1491,7 +1523,7 @@ const pruneComposition: CompositionOptionsV5<typeof context, {}> = {
   },
 };
 void composeActionsV5(pruneComposition);
-void withTx(db, (tx) => taskspaces.pruneInTx(tx, context, "global"));
+void taskspaces.prune(db, context, "global");
 
 declare const reattachRecovery: LocalRecoveryHandlersV6;
 const reattachInput: ActionInputsV6["taskspaces.reattach"] = {
@@ -1515,9 +1547,7 @@ const reattachComposition: CompositionOptionsV6<typeof context, {}> = {
   },
 };
 void composeActionsV6(reattachComposition);
-void withTx(db, (tx) =>
-  taskspaces.reattachInTx(tx, context, "global", { namespaceId: null, name: "Exact" }),
-);
+void taskspaces.reattach(db, context, "global", { namespaceId: null, name: "Exact" });
 
 declare const exactRecovery: LocalRecoveryHandlersV7;
 const exactInput: ActionInputsV7["taskspaces.createExact"] = {
@@ -1556,9 +1586,7 @@ const namedMoveComposition: CompositionOptionsV8<typeof context, {}> = {
   },
 };
 void composeActionsV8(namedMoveComposition);
-void withTx(db, (tx) =>
-  taskspaces.createExactInTx(tx, context, "n", { name: " Exact ", scopeId: null }),
-);
+void taskspaces.createExact(db, context, "n", { name: " Exact ", scopeId: null });
 const oldExact: CompositionOptionsV6<typeof context, {}> = {
   ...reattachComposition,
   operation: async (access) => {

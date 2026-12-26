@@ -16,7 +16,6 @@ export async function create(
     })()
   ).result;
 }
-export const createInTx: typeof service.createInTx = service.createInTx;
 export async function rename(
   db: DB,
   context: ServiceContext,
@@ -33,7 +32,6 @@ export async function rename(
     })()
   ).result;
 }
-export const renameInTx: typeof service.renameInTx = service.renameInTx;
 export async function remove(
   db: DB,
   context: ServiceContext,
@@ -49,4 +47,3 @@ export async function remove(
     })()
   ).result;
 }
-export const removeInTx: typeof service.removeInTx = service.removeInTx;

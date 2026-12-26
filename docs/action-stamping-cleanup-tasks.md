@@ -1097,8 +1097,8 @@ open until that final CI evidence is recorded.
       The application legacy JSON replacement helper is removed by the final CL-02
       batch above. The CL-03 batches below remove `composeWrite` and the legacy
       image deletion wrapper. The standalone Node inventory repair runner is also
-      removed. Namespace, layer, partition, scope, warp, inventory and glue
-      transaction handlers are internal. Card, card batch, taskspace and record
+      removed. Namespace, layer, partition, scope, warp, inventory, glue, taskspace
+      and card batch transaction handlers are internal. Card service and record
       transaction exports stay open.
       Extend the release guidance as more APIs are removed.
 
@@ -1299,6 +1299,43 @@ open until that final CI evidence is recorded.
   CL-03 stays open for card, card batch, taskspace and record transaction exports.
   Browser runtime checks and full CI remain required by CL-09 after cleanup
   implementation.
+
+  The seventh batch removes six taskspace `*InTx` service exports and
+  `cardBatch.createInTx`. Application taskspace creation, rename and removal
+  transaction aliases and the application batch writer are also removed.
+  Registered handlers move to internal modules. All seven handlers, three
+  private helpers and six retained DB-level taskspace methods have unchanged
+  declarations and bodies. Four taskspace input types and the card batch input
+  type remain public. The `cardBatch` namespace retains types and no runtime
+  writer.
+
+  The [caller-owned session suite](../packages/kozane/src/db/api/service-boundaries.test.ts)
+  now rolls back and retries exact taskspace creation, card batch creation, label
+  changes, shared removal and exact local attachment bookkeeping together. It
+  checks complete history and materialization, one outer writer per attempt and
+  retained local evidence after shared removal. Packed native and WASM consumers
+  record taskspace lifecycle roots through the public session API and retain a
+  created taskspace across a failed root's savepoint. The
+  [release note](../.changeset/remove-taskspace-batch-transactions.md) and
+  [migration guide](core-write-boundaries.md#replace-transaction-bound-service-calls)
+  list the removed methods and supported action replacements. Runtime and
+  declaration checks require export removal, retained input types and blocked
+  internal package subpaths.
+
+  Validation passed with 521 source checks across nine suites and the same 521
+  Node WASM checks. All 25 contract-inventory checks passed separately. Seven
+  native checks across two suites passed batch creation, upload handoff, exact
+  creation, HTTP label writes, pruning, reattachment and rollback, leaving 121
+  unrelated cases outside that selection. Function comparison confirmed unchanged
+  declarations and bodies for all seven handlers, three helpers and six retained
+  taskspace methods. Packed runtime, declarations, native and WASM consumers,
+  browser exports and the unchanged compatibility corpus passed. Both same-ID
+  view outcomes and all 336 earlier-ID envelope outcomes passed. Type checking,
+  lint, CLI compilation and Node/core integration checks passed. Formatting and
+  all 352 local documentation links and anchors passed. Migrations, registry
+  versions, corpus cohorts and fixed gate inventories are unchanged. CL-03 stays
+  open for card service and record transaction exports. Browser runtime checks
+  and full CI remain required by CL-09 after cleanup implementation.
 
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
       remove `test-utils/action-capture.ts`, `action-epochs.ts` and

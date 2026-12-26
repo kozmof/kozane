@@ -32,6 +32,7 @@ Change log:
 - 2026-12-26 Removed the standalone Node repair runner and its session variant. Image and repair fault checks use public recording sessions and the production image boundary. The enrolled CLI remains the managed repair entry. Other transaction-bound exports remain open
 - 2026-12-26 Removed the eleven namespace, layer and partition `*InTx` service exports and their application aliases. Registries use internal handlers. Caller-owned rollback and commit checks use captured recording sessions. Other transaction-bound exports remain open
 - 2026-12-26 Removed the nineteen scope, warp, inventory and glue `*InTx` service exports and their application aliases. Registries use internal handlers and CLI result types use retained DB-level methods. Card, card batch, taskspace and record transaction exports remain open
+- 2026-12-26 Removed six taskspace transaction exports and `cardBatch.createInTx`. Registered handlers are internal. Input types and DB-level taskspace methods remain. Captured sessions verify taskspace lifecycle, card batches and local bookkeeping under one outer commit. Card service and record transaction exports remain open
 
 ## 1. Assumptions
 
@@ -74,9 +75,9 @@ verification after the remaining cleanup.
 Inventory repair service wrappers are removed. Portable integrations dispatch
 `system.repair` through the captured registry. The managed CLI owns the production
 Node repair entry. Portable hosts retain caller-owned recording sessions through
-the public action API. Seven service families now use internal transaction
-handlers and their public `*InTx` exports are removed. CL-03 still tracks card,
-card batch, taskspace and record transaction exports.
+the public action API. Nine service families now use internal transaction
+handlers and their public `*InTx` exports are removed. The `cardBatch` namespace
+retains types. CL-03 still tracks card service and record transaction exports.
 
 - Guards became mandatory in P5-05.
 - Completed 12/12–12/13:
@@ -218,7 +219,7 @@ Done in P5-05 (`d667b06b`). All tasks and verification for phases 1–5 have pas
 Guards are now mandatory, so remove these before opening the PR, following the plan in section 9.
 
 - Opt-in branches: optional arguments such as `recording?` in the HTTP and CLI wrappers, and paths that do not record. Keep the explicit `@kozane/core/actions` boundary published for portable embeddings that supply their own capture and recovery host (`docs/action-execution-scopes.md`)
-- Write entry points that bypass actions. CL-03 removes `composeWrite`, replaces image maintenance uses with explicit local transactions and removes the unused image deletion wrapper. Namespace, layer, partition, scope, warp, inventory and glue `*InTx` service exports are removed. Card, card batch, taskspace and record transaction exports still require cleanup
+- Write entry points that bypass actions. CL-03 removes `composeWrite`, replaces image maintenance uses with explicit local transactions and removes the unused image deletion wrapper. Namespace, layer, partition, scope, warp, inventory, glue, taskspace and card batch `*InTx` service exports are removed. Card service and record transaction exports still require cleanup
 - Record removal of published exports as an `@kozane/core` breaking change in release notes. Existing exports include `records.cardUpdate.updateCardInTx` through `@kozane/core/database`. List each removed export and document how callers migrate to the supported action boundary while preserving caller-owned transaction needs.
 - Test-only prototypes: `test-utils/action-capture.ts`, `action-epochs.ts` and `action-initialization.ts` (after moving the 108 test files that use them to the production implementation)
 - Merge duplicate implementations:

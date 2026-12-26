@@ -8,7 +8,7 @@ import { actionContractsV8, type ActionInputsV8, type ActionKindV8 } from "./con
 import { createCompositionRegistryV8 } from "./composition-v8.js";
 import type { ActionHandlersV7 } from "./registry-v7.js";
 import { createCompositionRegistryV7 } from "./composition-v7.js";
-import * as taskspaces from "../services/taskspaces.js";
+import * as taskspaces from "../services/internal/taskspaces.js";
 import {
   actionContractsV2,
   type ActionInputsV2,
@@ -49,7 +49,7 @@ import {
 } from "./contracts-v6.js";
 import type { ActionHandlersV6 } from "./registry-v6.js";
 import { createCompositionRegistryV6 } from "./composition-v6.js";
-import * as cardBatch from "../services/card-batch.js";
+import * as cardBatch from "../services/internal/card-batch.js";
 import { importSharedRowsInTx } from "./import-shared.js";
 import * as cards from "../services/cards.js";
 import * as glues from "../services/internal/glues.js";

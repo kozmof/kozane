@@ -62,6 +62,8 @@ application aliases. Their handlers are internal to the registry.
 | `warps`           | `createInTx`, `updateInTx`, `removeInTx`                                                                                                                     | `warps.create`, `warps.update`, `warps.remove`                                                                                                                                          |
 | `inventories`     | `createInTx`, `updateInTx`, `removeInTx`, `stowInTx`, `takeInTx`                                                                                             | `inventories.create`, `inventories.update`, `inventories.remove`, `inventories.stow`, `inventories.take`                                                                                |
 | `glues`           | `createInTx`, `removeInTx`                                                                                                                                   | `glues.create`, `glues.remove`                                                                                                                                                          |
+| `taskspaces`      | `createInTx`, `renameInTx`, `removeInTx`, `pruneInTx`, `reattachInTx`, `createExactInTx`                                                                     | `taskspaces.create`, `taskspaces.rename`, `taskspaces.remove`, `taskspaces.prune`, `taskspaces.reattach`, `taskspaces.createExact`                                                      |
+| `cardBatch`       | `createInTx`                                                                                                                                                 | `cards.createBatch`                                                                                                                                                                     |
 
 Dispatch these kinds through a registered composition with trusted capture. Use
 their complete envelopes from the [contract inventory](action-contract-inventory.md).
@@ -74,6 +76,16 @@ Warp positions and scope areas use the service context's configured limits.
 Inventory transfers retain placement repair and glue cleanup in the action.
 Glue changes retain their complete cleared-card results and no-op history.
 
+Taskspace actions preserve shared identity, namespace visibility and label rules.
+Pruning and shared removal retain local attachments. Exact creation and
+reattachment keep the host-selected name without installing a directory path.
+Filesystem work and attachment publication remain host responsibilities.
+
+`cardBatch` retains `CardBatchCreateInput` as a type and exposes no runtime writer.
+Dispatch `cards.createBatch` to validate parsed contents and record the inventory,
+cards, placements and optional scope memberships atomically. Parsing text remains
+the caller's responsibility.
+
 For several roots and local bookkeeping under a caller-owned commit, use
 `withActionRecordingTransaction` and `session.record` as shown below. Direct
 transaction-handler calls have no replacement through a private package subpath.
@@ -82,8 +94,8 @@ The handlers and their source paths are not published API.
 DB-level service methods, namespace readers and input types are unchanged. The
 DB-level methods open their own adapter transaction and do not supply action
 capture. They cannot replace the recorded composition or recording session.
-Card, card batch and taskspace service exports and transaction-bound record
-exports remain under CL-03.
+Card service transaction exports and transaction-bound record exports remain
+under CL-03.
 
 ## Request inventory repair through an action
 

@@ -8,7 +8,7 @@ import {
 } from "../../test-utils/action-capture.js";
 import { withTx, type DB } from "../../../../core/src/database.js";
 import * as tables from "../../../../core/src/schema.js";
-import * as taskspaces from "../../../../core/src/services/taskspaces.js";
+import * as taskspaces from "../../../../core/src/services/internal/taskspaces.js";
 import { getTaskspace, getAllTaskspaceLocalMetadata } from "../../../../core/src/api/taskspace.js";
 import { createServiceContext } from "../../../../core/src/services/context.js";
 import { actionContractsV1 } from "../../../../core/src/actions/contracts.js";

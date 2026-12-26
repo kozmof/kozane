@@ -249,3 +249,76 @@ it("commits captured roots and local bookkeeping through one caller-owned writer
   await f.history.verify();
   expect(await f.history.marker()).toEqual([]);
 });
+
+it("rolls back and retries taskspace lifecycle and card batches in a caller-owned session", async () => {
+  const db = await createTestDB();
+  const namespaceId = await createNamespace({ db, name: "main" });
+  const [partition] = await getAllPartitions({ db, namespaceId });
+  const [layer] = await getAllLayers({ db, namespaceId });
+  const f = await recording(db);
+  const before = await f.history.verify();
+  let writers = 0;
+  const owning = createDatabaseAdapter(new Proxy(db, {}), {
+    write: (work) => {
+      writers++;
+      return withTx(db, work);
+    },
+    read: async () => {
+      throw Error("Recording uses the owning writer");
+    },
+  });
+  const failure = Error("Refuse caller-owned lifecycle commit");
+  const run = (refuse: boolean) =>
+    withActionRecordingTransaction(owning, async (session) => {
+      const created = await f.record(session, "create-exact", "taskspaces.createExact", {
+        args: { namespaceId },
+        body: { name: " Exact ", scopeId: null },
+      });
+      const taskspace = created.result as { id: string; name: string };
+      expect(taskspace.name).toBe(" Exact ");
+      await f.record(session, "create-batch", "cards.createBatch", {
+        args: { namespaceId },
+        body: { partitionId: partition.id, layerId: layer.id, contents: ["One", "Two"] },
+      });
+      await session.db.run(
+        sql`INSERT INTO taskspace_local VALUES(${taskspace.id},'Local attachment','workspace_relative',9007199254740993)`,
+      );
+      const renamed = await f.record(session, "rename-taskspace", "taskspaces.rename", {
+        args: { namespaceId, taskspaceId: taskspace.id },
+        body: { name: " Renamed " },
+      });
+      expect(renamed.result).toMatchObject({ id: taskspace.id, name: "Renamed" });
+      await f.record(session, "remove-taskspace", "taskspaces.remove", {
+        args: { namespaceId, taskspaceId: taskspace.id },
+      });
+      if (refuse) throw failure;
+      return taskspace.id;
+    });
+  await expect(run(true)).rejects.toBe(failure);
+  expect(writers).toBe(1);
+  expect(await f.history.verify()).toEqual(before);
+  expect(await db.values(sql`SELECT id FROM action`)).toEqual([]);
+  expect(await db.values(sql`SELECT taskspace_id FROM taskspace_local`)).toEqual([]);
+  expect(await db.values(sql`SELECT id FROM card`)).toEqual([]);
+  expect(await db.values(sql`SELECT id FROM inventory`)).toEqual([]);
+
+  const id = await run(false);
+  expect(writers).toBe(2);
+  expect(await db.values(sql`SELECT id FROM taskspace`)).toEqual([]);
+  expect(
+    (await db.values(sql`SELECT content FROM card ORDER BY content`)).map((row) => row[0]),
+  ).toEqual(["One", "Two"]);
+  expect(
+    (
+      await db.values(sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`)
+    ).map((row) => [row[0], row[1], row[2]]),
+  ).toEqual([[id, "Local attachment", "9007199254740993"]]);
+  expect((await db.values(sql`SELECT id FROM action ORDER BY id`)).map((row) => row[0])).toEqual([
+    "create-batch",
+    "create-exact",
+    "remove-taskspace",
+    "rename-taskspace",
+  ]);
+  await f.history.verify();
+  expect(await f.history.marker()).toEqual([]);
+});

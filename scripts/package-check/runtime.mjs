@@ -33,7 +33,7 @@ export async function checkCoreRuntime({
       "--eval",
       `import assert from "node:assert/strict";
 import * as database from "@kozane/core/database";
-import { inventories, namespaces, layers, partitions, scopes, warps, glues } from "@kozane/core/services";
+import { inventories, namespaces, layers, partitions, scopes, warps, glues, taskspaces, cardBatch } from "@kozane/core/services";
 assert.equal(Object.hasOwn(database, "composeWrite"), false);
 for (const name of ["repair", "repairInTx"]) assert.equal(Object.hasOwn(inventories, name), false);
 for (const [name, service, retained] of [
@@ -44,6 +44,8 @@ for (const [name, service, retained] of [
   ["warps", warps, ["create", "update", "remove"]],
   ["inventories", inventories, ["create", "update", "remove", "stow", "take"]],
   ["glues", glues, ["create", "remove"]],
+  ["taskspaces", taskspaces, ["create", "rename", "remove", "prune", "reattach", "createExact"]],
+  ["card-batch", cardBatch, []],
 ]) {
   assert.deepEqual(Object.keys(service).sort(), retained.sort(), name);
   await assert.rejects(import("@kozane/core/services/internal/" + name), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });

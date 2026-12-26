@@ -51,11 +51,13 @@ recording-session and process-interruption checks now dispatch repair through
 the public action API with the production image boundary. Test-only orchestration
 is excluded from shipping CLI code. Prototype capture fixtures remain for CL-04.
 
-Namespace, layer, partition, scope, warp, inventory and glue `*InTx` service
+Namespace, layer, partition, scope, warp, inventory, glue and taskspace `*InTx` service
 exports and application aliases are removed. Their registry handlers are internal.
 Managed writes still use the captured host. Portable hosts use registered
-compositions or recording sessions to preserve caller-owned commits. Card, card
-batch, taskspace and record transaction exports remain under CL-03. See the
+compositions or recording sessions to preserve caller-owned commits. Card-batch
+creation also uses its internal registered handler. The public `cardBatch`
+namespace exposes types. Card service and record transaction exports remain
+under CL-03. See the
 [export migration list](core-write-boundaries.md#replace-transaction-bound-service-calls).
 
 The legacy application JSON replacement helper was removed in CL-02. Conversion

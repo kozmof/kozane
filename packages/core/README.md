@@ -299,7 +299,7 @@ Inventory repair uses the registered `system.repair` action with
 through the captured registry, including when an import and repair must share a
 transaction. See the [repair migration guidance](../../docs/core-write-boundaries.md#request-inventory-repair-through-an-action).
 
-Namespace, layer, partition, scope, warp, inventory and glue `*InTx` service
+Namespace, layer, partition, scope, warp, inventory, glue and taskspace `*InTx` service
 exports are removed. Dispatch their registered action kinds through a captured
 composition or caller-owned recording session. Internal registry handlers retain
 domain validation, configured limits and cleanup in the owning action. DB-level
@@ -308,8 +308,8 @@ methods, namespace readers and input types remain available. See the
 for each method and its replacement.
 
 Card stacking and squash expose `setStackingInTx` and `squashInTx`.
-Card, card batch and taskspace transaction-bound service exports and record
-exports remain tracked under CL-03. These variants reuse the caller's transaction.
+Card transaction-bound service exports and record exports remain tracked under
+CL-03. These variants reuse the caller's transaction.
 Ordinary service entry points open one adapter transaction and call the same
 implementation. Transaction-bound record variants are available through
 `records.card`, `records.composite`, `records.scope` and `records.namespace`.
@@ -349,9 +349,14 @@ Legacy methods that change both tables use one adapter transaction.
 Use the `taskspaces` namespace from `@kozane/core/services` for validated shared
 lifecycle operations. `create` requires a namespace, a label and an existing
 workspace scope. `rename` and `remove` require namespace visibility. Their `InTx`
-variants reuse your transaction. Creation and rename return `SharedTaskspace`
+variants are removed. Dispatch registered taskspace actions through a captured
+composition or recording session for caller-owned commits. Creation and rename return `SharedTaskspace`
 without local attachment fields, and reject path and observation inputs.
 These services change shared database rows, and your host owns filesystem work.
+
+The `cardBatch` namespace retains the `CardBatchCreateInput` type. Its
+`createInTx` writer is removed. Dispatch `cards.createBatch` to create its
+inventory, cards and optional scope memberships through captured execution.
 
 ## Shared data and helpers
 

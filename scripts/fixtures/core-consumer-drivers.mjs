@@ -258,9 +258,9 @@ for (const driver of ["libsql", "wasm"]) {
       lastSeenAt: new Date(1000),
     });
     const local = await records.taskspace.getAllTaskspaceLocalMetadata({ db });
-    const renamed = await withTx(db, (tx) =>
-      taskspaces.renameInTx(tx, context, ns.id, shared.id, { name: "Renamed / label" }),
-    );
+    const renamed = await taskspaces.rename(db, context, ns.id, shared.id, {
+      name: "Renamed / label",
+    });
     assert.equal(renamed.name, "Renamed / label");
     assert.equal("lastSeenAt" in renamed, false);
     await taskspaces.remove(db, context, ns.id, shared.id);
@@ -371,6 +371,19 @@ for (const driver of ["libsql", "wasm"]) {
         },
       });
       const first = await session.record(repairOptions(`packed-record-first-${driver}`));
+      const taskspaceOptions = (id, kind, input) => ({
+        ...repairOptions(id),
+        invocation: { id, kind, contractVersion: 3, input },
+      });
+      const createdTaskspace = await session.record(
+        taskspaceOptions(`packed-record-taskspace-create-${driver}`, "taskspaces.create", {
+          args: { namespaceId: ns.id },
+          body: { name: "Caller-owned taskspace", scopeId },
+        }),
+      );
+      const created = createdTaskspace.result;
+      assert.equal(created.name, "Caller-owned taskspace");
+      assert.equal("path" in created, false);
       await assert.rejects(
         session.record({
           ...repairOptions(`packed-record-failed-${driver}`),
@@ -383,6 +396,33 @@ for (const driver of ["libsql", "wasm"]) {
         }),
       );
       assert.deepEqual(await session.db.select().from(schema.cardTable), beforeRecording);
+      assert.equal(
+        (
+          await session.db
+            .select()
+            .from(schema.taskspaceTable)
+            .where(sql`${schema.taskspaceTable.id}=${created.id}`)
+            .get()
+        ).name,
+        created.name,
+      );
+      const renamedTaskspace = await session.record(
+        taskspaceOptions(`packed-record-taskspace-rename-${driver}`, "taskspaces.rename", {
+          args: { namespaceId: ns.id, taskspaceId: created.id },
+          body: { name: "Caller-owned rename" },
+        }),
+      );
+      assert.equal(renamedTaskspace.result.name, "Caller-owned rename");
+      assert.equal("lastSeenAt" in renamedTaskspace.result, false);
+      await session.record(
+        taskspaceOptions(`packed-record-taskspace-remove-${driver}`, "taskspaces.remove", {
+          args: { namespaceId: ns.id, taskspaceId: created.id },
+        }),
+      );
+      assert.equal(
+        await records.taskspace.getTaskspace({ db: session.db, taskspaceId: created.id }),
+        undefined,
+      );
       await session.record(repairOptions(`packed-record-last-${driver}`));
       return first.invocation.id;
     });

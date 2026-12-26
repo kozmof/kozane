@@ -25,7 +25,8 @@ The table describes version 8. The first-version column records when each kind
 was introduced. Syncable handlers use the owning action transaction. Local-only
 handlers enter explicit host journal recovery. Service handler names refer to
 `packages/core/src/services`. Namespace, layer, partition, scope, warp, inventory
-and glue handlers live in its `internal` directory and are not public service exports. Import and
+and glue handlers live in its `internal` directory and are not public service exports.
+Taskspace and card batch handlers also live there. Import and
 composition handlers refer to `packages/core/src/actions`.
 
 | Kind                         | First version | Routing keys                   | Body                           | Eligibility | Replay or recovery handler                              |

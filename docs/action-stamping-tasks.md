@@ -84,6 +84,11 @@ The sixth CL-03 batch removes the nineteen scope, warp, inventory and glue
 `*InTx` service exports and their application aliases. Their registry handlers
 are internal. CLI result types use the retained DB-level service methods. Card,
 card batch, taskspace and record transaction exports remain open.
+The seventh CL-03 batch removes six taskspace `*InTx` service exports and
+`cardBatch.createInTx`. Their handlers are internal. Public input types and
+DB-level taskspace methods remain. Captured recording sessions retain taskspace
+lifecycle, batch creation and local bookkeeping under one outer commit. Card
+service and record transaction exports remain open.
 Other CL-03 work remains open.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.

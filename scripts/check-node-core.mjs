@@ -187,6 +187,7 @@ if (!process.execArgv.includes(flag)) {
     "warps",
     "inventories",
     "namespaces",
+    "taskspaces",
     "snapshot",
     "tags",
     "map",
@@ -223,6 +224,15 @@ if (!process.execArgv.includes(flag)) {
         warps: ["createInTx", "updateInTx", "removeInTx"],
         inventories: ["createInTx", "updateInTx", "removeInTx", "stowInTx", "takeInTx"],
         glues: ["createInTx", "removeInTx"],
+        taskspaces: [
+          "createInTx",
+          "renameInTx",
+          "removeInTx",
+          "pruneInTx",
+          "reattachInTx",
+          "createExactInTx",
+        ],
+        cardBatch: ["createInTx"],
       }[name] ?? [];
     for (const key of removedHandlers) {
       assert.equal(Object.hasOwn(aliases, key), false, `${name}.${key} application alias`);
