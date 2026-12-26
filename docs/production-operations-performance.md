@@ -56,8 +56,9 @@ Inventory repair reads stored-card footprints once and groups them by inventory.
 It keeps the existing inventory order, repair algorithm, slot-clearing sequence
 and glue cleanup. Empty inventories and inventories in other namespaces remain
 part of the workspace-wide repair.
-The repair holds all stored-card footprints while planning. Peak memory for
-large workspaces still needs measurement.
+In this batch, repair holds all stored-card footprints while planning. The
+[inventory repair follow-up](inventory-repair-performance.md) measures that
+memory cost and introduces grouped reads for larger workspaces.
 
 ## Image publication
 

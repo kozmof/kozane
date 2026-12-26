@@ -1,0 +1,743 @@
+{
+  "date": "2026-12-26",
+  "baseline": "5d604e46",
+  "optimized": "Changes accompanying docs/inventory-repair-performance.md",
+  "environment": {
+    "node": "v26.13.1",
+    "platform": "linux",
+    "architecture": "x64",
+    "uvThreadpoolSize": 1,
+    "tokioWorkerThreads": 1,
+    "v8PoolSize": 1
+  },
+  "method": {
+    "samplesPerWorkload": 5,
+    "sampleOrder": "All baseline workloads, then all optimized workloads, in independent Node processes",
+    "preparationTimed": false,
+    "garbageCollectionBeforeEachSample": true,
+    "memory": "Maximum sampled V8 used_heap_size growth during repair, sampled after each adapter execute and every 2 ms. Excludes native allocations and is not a strict peak.",
+    "statementCounts": "Adapter execute and batch calls, excluding driver-owned begin and commit"
+  },
+  "before": {
+    "node": "v26.13.1",
+    "platform": "linux",
+    "samples": 5,
+    "results": [
+      {
+        "inventories": 1000,
+        "cardsPerInventory": 8,
+        "canvasCards": 0,
+        "countQueryPlan": [
+          "SCAN inventory USING COVERING INDEX sqlite_autoindex_inventory_1",
+          "CORRELATED SCALAR SUBQUERY 1",
+          "SEARCH card USING COVERING INDEX card_inventory_slot (inventory_id=?)"
+        ],
+        "medianMs": 54.03549499999997,
+        "medianSampledHeapGrowthBytes": 13058360,
+        "observations": [
+          {
+            "elapsedMs": 58.38063699999998,
+            "cpuMs": 82.104,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 8000,
+            "largestFootprintRead": 8000,
+            "sampledHeapGrowthBytes": 21989896
+          },
+          {
+            "elapsedMs": 53.845394000000056,
+            "cpuMs": 69.116,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 8000,
+            "largestFootprintRead": 8000,
+            "sampledHeapGrowthBytes": 13057592
+          },
+          {
+            "elapsedMs": 54.03549499999997,
+            "cpuMs": 64.743,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 8000,
+            "largestFootprintRead": 8000,
+            "sampledHeapGrowthBytes": 13161448
+          },
+          {
+            "elapsedMs": 54.39114100000006,
+            "cpuMs": 65.61,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 8000,
+            "largestFootprintRead": 8000,
+            "sampledHeapGrowthBytes": 13058360
+          },
+          {
+            "elapsedMs": 52.75278299999991,
+            "cpuMs": 64.209,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 8000,
+            "largestFootprintRead": 8000,
+            "sampledHeapGrowthBytes": 13050072
+          }
+        ]
+      },
+      {
+        "inventories": 10000,
+        "cardsPerInventory": 8,
+        "canvasCards": 0,
+        "countQueryPlan": [
+          "SCAN inventory USING COVERING INDEX sqlite_autoindex_inventory_1",
+          "CORRELATED SCALAR SUBQUERY 1",
+          "SEARCH card USING COVERING INDEX card_inventory_slot (inventory_id=?)"
+        ],
+        "medianMs": 500.131257,
+        "medianSampledHeapGrowthBytes": 66430792,
+        "observations": [
+          {
+            "elapsedMs": 505.583067,
+            "cpuMs": 591.311,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 80000,
+            "sampledHeapGrowthBytes": 73928704
+          },
+          {
+            "elapsedMs": 489.85087999999996,
+            "cpuMs": 574.816,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 80000,
+            "sampledHeapGrowthBytes": 63646112
+          },
+          {
+            "elapsedMs": 500.131257,
+            "cpuMs": 583.026,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 80000,
+            "sampledHeapGrowthBytes": 67219656
+          },
+          {
+            "elapsedMs": 504.7459119999994,
+            "cpuMs": 598.459,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 80000,
+            "sampledHeapGrowthBytes": 61678320
+          },
+          {
+            "elapsedMs": 496.70174700000007,
+            "cpuMs": 580.639,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 80000,
+            "sampledHeapGrowthBytes": 66430792
+          }
+        ]
+      },
+      {
+        "inventories": 100,
+        "cardsPerInventory": 800,
+        "canvasCards": 0,
+        "countQueryPlan": [
+          "SCAN inventory USING COVERING INDEX sqlite_autoindex_inventory_1",
+          "CORRELATED SCALAR SUBQUERY 1",
+          "SEARCH card USING COVERING INDEX card_inventory_slot (inventory_id=?)"
+        ],
+        "medianMs": 483.4640560000007,
+        "medianSampledHeapGrowthBytes": 99208232,
+        "observations": [
+          {
+            "elapsedMs": 470.8294599999999,
+            "cpuMs": 550.971,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 80000,
+            "sampledHeapGrowthBytes": 97229896
+          },
+          {
+            "elapsedMs": 523.4542810000003,
+            "cpuMs": 615.264,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 80000,
+            "sampledHeapGrowthBytes": 102121088
+          },
+          {
+            "elapsedMs": 467.02000899999985,
+            "cpuMs": 548.216,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 80000,
+            "sampledHeapGrowthBytes": 98988552
+          },
+          {
+            "elapsedMs": 494.6608130000004,
+            "cpuMs": 580.115,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 80000,
+            "sampledHeapGrowthBytes": 101380032
+          },
+          {
+            "elapsedMs": 483.4640560000007,
+            "cpuMs": 571.121,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 80000,
+            "sampledHeapGrowthBytes": 99208232
+          }
+        ]
+      },
+      {
+        "inventories": 1,
+        "cardsPerInventory": 10000,
+        "canvasCards": 0,
+        "countQueryPlan": [
+          "SCAN inventory USING COVERING INDEX sqlite_autoindex_inventory_1",
+          "CORRELATED SCALAR SUBQUERY 1",
+          "SEARCH card USING COVERING INDEX card_inventory_slot (inventory_id=?)"
+        ],
+        "medianMs": 61.75400400000035,
+        "medianSampledHeapGrowthBytes": 15769816,
+        "observations": [
+          {
+            "elapsedMs": 62.939769999999044,
+            "cpuMs": 83.632,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 10000,
+            "largestFootprintRead": 10000,
+            "sampledHeapGrowthBytes": 15769816
+          },
+          {
+            "elapsedMs": 61.75400400000035,
+            "cpuMs": 80.046,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 10000,
+            "largestFootprintRead": 10000,
+            "sampledHeapGrowthBytes": 16102592
+          },
+          {
+            "elapsedMs": 60.838158000000476,
+            "cpuMs": 77.743,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 10000,
+            "largestFootprintRead": 10000,
+            "sampledHeapGrowthBytes": 15905376
+          },
+          {
+            "elapsedMs": 61.64553200000046,
+            "cpuMs": 80.164,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 10000,
+            "largestFootprintRead": 10000,
+            "sampledHeapGrowthBytes": 15438760
+          },
+          {
+            "elapsedMs": 62.054384999999456,
+            "cpuMs": 82.868,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 10000,
+            "largestFootprintRead": 10000,
+            "sampledHeapGrowthBytes": 15746912
+          }
+        ]
+      },
+      {
+        "inventories": 10000,
+        "cardsPerInventory": 0,
+        "canvasCards": 0,
+        "countQueryPlan": [
+          "SCAN inventory USING COVERING INDEX sqlite_autoindex_inventory_1",
+          "CORRELATED SCALAR SUBQUERY 1",
+          "SEARCH card USING COVERING INDEX card_inventory_slot (inventory_id=?)"
+        ],
+        "medianMs": 21.460887999999613,
+        "medianSampledHeapGrowthBytes": 22679648,
+        "observations": [
+          {
+            "elapsedMs": 21.39041200000065,
+            "cpuMs": 30.317,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 0,
+            "largestFootprintRead": 0,
+            "sampledHeapGrowthBytes": 22755784
+          },
+          {
+            "elapsedMs": 21.847390999999334,
+            "cpuMs": 32.972,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 0,
+            "largestFootprintRead": 0,
+            "sampledHeapGrowthBytes": 22720336
+          },
+          {
+            "elapsedMs": 22.35627100000056,
+            "cpuMs": 31.627,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 0,
+            "largestFootprintRead": 0,
+            "sampledHeapGrowthBytes": 22662400
+          },
+          {
+            "elapsedMs": 21.460887999999613,
+            "cpuMs": 30.073,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 0,
+            "largestFootprintRead": 0,
+            "sampledHeapGrowthBytes": 22601856
+          },
+          {
+            "elapsedMs": 20.389909000001353,
+            "cpuMs": 29.023,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 0,
+            "largestFootprintRead": 0,
+            "sampledHeapGrowthBytes": 22679648
+          }
+        ]
+      },
+      {
+        "inventories": 2,
+        "cardsPerInventory": 8,
+        "canvasCards": 100000,
+        "countQueryPlan": [
+          "SCAN inventory USING COVERING INDEX sqlite_autoindex_inventory_1",
+          "CORRELATED SCALAR SUBQUERY 1",
+          "SEARCH card USING COVERING INDEX card_inventory_slot (inventory_id=?)"
+        ],
+        "medianMs": 8.065214999998716,
+        "medianSampledHeapGrowthBytes": 780936,
+        "observations": [
+          {
+            "elapsedMs": 7.6890500000008615,
+            "cpuMs": 11.393,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 16,
+            "largestFootprintRead": 16,
+            "sampledHeapGrowthBytes": 780936
+          },
+          {
+            "elapsedMs": 8.628833999999188,
+            "cpuMs": 13.142,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 16,
+            "largestFootprintRead": 16,
+            "sampledHeapGrowthBytes": 782616
+          },
+          {
+            "elapsedMs": 8.065214999998716,
+            "cpuMs": 11.538,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 16,
+            "largestFootprintRead": 16,
+            "sampledHeapGrowthBytes": 779192
+          },
+          {
+            "elapsedMs": 8.060883999998623,
+            "cpuMs": 12.59,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 16,
+            "largestFootprintRead": 16,
+            "sampledHeapGrowthBytes": 784512
+          },
+          {
+            "elapsedMs": 8.39846100000068,
+            "cpuMs": 12.065,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 16,
+            "largestFootprintRead": 16,
+            "sampledHeapGrowthBytes": 780592
+          }
+        ]
+      }
+    ]
+  },
+  "after": {
+    "node": "v26.13.1",
+    "platform": "linux",
+    "samples": 5,
+    "results": [
+      {
+        "inventories": 1000,
+        "cardsPerInventory": 8,
+        "canvasCards": 0,
+        "countQueryPlan": [
+          "SCAN inventory USING COVERING INDEX sqlite_autoindex_inventory_1",
+          "CORRELATED SCALAR SUBQUERY 1",
+          "SEARCH card USING COVERING INDEX card_inventory_slot (inventory_id=?)"
+        ],
+        "medianMs": 58.0574059999999,
+        "medianSampledHeapGrowthBytes": 29781880,
+        "observations": [
+          {
+            "elapsedMs": 59.717809999999986,
+            "cpuMs": 84.375,
+            "statements": 26,
+            "footprintQueries": 5,
+            "footprintRowsRead": 8000,
+            "largestFootprintRead": 1600,
+            "sampledHeapGrowthBytes": 28792472
+          },
+          {
+            "elapsedMs": 57.495967000000064,
+            "cpuMs": 68.202,
+            "statements": 26,
+            "footprintQueries": 5,
+            "footprintRowsRead": 8000,
+            "largestFootprintRead": 1600,
+            "sampledHeapGrowthBytes": 29781880
+          },
+          {
+            "elapsedMs": 58.0574059999999,
+            "cpuMs": 73.412,
+            "statements": 26,
+            "footprintQueries": 5,
+            "footprintRowsRead": 8000,
+            "largestFootprintRead": 1600,
+            "sampledHeapGrowthBytes": 29958568
+          },
+          {
+            "elapsedMs": 60.757989999999836,
+            "cpuMs": 73.018,
+            "statements": 26,
+            "footprintQueries": 5,
+            "footprintRowsRead": 8000,
+            "largestFootprintRead": 1600,
+            "sampledHeapGrowthBytes": 29800640
+          },
+          {
+            "elapsedMs": 56.28274699999997,
+            "cpuMs": 69.572,
+            "statements": 26,
+            "footprintQueries": 5,
+            "footprintRowsRead": 8000,
+            "largestFootprintRead": 1600,
+            "sampledHeapGrowthBytes": 29749304
+          }
+        ]
+      },
+      {
+        "inventories": 10000,
+        "cardsPerInventory": 8,
+        "canvasCards": 0,
+        "countQueryPlan": [
+          "SCAN inventory USING COVERING INDEX sqlite_autoindex_inventory_1",
+          "CORRELATED SCALAR SUBQUERY 1",
+          "SEARCH card USING COVERING INDEX card_inventory_slot (inventory_id=?)"
+        ],
+        "medianMs": 491.4476800000002,
+        "medianSampledHeapGrowthBytes": 36509760,
+        "observations": [
+          {
+            "elapsedMs": 500.86388999999986,
+            "cpuMs": 535.953,
+            "statements": 71,
+            "footprintQueries": 50,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 1600,
+            "sampledHeapGrowthBytes": 36119280
+          },
+          {
+            "elapsedMs": 493.38263199999983,
+            "cpuMs": 522.252,
+            "statements": 71,
+            "footprintQueries": 50,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 1600,
+            "sampledHeapGrowthBytes": 36509760
+          },
+          {
+            "elapsedMs": 491.4476800000002,
+            "cpuMs": 517.223,
+            "statements": 71,
+            "footprintQueries": 50,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 1600,
+            "sampledHeapGrowthBytes": 36495472
+          },
+          {
+            "elapsedMs": 486.03149399999984,
+            "cpuMs": 512.83,
+            "statements": 71,
+            "footprintQueries": 50,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 1600,
+            "sampledHeapGrowthBytes": 36521136
+          },
+          {
+            "elapsedMs": 490.598841,
+            "cpuMs": 522.073,
+            "statements": 71,
+            "footprintQueries": 50,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 1600,
+            "sampledHeapGrowthBytes": 36518240
+          }
+        ]
+      },
+      {
+        "inventories": 100,
+        "cardsPerInventory": 800,
+        "canvasCards": 0,
+        "countQueryPlan": [
+          "SCAN inventory USING COVERING INDEX sqlite_autoindex_inventory_1",
+          "CORRELATED SCALAR SUBQUERY 1",
+          "SEARCH card USING COVERING INDEX card_inventory_slot (inventory_id=?)"
+        ],
+        "medianMs": 448.25438700000086,
+        "medianSampledHeapGrowthBytes": 32353184,
+        "observations": [
+          {
+            "elapsedMs": 452.6631890000008,
+            "cpuMs": 474.038,
+            "statements": 71,
+            "footprintQueries": 50,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 1600,
+            "sampledHeapGrowthBytes": 32353184
+          },
+          {
+            "elapsedMs": 448.25438700000086,
+            "cpuMs": 471.312,
+            "statements": 71,
+            "footprintQueries": 50,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 1600,
+            "sampledHeapGrowthBytes": 32353952
+          },
+          {
+            "elapsedMs": 448.24136499999986,
+            "cpuMs": 473.53,
+            "statements": 71,
+            "footprintQueries": 50,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 1600,
+            "sampledHeapGrowthBytes": 32355032
+          },
+          {
+            "elapsedMs": 436.03544599999987,
+            "cpuMs": 465.539,
+            "statements": 71,
+            "footprintQueries": 50,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 1600,
+            "sampledHeapGrowthBytes": 32140800
+          },
+          {
+            "elapsedMs": 450.2165820000009,
+            "cpuMs": 475.259,
+            "statements": 71,
+            "footprintQueries": 50,
+            "footprintRowsRead": 80000,
+            "largestFootprintRead": 1600,
+            "sampledHeapGrowthBytes": 32136696
+          }
+        ]
+      },
+      {
+        "inventories": 1,
+        "cardsPerInventory": 10000,
+        "canvasCards": 0,
+        "countQueryPlan": [
+          "SCAN inventory USING COVERING INDEX sqlite_autoindex_inventory_1",
+          "CORRELATED SCALAR SUBQUERY 1",
+          "SEARCH card USING COVERING INDEX card_inventory_slot (inventory_id=?)"
+        ],
+        "medianMs": 62.59077099999922,
+        "medianSampledHeapGrowthBytes": 15333736,
+        "observations": [
+          {
+            "elapsedMs": 60.99422400000003,
+            "cpuMs": 82.157,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 10000,
+            "largestFootprintRead": 10000,
+            "sampledHeapGrowthBytes": 15445856
+          },
+          {
+            "elapsedMs": 62.59674300000006,
+            "cpuMs": 82.526,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 10000,
+            "largestFootprintRead": 10000,
+            "sampledHeapGrowthBytes": 15606800
+          },
+          {
+            "elapsedMs": 60.68276100000003,
+            "cpuMs": 79.768,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 10000,
+            "largestFootprintRead": 10000,
+            "sampledHeapGrowthBytes": 15333736
+          },
+          {
+            "elapsedMs": 62.59077099999922,
+            "cpuMs": 81.5,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 10000,
+            "largestFootprintRead": 10000,
+            "sampledHeapGrowthBytes": 15162536
+          },
+          {
+            "elapsedMs": 66.1053780000002,
+            "cpuMs": 85.774,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 10000,
+            "largestFootprintRead": 10000,
+            "sampledHeapGrowthBytes": 15236592
+          }
+        ]
+      },
+      {
+        "inventories": 10000,
+        "cardsPerInventory": 0,
+        "canvasCards": 0,
+        "countQueryPlan": [
+          "SCAN inventory USING COVERING INDEX sqlite_autoindex_inventory_1",
+          "CORRELATED SCALAR SUBQUERY 1",
+          "SEARCH card USING COVERING INDEX card_inventory_slot (inventory_id=?)"
+        ],
+        "medianMs": 25.721096999999645,
+        "medianSampledHeapGrowthBytes": 19308840,
+        "observations": [
+          {
+            "elapsedMs": 25.337335999998686,
+            "cpuMs": 34.643,
+            "statements": 21,
+            "footprintQueries": 0,
+            "footprintRowsRead": 0,
+            "largestFootprintRead": 0,
+            "sampledHeapGrowthBytes": 19308912
+          },
+          {
+            "elapsedMs": 32.60778299999947,
+            "cpuMs": 43.982,
+            "statements": 21,
+            "footprintQueries": 0,
+            "footprintRowsRead": 0,
+            "largestFootprintRead": 0,
+            "sampledHeapGrowthBytes": 19308840
+          },
+          {
+            "elapsedMs": 26.3600320000005,
+            "cpuMs": 35.487,
+            "statements": 21,
+            "footprintQueries": 0,
+            "footprintRowsRead": 0,
+            "largestFootprintRead": 0,
+            "sampledHeapGrowthBytes": 19314544
+          },
+          {
+            "elapsedMs": 24.643833000000086,
+            "cpuMs": 33.843,
+            "statements": 21,
+            "footprintQueries": 0,
+            "footprintRowsRead": 0,
+            "largestFootprintRead": 0,
+            "sampledHeapGrowthBytes": 19308552
+          },
+          {
+            "elapsedMs": 25.721096999999645,
+            "cpuMs": 35.267,
+            "statements": 21,
+            "footprintQueries": 0,
+            "footprintRowsRead": 0,
+            "largestFootprintRead": 0,
+            "sampledHeapGrowthBytes": 19308768
+          }
+        ]
+      },
+      {
+        "inventories": 2,
+        "cardsPerInventory": 8,
+        "canvasCards": 100000,
+        "countQueryPlan": [
+          "SCAN inventory USING COVERING INDEX sqlite_autoindex_inventory_1",
+          "CORRELATED SCALAR SUBQUERY 1",
+          "SEARCH card USING COVERING INDEX card_inventory_slot (inventory_id=?)"
+        ],
+        "medianMs": 5.688328000000183,
+        "medianSampledHeapGrowthBytes": 819640,
+        "observations": [
+          {
+            "elapsedMs": 5.389495999999781,
+            "cpuMs": 9.706,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 16,
+            "largestFootprintRead": 16,
+            "sampledHeapGrowthBytes": 817416
+          },
+          {
+            "elapsedMs": 6.344634000000951,
+            "cpuMs": 11.023,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 16,
+            "largestFootprintRead": 16,
+            "sampledHeapGrowthBytes": 819640
+          },
+          {
+            "elapsedMs": 7.664098999999624,
+            "cpuMs": 11.71,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 16,
+            "largestFootprintRead": 16,
+            "sampledHeapGrowthBytes": 819584
+          },
+          {
+            "elapsedMs": 5.688328000000183,
+            "cpuMs": 8.068,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 16,
+            "largestFootprintRead": 16,
+            "sampledHeapGrowthBytes": 821624
+          },
+          {
+            "elapsedMs": 5.686177999999927,
+            "cpuMs": 7.838,
+            "statements": 22,
+            "footprintQueries": 1,
+            "footprintRowsRead": 16,
+            "largestFootprintRead": 16,
+            "sampledHeapGrowthBytes": 819944
+          }
+        ]
+      }
+    ]
+  }
+}

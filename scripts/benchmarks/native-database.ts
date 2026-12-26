@@ -7,7 +7,7 @@ import * as schema from "../../packages/kozane/src/db/schema.js";
 import { brandDb, migrateNodeDatabase } from "../../packages/kozane/src/db/tx.js";
 
 /** Native production adapter with execute/batch statement counters. */
-export async function benchmarkDatabase() {
+export async function benchmarkDatabase(observe?: (statement: string, resultRows: number) => void) {
   const root = mkdtempSync(join(tmpdir(), "kozane-operation-benchmark-"));
   const client = createClient({ url: `file:${join(root, "db.sqlite")}` });
   const counters = { statements: 0 };
@@ -17,9 +17,17 @@ export async function benchmarkDatabase() {
         const value: unknown = Reflect.get(object, property, object);
         if (typeof value !== "function") return value;
         if (property === "execute" || property === "batch")
-          return (...args: unknown[]) => {
+          return async (...args: unknown[]) => {
             counters.statements += property === "batch" ? (args[0] as unknown[]).length : 1;
-            return Reflect.apply(value, object, args);
+            const result = await Reflect.apply(value, object, args);
+            if (observe && property === "execute") {
+              const statement = args[0] as string | { sql: string };
+              observe(
+                typeof statement === "string" ? statement : statement.sql,
+                result.rows.length,
+              );
+            }
+            return result;
           };
         if (property === "transaction")
           return async (...args: unknown[]) => {

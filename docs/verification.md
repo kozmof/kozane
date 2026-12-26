@@ -67,6 +67,8 @@ local production-code measurements and a repeatable benchmark. Those operation
 timings do not establish the complete CI runtime.
 The [production operation report](production-operations-performance.md) adds
 receipt, restoration, inventory-repair and image-publication measurements.
+The [inventory repair report](inventory-repair-performance.md) measures grouped
+footprint reads, including memory use and smaller-workspace overhead.
 
 The recovery-staging gate has six independently scheduled suites containing the
 same 84 cases. Each case receives fresh databases, files and a copy of canonical

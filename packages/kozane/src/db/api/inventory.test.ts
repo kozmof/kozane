@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { createTestDB, dropCardGuards } from "../../test-utils/db.js";
 import { cardTable } from "../schema.js";
 import {
@@ -493,6 +493,104 @@ async function brokenInventory() {
 }
 
 describe("repairInventories", () => {
+  it("repairs an inventory larger than the read target and continues to later inventories", async () => {
+    const f = await setup();
+    await f.db.run(sql`INSERT INTO inventory(id,namespace_id,name)
+      VALUES('zz-repair',${f.namespaceId},'Later')`);
+    await f.db.run(sql`WITH RECURSIVE seq(n) AS (
+      SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n < 2100
+    ) INSERT INTO card(id,partition_id,layer_id,content,inventory_id,inventory_slot,created_at,updated_at)
+      SELECT 'large-'||n,${f.partitionId},
+        (SELECT id FROM layer WHERE namespace_id=${f.namespaceId} AND is_default=1),
+        ${"x".repeat(100)},${f.inventory.id},n*100,1,1 FROM seq`);
+    await f.db
+      .run(sql`INSERT INTO card(id,partition_id,layer_id,content,inventory_id,inventory_slot,created_at,updated_at)
+      SELECT json_extract(value,'$.id'),${f.partitionId},
+        (SELECT id FROM layer WHERE namespace_id=${f.namespaceId} AND is_default=1),
+        ${"x".repeat(100)},json_extract(value,'$.inventoryId'),json_extract(value,'$.slot'),1,1
+      FROM json_each(${JSON.stringify([
+        { id: "large-overlap", inventoryId: f.inventory.id, slot: 210000 + INVENTORY_COLUMNS },
+        { id: "later-first", inventoryId: "zz-repair", slot: 0 },
+        { id: "later-overlap", inventoryId: "zz-repair", slot: INVENTORY_COLUMNS },
+      ])})`);
+    expect(await repairInventories({ db: f.db })).toEqual({
+      moved: [
+        {
+          cardId: "large-overlap",
+          inventoryId: f.inventory.id,
+          slot: 210000 + INVENTORY_COLUMNS + 1,
+        },
+        { cardId: "later-overlap", inventoryId: "zz-repair", slot: INVENTORY_COLUMNS + 1 },
+      ],
+      unglued: [],
+      cleared: [],
+    });
+    expect(await findInventoryConflicts({ db: f.db })).toEqual({
+      overlapping: [],
+      glued: [],
+      halfPlaced: [],
+    });
+  });
+
+  it.each([false, true])(
+    "repairs inventories across read groups with rollback and retry=%s",
+    async (refuse) => {
+      const f = await setup();
+      const ids = Array.from({ length: 205 }, (_, n) => `repair-${String(n).padStart(3, "0")}`);
+      await f.db.run(sql`INSERT INTO inventory(id,namespace_id,name)
+        SELECT value,${f.namespaceId},'Repair' FROM json_each(${JSON.stringify(ids)})`);
+      const cards = ids.flatMap((inventoryId, n) =>
+        ([0, 199, 200, 204].includes(n) ? [0, INVENTORY_COLUMNS] : [0]).map((slot) => ({
+          id: `repair-card-${n}-${slot}`,
+          inventoryId,
+          slot,
+        })),
+      );
+      await f.db
+        .run(sql`INSERT INTO card(id,partition_id,layer_id,content,inventory_id,inventory_slot,created_at,updated_at)
+        SELECT json_extract(value,'$.id'),${f.partitionId},
+          (SELECT id FROM layer WHERE namespace_id=${f.namespaceId} AND is_default=1),
+          ${"x".repeat(100)},json_extract(value,'$.inventoryId'),json_extract(value,'$.slot'),1,1
+        FROM json_each(${JSON.stringify(cards)})`);
+      if (refuse) {
+        const before = await f.db.select().from(cardTable);
+        await f.db.run(sql`CREATE TRIGGER refuse_late_repair BEFORE UPDATE ON card
+          WHEN OLD.inventory_id='repair-204' BEGIN SELECT RAISE(ABORT,'Late repair refused'); END`);
+        const failure = await repairInventories({ db: f.db }).then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+        const messages: string[] = [];
+        for (let cause = failure; cause instanceof Error; cause = cause.cause) {
+          messages.push(cause.message);
+        }
+        expect(messages.join("\n")).toContain("Late repair refused");
+        expect(await f.db.select().from(cardTable)).toEqual(before);
+        await f.db.run(sql`DROP TRIGGER refuse_late_repair`);
+      }
+      const repaired = await repairInventories({ db: f.db });
+      expect(repaired).toEqual({
+        moved: [0, 199, 200, 204].map((n) => ({
+          cardId: `repair-card-${n}-${INVENTORY_COLUMNS}`,
+          inventoryId: ids[n],
+          slot: INVENTORY_COLUMNS + 1,
+        })),
+        unglued: [],
+        cleared: [],
+      });
+      expect(await findInventoryConflicts({ db: f.db })).toEqual({
+        overlapping: [],
+        glued: [],
+        halfPlaced: [],
+      });
+      expect(await repairInventories({ db: f.db })).toEqual({
+        moved: [],
+        unglued: [],
+        cleared: [],
+      });
+    },
+  );
+
   it("repairs independent inventories across namespaces and leaves empty inventories unchanged", async () => {
     const f = await setup();
     const second = await addInventory({ db: f.db, namespaceId: f.namespaceId, posX: 0, posY: 0 });
