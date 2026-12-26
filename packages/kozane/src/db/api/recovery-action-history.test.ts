@@ -145,9 +145,14 @@ async function activatedCapture(
   publish?: (tx: Tx) => Promise<void>,
   device = f.request.destinationExpected.deviceId,
   inside?: (tx: Tx) => Promise<void>,
-  run = {
+  run: {
+    setId: string;
+    source: "origin" | "rebase";
+    content: string;
+    rootId?: string;
+  } = {
     setId: "activated-origin",
-    source: "origin" as "origin" | "rebase",
+    source: "origin",
     content: "Captured after activation",
   },
 ) {
@@ -170,7 +175,7 @@ async function activatedCapture(
     db: f.destination,
     registry,
     schemaVersion,
-    invocation: { id: "activated-root", kind: "edit", contractVersion: 1, input: {} },
+    invocation: { id: run.rootId ?? "activated-root", kind: "edit", contractVersion: 1, input: {} },
     bindings: createActionBindings({
       mode: "record",
       allocateId: () => {
@@ -515,6 +520,43 @@ it("retains repeated-root runs in applied order and captures them from one snaps
   );
   expect(checkpoint.executions.payload.effectSets).toHaveLength(3);
   expect(Object.isFrozen(current.effectSets)).toBe(true);
+});
+it("preserves interleaved recovery roots and checks live admission again within a transaction", async () => {
+  const f = await fixture("shared-only");
+  await installRecoveryActionHistory(f.destination, f.factory, f.request);
+  await installRecoveryMaterialization(f.destination, f.request);
+  await blockRecoveryWrites(f.destination, f.request);
+  await activateRecoveryEpoch(f.destination, f.request);
+  for (const run of [
+    { rootId: "z-root", setId: "z-origin", source: "origin", content: "First root" },
+    { rootId: "a-root", setId: "a-origin", source: "origin", content: "Second root" },
+    { rootId: "z-root", setId: "m-rebase", source: "rebase", content: "First root again" },
+  ] as const) {
+    await activatedCapture(f, undefined, f.request.destinationExpected.deviceId, undefined, run);
+  }
+  const expected = ["later", "z-origin", "a-origin", "m-rebase"];
+  const before = await snapshot(f.destination);
+  await withTx(f.destination, async (tx) => {
+    const read = () => readActiveRecoveryMaterialization(tx, f.request.destinationExpected);
+    const selection = await read();
+    expect(selection.effectSets.map((set) => set.id)).toEqual(expected);
+    expect(selection.effectSets.slice(1).map((set) => set.rootId)).toEqual([
+      "z-root",
+      "a-root",
+      "z-root",
+    ]);
+    await tx.run(sql`CREATE TEMP TABLE recovery_read_probe(id TEXT)`);
+    await expect(read()).rejects.toThrow("temporary schema objects");
+    await tx.run(sql`DROP TABLE temp.recovery_read_probe`);
+    expect(await read()).toEqual(selection);
+  });
+  expect(await snapshot(f.destination)).toEqual(before);
+  const checkpoint = await captureActiveRecoveryCheckpoint(
+    f.destination,
+    f.request.destinationExpected,
+    "after-interleaved",
+  );
+  expect(checkpoint.shared.payload.selection.effectSets.map((set) => set.id)).toEqual(expected);
 });
 it("owns active checkpoint identity before yielding and uses one read without writes", async () => {
   const f = await fixture("shared-only");

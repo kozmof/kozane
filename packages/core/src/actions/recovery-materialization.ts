@@ -10,7 +10,7 @@ import {
   parseActionHistoryCheckpointSelection,
   type ActionHistoryCheckpointSelection,
 } from "./action-history-checkpoint.js";
-import { readActionHistoryRoot, requireActionHistoryReadState } from "./history-reader.js";
+import { readActionHistoryRootsInTx, requireActionHistoryReadState } from "./history-reader.js";
 import {
   reconstructSharedRecoveryProjection,
   verifySharedRecoveryProjection,
@@ -42,10 +42,8 @@ export async function verifiedRecoveryMaterialization(
     },
     "origin",
   );
-  const rows = await recoveryMaterializationReceipt(tx),
-    roots = new Map<string, NonNullable<Awaited<ReturnType<typeof readActionHistoryRoot>>>>(),
-    sets = [];
-  for (const [position, row] of rows.entries()) {
+  const rows = await recoveryMaterializationReceipt(tx);
+  const runs = rows.map((row, position) => {
     if (
       row[0] !== "integer" ||
       row[1] !== String(position) ||
@@ -53,18 +51,25 @@ export async function verifiedRecoveryMaterialization(
       typeof row[3] !== "string"
     )
       throw Error("Current materialization positions or identities are invalid");
-    let root = roots.get(row[2]);
-    if (!root) {
-      root = (await readActionHistoryRoot(tx, row[2])) ?? undefined;
-      if (!root) throw Error("Current materialization root is missing");
-      roots.set(row[2], root);
-    }
+    return { rootId: row[2], effectSetId: row[3] };
+  });
+  // One owning snapshot admits and validates every distinct root in bounded reads.
+  const roots = runs.length
+    ? await readActionHistoryRootsInTx(
+        tx,
+        runs.map(({ rootId }) => rootId),
+      )
+    : null;
+  const sets = [];
+  for (const { rootId, effectSetId } of runs) {
+    const root = roots?.get(rootId);
+    if (!root) throw Error("Current materialization root is missing");
     if (
       root.root.epochId !== active.destinationIdentity.epochId ||
       root.root.schemaId !== active.destinationIdentity.schemaId
     )
       throw Error("Current materialization root epoch or schema mismatch");
-    const set = root.effectSets.find((set) => set.id === row[3]);
+    const set = root.effectSets.find((set) => set.id === effectSetId);
     if (!set) throw Error("Current materialization effect set is missing");
     sets.push({
       id: set.id,

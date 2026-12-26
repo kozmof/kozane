@@ -1,0 +1,293 @@
+{
+  "date": "2026-12-26",
+  "baseline": "a9b6fba6",
+  "optimized": "Changes accompanying docs/recovery-history-performance.md",
+  "environment": {
+    "node": "v26.13.1",
+    "platform": "linux",
+    "uvThreadpoolSize": 1,
+    "tokioWorkerThreads": 1,
+    "vitestWorkers": 1,
+    "workerMaxOldSpaceMiB": 768,
+    "exposeGc": true
+  },
+  "method": {
+    "samplesPerWorkload": 5,
+    "sampleOrder": "All baseline workloads, then all optimized workloads, in independent Vitest processes",
+    "preparationTimed": false,
+    "garbageCollectionBeforeEachSample": true,
+    "history": "A baseline-only shared recovery selection retains archived roots. Preparation activates the epoch and records every subsequently selected root through production capture.",
+    "capturedEdits": "Every sample commits an additional root, so the histories have 10–14 and 100–104 prior selected roots.",
+    "statementCounts": "Native adapter execute and batch calls, excluding driver-owned begin and commit"
+  },
+  "before": {
+    "node": "v26.13.1",
+    "platform": "linux",
+    "samples": 5,
+    "results": [
+      {
+        "name": "recovery-materialization",
+        "rootsBeforeFirstSample": 10,
+        "medianMs": 121.29423300000053,
+        "observations": [
+          {
+            "elapsedMs": 121.29423300000053,
+            "cpuMs": 137.891,
+            "statements": 150
+          },
+          {
+            "elapsedMs": 125.63377900000069,
+            "cpuMs": 145.811,
+            "statements": 150
+          },
+          {
+            "elapsedMs": 115.43059300000004,
+            "cpuMs": 131.062,
+            "statements": 150
+          },
+          {
+            "elapsedMs": 125.0388210000001,
+            "cpuMs": 146.462,
+            "statements": 150
+          },
+          {
+            "elapsedMs": 115.18026599999939,
+            "cpuMs": 133.417,
+            "statements": 150
+          }
+        ]
+      },
+      {
+        "name": "recovery-captured-edit",
+        "rootsBeforeFirstSample": 10,
+        "medianMs": 428.41589600000043,
+        "observations": [
+          {
+            "elapsedMs": 394.05295599999954,
+            "cpuMs": 421.363,
+            "statements": 663
+          },
+          {
+            "elapsedMs": 412.839336,
+            "cpuMs": 440.433,
+            "statements": 687
+          },
+          {
+            "elapsedMs": 428.41589600000043,
+            "cpuMs": 461.256,
+            "statements": 711
+          },
+          {
+            "elapsedMs": 457.4170240000003,
+            "cpuMs": 496.59,
+            "statements": 735
+          },
+          {
+            "elapsedMs": 478.6182690000005,
+            "cpuMs": 516.783,
+            "statements": 759
+          }
+        ]
+      },
+      {
+        "name": "recovery-materialization",
+        "rootsBeforeFirstSample": 100,
+        "medianMs": 1029.7221169999975,
+        "observations": [
+          {
+            "elapsedMs": 992.7666820000013,
+            "cpuMs": 1078.157,
+            "statements": 1230
+          },
+          {
+            "elapsedMs": 1029.7221169999975,
+            "cpuMs": 1112.217,
+            "statements": 1230
+          },
+          {
+            "elapsedMs": 1033.0923959999927,
+            "cpuMs": 1131.17,
+            "statements": 1230
+          },
+          {
+            "elapsedMs": 1037.6571519999998,
+            "cpuMs": 1141.755,
+            "statements": 1230
+          },
+          {
+            "elapsedMs": 1012.0500870000105,
+            "cpuMs": 1093.007,
+            "statements": 1230
+          }
+        ]
+      },
+      {
+        "name": "recovery-captured-edit",
+        "rootsBeforeFirstSample": 100,
+        "medianMs": 2347.799962000019,
+        "observations": [
+          {
+            "elapsedMs": 2450.8634280000115,
+            "cpuMs": 2723.39,
+            "statements": 2823
+          },
+          {
+            "elapsedMs": 2327.082365999988,
+            "cpuMs": 2536.746,
+            "statements": 2847
+          },
+          {
+            "elapsedMs": 2295.8452269999834,
+            "cpuMs": 2544.908,
+            "statements": 2871
+          },
+          {
+            "elapsedMs": 2347.799962000019,
+            "cpuMs": 2625.459,
+            "statements": 2895
+          },
+          {
+            "elapsedMs": 2413.0528489999997,
+            "cpuMs": 2683.643,
+            "statements": 2919
+          }
+        ]
+      }
+    ]
+  },
+  "after": {
+    "node": "v26.13.1",
+    "platform": "linux",
+    "samples": 5,
+    "results": [
+      {
+        "name": "recovery-materialization",
+        "rootsBeforeFirstSample": 10,
+        "medianMs": 31.722504999999728,
+        "observations": [
+          {
+            "elapsedMs": 34.44229300000006,
+            "cpuMs": 48.834,
+            "statements": 42
+          },
+          {
+            "elapsedMs": 33.32414299999982,
+            "cpuMs": 50.691,
+            "statements": 42
+          },
+          {
+            "elapsedMs": 31.40602300000046,
+            "cpuMs": 46.762,
+            "statements": 42
+          },
+          {
+            "elapsedMs": 31.722504999999728,
+            "cpuMs": 46.93,
+            "statements": 42
+          },
+          {
+            "elapsedMs": 31.547656999999163,
+            "cpuMs": 46.034,
+            "statements": 42
+          }
+        ]
+      },
+      {
+        "name": "recovery-captured-edit",
+        "rootsBeforeFirstSample": 10,
+        "medianMs": 200.29747100000077,
+        "observations": [
+          {
+            "elapsedMs": 215.841856,
+            "cpuMs": 234.621,
+            "statements": 435
+          },
+          {
+            "elapsedMs": 196.41359900000043,
+            "cpuMs": 215.512,
+            "statements": 435
+          },
+          {
+            "elapsedMs": 195.55686100000003,
+            "cpuMs": 214.454,
+            "statements": 435
+          },
+          {
+            "elapsedMs": 202.06074400000034,
+            "cpuMs": 225.116,
+            "statements": 435
+          },
+          {
+            "elapsedMs": 200.29747100000077,
+            "cpuMs": 228.307,
+            "statements": 435
+          }
+        ]
+      },
+      {
+        "name": "recovery-materialization",
+        "rootsBeforeFirstSample": 100,
+        "medianMs": 77.88636399999814,
+        "observations": [
+          {
+            "elapsedMs": 77.88636399999814,
+            "cpuMs": 94.475,
+            "statements": 42
+          },
+          {
+            "elapsedMs": 67.02238500000021,
+            "cpuMs": 84.95,
+            "statements": 42
+          },
+          {
+            "elapsedMs": 66.47684400000071,
+            "cpuMs": 92.401,
+            "statements": 42
+          },
+          {
+            "elapsedMs": 83.57668299999932,
+            "cpuMs": 114.458,
+            "statements": 42
+          },
+          {
+            "elapsedMs": 93.1198629999999,
+            "cpuMs": 115.015,
+            "statements": 42
+          }
+        ]
+      },
+      {
+        "name": "recovery-captured-edit",
+        "rootsBeforeFirstSample": 100,
+        "medianMs": 340.8892369999994,
+        "observations": [
+          {
+            "elapsedMs": 345.498139000003,
+            "cpuMs": 379.348,
+            "statements": 435
+          },
+          {
+            "elapsedMs": 340.8892369999994,
+            "cpuMs": 379.289,
+            "statements": 435
+          },
+          {
+            "elapsedMs": 325.8124150000003,
+            "cpuMs": 357.976,
+            "statements": 435
+          },
+          {
+            "elapsedMs": 331.3548710000032,
+            "cpuMs": 363.717,
+            "statements": 435
+          },
+          {
+            "elapsedMs": 376.6401870000009,
+            "cpuMs": 413.197,
+            "statements": 435
+          }
+        ]
+      }
+    ]
+  }
+}

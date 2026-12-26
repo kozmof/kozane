@@ -69,6 +69,8 @@ The [production operation report](production-operations-performance.md) adds
 receipt, restoration, inventory-repair and image-publication measurements.
 The [inventory repair report](inventory-repair-performance.md) measures grouped
 footprint reads, including memory use and smaller-workspace overhead.
+The [recovery history report](recovery-history-performance.md) measures bulk
+history reads and captured edits after recovery activation.
 
 The recovery-staging gate has six independently scheduled suites containing the
 same 84 cases. Each case receives fresh databases, files and a copy of canonical
