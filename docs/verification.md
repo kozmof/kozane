@@ -77,6 +77,8 @@ The [history capture report](history-capture-performance.md) measures checkpoint
 and archive capture, including read transaction time and content equivalence.
 The [workspace archive report](workspace-archive-performance.md) measures durable
 run-context reconstruction and its remaining scaling costs.
+The [selection batch report](workspace-selection-batch-performance.md) measures
+shared reads across prior selections while retaining per-selection reconstruction.
 
 The recovery-staging gate has six independently scheduled suites containing the
 same 84 cases. Each case receives fresh databases, files and a copy of canonical

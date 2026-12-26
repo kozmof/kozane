@@ -6,7 +6,10 @@ import { migrations } from "../generated/migrations.js";
 import { ownWorkspaceIdentity, workspaceDigest } from "./workspace-baseline.js";
 import type { ActionWorkspaceIdentity } from "./workspace-enrollment.js";
 import { readActionWorkspaceMaterialization } from "./workspace-materialization.js";
-import { resolveWorkspaceSelection } from "./workspace-selection.js";
+import {
+  resolveWorkspaceSelections,
+  WORKSPACE_SELECTION_BATCH_MAX,
+} from "./workspace-selection.js";
 import { readActionHistoryRootsInTx } from "./history-reader.js";
 import {
   captureActionHistoryArchives,
@@ -17,7 +20,11 @@ import { fields, id } from "./recovery-action-data.js";
 import { describeActionHistoryArchiveAssets } from "./action-history-archive-assets.js";
 import { describeRecoveryBundleIndex } from "./recovery-bundle-index.js";
 import { parseAssetManifest, type AssetManifest } from "./asset-manifest.js";
-import { parseSharedRecoveryProjection } from "./shared-recovery.js";
+import { parseSharedRecoveryProjection, type SharedRecoveryProjection } from "./shared-recovery.js";
+
+type PreparedRun = Omit<ActionHistoryArchivesSelection["runs"][number], "baseline"> & {
+  projection?: SharedRecoveryProjection;
+};
 
 async function readRunContexts(tx: ReadTx, setIds: string[]) {
   const result = new Map<string, string>();
@@ -77,12 +84,26 @@ export function captureActionWorkspaceArchives(
           setIds.push(...root.effectSets.map((set) => set.id));
         }
         const contexts = await readRunContexts(tx, setIds);
+        const entries: Omit<PreparedRun, "projection">[] = [];
         for (const rootId of batch) {
           const root = histories.get(rootId)!;
           roots.push(root.root.id);
           actions.push(...root.actions.map((action) => action.id));
           for (const set of root.effectSets) {
-            const descriptor = contexts.get(set.id);
+            entries.push({
+              id: set.id,
+              rootId: root.root.id,
+              source: set.source,
+              effectCount: set.effects.length,
+              executionCount: set.execution.executions.length,
+            });
+          }
+        }
+        for (const group of chunked(entries, { size: WORKSPACE_SELECTION_BATCH_MAX })) {
+          const prepared: PreparedRun[] = [];
+          const pending: { run: PreparedRun; selection: unknown }[] = [];
+          for (const entry of group) {
+            const descriptor = contexts.get(entry.id);
             if (descriptor === undefined)
               throw Error("Workspace archive is missing a complete run context");
             const parsed = JSON.parse(descriptor);
@@ -108,22 +129,26 @@ export function captureActionWorkspaceArchives(
               }))
             )
               throw Error("Workspace archive run context content mismatch");
-            const before =
-              value.version === 2
-                ? {
-                    projection: parseSharedRecoveryProjection(
-                      fields(value.baseline, ["id", "projection"]).projection,
-                    ),
-                  }
-                : await resolveWorkspaceSelection(tx, identity, value.selection);
-            runs.push({
-              id: set.id,
-              rootId: root.root.id,
-              source: set.source,
-              baseline: { id: set.id, projection: before.projection },
-              effectCount: set.effects.length,
-              executionCount: set.execution.executions.length,
-            });
+            const run: PreparedRun = { ...entry };
+            if (value.version === 2)
+              run.projection = parseSharedRecoveryProjection(
+                fields(value.baseline, ["id", "projection"]).projection,
+              );
+            else pending.push({ run, selection: value.selection });
+            prepared.push(run);
+          }
+          if (pending.length) {
+            const resolved = await resolveWorkspaceSelections(
+              tx,
+              identity,
+              pending.map(({ selection }) => selection),
+            );
+            for (const [index, { run }] of pending.entries())
+              run.projection = resolved[index].projection;
+          }
+          for (const { projection, ...entry } of prepared) {
+            if (!projection) throw Error("Workspace archive run context was not resolved");
+            runs.push({ ...entry, baseline: { id: entry.id, projection } });
           }
         }
       }

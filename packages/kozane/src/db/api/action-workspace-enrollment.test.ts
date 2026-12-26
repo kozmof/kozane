@@ -68,7 +68,11 @@ import {
   captureActionWorkspaceArchives,
   describeActionWorkspaceRecoveryBundle,
 } from "../../../../core/src/actions/workspace-archives.js";
-import { resolveWorkspaceSelection } from "../../../../core/src/actions/workspace-selection.js";
+import {
+  resolveWorkspaceSelection,
+  resolveWorkspaceSelections,
+  WORKSPACE_SELECTION_BATCH_MAX,
+} from "../../../../core/src/actions/workspace-selection.js";
 
 const identity: ActionWorkspaceIdentity = {
   workspaceId: "workspace",
@@ -1698,6 +1702,8 @@ it("resolves multiple roots and rechecks live admission for later calls in the s
   const before = await state(f.db);
   await withTx(f.db, async (tx) => {
     const resolved = await resolveWorkspaceSelection(tx, identity, selected);
+    const resolvedBatch = await resolveWorkspaceSelections(tx, identity, [selected, selected]);
+    expect(resolvedBatch).toEqual([resolved, resolved]);
     expect(resolved.selection).toEqual(selected);
     expect(
       resolved.projection.tables
@@ -1708,10 +1714,119 @@ it("resolves multiple roots and rechecks live admission for later calls in the s
     await expect(resolveWorkspaceSelection(tx, identity, selected)).rejects.toThrow(
       "temporary schema objects",
     );
+    await expect(resolveWorkspaceSelections(tx, identity, [selected, selected])).rejects.toThrow(
+      "temporary schema objects",
+    );
     await tx.run(sql`DROP TABLE temp.workspace_selection_probe`);
     expect(await resolveWorkspaceSelection(tx, identity, selected)).toEqual(resolved);
+    expect(await resolveWorkspaceSelections(tx, identity, [selected, selected])).toEqual(
+      resolvedBatch,
+    );
   });
   expect(await state(f.db)).toEqual(before);
+});
+
+it("owns every batched selection before SQL and preserves distinct and repeated prefix order", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  const empty = await readActionWorkspaceMaterialization(f.db, identity);
+  await f.run("one");
+  const first = await readActionWorkspaceMaterialization(f.db, identity);
+  await f.run("two");
+  const full = await readActionWorkspaceMaterialization(f.db, identity);
+  const expected = structuredClone([full, empty, first, first]);
+  const borrowed = structuredClone(expected);
+  const before = await state(f.db);
+  let changed = false;
+  await withReadTx(f.db, async (tx) => {
+    const reader = new Proxy(
+      { ...tx },
+      {
+        get(_target, key) {
+          if (key === "values")
+            return (query: Parameters<typeof tx.values>[0]) => {
+              if (!changed) {
+                changed = true;
+                for (const selection of borrowed) {
+                  Object.defineProperty(selection, "effectSets", { value: [] });
+                  Object.defineProperty(selection.baseline.projection, "tables", { value: [] });
+                }
+              }
+              return tx.values(query);
+            };
+          const value = Reflect.get(tx, key, tx);
+          return typeof value === "function" ? value.bind(tx) : value;
+        },
+      },
+    ) as typeof tx;
+    const results = await resolveWorkspaceSelections(reader, identity, borrowed);
+    expect(results.map((result) => result.selection)).toEqual(expected);
+    expect(
+      results.map(
+        (result) =>
+          result.projection.tables.find((table) => table.name === "namespace")!.rows.length,
+      ),
+    ).toEqual([2, 0, 1, 1]);
+    expect(Object.isFrozen(results)).toBe(true);
+    await expect(
+      resolveWorkspaceSelections(tx, identity, [
+        full,
+        {
+          ...first,
+          baseline: { ...first.baseline, id: "wrong" },
+        },
+      ]),
+    ).rejects.toThrow("baseline or identity mismatch");
+    await expect(
+      resolveWorkspaceSelections(tx, identity, [
+        full,
+        {
+          ...first,
+          effectSets: first.effectSets.map((set) => ({
+            ...set,
+            executionCount: set.executionCount + 1,
+          })),
+        },
+      ]),
+    ).rejects.toThrow("complete selected execution set");
+  });
+  expect(changed).toBe(true);
+  expect(await state(f.db)).toEqual(before);
+});
+
+it("refuses oversized or accessor selection batches before SQL and handles an empty batch", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  const selected = await readActionWorkspaceMaterialization(f.db, identity);
+  await withReadTx(f.db, async (tx) => {
+    const values = vi.fn((query: Parameters<typeof tx.values>[0]) => tx.values(query));
+    const reader = new Proxy(
+      { ...tx },
+      {
+        get(_target, key) {
+          if (key === "values") return values;
+          const value = Reflect.get(tx, key, tx);
+          return typeof value === "function" ? value.bind(tx) : value;
+        },
+      },
+    ) as typeof tx;
+    await expect(
+      resolveWorkspaceSelections(
+        reader,
+        identity,
+        Array(WORKSPACE_SELECTION_BATCH_MAX + 1).fill(selected),
+      ),
+    ).rejects.toThrow("batch exceeds its limit");
+    const getter = vi.fn(() => selected);
+    const accessor: unknown[] = [];
+    Object.defineProperty(accessor, "0", { enumerable: true, get: getter });
+    await expect(resolveWorkspaceSelections(reader, identity, accessor)).rejects.toThrow(
+      "plain array entries",
+    );
+    expect(getter).not.toHaveBeenCalled();
+    expect(await resolveWorkspaceSelections(reader, identity, [])).toEqual([]);
+    expect(values).not.toHaveBeenCalled();
+  });
 });
 
 it("captures every original run with its own before-state after restoration creates a branch", async () => {
