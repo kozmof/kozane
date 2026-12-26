@@ -9,7 +9,7 @@ import {
   type CapturedActionHistoryCheckpoint,
 } from "./action-history-checkpoint.js";
 import {
-  readActionHistoryRoot,
+  readActionHistoryRootsInTx,
   requireActionHistoryReadState,
   type ActionHistoryRoot,
 } from "./history-reader.js";
@@ -146,16 +146,16 @@ export async function captureActionHistoryArchives(
   const captured = await captureActionHistoryCheckpoint(db, expected, async (tx) => {
     const selected = selection(await readSelection(tx));
     await requireActionHistoryReadState(tx);
-    const roots = new Map<string, ActionHistoryRoot>();
-    for (const rootId of selected.originals.rootIds) {
-      const root = await readActionHistoryRoot(tx, rootId);
+    const roots = selected.originals.rootIds.length
+      ? await readActionHistoryRootsInTx(tx, selected.originals.rootIds)
+      : new Map<string, ActionHistoryRoot | null>();
+    for (const root of roots.values()) {
       if (!root) throw new SharedRecoveryError("Missing canonical archive root");
       if (root.root.epochId !== expected.epochId || root.root.schemaId !== expected.schemaId)
         throw new SharedRecoveryError("Canonical archive root epoch or schema mismatch");
-      roots.set(rootId, root);
     }
     const actions = parseRecoveryOriginalActionRecords(
-      [...roots.values()].flatMap((root) => [...root.actions]),
+      [...roots.values()].flatMap((root) => [...root!.actions]),
       selected.originals.actionIds,
       selected.originals.rootIds,
       expected,

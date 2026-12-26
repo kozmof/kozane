@@ -73,6 +73,8 @@ The [recovery history report](recovery-history-performance.md) measures bulk
 history reads and captured edits after recovery activation.
 The [recovery inspection report](recovery-inspection-performance.md) measures
 archive validation during inspection and activation acknowledgements.
+The [history capture report](history-capture-performance.md) measures checkpoint
+and archive capture, including read transaction time and content equivalence.
 
 The recovery-staging gate has six independently scheduled suites containing the
 same 84 cases. Each case receives fresh databases, files and a copy of canonical

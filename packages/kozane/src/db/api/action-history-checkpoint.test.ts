@@ -229,6 +229,41 @@ it("preserves host materialization order and global original sequence order acro
   ).rejects.toThrow("Before image mismatch");
 });
 
+it("retains interleaved runs while emitting each root's originals once in global sequence order", async () => {
+  const f = await originHistoryWriterFixture();
+  await f.db.run(sql`INSERT INTO sqlite_sequence(name,seq) VALUES('action',9007199254740992)`);
+  const initial = await withReadTx(f.db, baseline);
+  const first = await f.run({ capture: true, empty: true });
+  const second = await f.run({ capture: true, empty: true });
+  await f.run({ capture: true, empty: true, later: { source: "rebase", original: first } });
+  const roots = [
+    (await readActionHistoryRoot(f.db, first.invocation.id))!,
+    (await readActionHistoryRoot(f.db, second.invocation.id))!,
+  ];
+  const entries = roots.flatMap((root) =>
+    root.effectSets.map((set) => ({
+      id: set.id,
+      rootId: root.root.id,
+      effectCount: set.effects.length,
+      executionCount: set.execution.executions.length,
+    })),
+  );
+  const before = await state(f.db);
+  for (const ids of [
+    ["run-1-set", "run-2-set", "run-3-set"],
+    ["run-2-set", "run-1-set", "run-3-set"],
+  ]) {
+    const captured = await captureActionHistoryCheckpoint(f.db, identity, async () => ({
+      baseline: initial,
+      effectSets: ids.map((id) => entries.find((entry) => entry.id === id)!),
+    }));
+    expect(captured.executions.payload.effectSets.map((set) => set.id)).toEqual(ids);
+    expect(captured.actions.payload.actions).toEqual(roots.flatMap((root) => [...root.actions]));
+    expect(captured.actions.payload.actions[0].seq).toBe("9007199254740993");
+  }
+  expect(await state(f.db)).toEqual(before);
+});
+
 it("matches independently prepared existing descriptors exactly", async () => {
   const f = await fixture(),
     selected = await withReadTx(f.db, f.read),

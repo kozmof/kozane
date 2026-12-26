@@ -7,7 +7,7 @@ import {
   type CapturedRecoveryCheckpoint,
 } from "./recovery-checkpoint-capture.js";
 import {
-  readActionHistoryRoot,
+  readActionHistoryRootsInTx,
   requireActionHistoryReadState,
   type ActionHistoryRoot,
 } from "./history-reader.js";
@@ -89,19 +89,21 @@ export async function captureActionHistoryCheckpoint(
     await requireActionHistoryReadState(tx);
     if (selected.baseline.projection.schemaId !== expected.schemaId)
       throw new SharedRecoveryError("Canonical checkpoint baseline schema mismatch");
-    const roots = new Map<string, ActionHistoryRoot>();
+    const roots = selected.effectSets.length
+      ? await readActionHistoryRootsInTx(
+          tx,
+          selected.effectSets.map(({ rootId }) => rootId),
+        )
+      : new Map<string, ActionHistoryRoot | null>();
+    for (const root of roots.values()) {
+      if (!root) throw new SharedRecoveryError("Missing canonical checkpoint root");
+      if (root.root.epochId !== expected.epochId || root.root.schemaId !== expected.schemaId)
+        throw new SharedRecoveryError("Canonical checkpoint root epoch or schema mismatch");
+    }
     const executions: SharedRecoveryExecutionSet[] = [];
     const effectSets = [];
     for (const entry of selected.effectSets) {
-      let root = roots.get(entry.rootId);
-      if (!root) {
-        const found = await readActionHistoryRoot(tx, entry.rootId);
-        if (!found) throw new SharedRecoveryError("Missing canonical checkpoint root");
-        if (found.root.epochId !== expected.epochId || found.root.schemaId !== expected.schemaId)
-          throw new SharedRecoveryError("Canonical checkpoint root epoch or schema mismatch");
-        root = found;
-        roots.set(entry.rootId, root);
-      }
+      const root = roots.get(entry.rootId)!;
       const set = root.effectSets.find((set) => set.id === entry.id);
       if (!set)
         throw new SharedRecoveryError("Missing canonical checkpoint effect set for its root");
@@ -125,7 +127,7 @@ export async function captureActionHistoryCheckpoint(
       );
     }
     const originals = [...roots.values()]
-      .flatMap((root) => [...root.actions])
+      .flatMap((root) => [...root!.actions])
       .sort((left, right) =>
         BigInt(left.seq) < BigInt(right.seq) ? -1 : BigInt(left.seq) > BigInt(right.seq) ? 1 : 0,
       );
