@@ -30,7 +30,7 @@ Connect your application to core with the following steps.
 1. Create a Drizzle database handle using the exported schema and your chosen driver.
 2. Register the handle with `createDatabaseAdapter` and supply read and write transaction hooks.
 3. Create a service context with `createServiceContext` to apply configured write limits.
-4. Pass the adapter and context to resource operations from `@kozane/core/services`.
+4. Dispatch shared writes through registered actions with trusted capture. Use resource services for reads and inside registered handlers.
 5. Keep filesystem operations and other host I/O in your application.
 
 If core will also apply migrations, provide the optional migration hook described below.
@@ -71,8 +71,9 @@ durable publication. An optional trusted callback receives an immutable
 `ActionHistoryCaptureReceipt` for local publication in the same transaction.
 `effectAssetNames` and `selectAssetManifest` select image descriptors from
 invocations and full before and after images. Hosts still supply trusted
-metadata, verify files and own commit. Workspace enrollment, default capture
-routing, baseline activation and sync queues remain pending.
+metadata, verify files and own commit. Hosts establish workspace enrollment or
+baseline activation before shared writes. Managed CLI and HTTP hosts supply
+capture automatically. Sync queues remain pending.
 `readActionHistoryRoot` reads immutable originals and completed execution sets
 in one snapshot. It preserves exact sequence strings and full tagged effects
 and refuses pending or malformed history. Replay uses the original root
@@ -274,20 +275,27 @@ original catalog bindings and files. Complete bundles remain pending.
 
 ## Application operations
 
-Use resource services for application writes. They own domain validation, configured
-limits, and mutations. The `validation` and `guards` namespaces expose checks for
+Resource services own domain validation, configured limits and mutations inside
+registered action handlers. The `validation` and `guards` namespaces expose checks for
 host filesystem adapters. The `rejection` namespace supplies batch validation errors
 and messages.
 
-Use `composeWrite` when several operations must commit together. Within its callback,
-resolve references and call transaction-bound service variants on the same transaction.
+`composeWrite` has been removed from `@kozane/core/database`. Use `composeActionsV8`
+with a service registry, registered readers, fresh bindings and trusted capture
+hooks for shared writes that must commit together. Use
+`withActionRecordingTransaction` when a host needs several recorded roots and
+local bookkeeping under its own outer commit. See the
+[write boundary migration guide](../../docs/core-write-boundaries.md).
+
 The `records` export provides table-level access through namespaces such as
 `records.namespace`, `records.partition`, and `records.card`. It supports reference
-lookups and Node compatibility, but does not apply configured service validation.
+lookups and Node compatibility, but does not apply configured service validation
+or record history. `withTx` remains available for adapter infrastructure and local
+bookkeeping. It does not replace captured shared writes.
 
 Layer and partition creation and rename expose `createInTx` and `renameInTx`.
 Scopes also expose `createAreaInTx`, `updateAreaInTx`, and `removeAreaInTx`.
-Use these variants inside a caller-owned transaction. Their ordinary service
+Use these variants inside registered handlers on the action-owned transaction. Their ordinary service
 entry points open an adapter write transaction.
 
 Card stacking and squash expose `setStackingInTx` and `squashInTx`.

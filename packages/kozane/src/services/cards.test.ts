@@ -51,20 +51,24 @@ it("rolls back card creation when inventory placement fails", async () => {
   await history.verify();
 });
 
-import { composeWrite } from "../db/database.js";
-import { addNamespace, getAllNamespaces } from "../db/api/namespace.js";
-import { createInTx } from "./cards.js";
+import { getAllNamespaces } from "../db/api/namespace.js";
 it("rolls back reference-resolution work with a failed composed mutation", async () => {
   const db = await createTestDB();
+  const history = bindCapturedServiceFixture(db);
   await expect(
-    composeWrite(db, async (tx) => {
-      const namespaceId = await addNamespace({ db: tx, name: "Uncommitted reference" });
-      await createInTx(tx, createServiceContext(), namespaceId, {
-        partitionId: "missing",
-        content: "must roll back",
+    history.compose(createServiceContext(), {}, async (actions) => {
+      const namespace = (await actions.dispatch(["namespace"], "namespaces.create", {
+        args: {},
+        body: { name: "Uncommitted reference" },
+      })) as { id: string };
+      await actions.dispatch(["card"], "cards.create", {
+        args: { namespaceId: namespace.id },
+        body: { partitionId: "missing", content: "must roll back" },
       });
     }),
   ).rejects.toThrow("Partition not found in namespace");
   expect(await getAllNamespaces({ db })).toEqual([]);
   expect(await db.select().from(cardTable)).toEqual([]);
+  expect(history.groups).toEqual([]);
+  await history.verify();
 });

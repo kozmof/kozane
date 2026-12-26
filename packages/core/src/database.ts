@@ -117,15 +117,10 @@ export {
   type DatabaseConstraint,
 } from "./failures.js";
 
-/** Resolve adapter references and invoke transaction-bound services on one write handle. */
-export function composeWrite<T>(db: DB, operation: (tx: Tx) => Promise<T>): Promise<T> {
-  return withTx(db, operation);
-}
-
 /**
  * Low-level operations for reference resolution and Node compatibility.
- * These do not provide configured service validation. Prefer resource services
- * for application writes, including inside composeWrite.
+ * These do not provide configured service validation or record action history.
+ * Use the actions entry for captured shared writes and caller-owned recording sessions.
  */
 export * as records from "./api/index.js";
 

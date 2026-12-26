@@ -1095,8 +1095,42 @@ open until that final CI evidence is recorded.
       in release notes. List affected exports and give migration guidance to the
       supported action boundary while preserving caller-owned transaction needs.
       The application legacy JSON replacement helper is removed by the final CL-02
-      batch above. Remaining write entry points, exported transaction bypasses,
-      inventory repair consolidation and release guidance stay open.
+      batch above. The first CL-03 batch below removes `composeWrite`. Remaining
+      exported transaction bypasses, the legacy image deletion wrapper and inventory
+      repair consolidation stay open. Extend the release guidance as more APIs are removed.
+
+  The first batch removes `composeWrite` from the public core database entry.
+  Image collection and deletion retries use explicit local `withTx` boundaries
+  with their existing writer locks. The legacy deletion wrapper also uses that
+  boundary until its remaining test callers are migrated. Shared service
+  composition checks now use registered version 8 children with production
+  enrollment, durable capture and materialization verification. Commit-revision
+  checks preserve one outer commit for several children and unchanged revisions
+  after failed compositions.
+
+  The [breaking-change release note](../.changeset/remove-compose-write.md) and
+  [migration guide](core-write-boundaries.md) list the removed export and explain
+  captured compositions, caller-owned recording sessions and local transactions.
+  Packed consumers check both runtime and declaration removal while retaining
+  native and WASM adapter transaction checks. Evidence is in the
+  [composition fixture](../packages/kozane/src/test-utils/service-action-capture.ts),
+  [card checks](../packages/kozane/src/services/cards.test.ts),
+  [batch checks](../packages/kozane/src/services/card-batch.test.ts),
+  [glue checks](../packages/kozane/src/services/glues.test.ts),
+  [commit revision checks](../packages/kozane/src/db/internal/commit-revision.test.ts)
+  and [image maintenance checks](../packages/kozane/src/lib/server/image-assets.test.ts).
+
+  Validation passed with 227 source checks across twelve suites and 67 focused
+  Node WASM checks across five suites. Source checks include native image process
+  interruption, recovery, cleanup contention and retained-manifest protection.
+  Packed core runtime, declarations, native and WASM consumers, browser exports
+  and the unchanged compatibility corpus passed. The corpus retained both same-ID
+  view outcomes and all 336 earlier-ID envelope outcomes. Type checking, lint,
+  formatting and all 375 local documentation links and anchors passed. Migrations,
+  corpus cohorts and fixed capture inventories are unchanged. CL-03 remains open
+  for the other removals. Browser runtime checks and full CI remain required by
+  CL-09 after cleanup implementation is complete.
+
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
       remove `test-utils/action-capture.ts`, `action-epochs.ts` and
       `action-initialization.ts`. The plan currently identifies 108 affected test

@@ -49,56 +49,62 @@ it("advances once per outer commit and for standalone writes, preserving read/ro
   expect(nodeCommitRevision(db).revision).toBe(committed.revision + 1);
 });
 
-import { composeWrite } from "../database.js";
 import { createServiceContext } from "../../services/context.js";
-// Legacy composition fixtures use core setup until CL-03 removes that boundary.
-import { namespaces } from "@kozane/core/services";
 import { create as createManagedNamespace } from "../../services/namespaces.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import { createInTx } from "../../services/cards.js";
 import { cardTable, layerTable, partitionTable } from "../schema.js";
 
 it("counts namespace initialization and composed service writes once per outer commit", async () => {
   const db = await createTestDB();
   const context = createServiceContext();
+  const history = bindCapturedServiceFixture(db);
+  await history.initialize();
   const before = nodeCommitRevision(db).revision;
-  const namespace = await namespaces.create(db, context, { name: "Initialized" });
+  const namespace = await createManagedNamespace(db, context, { name: "Initialized" });
   expect(nodeCommitRevision(db).revision).toBe(before + 1);
   expect(await db.select().from(layerTable)).toHaveLength(1);
   const [partition] = await db.select().from(partitionTable);
-  const created = await composeWrite(db, async (tx) => {
-    const one = await createInTx(tx, context, namespace.id, {
-      partitionId: partition.id,
-      content: "One",
+  const created = await history.compose(context, {}, async (actions) => {
+    const one = await actions.dispatch(["one"], "cards.create", {
+      args: { namespaceId: namespace.id },
+      body: { partitionId: partition.id, content: "One" },
     });
-    const two = await createInTx(tx, context, namespace.id, {
-      partitionId: partition.id,
-      content: "Two",
+    const two = await actions.dispatch(["two"], "cards.create", {
+      args: { namespaceId: namespace.id },
+      body: { partitionId: partition.id, content: "Two" },
     });
     expect(nodeCommitRevision(db).revision).toBe(before + 1);
     return [one, two];
   });
-  expect(created).toHaveLength(2);
+  expect(created.result).toHaveLength(2);
   expect(await db.select().from(cardTable)).toHaveLength(2);
   expect(nodeCommitRevision(db).revision).toBe(before + 2);
+  expect(history.groups).toHaveLength(2);
+  await history.verify();
 });
 it("keeps the revision unchanged when a composed service write rolls back", async () => {
   const db = await createTestDB();
   const context = createServiceContext();
-  const namespace = await namespaces.create(db, context, { name: "Rollback" });
+  const history = bindCapturedServiceFixture(db);
+  const namespace = await createManagedNamespace(db, context, { name: "Rollback" });
   const [partition] = await db.select().from(partitionTable);
   const before = nodeCommitRevision(db);
   await expect(
-    composeWrite(db, async (tx) => {
-      await createInTx(tx, context, namespace.id, {
-        partitionId: partition.id,
-        content: "Uncommitted",
+    history.compose(context, {}, async (actions) => {
+      await actions.dispatch(["one"], "cards.create", {
+        args: { namespaceId: namespace.id },
+        body: { partitionId: partition.id, content: "Uncommitted" },
       });
-      await createInTx(tx, context, namespace.id, { partitionId: "missing", content: "Refused" });
+      await actions.dispatch(["refused"], "cards.create", {
+        args: { namespaceId: namespace.id },
+        body: { partitionId: "missing", content: "Refused" },
+      });
     }),
   ).rejects.toThrow("Partition not found in namespace");
   expect(nodeCommitRevision(db)).toEqual(before);
   expect(await db.select().from(cardTable)).toEqual([]);
+  expect(history.groups).toHaveLength(1);
+  await history.verify();
 });
 
 it("counts a captured namespace root once after enrollment", async () => {

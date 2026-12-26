@@ -8,7 +8,9 @@ owns local completion. Portable integrations use the explicit
 The composition API records a callback's direct action calls and replays the
 recorded list. CLI workspace commands automatically capture prepared roots after
 [explicit enrollment](action-workspace-enrollment.md#capture-cli-action-roots).
-Programmatic compositions still require supplied capture hooks. Remaining `composeWrite` uses maintain local image protection. The
+Programmatic compositions still require supplied capture hooks. The removed
+`composeWrite` alias is covered by the [write boundary migration guide](core-write-boundaries.md).
+Image maintenance uses explicit local transactions. The
 [production routing audit](action-stamping-production-routing.md) accounts for
 application callers and their captured boundaries.
 

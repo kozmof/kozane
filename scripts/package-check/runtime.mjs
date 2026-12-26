@@ -26,6 +26,15 @@ export async function checkCoreRuntime({
       ["--input-type=module", "--eval", `await import(${JSON.stringify(entry)})`],
       temporary,
     );
+  run(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      'import assert from "node:assert/strict"; import * as database from "@kozane/core/database"; assert.equal(Object.hasOwn(database, "composeWrite"), false);',
+    ],
+    temporary,
+  );
   for (const path of [
     "inventory",
     "squash",

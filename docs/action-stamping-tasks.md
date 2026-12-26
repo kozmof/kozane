@@ -63,6 +63,11 @@ Preparation for contracts 3, 4, 5, 6 and 8 accepts no recording argument. Contra
 3 and 6 take trusted local completion as the second argument. The legacy
 application JSON replacement helper is removed, completing that part of CL-03.
 Conversion-only test setup refuses managed file connections and enrolled databases.
+The first CL-03 batch removes `composeWrite` from the public database entry.
+Shared service composition checks use registered captured children. Local image
+maintenance keeps explicit transaction ownership. The
+[migration guide](core-write-boundaries.md) preserves caller-owned recording
+sessions and identifies the remaining exports and repair consolidation.
 Other CL-03 work remains open.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.

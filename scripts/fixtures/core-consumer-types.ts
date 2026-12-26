@@ -51,6 +51,8 @@ import {
   type TagHit,
 } from "@kozane/core";
 import { createServiceContext, withTx, withReadTx, records, type DB } from "@kozane/core/database";
+// @ts-expect-error composeWrite was removed. Captured writes use the actions entry.
+import { composeWrite } from "@kozane/core/database";
 import { cards, namespaces, taskspaces } from "@kozane/core/services";
 import {
   createActionBindings,
@@ -337,6 +339,7 @@ import {
   validateDatabaseSchema,
   type MigrationRecord,
 } from "@kozane/core/migrations";
+void composeWrite;
 declare const db: DB;
 declare const retainedAssetLocalSnapshot: LocalRecoverySnapshot;
 declare const retainedAssetCurrentPayload: RecoveryAssetPayload;

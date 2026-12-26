@@ -1,13 +1,18 @@
 /** Exercise service adapters with production enrollment and capture on every database adapter. */
 import { sql } from "drizzle-orm";
+import { v7 as uuidv7 } from "uuid";
 import { parseAssetManifest, type AssetManifest } from "@kozane/core";
 import {
   createActionHistoryCaptureHooks,
   createActionBindings,
   runActionGroup,
   readActionWorkspaceEnrollment,
+  composeActionsV8,
+  createServiceActionRegistryV8,
   type ActionGroupResult,
   type CompositionPersistence,
+  type CompositionOptionsV8,
+  type CompositionReaders,
 } from "@kozane/core/actions";
 import {
   stageActionWorkspaceInitialization,
@@ -17,7 +22,7 @@ import {
 } from "@kozane/core/recovery";
 import { migrations } from "@kozane/core/migrations";
 import { defineActionRegistry } from "../../../core/src/actions/registry.js";
-import type { DB, Tx } from "../db/database.js";
+import type { DB, Tx, ServiceContext } from "../db/database.js";
 import { bindServiceActionHost } from "../db/service-action-host.js";
 // Parity configurations resolve this fixture path to the native, WASM or browser adapter.
 import { createTestDB } from "../test-utils/db.js";
@@ -117,6 +122,41 @@ export function bindCapturedServiceFixture(
     publication,
     groups,
     persistence,
+    /** Exercise registered service children without exposing the composition's transaction. */
+    compose: async <R extends CompositionReaders>(
+      value: ServiceContext,
+      readers: R,
+      operation: CompositionOptionsV8<ServiceContext, R>["operation"],
+    ) => {
+      await initialize();
+      const id = `fixture-composition-${++changes}`;
+      const recover = async () => {
+        throw Error("Portable composition fixtures do not perform filesystem recovery");
+      };
+      const group = await composeActionsV8({
+        db,
+        id,
+        schemaVersion: migrations.at(-1)!.idx,
+        registry: createServiceActionRegistryV8({
+          "taskspaces.createFile": { recover },
+          "taskspaces.saveFile": { recover },
+          "taskspaces.createDirectory": { recover },
+          "taskspaces.renameEntry": { recover },
+          "taskspaces.removeEntry": { recover },
+        }),
+        bindings: createActionBindings({
+          mode: "record",
+          allocateId: uuidv7,
+          now: () => Math.floor(Date.now() / 1000),
+        }),
+        value,
+        readers,
+        operation,
+        ...persistence(id),
+      });
+      groups.push(group);
+      return group;
+    },
     /** Record a trusted fixture edit between service roots without bypassing enrollment guards. */
     record: async (operation: (tx: Tx) => Promise<unknown>) => {
       await initialize();

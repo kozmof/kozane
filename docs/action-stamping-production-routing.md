@@ -15,7 +15,7 @@ before normal writes.
 | Caller                                                          | Write boundary                                                                                                                                                                                                     | Evidence                                                                                                                                                                                                                                                                   |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | HTTP resource writes                                            | `hooks.server.ts` obtains `getServiceDb`. Node service adapters prepare named roots through `service-actions.ts`. The native host publishes history and retained images in the same transaction.                   | [Managed service checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts)                                                                                                                                                                               |
-| CLI resource and system writes                                  | Workspace commands obtain `openServiceDb`. `runCliAction` routes prepared roots and compositions through the same host. Registered readers resolve references before named child dispatch.                         | [Managed CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts)                                                                                                                                                                                              |
+| CLI resource and system writes                                  | Workspace commands obtain `openServiceDb`. `runHostedCliAction` routes prepared roots and compositions through the same host. Registered readers resolve references before named child dispatch.                   | [Managed CLI checks](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts)                                                                                                                                                                                              |
 | JSON imports and repair                                         | Managed imports stage incoming images before a composition records shared replacement and explicit repair. Destination-local rows and authority remain local.                                                      | [Managed import checks](../packages/kozane/src/cli/enrolled-import.e2e.test.ts)                                                                                                                                                                                            |
 | Taskspace creation, label changes, removal, prune and reattach  | Shared changes use versioned action helpers. Claim, directory and attachment journals keep their own pending and confirmed evidence. Recovery records a shared root only when shared rows must change.             | [Managed lifecycle checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts), [directory recovery checks](../packages/kozane/src/lib/server/taskspace-service/recover-directory.test.ts)                                                                 |
 | File contents, directory entries, layout paths and observations | Local journal or observation transactions remain outside shared replay. Layout changes update the attachment without changing the shared taskspace label or timestamp.                                             | [File journal checks](../packages/kozane/src/lib/server/taskspace-service/file-operation.test.ts), [layout checks](../packages/kozane/src/cli/lib/taskspace-layout.test.ts), [local observation checks](../packages/kozane/src/db/api/action-workspace-enrollment.test.ts) |
@@ -43,11 +43,10 @@ Managed JSON imports require both the workspace file binding and its capture hos
 They preserve destination-local rows and never fall back to local replacement.
 Normal service openers establish enrollment before admitting imports.
 
-The legacy JSON helper refuses local replacement after enrollment, including
-requests with explicit capture hooks. It checks under the root writer lock so
-enrollment cannot change between admission and the replacement transaction.
-Conversion fixtures call this helper directly. Removing the helper remains part
-of [CL-03](action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths).
+The legacy application JSON replacement helper was removed in CL-02. Conversion
+fixtures use test-only setup that refuses managed connections and enrolled
+databases. Remaining write-entry cleanup is tracked under
+[CL-03](action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths).
 
 Image uploads, cleanup, manifests, local journals and recovery catalogs also write
 SQL. Those writes maintain local evidence rather than shared application rows.
@@ -70,10 +69,13 @@ calls and outstanding children. The
 ownership, pending SQL, failure latching and rollback. The fixed adapter gate also
 runs the migrated CLI composition suites and their callback-free replay checks.
 
-The remaining `composeWrite` uses in image maintenance update local protection or
-read shared image references. Its legacy deletion callback has no application
-callers. Shared deletion commands use the recorded deletion helper and its owned
-local completion callbacks.
+`composeWrite` is removed from the public database entry. Image maintenance uses
+`withTx` for local protection and shared-reference reads while retaining the same
+writer locks. Its legacy deletion callback has no application callers and
+remains a separate CL-03 removal. Shared deletion commands use the recorded
+deletion helper and its owned local completion callbacks. See the
+[write boundary migration guide](core-write-boundaries.md) for compositions and
+caller-owned recording sessions.
 
 ## Filesystem separation
 

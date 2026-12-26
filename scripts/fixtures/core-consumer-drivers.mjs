@@ -67,7 +67,6 @@ import {
   createServiceContext,
   withTx,
   withReadTx,
-  composeWrite,
   records,
 } from "@kozane/core/database";
 import {
@@ -176,7 +175,7 @@ for (const driver of ["libsql", "wasm"]) {
         (row) => row.id === ns.id,
       ),
     );
-    const card = await composeWrite(db, async (tx) => {
+    const card = await withTx(db, async (tx) => {
       const partition = await records.partition.getDefaultPartition({ db: tx, namespaceId: ns.id });
       assert.equal(partition.id, partitionId);
       return cards.createInTx(tx, context, ns.id, {

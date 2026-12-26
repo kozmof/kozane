@@ -1,5 +1,5 @@
 import { and, eq, inArray, like } from "drizzle-orm";
-import { composeWrite } from "../../db/database.js";
+import { withTx } from "../../db/database.js";
 import { validPng, validJpeg } from "./raster-validation.js";
 import { activeServerProcess } from "./runtime-state.js";
 import { readFile, readdir, lstat } from "node:fs/promises";
@@ -127,7 +127,7 @@ export async function storeImage(
 /** Keep fresh uploads for a day so concurrent card creation cannot lose its image. */
 export async function collectUnusedImages(root: string, db: DB, now = Date.now()): Promise<void> {
   if (process.env.KOZANE_MEMORY_MODE === "1" || activeServerProcess(root)?.memory) return;
-  await composeWrite(db, async (tx) => {
+  await withTx(db, async (tx) => {
     await lockImageAssetWork(tx);
     const pins = await pinnedImageNames(tx);
     for (const filename of await retainedImageNames(tx)) pins.add(filename);
@@ -285,7 +285,7 @@ export async function withImageDeletion<T>(
   ) => Promise<T>,
 ): Promise<T> {
   const deletion = prepareImageDeletion(root, db);
-  const result = await composeWrite(db, async (tx) => {
+  const result = await withTx(db, async (tx) => {
     const result = await removeCards(tx, (scope) => deletion.capture(tx, scope));
     await deletion.complete(tx);
     return result;
@@ -309,7 +309,7 @@ export async function retryImageDeletions(root: string, db: DB): Promise<void> {
   const candidates = names.filter((name) => imagePath("kozane-image:/api/images/" + name));
   for (let offset = 0; offset < candidates.length; offset += 400) {
     const batch = candidates.slice(offset, offset + 400);
-    await composeWrite(db, async (tx) => {
+    await withTx(db, async (tx) => {
       await lockImageAssetWork(tx);
       const pins = await pinnedImageNames(tx);
       for (const filename of await retainedImageNames(tx)) pins.add(filename);
