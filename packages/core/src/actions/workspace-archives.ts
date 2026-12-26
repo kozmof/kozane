@@ -1,12 +1,13 @@
 /** Complete checkpoint and branch archives from durable production materialization contexts. */
 import { sql } from "drizzle-orm";
-import type { DB } from "../database.js";
+import type { DB, ReadTx } from "../database.js";
+import { chunked, STATEMENT_PARAMS_MAX } from "../constants/limits.js";
 import { migrations } from "../generated/migrations.js";
 import { ownWorkspaceIdentity, workspaceDigest } from "./workspace-baseline.js";
 import type { ActionWorkspaceIdentity } from "./workspace-enrollment.js";
 import { readActionWorkspaceMaterialization } from "./workspace-materialization.js";
 import { resolveWorkspaceSelection } from "./workspace-selection.js";
-import { readActionHistoryRoot } from "./history-reader.js";
+import { readActionHistoryRootsInTx } from "./history-reader.js";
 import {
   captureActionHistoryArchives,
   type ActionHistoryArchivesSelection,
@@ -17,6 +18,33 @@ import { describeActionHistoryArchiveAssets } from "./action-history-archive-ass
 import { describeRecoveryBundleIndex } from "./recovery-bundle-index.js";
 import { parseAssetManifest, type AssetManifest } from "./asset-manifest.js";
 import { parseSharedRecoveryProjection } from "./shared-recovery.js";
+
+async function readRunContexts(tx: ReadTx, setIds: string[]) {
+  const result = new Map<string, string>();
+  for (const batch of chunked(setIds, { size: STATEMENT_PARAMS_MAX })) {
+    const wanted = new Set(batch);
+    const ids = sql.join(
+      batch.map((id) => sql`${id}`),
+      sql`, `,
+    );
+    const rows = await tx.values(
+      sql`SELECT ${sql.raw(captureRowSql(["effect_set_id", "descriptor"]))}
+        FROM action_workspace_run_context WHERE effect_set_id IN (${ids})`,
+    );
+    for (const row of rows) {
+      const context = decodeCapturedRow(String(row[0]));
+      if (
+        context.effect_set_id[0] !== "text" ||
+        context.descriptor[0] !== "text" ||
+        !wanted.has(context.effect_set_id[1]) ||
+        result.has(context.effect_set_id[1])
+      )
+        throw Error("Workspace archive run context storage mismatch");
+      result.set(context.effect_set_id[1], context.descriptor[1]);
+    }
+  }
+  return result;
+}
 
 export function captureActionWorkspaceArchives(
   db: DB,
@@ -36,68 +64,67 @@ export function captureActionWorkspaceArchives(
       const roots = [],
         actions = [],
         runs: ActionHistoryArchivesSelection["runs"][number][] = [];
-      for (const row of rows) {
-        const root = await readActionHistoryRoot(tx, String(row[0]));
-        if (
-          !root ||
-          root.root.epochId !== identity.epochId ||
-          root.root.schemaId !== migrations.at(-1)!.id
-        )
-          throw Error("Workspace archive root differs from its epoch");
-        roots.push(root.root.id);
-        actions.push(...root.actions.map((action) => action.id));
-        for (const set of root.effectSets) {
-          const contexts = await tx.values(
-            sql`SELECT ${sql.raw(captureRowSql(["effect_set_id", "descriptor"]))} FROM action_workspace_run_context WHERE effect_set_id=${set.id}`,
-          );
-          if (contexts.length !== 1)
-            throw Error("Workspace archive is missing a complete run context");
-          const context = decodeCapturedRow(String(contexts[0][0]));
+      for (const batch of chunked(rows.map((row) => String(row[0])))) {
+        const histories = await readActionHistoryRootsInTx(tx, batch);
+        const setIds: string[] = [];
+        for (const root of histories.values()) {
           if (
-            context.effect_set_id[0] !== "text" ||
-            context.effect_set_id[1] !== set.id ||
-            context.descriptor[0] !== "text"
+            !root ||
+            root.root.epochId !== identity.epochId ||
+            root.root.schemaId !== migrations.at(-1)!.id
           )
-            throw Error("Workspace archive run context storage mismatch");
-          const parsed = JSON.parse(context.descriptor[1]);
-          const value = fields(parsed, [
-            "version",
-            "identity",
-            parsed.version === 2 ? "baseline" : "selection",
-            "sha256",
-          ]);
-          if (
-            ![1, 2].includes(Number(value.version)) ||
-            JSON.stringify(ownWorkspaceIdentity(value.identity)) !== JSON.stringify(identity)
-          )
-            throw Error("Workspace archive run context identity mismatch");
-          if (
-            value.sha256 !==
-            (await workspaceDigest({
-              version: value.version,
-              identity: ownWorkspaceIdentity(value.identity),
-              ...(value.version === 2
-                ? { baseline: value.baseline }
-                : { selection: value.selection }),
-            }))
-          )
-            throw Error("Workspace archive run context content mismatch");
-          const before =
-            value.version === 2
-              ? {
-                  projection: parseSharedRecoveryProjection(
-                    fields(value.baseline, ["id", "projection"]).projection,
-                  ),
-                }
-              : await resolveWorkspaceSelection(tx, identity, value.selection);
-          runs.push({
-            id: set.id,
-            rootId: root.root.id,
-            source: set.source,
-            baseline: { id: set.id, projection: before.projection },
-            effectCount: set.effects.length,
-            executionCount: set.execution.executions.length,
-          });
+            throw Error("Workspace archive root differs from its epoch");
+          setIds.push(...root.effectSets.map((set) => set.id));
+        }
+        const contexts = await readRunContexts(tx, setIds);
+        for (const rootId of batch) {
+          const root = histories.get(rootId)!;
+          roots.push(root.root.id);
+          actions.push(...root.actions.map((action) => action.id));
+          for (const set of root.effectSets) {
+            const descriptor = contexts.get(set.id);
+            if (descriptor === undefined)
+              throw Error("Workspace archive is missing a complete run context");
+            const parsed = JSON.parse(descriptor);
+            const value = fields(parsed, [
+              "version",
+              "identity",
+              parsed.version === 2 ? "baseline" : "selection",
+              "sha256",
+            ]);
+            if (
+              ![1, 2].includes(Number(value.version)) ||
+              JSON.stringify(ownWorkspaceIdentity(value.identity)) !== JSON.stringify(identity)
+            )
+              throw Error("Workspace archive run context identity mismatch");
+            if (
+              value.sha256 !==
+              (await workspaceDigest({
+                version: value.version,
+                identity: ownWorkspaceIdentity(value.identity),
+                ...(value.version === 2
+                  ? { baseline: value.baseline }
+                  : { selection: value.selection }),
+              }))
+            )
+              throw Error("Workspace archive run context content mismatch");
+            const before =
+              value.version === 2
+                ? {
+                    projection: parseSharedRecoveryProjection(
+                      fields(value.baseline, ["id", "projection"]).projection,
+                    ),
+                  }
+                : await resolveWorkspaceSelection(tx, identity, value.selection);
+            runs.push({
+              id: set.id,
+              rootId: root.root.id,
+              source: set.source,
+              baseline: { id: set.id, projection: before.projection },
+              effectCount: set.effects.length,
+              executionCount: set.execution.executions.length,
+            });
+          }
         }
       }
       return { checkpoint: selected, originals: { rootIds: roots, actionIds: actions }, runs };

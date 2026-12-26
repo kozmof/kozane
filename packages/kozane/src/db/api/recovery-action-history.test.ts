@@ -40,6 +40,8 @@ import {
   readActiveRecoveryMaterialization,
   captureActiveRecoveryCheckpoint,
 } from "../../../../core/src/actions/recovery-materialization.js";
+import { resolveWorkspaceSelection } from "../../../../core/src/actions/workspace-selection.js";
+import { captureActionWorkspaceArchives } from "../../../../core/src/actions/workspace-archives.js";
 
 vi.setConfig(recoveryTestTimeouts);
 beforeEach(async () => {
@@ -513,6 +515,16 @@ it("retains repeated-root runs in applied order and captures them from one snaps
     "activated-root",
     "activated-root",
   ]);
+  const { workspaceId, deviceId, epochId } = f.request.destinationExpected;
+  const resolved = await withReadTx(f.destination, (tx) =>
+    resolveWorkspaceSelection(tx, { workspaceId, deviceId, epochId }, current),
+  );
+  expect(resolved.selection).toEqual(current);
+  expect(
+    resolved.projection.tables
+      .find((table) => table.name === "card")!
+      .rows.find((row) => row.id[1] === "retained")!.content,
+  ).toEqual(["text", "Second materialized edit"]);
   const checkpoint = await captureActiveRecoveryCheckpoint(
     f.destination,
     f.request.destinationExpected,
@@ -520,6 +532,39 @@ it("retains repeated-root runs in applied order and captures them from one snaps
   );
   expect(checkpoint.executions.payload.effectSets).toHaveLength(3);
   expect(Object.isFrozen(current.effectSets)).toBe(true);
+  const archives = await captureActionWorkspaceArchives(
+    f.destination,
+    { workspaceId, deviceId, epochId },
+    "after-recovery-archives",
+  );
+  expect(archives.shared.payload.selection.effectSets.map((set) => set.id)).toEqual(
+    current.effectSets.map((set) => set.id),
+  );
+  expect(archives.actionArchive.payload.actions).toHaveLength(
+    f.source.contents.actionArchive.actions.length + 1,
+  );
+  const runs = archives.runArchive.payload.effectSets;
+  expect(runs.map((run) => run.id).toSorted()).toEqual([
+    "activated-origin",
+    "activated-rebase",
+    "later",
+    "origin",
+    "unselected-origin",
+  ]);
+  for (const original of f.source.contents.runArchive.effectSets) {
+    expect(runs.find((run) => run.id === original.id)!.history.history.baseline.projection).toEqual(
+      original.history.history.baseline.projection,
+    );
+  }
+  expect(
+    runs.find((run) => run.id === "activated-origin")!.history.history.baseline.projection,
+  ).toEqual(f.source.captured.shared.projection);
+  expect(
+    runs
+      .find((run) => run.id === "activated-rebase")!
+      .history.history.baseline.projection.tables.find((table) => table.name === "card")!
+      .rows.find((row) => row.id[1] === "retained")!.content,
+  ).toEqual(["text", "Captured after activation"]);
 });
 it("preserves interleaved recovery roots and checks live admission again within a transaction", async () => {
   const f = await fixture("shared-only");

@@ -68,6 +68,7 @@ import {
   captureActionWorkspaceArchives,
   describeActionWorkspaceRecoveryBundle,
 } from "../../../../core/src/actions/workspace-archives.js";
+import { resolveWorkspaceSelection } from "../../../../core/src/actions/workspace-selection.js";
 
 const identity: ActionWorkspaceIdentity = {
   workspaceId: "workspace",
@@ -1688,6 +1689,31 @@ it("refuses incomplete or mismatched restoration selections before staging any c
   expect(await state(f.db)).toEqual(before);
 });
 
+it("resolves multiple roots and rechecks live admission for later calls in the same transaction", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await f.run("one");
+  await f.run("two");
+  const selected = await readActionWorkspaceMaterialization(f.db, identity);
+  const before = await state(f.db);
+  await withTx(f.db, async (tx) => {
+    const resolved = await resolveWorkspaceSelection(tx, identity, selected);
+    expect(resolved.selection).toEqual(selected);
+    expect(
+      resolved.projection.tables
+        .find((table) => table.name === "namespace")!
+        .rows.map((row) => row.id[1]),
+    ).toEqual(["one", "two"]);
+    await tx.run(sql`CREATE TEMP TABLE workspace_selection_probe(id TEXT)`);
+    await expect(resolveWorkspaceSelection(tx, identity, selected)).rejects.toThrow(
+      "temporary schema objects",
+    );
+    await tx.run(sql`DROP TABLE temp.workspace_selection_probe`);
+    expect(await resolveWorkspaceSelection(tx, identity, selected)).toEqual(resolved);
+  });
+  expect(await state(f.db)).toEqual(before);
+});
+
 it("captures every original run with its own before-state after restoration creates a branch", async () => {
   const f = await fixture();
   await enrollEmptyActionWorkspace(f.db, identity);
@@ -1751,6 +1777,41 @@ it("refuses changed durable run context bytes before describing a complete recov
   ).rejects.toThrow("run context content mismatch");
   expect(await state(f.db)).toEqual(before);
 });
+
+it.each([
+  [
+    "missing",
+    "action_workspace_run_context_delete",
+    sql`DELETE FROM action_workspace_run_context WHERE effect_set_id='set-two'`,
+    "missing a complete run context",
+  ],
+  [
+    "invalid digest",
+    "action_workspace_run_context_update",
+    sql`UPDATE action_workspace_run_context SET descriptor=json_set(descriptor,'$.sha256',${"0".repeat(64)}) WHERE effect_set_id='set-two'`,
+    "run context content mismatch",
+  ],
+  [
+    "blob storage",
+    "action_workspace_run_context_update",
+    sql`UPDATE action_workspace_run_context SET descriptor=CAST(descriptor AS BLOB) WHERE effect_set_id='set-two'`,
+    "run context storage mismatch",
+  ],
+] as const)(
+  "refuses %s on a later archive run without changing the source",
+  async (_fault, trigger, change, message) => {
+    const f = await fixture();
+    await enrollEmptyActionWorkspace(f.db, identity);
+    await f.run("one");
+    await f.run("two");
+    await corruptWithCanonicalTrigger(f.db, trigger, change);
+    const before = await state(f.db);
+    await expect(
+      captureActionWorkspaceArchives(f.db, identity, "invalid-later-context"),
+    ).rejects.toThrow(message);
+    expect(await state(f.db)).toEqual(before);
+  },
+);
 
 it("upgrades an enrolled schema 47 workspace through a blocked new epoch while retaining its old ledger", async () => {
   const f = await fixture(),

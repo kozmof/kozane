@@ -6,7 +6,7 @@ import {
 } from "./workspace-enrollment.js";
 import { parseActionHistoryCheckpointSelection } from "./action-history-checkpoint.js";
 import { readWorkspaceBaseline, ownWorkspaceIdentity } from "./workspace-baseline.js";
-import { readActionHistoryRoot } from "./history-reader.js";
+import { readActionHistoryRootsInTx } from "./history-reader.js";
 import {
   reconstructSharedRecoveryProjection,
   type SharedRecoveryEffect,
@@ -38,9 +38,15 @@ export async function resolveWorkspaceSelection(
     JSON.stringify(selection.baseline.projection) !== JSON.stringify(baseline.projection)
   )
     throw Error("Workspace restoration baseline or identity mismatch");
+  const roots = selection.effectSets.length
+    ? await readActionHistoryRootsInTx(
+        tx,
+        selection.effectSets.map(({ rootId }) => rootId),
+      )
+    : null;
   const effectSets: { id: string; effects: readonly SharedRecoveryEffect[] }[] = [];
   for (const selected of selection.effectSets) {
-    const root = await readActionHistoryRoot(tx, selected.rootId);
+    const root = roots?.get(selected.rootId);
     if (
       !root ||
       root.root.epochId !== identity.epochId ||
