@@ -157,7 +157,7 @@ same functions used for initialization. Earlier baselines and canonical history
 stay retained. The new epoch starts with an empty materialization selection.
 Source-epoch actions cannot be selected against its baseline.
 
-An enrolled schema 47 workspace remains blocked after upgrading to schema 48
+An enrolled schema 47 or 48 workspace remains blocked after upgrading to schema 49
 until a new epoch baseline is validated and activated. Supply its independently
 trusted source identity to the transition. Unsupported source schemas and row
 encodings refuse admission. Schema labels do not authorize arbitrary layouts or

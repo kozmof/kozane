@@ -1,6 +1,6 @@
 # action-stamping-and-sync: pre-merge cleanup plan
 
-Target branch: `action-stamping-and-sync`. Latest CI checkpoint is `6aaf17f5`, with all checks confirmed passing by the user in 35m 48s on 2026-12-21.
+Target branch: `action-stamping-and-sync`. The latest CI checkpoint is `be6988f8`. The user confirmed all checks passed on 2026-12-27. No elapsed time was supplied for this run.
 
 Track cleanup progress in the [pre-PR cleanup checklist](action-stamping-cleanup-tasks.md).
 
@@ -46,6 +46,10 @@ Change log:
 
 - 2026-12-27 Completed CL-03 implementation and focused verification. Removed the final thirty shared record transaction writers and 48 qualified aliases. Kept read-only stacking and local attachment helpers. Source, WASM, native capture, interruption, packed API and unchanged corpus checks passed. CL-04 through CL-09 remain open
 
+- 2026-12-27 Recorded the user-confirmed full CI pass after `be6988f8`, covering CL-01 through CL-03. CL-09 remains open for final cleanup verification
+- 2026-12-27 Selected persistent production recording for CL-04. Add migration 0049 and append its corpus cohort while preserving all existing migrations and cohorts. Prototype removal follows production parity checks
+- 2026-12-27 Implemented persistent production recording in migration 0049 with guarded transaction buffers and no per-action schema DDL. Focused native and WASM checks, packed schema-48 enrollment upgrade and the appended schema-49 boundary corpus passed. Browser runtime verification remains pending because the local listener was denied. CL-04 remains open for prototype-dependent tests
+
 ## 1. Assumptions
 
 - The branch is unmerged and unreleased. All published npm versions (`kozane` 0.24.0, `@kozane/core` 0.2.0, `@kozane/client` 0.3.0) were published from main before the branch point.
@@ -89,7 +93,8 @@ CL-03 verification covers source and Node WASM algorithms, action recording and
 replay, complete native enrolled-service and CLI suites, repair/import/image
 interruption boundaries, packed public APIs and the unchanged compatibility
 corpus. This is focused local evidence. The latest user-confirmed full CI pass
-remains `6aaf17f5` in 35m 48s. Rerun full CI after the remaining cleanup and
+is `be6988f8`, confirmed by the user on 2026-12-27 without an elapsed time.
+Rerun full CI after the remaining cleanup and
 record that result under CL-09.
 
 - Guards became mandatory in P5-05.
@@ -183,7 +188,7 @@ Contract versions are different. Recorded history is replayed with the contract 
 
 Instead of squashing, remove code that only exists for unreleased intermediate schemas. After release, enrollment happens only at the latest schema, so no user database is enrolled at schema 47 or earlier.
 
-- Supported schema lists in the registries: `registry-v2.ts` and `registry-v3.ts` list schemas 20–48, `registry-v4.ts` to `registry-v8.ts` and `service-registry.ts` list 39–48. Narrow the consolidated registry (CL-05) to the schemas where records can exist after release.
+- Supported schema lists in the registries: `service-registry.ts` lists schemas 19–49, `registry-v2.ts` and `registry-v3.ts` list 20–49, and `registry-v4.ts` to `registry-v8.ts` list 39–49. Narrow the consolidated registry (CL-05) to the schemas where records can exist after release.
 - `packages/kozane/src/lib/server/workspace-startup.ts` (around line 102): accepts source epochs from schema 44, or 47 when enrolled. Narrow this to the released enrolled schema.
 - `packages/core/src/actions/workspace-maintenance.ts` (around line 319): handles an enrolled schema 47 as a special case (`schema.idx < 47`, `schema.idx === 47`). Remove the schema 47 case.
 - Tests for upgrading known intermediate enrolled epochs (such as "known epoch upgrades" in `workspace-startup.test.ts`) and the related notes in `docs/action-workspace-enrollment.md` and `docs/action-stamping-pr.md`.
@@ -217,8 +222,8 @@ Decisions:
 
 ### 3.6 Verification
 
-- The compatibility corpus does not verify upgrades. Verify upgrades with the existing upgrade checks (the P4-08 populated database upgrade checks and the migration tests), from main's schema 19 databases and the supported 0.1.0 rc databases to the current schema (currently 48).
-- Confirm that enrollment, restoration and epoch transitions work at schema 48 after the intermediate-schema code is removed.
+- The compatibility corpus does not verify upgrades. Verify upgrades with the existing upgrade checks (the P4-08 populated database upgrade checks and the migration tests), from main's schema 19 databases and the supported 0.1.0 rc databases to the current schema (currently 49).
+- Confirm that enrollment, restoration and epoch transitions work at schema 49 after the intermediate-schema code is removed.
 - Confirm that JSON imports of versions 7–9 and 26 succeed and versions 10–25 are refused with a clear message.
 - Run the corpus checks unchanged: current-ID view outcomes with packed core and client, refusal of earlier-ID recovery copies, and Chromium restoration.
 - Run the fixed capture gates (native, Node WASM, browser) end to end.
@@ -254,13 +259,13 @@ The fill behavior of the 0019 trigger `card_stamp_missing_timestamps`, originall
 - Should local-only kinds stay in the consolidated registry? (Decide together with the phase 3 "separate filesystem handlers from syncable handlers" work.)
 - Sync policy (phase 6, `docs/action-sync-tasks.md`): retention and purge of deletions and text were meant to be decided before guards became mandatory, but guards became mandatory without a decision. Decide a minimal policy before opening the PR and record it in the PR's operational limits (CL-08). The conflict rules are "no overlap: apply both; overlap: first writer wins; same result: success", with no last-writer-wins exceptions and hub data always authoritative. The overlap definition is also decided (see the appendix).
 - Cleanup timing: decided to do all of it before opening the PR (section 9). Track CL-01 to CL-09 in the [cleanup checklist](action-stamping-cleanup-tasks.md).
-- Should recording also move to persistent triggers, removing the temporary triggers? (See 8.4.) Migrations are not squashed, so persistent recording would be added in a new migration (0049 or later).
+- Persistent recording was selected on 2026-12-27. Migration 0049 replaces temporary recording objects while preserving the existing migration history. See 8.4.
 
 ## 8. Capture trigger design
 
-### 8.0 Current setup (as of 2026-12-19)
+### 8.0 Setup before migration 0049 (as of 2026-12-19)
 
-Migration 0047 added persistent `BEFORE` guards. The current setup combines two mechanisms.
+Migration 0047 added persistent `BEFORE` guards. Before migration 0049, capture combined two mechanisms.
 
 | Role                | Mechanism                             | Scope                                                                                                         |
 | ------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -271,7 +276,7 @@ Code also requires a capture-enabled handler for shared services after enrollmen
 
 ### 8.1 Capture with temporary triggers (the recording part)
 
-Implemented by `createActionHistoryCaptureHooks` in `packages/core/src/actions/history-capture.ts`. Within one transaction it runs in this order.
+Before migration 0049, `createActionHistoryCaptureHooks` in `packages/core/src/actions/history-capture.ts` ran in this order within one transaction.
 
 1. Transaction begins (one transaction owned by the host)
 2. Root action starts (`enter`)
@@ -315,18 +320,19 @@ Inferences from the above (the docs do not state these as reasons):
 
 These costs matter when applied to every write all the time, so this approach is not suited to always-on production capture.
 
-### 8.4 Replacement plan (proposal)
+### 8.4 Persistent recording replacement
 
 - The refusal (guard) part became persistent in 0047. Trusted modes (`restore`, `migrate`) were implemented in P4-04 and P4-07.
-- The remaining question is whether recording (capture) should also use persistent triggers, removing the temporary triggers.
+- The user selected persistent recording for CL-04 on 2026-12-27. Migration 0049 installs two transaction buffers, 36 shared-table capture triggers and six buffer guards. Existing baseline, attribution, ordering, schema and publication integrity checks remain.
   - Persistent capture removes the per-action creation and dropping of temporary triggers and tables (the costs in 8.3).
   - The persistent capture gate passed CI on native, Node WASM and Chromium in P2-01.
-  - With persistent capture, triggers read the recording marker (such as `action_capture_scope`) to decide where to write effects.
-- Check whether the full read in `baselineRows` can be removed with persistent capture (for example, whether the `before_image` captured by triggers is enough).
+  - Triggers match the buffer context to `action_capture_scope` and append tagged row images only for the active record handler. Trusted restore and migration modes retain their separate authority checks.
+  - Buffer identity and effects remain protected during handlers. Cleanup requires completed canonical publication. Exact buffer receipts also detect publication callback changes. Buffers clear in the same transaction as history publication and remain empty between roots.
+- Retain the full `baselineRows` read. Removing it requires independent correctness evidence.
 - How to include them in migrations:
   - Migrations are not squashed, so the persistent guards stay in 0047.
-  - If recording also becomes persistent, add it in a new migration (0049 or later), before or after merge.
-- After replacement, add the temporary object part of `createActionHistoryCaptureHooks` and the test-only prototype (`test-utils/action-capture.ts`) to the removal list (see section 5).
+  - Migration 0049 updates current enrollment admission and restore guards without editing migrations 0020 through 0048. Append a schema-49 corpus cohort while preserving existing producer bytes.
+- Per-root temporary schema creation and dropping have been removed from `createActionHistoryCaptureHooks`. Migrating the remaining prototype-dependent tests and removing `test-utils/action-capture.ts` remains part of CL-04.
 
 ## 9. Pre-PR cleanup plan
 
@@ -363,7 +369,7 @@ under CL-09 before closing the task.
 
 - Rerun the full CI (native, both Node versions, Node WASM, browser capture and end-to-end, packages, coverage).
 - Redo the P4-08 checks: compatibility corpus, populated database upgrades, restoration constraints, corrupt images and interrupted activation.
-- Confirm with the existing upgrade checks (not the corpus) that main's schema 19 databases and supported 0.1.0 rc databases upgrade to the current schema (currently 48), and that enrollment, restoration and epoch transitions work at schema 48 after removing intermediate-schema code.
+- Confirm with the existing upgrade checks (not the corpus) that main's schema 19 databases and supported 0.1.0 rc databases upgrade to the current schema (currently 49), and that enrollment, restoration and epoch transitions work at schema 49 after removing intermediate-schema code.
 - Confirm that JSON imports of versions 7–9 and 26 succeed and 10–25 are refused.
 - Rerun the 44 contract, production routing and filesystem audit checks.
 - Run corpus retention and package verification with the unchanged corpus (current-ID view outcomes, refusal of earlier-ID recovery copies, Chromium restoration).

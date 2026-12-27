@@ -19,7 +19,11 @@ support code. CL-07 keeps JSON formats 7â€“9 and 26 and removes readers for 10â€
 After `6aaf17f5`, the user confirmed that all CI checks passed in 35m 48s. This
 validates the current CL-01 and CL-02 checkpoint, including the CI fixes and
 performance changes. CL-03 implementation and focused checks are now complete.
-CL-04 through CL-08 remain open. Keep CL-09 open for final
+The user confirmed all CI passed after `be6988f8` on 2026-12-27, covering
+CL-01 through CL-03. No elapsed time was provided. CL-04 through CL-08 remain open.
+Persistent production recording is implemented in migration 0049 for CL-04,
+with an appended compatibility cohort. Remaining prototype migrations keep
+CL-04 open. Keep CL-09 open for final
 verification after the remaining cleanup is implemented.
 The selected [CI time improvements](action-stamping-cleanup-tasks.md#ci-time-proposals)
 CI-02 and CI-03 are implemented. The 15-minute target remains unmet, and the other

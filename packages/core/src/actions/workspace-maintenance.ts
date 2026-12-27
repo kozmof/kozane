@@ -103,6 +103,12 @@ function own(input: unknown): ActionWorkspaceTransition {
   });
 }
 async function rawRows(tx: Tx | ReadTx, table: string, where: ReturnType<typeof sql> = sql``) {
+  if (
+    ["kozane_action_capture_context", "kozane_action_capture_effect"].includes(table) &&
+    !(await tx.values(sql`SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name=${table}`))
+      .length
+  )
+    return [];
   const definition = canonicalSchemaManifest.find(
     (entry) => entry.type === "table" && entry.name === table,
   )!;

@@ -742,7 +742,7 @@ preserving concurrent edits, linked cards and partial files. Shared replay creat
 only shared identity with recorded bindings and installs no destination attachment
 or journal. Request bodies do not select handlers, clocks or filesystem policy.
 
-Version 7 supports schemas 39–48, inherits the earlier intents and adds public
+Version 7 supports schemas 39–49, inherits the earlier intents and adds public
 service and composition factories. Versions 1–6 retain their existing meanings and refuse
 the new kind. Nested composition uses the root's version and binding provider.
 Native and Node WASM tests cover exact scoped and scope-free names, epoch zero,

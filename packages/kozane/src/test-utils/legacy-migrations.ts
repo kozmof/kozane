@@ -6,8 +6,13 @@ const legacyTimestampTrigger = migrations
   .statements.find((statement) =>
     statement.includes("CREATE TRIGGER `card_stamp_missing_timestamps`"),
   )!;
-/** Remove schema 47 authority and its cross-table guards before downgrading a fixture. */
+/** Remove later capture and enrollment authority before downgrading a fixture. */
 export const UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL = [
+  ...canonicalSchemaManifest
+    .filter((entry) => entry.type === "trigger" && entry.name.startsWith("kozane_action_capture_"))
+    .map((entry) => `DROP TRIGGER "${entry.name}"`),
+  "DROP TABLE kozane_action_capture_effect",
+  "DROP TABLE kozane_action_capture_context",
   ...canonicalSchemaManifest
     .filter(
       (entry) =>

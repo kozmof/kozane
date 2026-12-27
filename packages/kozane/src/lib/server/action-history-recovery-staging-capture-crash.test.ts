@@ -307,6 +307,8 @@ it.each([
       ),
     );
     expect(finished.tables.action_capture_scope).toEqual([]);
+    expect(finished.tables.kozane_action_capture_context).toEqual([]);
+    expect(finished.tables.kozane_action_capture_effect).toEqual([]);
     expect(
       finished.tables.action_effect_set.filter((row) => row.id === "recovery-crash-set"),
     ).toMatchObject([{ root_id: "recovery-crash-root", source: "origin", complete: 1n }]);

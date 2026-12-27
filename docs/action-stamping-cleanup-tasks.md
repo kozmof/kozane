@@ -1600,8 +1600,9 @@ open until that final CI evidence is recorded.
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
       remove `test-utils/action-capture.ts`, `action-epochs.ts` and
       `action-initialization.ts`. The plan currently identifies 108 affected test
-      files. Resolve whether persistent recording is included now or deferred before
-      removing the persistent-capture prototype. Preserve the fixed native, Node WASM
+      files. The user selected persistent production recording on 2026-12-27.
+      Add migration 0049 without rewriting older migrations or corpus cohorts.
+      Remove the persistent-capture prototype after production parity checks. Preserve the fixed native, Node WASM
       and browser gate coverage and update suite inventories when paths change.
 
   CL-02 also migrates the portable taskspace label, lifecycle, kept-directory
@@ -1638,7 +1639,29 @@ open until that final CI evidence is recorded.
   The JSON import suite also uses production enrollment and capture at its
   existing parity path. Conversion checks no longer use the capture prototype.
   The remaining prototype-dependent suites still require migration before these
-  helpers can be removed.
+  helpers can be removed. The user confirmed all CI passed after `be6988f8` on
+  2026-12-27. No elapsed time was provided. Persistent production recording is
+  implemented with migration 0049. Its two transaction buffers and 36 capture
+  triggers replace per-root temporary schema DDL. Six buffer guards preserve
+  attribution and append-only effects until canonical publication, and exact
+  receipts protect local publication callbacks. Existing shared baselines and
+  integrity checks remain. Buffers clear atomically with publication and remain
+  outside shared projections and recovery archives.
+
+  Focused checks passed for persistent capture, enrollment, schema admission,
+  trigger policy, native startup, fresh connections and process-death recovery.
+  The packed check also uses the retained schema-48 producer to enroll and
+  record a real old workspace, upgrades it without changing its original ledger,
+  and records again after an explicit epoch transition. A capture check verifies
+  zero per-action `CREATE`, `DROP` or `ALTER` statements. No elapsed-time speedup
+  is claimed. The schema-49 boundary cohort was appended without changing any
+  earlier cohort or retention policy. Packed corpus checks passed two same-ID
+  view outcomes and 338 earlier-ID envelope outcomes. Source checks passed 251
+  focused tests, Node WASM passed 212, and native startup, host and process-death
+  checks passed 100. Type checking, lint, formatting, CLI compilation and the
+  Node package check passed. Browser runtime checks could not start because this environment
+  denied the test server's loopback listener with `EACCES`. Full CI remains
+  required, and CL-04 remains open for the remaining prototype migrations.
 
 ## Consolidate contracts and formats
 
@@ -1721,6 +1744,8 @@ open until that final CI evidence is recorded.
   including both Node configurations and the native, Node WASM, browser and package
   gates. The earlier worker failure did not recur in this passing run. Its
   original cause remains unclassified. This validates the current checkpoint.
+  The user also confirmed all CI passed after `be6988f8` on 2026-12-27, covering
+  CL-01 through CL-03. No elapsed time was provided for this checkpoint.
   CL-09 stays open for verification after CL-04 through CL-08 are complete.
 
 Done when CL-01 through CL-09 have acceptance evidence and the PR materials

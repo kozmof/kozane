@@ -103,6 +103,27 @@ export const actionCaptureScopeTable = sqliteTable(
   ],
 );
 
+/** Persistent transaction buffers are empty whenever no capture transaction owns them. */
+export const actionCaptureBufferContextTable = sqliteTable("kozane_action_capture_context", {
+  singleton: integer("singleton").primaryKey().notNull(),
+  rootId: text("root_id").notNull(),
+  effectSetId: text("effect_set_id").notNull(),
+  actionId: text("action_id"),
+  executionOrd: integer("execution_ord"),
+  nextOrd: integer("next_ord").notNull().default(0),
+  nextExecutionOrd: integer("next_execution_ord").notNull().default(0),
+});
+export const actionCaptureBufferEffectTable = sqliteTable("kozane_action_capture_effect", {
+  ord: integer("ord").primaryKey().notNull(),
+  actionId: text("action_id").notNull(),
+  executionOrd: integer("execution_ord").notNull(),
+  tableName: text("tbl").notNull(),
+  operation: text("op").notNull(),
+  rowKey: text("row_key").notNull(),
+  beforeImage: text("before_image"),
+  afterImage: text("after_image"),
+});
+
 /** Initial destination bookkeeping, never transported or used as write authority. */
 export const recoveryMaterializationInstallationTable = sqliteTable(
   "recovery_materialization_installation",

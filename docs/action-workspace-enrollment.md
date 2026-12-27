@@ -102,8 +102,9 @@ when the child finishes. Local taskspace paths and observations remain writable
 outside shared capture. Low-level unenrolled and historical adapters retain their
 explicit integration behavior. Shipping service openers establish enrollment first.
 
-Canonical completion removes temporary capture objects and durable ownership
-markers while publishing the root and complete effects in the same transaction.
+Migration 0049 installs persistent capture triggers and transaction buffers.
+Canonical completion clears buffer rows and durable ownership markers after
+publishing the root and complete effects in the same transaction.
 Callback or commit failures roll back rows, history and markers together. The
 [portable enrollment suite](../packages/kozane/src/db/api/action-workspace-enrollment.test.ts)
 runs in every fixed adapter gate. The

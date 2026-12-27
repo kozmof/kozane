@@ -269,7 +269,7 @@ function databaseHandlers<C extends ServiceContext>(
   };
 }
 
-/** Registry for schemas 19 through 48. Hosts supply local recovery explicitly. */
+/** Registry for schemas 19 through 49. Hosts supply local recovery explicitly. */
 export function createServiceActionRegistryV1<C extends ServiceContext = ServiceContext>(
   recoveryHandlers: LocalRecoveryHandlersV1<C>,
 ) {
@@ -283,7 +283,7 @@ export function createServiceActionRegistryV1<C extends ServiceContext = Service
   const registry = createCompositionRegistryV1<C>(
     [
       19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
-      42, 43, 44, 45, 46, 47, 48,
+      42, 43, 44, 45, 46, 47, 48, 49,
     ],
     {
       ...recoveryHandlers,

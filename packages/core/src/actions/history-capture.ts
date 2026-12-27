@@ -1,4 +1,4 @@
-/** Opt-in capture for one owning transaction. Workspace enrollment and persistent guards are separate. */
+/** Persistent capture for one owning transaction. Enrollment and publication retain their own guards. */
 import { sql } from "drizzle-orm";
 import type { Tx } from "../database.js";
 import { isDatabaseHandle } from "../database-handles.js";
@@ -59,88 +59,6 @@ export class ActionHistoryCaptureError extends Error {
 type Entry = Omit<ActionExecutionRecord, "generated">;
 const contextName = "kozane_action_capture_context";
 const effectsName = "kozane_action_capture_effect";
-const quote = (value: string) => `"${value.replaceAll('"', '""')}"`;
-function definition(type: string, name: string, table: string, statement: string) {
-  return Object.freeze({
-    type,
-    name,
-    table,
-    statement,
-    sql: normalizeSchemaSql(statement.replace(/^CREATE TEMP /, "CREATE ")),
-  });
-}
-const definitions = Object.freeze([
-  definition(
-    "table",
-    contextName,
-    contextName,
-    `CREATE TEMP TABLE ${quote(contextName)} (
-    singleton INTEGER PRIMARY KEY CHECK(singleton=1), root_id TEXT NOT NULL,
-    action_id TEXT, execution_ord INTEGER, next_ord INTEGER NOT NULL DEFAULT 0,
-    next_execution_ord INTEGER NOT NULL DEFAULT 0,
-    CHECK(typeof(next_ord)='integer' AND next_ord BETWEEN 0 AND 9007199254740991),
-    CHECK(typeof(next_execution_ord)='integer' AND next_execution_ord BETWEEN 0 AND 9007199254740991),
-    CHECK((action_id IS NULL AND execution_ord IS NULL) OR (action_id IS NOT NULL AND typeof(execution_ord)='integer' AND execution_ord>=0 AND execution_ord<next_execution_ord))
-  )`,
-  ),
-  definition(
-    "table",
-    effectsName,
-    effectsName,
-    `CREATE TEMP TABLE ${quote(effectsName)} (
-    ord INTEGER PRIMARY KEY CHECK(ord>=0), action_id TEXT NOT NULL, execution_ord INTEGER NOT NULL,
-    tbl TEXT NOT NULL, op TEXT NOT NULL, row_key TEXT NOT NULL,
-    before_image TEXT, after_image TEXT
-  )`,
-  ),
-  ...sharedRecoveryPlan.loadOrder.flatMap((table) =>
-    (
-      [
-        ["I", "INSERT"],
-        ["U", "UPDATE"],
-        ["D", "DELETE"],
-      ] as const
-    ).map(([op, event]) => {
-      const name = `kozane_action_capture_${table.name}_${op}`;
-      const source = op === "D" ? "OLD" : "NEW";
-      const changedKey = table.primaryKey
-        .map((column) => `OLD.${quote(column)} IS NOT NEW.${quote(column)}`)
-        .join(" OR ");
-      return definition(
-        "trigger",
-        name,
-        table.name,
-        `CREATE TEMP TRIGGER ${quote(name)} BEFORE ${event} ON main.${quote(table.name)} BEGIN
-      SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM ${quote(contextName)} WHERE singleton=1 AND action_id IS NOT NULL) THEN RAISE(ABORT,'Action capture requires an active handler') END;
-      ${op === "U" ? `SELECT CASE WHEN ${changedKey} THEN RAISE(ABORT,'Action capture refuses primary key changes') END;` : ""}
-      INSERT INTO ${quote(effectsName)} SELECT next_ord,action_id,execution_ord,'${table.name}','${op}',${captureRowSql(table.primaryKey, source)},${op === "I" ? "NULL" : captureRowSql(table.columns, "OLD")},${op === "D" ? "NULL" : captureRowSql(table.columns, "NEW")} FROM ${quote(contextName)} WHERE singleton=1;
-      UPDATE ${quote(contextName)} SET next_ord=next_ord+1 WHERE singleton=1;
-    END`,
-      );
-    }),
-  ),
-  definition(
-    "trigger",
-    "kozane_action_capture_effect_insert",
-    effectsName,
-    `CREATE TEMP TRIGGER "kozane_action_capture_effect_insert" BEFORE INSERT ON ${quote(effectsName)} BEGIN
-    SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM ${quote(contextName)} WHERE singleton=1 AND action_id=NEW.action_id AND execution_ord=NEW.execution_ord AND next_ord=NEW.ord) THEN RAISE(ABORT,'Captured effect attribution differs from its handler') END;
-  END`,
-  ),
-  ...(["UPDATE", "DELETE"] as const).map((event) =>
-    definition(
-      "trigger",
-      `kozane_action_capture_effect_${event.toLowerCase()}`,
-      effectsName,
-      `CREATE TEMP TRIGGER ${quote(`kozane_action_capture_effect_${event.toLowerCase()}`)} BEFORE ${event} ON ${quote(effectsName)} BEGIN SELECT RAISE(ABORT,'Captured effects are append-only'); END`,
-    ),
-  ),
-]);
-const expectedTemp = JSON.stringify(
-  [...definitions]
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-    .map(({ type, name, table, sql }) => [type, name, table, sql]),
-);
 async function temporarySchema(tx: Tx) {
   const rows = await tx.values(
     sql`SELECT type,name,tbl_name,sql FROM sqlite_temp_schema ORDER BY name`,
@@ -153,6 +71,18 @@ async function temporarySchema(tx: Tx) {
       typeof row[3] === "string" ? normalizeSchemaSql(row[3]) : null,
     ]),
   );
+}
+async function bufferReceipt(tx: Tx) {
+  const context = await tx.values(
+    sql`SELECT singleton,root_id,effect_set_id,action_id,CAST(execution_ord AS TEXT),CAST(next_execution_ord AS TEXT),CAST(next_ord AS TEXT) FROM main.${sql.identifier(contextName)} ORDER BY singleton`,
+  );
+  const effects = await tx.values(
+    sql`SELECT CAST(ord AS TEXT),action_id,CAST(execution_ord AS TEXT),tbl,op,row_key,before_image,after_image FROM main.${sql.identifier(effectsName)} ORDER BY ord`,
+  );
+  return JSON.stringify({
+    context: context.map((row) => Array.from(row)),
+    effects: effects.map((row) => Array.from(row)),
+  });
 }
 async function stableReceipt(tx: Tx) {
   const schema = await tx.values(
@@ -340,12 +270,12 @@ export function createActionHistoryCaptureHooks(
   const verifyLive = async (tx: Tx) => {
     checkOwner(tx);
     await verifyProtected(tx);
-    if ((await temporarySchema(tx)) !== expectedTemp)
+    if ((await temporarySchema(tx)) !== "[]")
       throw new ActionHistoryCaptureError("Capture temporary schema changed");
     const active = stack.at(-1) ?? null;
     await scope(tx, active === null ? "between" : "handler", active);
     const marker = await tx.values(
-      sql`SELECT root_id,action_id,CAST(execution_ord AS TEXT),CAST(next_execution_ord AS TEXT),CAST(next_ord AS TEXT) FROM temp.${sql.identifier(contextName)} WHERE singleton=1`,
+      sql`SELECT root_id,action_id,CAST(execution_ord AS TEXT),CAST(next_execution_ord AS TEXT),CAST(next_ord AS TEXT),effect_set_id FROM main.${sql.identifier(contextName)} WHERE singleton=1`,
     );
     if (
       marker.length !== 1 ||
@@ -353,11 +283,12 @@ export function createActionHistoryCaptureHooks(
       marker[0][1] !== active ||
       marker[0][2] !== (active === null ? null : String(byId.get(active)!.executionOrd)) ||
       marker[0][3] !== String(entries.length) ||
-      typeof marker[0][4] !== "string"
+      typeof marker[0][4] !== "string" ||
+      marker[0][5] !== metadata.id
     )
       throw new ActionHistoryCaptureError("Capture handler marker differs from its execution");
     const count = await tx.values(
-      sql`SELECT (SELECT next_ord FROM temp.${sql.identifier(contextName)} WHERE singleton=1)=count(*) AND (count(*)=0 OR (min(ord)=0 AND max(ord)=count(*)-1)) FROM temp.${sql.identifier(effectsName)}`,
+      sql`SELECT (SELECT next_ord FROM main.${sql.identifier(contextName)} WHERE singleton=1)=count(*) AND (count(*)=0 OR (min(ord)=0 AND max(ord)=count(*)-1)) FROM main.${sql.identifier(effectsName)}`,
     );
     if (Number(count[0]?.[0]) !== 1)
       throw new ActionHistoryCaptureError("Capture effect order has gaps");
@@ -417,12 +348,19 @@ export function createActionHistoryCaptureHooks(
         if (activated) workspaceSelection = await verifiedRecoveryMaterialization(tx);
         materializationReceipt = JSON.stringify(await recoveryMaterializationReceipt(tx));
         baseline = await baselineRows(tx);
-        for (const item of definitions) await tx.run(sql.raw(item.statement));
-        await tx.run(
-          sql`INSERT INTO temp.${sql.identifier(contextName)}(singleton,root_id) VALUES(1,${entry.id})`,
-        );
         await tx.run(
           sql`INSERT INTO action_capture_scope(singleton,root_id,action_id,effect_set_id,device_id,epoch_id,schema_ver,phase) VALUES(1,${rootId},NULL,${metadata.id},${metadata.deviceId},${metadata.epochId},${metadata.schemaVersion},'between')`,
+        );
+        if (
+          (
+            await tx.values(
+              sql`SELECT 1 FROM main.${sql.identifier(contextName)} UNION ALL SELECT 1 FROM main.${sql.identifier(effectsName)} LIMIT 1`,
+            )
+          ).length
+        )
+          throw new ActionHistoryCaptureError("Capture requires empty persistent buffers");
+        await tx.run(
+          sql`INSERT INTO main.${sql.identifier(contextName)}(singleton,root_id,effect_set_id) VALUES(1,${entry.id},${metadata.id})`,
         );
       }
       const nextOrd = await verifyLive(tx);
@@ -439,7 +377,7 @@ export function createActionHistoryCaptureHooks(
       stack.push(entry.id);
       ownership.push({ ord: nextOrd, actionId: entry.id });
       await tx.run(
-        sql`UPDATE temp.${sql.identifier(contextName)} SET action_id=${entry.id},execution_ord=${entry.executionOrd},next_execution_ord=${entries.length} WHERE singleton=1`,
+        sql`UPDATE main.${sql.identifier(contextName)} SET action_id=${entry.id},execution_ord=${entry.executionOrd},next_execution_ord=${entries.length} WHERE singleton=1`,
       );
       await tx.run(
         sql`UPDATE action_capture_scope SET action_id=${entry.id},phase='handler' WHERE singleton=1`,
@@ -454,7 +392,7 @@ export function createActionHistoryCaptureHooks(
       stack.pop();
       ownership.push({ ord: nextOrd, actionId: parentId });
       await tx.run(
-        sql`UPDATE temp.${sql.identifier(contextName)} SET action_id=${parentId},execution_ord=${parentId === null ? null : byId.get(parentId)!.executionOrd} WHERE singleton=1`,
+        sql`UPDATE main.${sql.identifier(contextName)} SET action_id=${parentId},execution_ord=${parentId === null ? null : byId.get(parentId)!.executionOrd} WHERE singleton=1`,
       );
       await tx.run(
         sql`UPDATE action_capture_scope SET action_id=${parentId},phase=${parentId === null ? "between" : "handler"} WHERE singleton=1`,
@@ -468,7 +406,7 @@ export function createActionHistoryCaptureHooks(
         throw new ActionHistoryCaptureError("Capture completion requires closed handlers");
       const group = fields(input, ["result", "invocation", "generated", "executions"]);
       const rows = await tx.values(
-        sql`SELECT CAST(ord AS TEXT),action_id,CAST(execution_ord AS TEXT),tbl,op,row_key,before_image,after_image FROM temp.${sql.identifier(effectsName)} ORDER BY ord`,
+        sql`SELECT CAST(ord AS TEXT),action_id,CAST(execution_ord AS TEXT),tbl,op,row_key,before_image,after_image FROM main.${sql.identifier(effectsName)} ORDER BY ord`,
       );
       const image = (value: unknown) => {
         if (typeof value !== "string")
@@ -536,10 +474,7 @@ export function createActionHistoryCaptureHooks(
         effects,
       });
       closed = true;
-      for (const item of definitions.filter((item) => item.type === "trigger"))
-        await tx.run(sql.raw(`DROP TRIGGER temp.${quote(item.name)}`));
-      await tx.run(sql.raw(`DROP TABLE temp.${quote(effectsName)}`));
-      await tx.run(sql.raw(`DROP TABLE temp.${quote(contextName)}`));
+      const recordedBuffer = await bufferReceipt(tx);
       await verifyProtected(tx);
       await scope(tx, "between", null);
       await tx.run(sql`UPDATE action_capture_scope SET phase='publication' WHERE singleton=1`);
@@ -547,7 +482,13 @@ export function createActionHistoryCaptureHooks(
         await scope(tx, "publication", null);
         if ((await recoveryEpochReceipt(tx)) !== epochReceipt)
           throw new ActionHistoryCaptureError("Local publication changed recovery epoch authority");
+        if ((await bufferReceipt(tx)) !== recordedBuffer)
+          throw new ActionHistoryCaptureError("Publication changed persistent capture buffers");
         await publishLocal?.(tx, publication);
+        if ((await bufferReceipt(tx)) !== recordedBuffer)
+          throw new ActionHistoryCaptureError(
+            "Local publication changed persistent capture buffers",
+          );
         if ((await workspaceCaptureAuthorityReceipt(tx)) !== workspaceReceipt)
           throw new ActionHistoryCaptureError("Local publication changed workspace authority");
         if (JSON.stringify(await recoveryMaterializationReceipt(tx)) !== materializationReceipt)
@@ -569,6 +510,18 @@ export function createActionHistoryCaptureHooks(
       await scope(tx, "publication", null);
       if ((await recoveryEpochReceipt(tx)) !== epochReceipt)
         throw new ActionHistoryCaptureError("Publication changed recovery epoch authority");
+      if ((await bufferReceipt(tx)) !== recordedBuffer)
+        throw new ActionHistoryCaptureError("Publication changed persistent capture buffers");
+      await tx.run(sql`DELETE FROM main.${sql.identifier(effectsName)}`);
+      await tx.run(sql`DELETE FROM main.${sql.identifier(contextName)} WHERE singleton=1`);
+      if (
+        (
+          await tx.values(
+            sql`SELECT 1 FROM main.${sql.identifier(contextName)} UNION ALL SELECT 1 FROM main.${sql.identifier(effectsName)} LIMIT 1`,
+          )
+        ).length
+      )
+        throw new ActionHistoryCaptureError("Capture did not clear persistent buffers");
       await tx.run(sql`DELETE FROM action_capture_scope WHERE singleton=1`);
       if ((await tx.values(sql`SELECT 1 FROM action_capture_scope LIMIT 1`)).length)
         throw new ActionHistoryCaptureError("Capture did not clear its durable scope");

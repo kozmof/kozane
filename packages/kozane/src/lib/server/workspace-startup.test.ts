@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm";
 import { readActionWorkspaceEnrollment } from "@kozane/core/actions";
 import { readActionWorkspaceMaterialization } from "@kozane/core/recovery";
 import { migrations } from "@kozane/core/migrations";
+import { migrationHistoryTableSql } from "../../../../core/src/migrations/history-sql.js";
 import { openDb, resetDb, type OpenedDb } from "../../db/client.js";
 import { migrateNodeDatabase } from "../../db/tx.js";
 import { createServiceContext, withMigration, withTx } from "../../db/database.js";
@@ -90,6 +91,63 @@ it("enrolls populated workspaces before opening, keeps stable identity and stamp
   expect(await rows(second.db, sql`SELECT state FROM action_workspace_transition`)).toEqual([
     ["completed"],
   ]);
+});
+
+it("upgrades schema 48 without changing shared rows and records across fresh connections", async () => {
+  const f = await fixture(true, false);
+  await withMigration(f.db, async (handle) => {
+    await handle.run(sql.raw(migrationHistoryTableSql));
+    return migrations
+      .filter((migration) => migration.idx <= 48)
+      .flatMap((migration) => [
+        ...migration.statements.map((statement) => ({ sql: statement, args: [] })),
+        {
+          sql: "INSERT INTO __drizzle_migrations(hash,created_at) VALUES(?,?)",
+          args: [migration.hash, migration.when],
+        },
+      ]);
+  });
+  await f.db.run(sql`INSERT INTO namespace VALUES('old','Schema 48',0)`);
+  await f.db.run(
+    sql`INSERT INTO partition(id,namespace_id,name,is_default) VALUES('p','old','Inbox',1)`,
+  );
+  await f.db.run(
+    sql`INSERT INTO layer(id,namespace_id,name,is_default) VALUES('l','old','Base',1)`,
+  );
+  await f.db.run(
+    sql`INSERT INTO card(id,partition_id,layer_id,content,created_at,updated_at) VALUES('old-card','p','l','Unchanged',9007199254740993,-9223372036854775808)`,
+  );
+  const before = await rows(
+    f.db,
+    sql`SELECT id,content,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card`,
+  );
+  await migrateNodeDatabase(f.db, { migrationsFolder: resolve("drizzle") });
+  expect(
+    await rows(
+      f.db,
+      sql`SELECT id,content,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card`,
+    ),
+  ).toEqual(before);
+  const schema = await rows(f.db, sql`SELECT name,sql FROM sqlite_schema ORDER BY name`);
+  const first = await connect(f.url);
+  await createNamespace(first.db, context, { name: "First connection" });
+  first.close();
+  connections.delete(first);
+  const second = await connect(f.url);
+  await createNamespace(second.db, context, { name: "Reopened connection" });
+  expect(await rows(second.db, sql`SELECT schema_ver FROM action ORDER BY seq`)).toEqual([
+    [49],
+    [49],
+  ]);
+  expect(
+    await rows(second.db, sql`SELECT count(*) FROM action_effect_set WHERE complete=1`),
+  ).toEqual([[2]]);
+  expect(await rows(second.db, sql`SELECT * FROM kozane_action_capture_context`)).toEqual([]);
+  expect(await rows(second.db, sql`SELECT * FROM kozane_action_capture_effect`)).toEqual([]);
+  expect(await rows(second.db, sql`SELECT name,sql FROM sqlite_schema ORDER BY name`)).toEqual(
+    schema,
+  );
+  expect(await rows(second.db, sql`SELECT name FROM sqlite_temp_schema`)).toEqual([]);
 });
 
 it("keeps baseline image protection after the last live reference disappears", async () => {

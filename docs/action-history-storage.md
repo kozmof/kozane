@@ -161,8 +161,10 @@ boundary. Use fresh hooks and bindings for every attempt.
 At root entry, the hooks require the canonical schema, complete migration history,
 both action connection flags, a clear persistent context and no existing temporary
 objects on the owning connection. They retain complete shared rows and exact
-history, migration, schema and sequence receipts before installing temporary
-`BEFORE` triggers on all 12 shared tables.
+history, migration, schema and sequence receipts before opening the persistent
+buffers installed by migration 0049. Persistent `BEFORE` triggers cover all 12
+shared tables. Each root uses buffer rows inside its owning transaction and
+performs no schema DDL.
 
 Every insert, update and delete records its full provisional key and row images
 before business triggers and FK actions run. Execution entry has its own counter,
@@ -176,28 +178,30 @@ Completion checks the entered invocations against the scope's execution records.
 For a recorded composition, it accepts the finalized root plan only when every
 direct child matches its entered identity, kind and input, in order, with the
 same child binding path. Other entered inputs must remain unchanged. It then
-normalizes every image through the tagged row codec and removes all temporary
-capture objects. The durable origin or later-set writer then verifies projection
+normalizes every image through the tagged row codec. The durable origin or
+later-set writer then verifies projection
 reconstruction and publishes in the same transaction. Unsupported intermediate
 values refuse the root even when later SQL would cancel them out. Missing or
 changed guards, discontinuous counters and suppressed cleanup also refuse
 publication.
 
 The optional trusted local publisher receives an immutable
-`ActionHistoryCaptureReceipt` after temporary objects are removed. The public
+`ActionHistoryCaptureReceipt` after canonical history publication. The public
 entry also exports `ActionHistoryCaptureOptions` and `ActionHistoryCaptureError`.
 Keep image ownership and other local SQL work in that callback. Shared rows,
 history, migration rows and schema remain protected by publication receipts.
-The host still verifies image coverage and files.
+The host still verifies image coverage and files. Exact buffer receipts protect
+the callback, including attempts to delete captured effects. After publication,
+capture clears effects, the buffer context and durable ownership together.
 
 Handler failure, caught SQL errors, outstanding work, publication failure and a
-failed outer commit roll back application rows and history. Capture installation
-and removal also belong to the transaction or replay savepoint, so failed attempts
-leave no capture objects behind. A failed replay root can be retried with fresh
+failed outer commit roll back application rows, history and buffer rows. Buffers
+are empty between committed roots, including after database reopen. A failed
+replay root can be retried with fresh
 hooks after its savepoint rolls back.
 
-These hooks are opt-in. They do not change the permanent schema,
-install workspace-wide guards or enroll a workspace on their own. Explicit
+These hooks are opt-in and require the migrated permanent schema. They do not
+enroll a workspace on their own. Explicit
 empty-workspace enrollment binds them to persistent write guards. Workspace and epoch
 authority, durable baseline activation and default application routing remain
 separate integration work. Browser execution of this path runs in CI.

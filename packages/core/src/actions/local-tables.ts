@@ -30,6 +30,8 @@ export const recoveryDestinationTableNames: readonly string[] = Object.freeze([
   "recovery_materialization_installation",
   "recovery_write_block",
   "action_capture_scope",
+  "kozane_action_capture_context",
+  "kozane_action_capture_effect",
   "recovery_epoch_activation",
   "recovery_materialization",
 ]);

@@ -197,7 +197,10 @@ export async function workspaceRecoveryArchiveReceipt(tx: Tx | ReadTx) {
   const result: Record<string, readonly string[]> = {};
   let present = false;
   for (const table of recoveryDestinationTableNames.filter(
-    (name) => !name.startsWith("action_workspace_") && name !== "action_capture_scope",
+    (name) =>
+      !name.startsWith("action_workspace_") &&
+      name !== "action_capture_scope" &&
+      !name.startsWith("kozane_action_capture_"),
   )) {
     const definition = canonicalSchemaManifest.find(
       (entry) => entry.type === "table" && entry.name === table,

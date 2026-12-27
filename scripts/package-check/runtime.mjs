@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 export async function checkCoreRuntime({
   repository,
@@ -163,6 +163,28 @@ for (const [name, service, retained] of [
     readFileSync(join(repository, "scripts/fixtures/core-consumer-schema.mjs")),
   );
   console.log(run(process.execPath, [join(temporary, "schema.mjs")], temporary).trim());
+  const oldProducer = join(temporary, "schema48-producer");
+  mkdirSync(oldProducer);
+  run("tar", [
+    "-xzf",
+    join(repository, "tests/compatibility/corpus/core-0.2.0-migration48-wasm/producer.tgz"),
+    "--strip-components=1",
+    "-C",
+    oldProducer,
+  ]);
+  const previousManifest = JSON.parse(readFileSync(join(oldProducer, "package.json"), "utf8"));
+  assert.deepEqual(
+    previousManifest.dependencies,
+    manifest.dependencies,
+    "Install separate pinned dependencies if the retained producer differs",
+  );
+  symlinkSync(join(realpathSync(installed), "../.."), join(oldProducer, "node_modules"), "dir");
+  const captureUpgrade = join(temporary, "persistent-capture.mjs");
+  writeFileSync(
+    captureUpgrade,
+    readFileSync(join(repository, "scripts/fixtures/core-consumer-persistent-capture.mjs")),
+  );
+  console.log(run(process.execPath, [captureUpgrade, oldProducer], temporary).trim());
   writeFileSync(
     join(temporary, "consumer.ts"),
     readFileSync(join(repository, "scripts/fixtures/core-consumer-types.ts")),

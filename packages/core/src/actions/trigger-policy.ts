@@ -1,10 +1,11 @@
+import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
 import type { SchemaManifest } from "../schema-types.js";
 
 export class ActionTriggerPolicyError extends Error {
   override readonly name = "ActionTriggerPolicyError";
 }
 
-/** Validate admitted main-schema business triggers, before capture installs its own guards. */
+/** Validate business triggers while admitting exact canonical capture infrastructure. */
 export function requireCaptureTriggerPolicy(
   manifest: SchemaManifest,
   sharedTables: readonly string[],
@@ -12,6 +13,14 @@ export function requireCaptureTriggerPolicy(
   const shared = new Set(sharedTables);
   for (const trigger of manifest) {
     if (trigger.type !== "trigger" || !shared.has(trigger.table)) continue;
+    const infrastructure =
+      trigger.name.startsWith("kozane_action_capture_") &&
+      canonicalSchemaManifest.find(
+        (entry) =>
+          entry.type === "trigger" && entry.name === trigger.name && entry.table === trigger.table,
+      );
+    if (infrastructure && JSON.stringify(infrastructure.sql) === JSON.stringify(trigger.sql))
+      continue;
     const tokens = trigger.sql?.map((token) => token.toUpperCase()) ?? [];
     const declaration = tokens.indexOf("TRIGGER");
     let timing = declaration + 1;

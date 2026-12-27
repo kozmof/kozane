@@ -99,6 +99,13 @@ async function custom(
   return { ...f, run };
 }
 async function temporaryCount(db: Parameters<typeof state>[0]) {
+  expect(
+    (
+      await db.values(
+        sql`SELECT (SELECT count(*) FROM kozane_action_capture_context)+(SELECT count(*) FROM kozane_action_capture_effect)`,
+      )
+    )[0][0],
+  ).toBe(0);
   return (await db.values(sql`SELECT count(*) FROM sqlite_temp_schema`))[0][0];
 }
 async function durableScope(tx: Tx) {
@@ -108,6 +115,38 @@ async function durableScope(tx: Tx) {
     )
   ).map((row) => [row[0], row[1], row[2], row[3], row[4], row[5], row[6]]);
 }
+it("records and publishes without per-action schema DDL", async () => {
+  const statements: string[] = [];
+  const hooks = createActionHistoryCaptureHooks(options);
+  const dialect = new SQLiteAsyncDialect();
+  const f = await custom(
+    async ({ context }) => {
+      await context.db.run(sql`UPDATE namespace SET name='Persistent' WHERE id='n'`);
+    },
+    {
+      hooks: {
+        ...hooks,
+        enter: async (tx, entry) => {
+          const run = tx.run.bind(tx);
+          vi.spyOn(tx, "run").mockImplementation((query) => {
+            statements.push(
+              typeof query === "string" ? query : dialect.sqlToQuery(query.getSQL()).sql,
+            );
+            return run(query);
+          });
+          await hooks.enter(tx, entry);
+        },
+      },
+    },
+  );
+  await f.run();
+  expect(statements.length).toBeGreaterThan(0);
+  expect(statements.filter((statement) => /^\s*(CREATE|DROP|ALTER)\b/i.test(statement))).toEqual(
+    [],
+  );
+  expect(await temporaryCount(f.db)).toBe(0);
+});
+
 it("tracks durable nested handler ownership and publication then clears the scope", async () => {
   const observations: unknown[] = [];
   const f = await custom(
@@ -364,7 +403,7 @@ it("captures insert, update and delete for every shared table, including complet
   expect(await temporaryCount(f.db)).toBe(0);
 });
 
-it("supplies immutable captured rows to local publication after removing temporary objects", async () => {
+it("supplies immutable captured rows without temporary objects and clears buffers after publication", async () => {
   let observed: OriginHistoryPublication | undefined;
   const f = await custom(
     async ({ context }) => {
@@ -374,6 +413,9 @@ it("supplies immutable captured rows to local publication after removing tempora
       publish: async (tx, publication) => {
         observed = publication;
         expect((await tx.values(sql`SELECT count(*) FROM sqlite_temp_schema`))[0][0]).toBe(0);
+        expect(
+          (await tx.values(sql`SELECT count(*) FROM kozane_action_capture_effect`))[0][0],
+        ).toBe(1);
         expect(Object.isFrozen(publication)).toBe(true);
         expect(Object.isFrozen(publication.effects)).toBe(true);
         expect(Object.isFrozen(publication.effects[0].after)).toBe(true);
@@ -468,15 +510,15 @@ it.each([
   "ignored-update",
   "replacement-insert",
   "connection",
-])("refuses %s interference and removes temporary capture state on rollback", async (fault) => {
+])("refuses %s interference and restores persistent capture buffers on rollback", async (fault) => {
   const f = await custom(async ({ context }, raw) => {
       await context.db.run(sql`UPDATE namespace SET name='Before failure' WHERE id='n'`);
       if (fault === "drop-guard")
-        await raw.run(sql`DROP TRIGGER temp.kozane_action_capture_namespace_U`);
+        await raw.run(sql`DROP TRIGGER main.kozane_action_capture_namespace_U`);
       if (fault === "context")
-        await raw.run(sql`UPDATE temp.kozane_action_capture_context SET action_id='unknown'`);
+        await raw.run(sql`UPDATE main.kozane_action_capture_context SET action_id='unknown'`);
       if (fault === "counter")
-        await raw.run(sql`UPDATE temp.kozane_action_capture_context SET next_ord=99`);
+        await raw.run(sql`UPDATE main.kozane_action_capture_context SET next_ord=99`);
       if (fault === "history")
         await raw.run(
           sql`INSERT INTO action(id,root_id,kind,contract_ver,input,generated,hlc,device_id,epoch_id,schema_ver) VALUES('extra','extra','root',1,'{}','{}','1:0','d','e',40)`,
@@ -514,11 +556,11 @@ it.each(["parent-during-child", "child-after-return"])(
           const child = await context.actions.dispatch(["child"], "child", {});
           if (fault === "child-after-return") {
             await raw.run(
-              sql`UPDATE temp.${sql.identifier(contextName)} SET action_id=${child.id},execution_ord=1`,
+              sql`UPDATE main.${sql.identifier(contextName)} SET action_id=${child.id},execution_ord=1`,
             );
             await context.db.run(sql`UPDATE namespace SET name='Forged child' WHERE id='n'`);
             await raw.run(
-              sql`UPDATE temp.${sql.identifier(contextName)} SET action_id=${context.actions.id},execution_ord=0`,
+              sql`UPDATE main.${sql.identifier(contextName)} SET action_id=${context.actions.id},execution_ord=0`,
             );
           }
         },
@@ -526,18 +568,31 @@ it.each(["parent-during-child", "child-after-return"])(
           child: async ({ context }, raw) => {
             if (fault === "parent-during-child") {
               await raw.run(
-                sql`UPDATE temp.${sql.identifier(contextName)} SET action_id=${context.actions.parentId},execution_ord=0`,
+                sql`UPDATE main.${sql.identifier(contextName)} SET action_id=${context.actions.parentId},execution_ord=0`,
               );
               await context.db.run(sql`UPDATE namespace SET name='Forged parent' WHERE id='n'`);
               await raw.run(
-                sql`UPDATE temp.${sql.identifier(contextName)} SET action_id=${context.actions.id},execution_ord=1`,
+                sql`UPDATE main.${sql.identifier(contextName)} SET action_id=${context.actions.id},execution_ord=1`,
               );
             }
           },
         },
       ),
       before = await state(f.db);
-    await expect(f.run()).rejects.toThrow("differs from its handler");
+    const failure = await f.run().then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    const messages: string[] = [];
+    let cause = failure;
+    while (cause instanceof Error) {
+      messages.push(cause.message);
+      cause = cause.cause;
+    }
+    expect(messages.join("\n")).toMatch(
+      /active handler|attribution differs|differs from its handler/,
+    );
     expect(await state(f.db)).toEqual(before);
     expect(await temporaryCount(f.db)).toBe(0);
   },
@@ -608,7 +663,7 @@ it.each(["publication", "commit"])(
   },
 );
 
-it("preserves earlier replay roots and removes failed capture objects before a savepoint retry", async () => {
+it("preserves earlier replay roots and clears failed capture buffers before a savepoint retry", async () => {
   const f = await fixture(),
     original = await f.run({ capture: true }),
     before = await state(f.db);
@@ -696,8 +751,8 @@ it("preserves preexisting temporary objects in the owning transaction and refuse
   expect(await state(f.db)).toEqual(before);
 });
 
-it.each(["create", "drop"])(
-  "refuses silently suppressed guard %s and rolls back all temporary objects",
+it.each(["context insert", "handler entry", "effect cleanup", "context cleanup"])(
+  "refuses silently suppressed buffer %s and rolls back the entire publication",
   async (fault) => {
     const f = await fixture(),
       before = await state(f.db),
@@ -713,13 +768,16 @@ it.each(["create", "drop"])(
               return (query: SQL) => {
                 const statement = dialect.sqlToQuery(query).sql;
                 if (
-                  fault === "create" &&
-                  statement.startsWith('CREATE TEMP TRIGGER "kozane_action_capture_namespace_U"')
-                )
-                  return Promise.resolve();
-                if (
-                  fault === "drop" &&
-                  statement === 'DROP TRIGGER temp."kozane_action_capture_namespace_U"'
+                  (fault === "context insert" &&
+                    statement.startsWith('INSERT INTO main."kozane_action_capture_context"')) ||
+                  (fault === "handler entry" &&
+                    statement.startsWith(
+                      'UPDATE main."kozane_action_capture_context" SET action_id=',
+                    )) ||
+                  (fault === "effect cleanup" &&
+                    statement === 'DELETE FROM main."kozane_action_capture_effect"') ||
+                  (fault === "context cleanup" &&
+                    statement.startsWith('DELETE FROM main."kozane_action_capture_context"'))
                 )
                   return Promise.resolve();
                 return target.run(query);
@@ -731,6 +789,7 @@ it.each(["create", "drop"])(
         const invocation = { id: "direct-root", kind: "root", contractVersion: 1, input: {} };
         const entry = { ...invocation, parentId: null, executionOrd: 0 };
         await hooks.enter(owner, entry);
+        await owner.run(sql`UPDATE namespace SET name='Captured' WHERE id='n'`);
         await hooks.leave(owner, invocation.id, null);
         await hooks.complete(owner, {
           result: null,
@@ -740,7 +799,7 @@ it.each(["create", "drop"])(
         });
       }),
     ).rejects.toThrow();
-    expect(publish).not.toHaveBeenCalled();
+    expect(publish).toHaveBeenCalledTimes(fault.endsWith("cleanup") ? 1 : 0);
     expect(await state(f.db)).toEqual(before);
     expect(await temporaryCount(f.db)).toBe(0);
   },
@@ -811,5 +870,34 @@ it("keeps ordinary application writes outside capture scopes unstamped", async (
   const f = await fixture();
   await f.db.run(sql`UPDATE namespace SET name='Ordinary' WHERE id='n'`);
   expect((await f.db.values(sql`SELECT count(*) FROM action`))[0][0]).toBe(0);
+  expect(await temporaryCount(f.db)).toBe(0);
+});
+
+it.each([
+  "effect update",
+  "effect delete",
+  "context delete",
+  "context identity",
+  "forged publication",
+])("refuses persistent %s tampering and rolls back", async (fault) => {
+  const f = await custom(async ({ context }, raw) => {
+    await context.db.run(sql`UPDATE namespace SET name='Before tamper' WHERE id='n'`);
+    if (fault === "effect update")
+      await raw.run(sql`UPDATE kozane_action_capture_effect SET action_id='forged'`);
+    if (fault === "effect delete") await raw.run(sql`DELETE FROM kozane_action_capture_effect`);
+    if (fault === "context delete") await raw.run(sql`DELETE FROM kozane_action_capture_context`);
+    if (fault === "context identity")
+      await raw.run(sql`UPDATE kozane_action_capture_context SET effect_set_id='forged'`);
+    if (fault === "forged publication") {
+      await raw.run(
+        sql`UPDATE kozane_action_capture_context SET action_id=NULL,execution_ord=NULL`,
+      );
+      await raw.run(sql`UPDATE action_capture_scope SET action_id=NULL,phase='publication'`);
+      await raw.run(sql`DELETE FROM kozane_action_capture_effect`);
+    }
+  });
+  const before = await state(f.db);
+  await expect(f.run()).rejects.toThrow();
+  expect(await state(f.db)).toEqual(before);
   expect(await temporaryCount(f.db)).toBe(0);
 });

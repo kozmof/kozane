@@ -1135,7 +1135,7 @@ it("refuses an in-progress captured handler without disturbing its eventual publ
   await f.run("pending", {
     work: async (tx) => {
       await expect(readActionWorkspaceMaterialization(tx, identity)).rejects.toThrow(
-        "temporary schema objects",
+        "requires clear capture and recovery authority",
       );
     },
   });

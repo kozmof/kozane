@@ -177,6 +177,28 @@ it("admits canonical business triggers with validation-only BEFORE guards", () =
   );
 });
 
+it("refuses forged or changed capture infrastructure definitions", () => {
+  const canonical = canonicalSchemaManifest.find(
+    (entry) => entry.name === "kozane_action_capture_namespace_I",
+  )!;
+  for (const name of [canonical.name, "kozane_action_capture_forged"]) {
+    expect(() =>
+      requireCaptureTriggerPolicy(
+        [
+          {
+            ...canonical,
+            name,
+            sql: normalizeSchemaSql(
+              `CREATE TRIGGER ${name} BEFORE INSERT ON namespace BEGIN UPDATE namespace SET name='forged'; END`,
+            ),
+          },
+        ],
+        ["namespace"],
+      ),
+    ).toThrow(ActionTriggerPolicyError);
+  }
+});
+
 it.each([
   "BEFORE INSERT ON probe_row BEGIN UPDATE probe_row SET value=2 WHERE id=NEW.id; END",
   "BEFORE INSERT ON probe_row WHEN NEW.after=1 BEGIN UPDATE probe_row SET value=2 WHERE id=NEW.id; END",

@@ -30,7 +30,7 @@ Contract version 8 keeps version 7's envelopes and binds namespace-move identiti
 to the destination namespace and exact source name. Use
 `createServiceActionRegistryV8` and `composeActionsV8` with `ActionInputsV8`,
 `CompositionOptionsV8`, `CompositionAccessV8` and `LocalRecoveryHandlersV8`.
-It supports schemas 39–48. New CLI and HTTP namespace moves select version 8.
+It supports schemas 39–49. New CLI and HTTP namespace moves select version 8.
 Earlier contracts retain their original allocation paths for historical replay.
 
 Contract version 5 adds `taskspaces.prune` on schema 39. Use
@@ -192,7 +192,7 @@ classification. Network reconciliation remains in the
 It installs handlers for every declared syncable database service kind and
 the built-in `system.compose` interpreter. Each database handler forwards its
 complete routing arguments and body to the corresponding `InTx` service.
-The registry supports schemas 19–48.
+The registry supports schemas 19–49.
 
 Supply a complete `LocalRecoveryHandlersV1` map when constructing the registry.
 Missing handlers, wrong handler roles, unknown kinds and attempts to replace a
@@ -300,7 +300,7 @@ and output behavior.
 
 `actions/import-shared.ts` provides the internal `importSharedRowsInTx` executor.
 It requires a live action handle and its owning binding provider.
-`createServiceActionRegistryV3` registers `system.import` on schemas 20–48 with
+`createServiceActionRegistryV3` registers `system.import` on schemas 20–49 with
 the envelope `{args: {}, body: {tables}}`. The `tables` field is the complete map
 described below. Version 3 inherits the version 2 database handlers and requires
 the same five local recovery registrations. Versions 1 and 2 refuse imports as
