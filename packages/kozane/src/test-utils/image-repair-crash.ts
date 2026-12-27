@@ -1,3 +1,4 @@
+import { nativeValidationDatabase } from "./native-validation-database.js";
 /** Exercise public requested repair in a native process killed by its parent. */
 import { strict as assert } from "node:assert";
 import * as fs from "node:fs/promises";
@@ -29,7 +30,7 @@ import {
   type Tx as SourceTx,
 } from "../../../core/src/database.js";
 import { buildAssetManifest } from "../../../core/src/actions/asset-manifest.js";
-import { installCapturePrototype, openCapturePrototype } from "./action-capture.js";
+import { createCapturedWorkspace, openCapturedWorkspace } from "./captured-workspace.js";
 
 const filename = "00000000-0000-4000-8000-000000000001.svg";
 const name = ".kozane/assets/images/" + filename;
@@ -86,14 +87,27 @@ export async function runImageRepairCrash(
       );
     });
     const catalog = await buildAssetManifest([name], (asset) => fs.readFile(join(root, asset)));
-    await installCapturePrototype(core, catalog, async (tx, publication) => {
-      await reserveAssetManifestInTx(tx as unknown as Tx, baselineOwner, publication.manifest);
-      await retainImageManifestInTx(tx as unknown as Tx, root, baselineOwner);
-    });
+    const validation = await nativeValidationDatabase(root);
+    try {
+      await createCapturedWorkspace(
+        core,
+        catalog,
+        async (tx, publication) => {
+          await reserveAssetManifestInTx(tx as unknown as Tx, baselineOwner, publication.manifest);
+          await retainImageManifestInTx(tx as unknown as Tx, root, baselineOwner);
+        },
+        {
+          createDatabase: async () => validation.db,
+          readAsset: (name) => fs.readFile(join(root, name)),
+        },
+      );
+    } finally {
+      validation.close();
+    }
     return;
   }
   const catalog = await buildAssetManifest([name], (asset) => fs.readFile(join(root, asset)));
-  const history = await openCapturePrototype(core, catalog);
+  const history = await openCapturedWorkspace(core, catalog);
   if (operation === "repair-verify") {
     await history.verify();
     const committed = (await history.runs()).length > 0;
@@ -139,7 +153,7 @@ export async function runImageRepairCrash(
         createContext: (actions, db) => ({ actions, db, value: createServiceContext() }),
       },
       capture: async (publish) => {
-        const opened = await openCapturePrototype(core, catalog, async (tx, publication) => {
+        const opened = await openCapturedWorkspace(core, catalog, async (tx, publication) => {
           if (publication.kind !== "effect-set") throw Error("Unexpected baseline publication");
           await publish(tx as unknown as Tx, publication);
           await boundary("repair-image-owned");

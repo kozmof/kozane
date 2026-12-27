@@ -2,7 +2,8 @@ import { UNDO_ACTION_HISTORY_SQL } from "../../test-utils/legacy-migrations.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
-import { capturedTables, installCapturePrototype } from "../../test-utils/action-capture.js";
+import { capturedTables } from "../../test-utils/action-tables.js";
+import { createCapturedWorkspace } from "../../test-utils/captured-workspace.js";
 import {
   withTx,
   withReadTx,
@@ -201,10 +202,13 @@ it("preserves exact local binding records across shared restoration and later lo
   const before = await f.source.values(
     sql`SELECT descriptor,local_descriptor,CAST(created_at AS TEXT) FROM local_recovery_shared_history`,
   );
-  const capture = await installCapturePrototype(f.source);
+  const capture = await createCapturedWorkspace(f.source);
+  await capture.restore(
+    async () => (await createTestDB()) as unknown as Parameters<typeof createCapturedWorkspace>[0],
+    [],
+  );
   expect(capturedTables).toHaveLength(12);
   expect(capturedTables.some(({ name }) => name === "local_recovery_shared_history")).toBe(false);
-  await capture.restore(database, []);
   expect(
     await f.source.values(
       sql`SELECT descriptor,local_descriptor,CAST(created_at AS TEXT) FROM local_recovery_shared_history`,

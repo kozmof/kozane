@@ -6,26 +6,23 @@ import { sql } from "drizzle-orm";
 import { withTx, withReadTx, type DB } from "../db/database.js";
 import { openDb } from "../db/client.js";
 import { migrateNodeDatabase } from "../db/tx.js";
-import { readAssetManifest } from "../db/api/asset-manifest.js";
 import { imageDirectory, readImage } from "../lib/server/image-assets.js";
 import { createDatabaseAdapter, type DatabaseHandle } from "../../../core/src/database.js";
 import { migrations } from "../../../core/src/generated/migrations.js";
 import { buildAssetManifest } from "../../../core/src/actions/asset-manifest.js";
 import {
-  stageCaptureInitialization,
-  repairCaptureInitialization,
-  prepareCaptureInitialization,
-  activateCaptureInitialization,
-  inspectCaptureInitialization,
-  captureInitializationOwner,
-} from "./action-initialization.js";
-import { openCapturePrototype } from "./action-capture.js";
+  stageActionWorkspaceInitialization as stage,
+  repairActionWorkspaceInitialization as repair,
+  prepareActionWorkspaceBaseline as prepare,
+  activateActionWorkspaceBaseline as activate,
+  inspectActionWorkspaceTransition as inspect,
+} from "../../../core/src/actions/workspace-maintenance.js";
+import { openCapturedWorkspace } from "./captured-workspace.js";
 
 const initialCrashFilename = "00000000-0000-4000-8000-000000000001.svg";
 const initialization = {
   id: "crash-initialization",
-  epochId: "crash-first-active",
-  schemaId: migrations.at(-1)!.id,
+  identity: { workspaceId: "workspace", deviceId: "device", epochId: "crash-first-active" },
   repair: "inventories" as const,
 };
 
@@ -35,8 +32,16 @@ export async function runImageInitializationCrash(
   operation: string,
   boundary: (name: string) => Promise<void>,
 ) {
+  const request = {
+    id: initialization.id,
+    kind: "initialize" as const,
+    identity: initialization.identity,
+    schemaId: migrations.at(-1)!.id,
+    sourceEpochId: null,
+    batches: ["initial-inventory-repair:v1"],
+  };
   let writes = 0;
-  // The subprocess loads packaged host and source prototype core instances. Both
+  // The subprocess loads packaged and source core instances. Both
   // adapters must delegate to the same native transaction and writer lock.
   const bridge = (database: DB, observed = false) =>
     createDatabaseAdapter(new Proxy(database, {}) as unknown as DatabaseHandle, {
@@ -80,18 +85,24 @@ export async function runImageInitializationCrash(
   }
   if (operation === "initial-stage") {
     const catalog = await buildAssetManifest([name], read);
-    await stageCaptureInitialization(core, initialization, catalog);
+    await stage(core, initialization, catalog);
   } else if (operation === "initial-repair") {
-    await repairCaptureInitialization(core, initialization);
+    await repair(core, request);
   } else if (operation === "initial-prepare") {
     const handles: Awaited<ReturnType<typeof openDb>>[] = [];
     try {
-      const catalog = (
-        await readAssetManifest(db, await captureInitializationOwner(initialization))
-      ).manifest;
-      await prepareCaptureInitialization(
+      const catalog = JSON.parse(
+        String(
+          (
+            await db.values(
+              sql`SELECT source FROM action_workspace_transition WHERE id=${initialization.id}`,
+            )
+          )[0][0],
+        ),
+      ).provisional.assets;
+      await prepare(
         core,
-        initialization,
+        request,
         async () => {
           // Keep validation files inside the fixture so SIGKILL cannot leak a
           // temporary database that relied on the worker's finally block.
@@ -108,10 +119,10 @@ export async function runImageInitializationCrash(
       for (const handle of handles) handle.close();
     }
   } else if (operation === "initial-activate") {
-    await activateCaptureInitialization(core, initialization, read);
+    await activate(core, request, read);
   } else if (operation === "initial-verify") {
-    const status = await inspectCaptureInitialization(core, initialization);
-    if (status.phase === "active") await (await openCapturePrototype(core)).verify();
+    const status = await inspect(core, request);
+    if (status.phase === "active") await (await openCapturedWorkspace(core)).verify();
     // A new native connection must still enforce capture guards after SIGKILL.
     await assert.rejects(() => db.run(sql`INSERT INTO scope VALUES('unstamped','refused')`));
   } else throw Error(`Unknown initialization crash operation ${operation}`);

@@ -1,10 +1,15 @@
 # Prototype restartable initial capture
 
+This document records the retired test prototype. CL-04 removed
+`test-utils/action-initialization.ts`; the examples below are historical.
+Current initialization uses the [production workspace recovery protocol](action-workspace-recovery.md)
+and is exercised by the existing initialization and crash suites.
+
 The initialization prototype stages a first shared baseline with writes blocked
 until validation and activation finish. It preserves pending image protection and
 initialization state across restarts.
 
-These helpers live in `packages/kozane/src/test-utils/action-initialization.ts`.
+These helpers lived in `packages/kozane/src/test-utils/action-initialization.ts`.
 They use test-only capture tables and guards. Production initialization and
 application routing use the separate
 [workspace recovery boundaries](action-workspace-recovery.md).

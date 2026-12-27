@@ -30,7 +30,8 @@ import { sharedRecoveryActionArchiveFixture } from "../../test-utils/shared-reco
 import { identity } from "../../test-utils/retained-recovery-assets.js";
 import { createTestDB } from "../../test-utils/db.js";
 import type { DB as SourceDB } from "../../../../core/src/database.js";
-import { capturedTables, installCapturePrototype } from "../../test-utils/action-capture.js";
+import { capturedTables } from "../../test-utils/action-tables.js";
+import { createCapturedWorkspace } from "../../test-utils/captured-workspace.js";
 const database = async () => (await createTestDB()) as unknown as DB;
 const { schemaId: _schemaId, ...key } = identity;
 const selected = { baselineId: "baseline", effectSetIds: ["rebase", "noop"] };
@@ -332,8 +333,11 @@ it("preserves archive metadata through shared restoration and exact local SQL va
     sql`SELECT descriptor,local_descriptor,CAST(created_at AS TEXT) FROM local_recovery_action_archives`,
   );
   expect(capturedTables.some(({ name }) => name === tables.archive)).toBe(false);
-  const capture = await installCapturePrototype(f.db as unknown as SourceDB);
-  await capture.restore(async () => (await database()) as unknown as SourceDB, []);
+  const capture = await createCapturedWorkspace(f.db as unknown as SourceDB);
+  await capture.restore(
+    async () => (await createTestDB()) as unknown as Parameters<typeof createCapturedWorkspace>[0],
+    [],
+  );
   expect(
     await f.db.values(
       sql`SELECT descriptor,local_descriptor,CAST(created_at AS TEXT) FROM local_recovery_action_archives`,

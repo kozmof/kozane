@@ -587,7 +587,17 @@ function runWorkspaceBatch(
     const local = await localReceipt(tx);
     await boundary(tx, request, "migrate", batch);
     await tx.run(sql`UPDATE action_context SET mode='migrate' WHERE singleton=1`);
+    const progress = await rawRows(tx, "action_workspace_transition", sql`WHERE id=${request.id}`);
+    const owner = await rawRows(tx, "action_workspace_boundary");
     await withWorkspaceMaintenance(tx, () => operation(tx));
+    if (
+      !same(
+        await rawRows(tx, "action_workspace_transition", sql`WHERE id=${request.id}`),
+        progress,
+      ) ||
+      !same(await rawRows(tx, "action_workspace_boundary"), owner)
+    )
+      throw Error("Workspace migration callback changed its progress or ownership");
     if ((await localReceipt(tx)) !== local)
       throw Error("Workspace migration changed device-local data or image protection");
     await tx.run(sql`UPDATE action_context SET mode='record' WHERE singleton=1`);

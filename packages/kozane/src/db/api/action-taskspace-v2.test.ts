@@ -4,8 +4,8 @@ import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
 import {
   captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
+  createCapturedWorkspace,
+} from "../../test-utils/captured-workspace.js";
 import { withTx, type DB } from "../../../../core/src/database.js";
 import * as tables from "../../../../core/src/schema.js";
 import * as taskspaces from "../../../../core/src/services/internal/taskspaces.js";
@@ -78,7 +78,7 @@ async function fixture() {
     createdAt: stamp,
     updatedAt: stamp,
   });
-  const capture = await installCapturePrototype(db);
+  const capture = await createCapturedWorkspace(db);
   const recover = vi.fn(async () => "local recovery");
   const recovery = {
     "taskspaces.createFile": { recover },
@@ -102,7 +102,12 @@ async function fixture() {
       db,
       registry,
       schemaVersion: 20,
-      invocation: { id: "root", kind, contractVersion: 2, input },
+      invocation: {
+        id: nextRun === 0 ? "root" : `root-${nextRun + 1}`,
+        kind,
+        contractVersion: 2,
+        input,
+      },
       bindings: bindings(generated),
       createContext: (actions, db) => ({ actions, db, value }),
       ...capture.hooks(`run-${++nextRun}`),
@@ -188,13 +193,19 @@ it("creates shared identity with recorded allocations while retaining a local at
     path: "local/retained",
   });
   expect(await getAllTaskspaceLocalMetadata({ db: f.db })).toEqual(local);
-  await f.capture.restore(createDatabase, []);
-  const replay = await f.run("taskspaces.create", origin.invocation.input, origin.generated);
+  const destination = await fixture();
+  const replay = await destination.run(
+    "taskspaces.create",
+    origin.invocation.input,
+    origin.generated,
+  );
   expect(replay.result).toEqual(origin.result);
   expect(replay.generated).toEqual(origin.generated);
   expect(f.allocateId).toHaveBeenCalledOnce();
   expect(f.now).toHaveBeenCalledOnce();
   expect(f.recover).not.toHaveBeenCalled();
+  expect(destination.allocateId).not.toHaveBeenCalled();
+  expect(destination.now).not.toHaveBeenCalled();
   await f.capture.verify();
 });
 
@@ -228,17 +239,11 @@ it("renames only the shared label and removes shared identity without changing l
   expect(f.recover).not.toHaveBeenCalled();
 });
 
-it("executes all shared lifecycle handlers without a local metadata table", async () => {
+it("refuses captured lifecycle writes when the canonical local metadata table is missing", async () => {
   const f = await fixture();
   await f.db.run(sql`DROP TABLE taskspace_local`);
-  const created = await f.run("taskspaces.create", createInput);
-  const { id } = created.result as { id: string };
-  await f.run("taskspaces.rename", {
-    args: { namespaceId: "n", taskspaceId: id },
-    body: { name: "Renamed" },
-  });
-  await f.run("taskspaces.remove", { args: { namespaceId: "n", taskspaceId: id } });
-  await f.capture.verify();
+  await expect(f.run("taskspaces.create", createInput)).rejects.toThrow();
+  expect(await f.db.values(sql`SELECT id FROM action`)).toEqual([]);
 });
 
 it("records and replays version 2 composition children without rerunning the callback or file recovery", async () => {
@@ -287,18 +292,18 @@ it("records and replays version 2 composition children without rerunning the cal
     true,
   );
   const calls = { allocate: f.allocateId.mock.calls.length, now: f.now.mock.calls.length };
-  await f.capture.restore(createDatabase, []);
+  const destination = await fixture();
   await replayComposition({
-    db: f.db,
+    db: destination.db,
     schemaVersion: 20,
     registry: f.registry,
     invocation: origin.invocation,
     generated: origin.generated,
     value,
-    ...f.capture.hooks("replayed"),
+    ...destination.capture.hooks("replayed"),
   });
-  expect(await captureApplicationRows(f.db)).toEqual(rows);
-  expect(await getAllTaskspaceLocalMetadata({ db: f.db })).toEqual(local);
+  expect(await captureApplicationRows(destination.db)).toEqual(rows);
+  expect(await getAllTaskspaceLocalMetadata({ db: destination.db })).toEqual(local);
   expect(operation).toHaveBeenCalledOnce();
   expect(f.allocateId).toHaveBeenCalledTimes(calls.allocate);
   expect(f.now).toHaveBeenCalledTimes(calls.now);

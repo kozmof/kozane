@@ -3,8 +3,8 @@ import { eq, sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
 import {
   captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
+  createCapturedWorkspace,
+} from "../../test-utils/captured-workspace.js";
 import { withTx, type DB, type Tx } from "../../../../core/src/database.js";
 import * as schema from "../../../../core/src/schema.js";
 import {
@@ -79,7 +79,7 @@ async function fixture(handler?: ActionHandler<Input, Context>) {
   input.card[0].content = "Imported";
   delete input.card[0].created_at;
   delete input.card[0].updated_at;
-  const capture = await installCapturePrototype(db);
+  const capture = await createCapturedWorkspace(db);
   const registry = defineActionRegistry<{ "system.import": Input }, Context>({
     contractVersion: 1,
     schemaVersions: [39],
@@ -165,16 +165,22 @@ it("imports all shared tables, records missing timestamps and replays changed ro
   ]);
   const rows = await captureApplicationRows(f.db);
   await f.capture.verify();
-  const replayed = await f.run(original, recorded.generated);
+  const destination = await fixture(async (input, { context, bindings }) => {
+    if (bindings.mode === "replay") input.tables.card.reverse();
+    return importSharedRowsInTx(context.db, bindings, input.tables);
+  });
+  const replayed = await destination.run(original, recorded.generated);
   expect(replayed.generated).toEqual(recorded.generated);
   expect(replayed.invocation).toEqual(recorded.invocation);
-  expect(await captureApplicationRows(f.db)).toEqual(rows);
-  expect(await f.local()).toEqual(local);
+  expect(await captureApplicationRows(destination.db)).toEqual(rows);
+  expect(await destination.local()).toEqual(local);
   expect(f.input).toEqual(original);
   expect(f.now).toHaveBeenCalledTimes(3);
   expect(f.allocateId).not.toHaveBeenCalled();
-  expect(await f.capture.runs()).toHaveLength(2);
-  await f.capture.verify();
+  expect(await f.capture.runs()).toHaveLength(1);
+  expect(await destination.capture.runs()).toHaveLength(1);
+  expect(destination.now).not.toHaveBeenCalled();
+  await destination.capture.verify();
 });
 
 it("owns every incoming row before a clock callback changes the handler's private input", async () => {

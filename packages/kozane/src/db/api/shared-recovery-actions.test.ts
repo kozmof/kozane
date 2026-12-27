@@ -15,7 +15,7 @@ import { createActionBindings } from "../../../../core/src/actions/bindings.js";
 import { runActionGroup, type ActionFrameAccess } from "../../../../core/src/actions/execution.js";
 import { defineActionRegistry } from "../../../../core/src/actions/registry.js";
 import { createTestDB } from "../../test-utils/db.js";
-import { capturedTables } from "../../test-utils/action-capture.js";
+import { capturedTables } from "../../test-utils/action-tables.js";
 
 const identity = {
   workspaceId: "workspace",

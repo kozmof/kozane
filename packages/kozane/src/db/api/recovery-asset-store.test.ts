@@ -2,7 +2,8 @@ import { UNDO_ACTION_HISTORY_SQL } from "../../test-utils/legacy-migrations.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
-import { capturedTables, installCapturePrototype } from "../../test-utils/action-capture.js";
+import { capturedTables } from "../../test-utils/action-tables.js";
+import { createCapturedWorkspace } from "../../test-utils/captured-workspace.js";
 import {
   withTx,
   withReadTx,
@@ -338,8 +339,11 @@ it("preserves catalog rows through shared restoration and exact local snapshot v
     sql`SELECT descriptor,CAST(created_at AS TEXT) FROM local_recovery_assets`,
   );
   expect(capturedTables.some(({ name }) => name === "local_recovery_assets")).toBe(false);
-  const capture = await installCapturePrototype(f.db);
-  await capture.restore(database, []);
+  const capture = await createCapturedWorkspace(f.db);
+  await capture.restore(
+    async () => (await createTestDB()) as unknown as Parameters<typeof createCapturedWorkspace>[0],
+    [],
+  );
   expect(
     await f.db.values(sql`SELECT descriptor,CAST(created_at AS TEXT) FROM local_recovery_assets`),
   ).toEqual(before);

@@ -129,13 +129,16 @@ async function capturedState() {
       (await client.execute(`SELECT * FROM ${table} ORDER BY 1,2`)).rows.map((row) => ({ ...row }));
     return {
       owners: await rows("local_asset_manifest"),
-      runs: await rows("capture_run"),
-      executions: await rows("capture_execution"),
-      effects: await rows("capture_effect"),
-      selection: await rows("capture_selection"),
-      context: await rows("capture_context"),
-      baseline: await rows("capture_baseline"),
-      epoch: await rows("capture_epoch"),
+      runs: await rows("action_effect_set"),
+      originals: await rows("action"),
+      buffers: await rows("kozane_action_capture_context"),
+      effectsBuffer: await rows("kozane_action_capture_effect"),
+      executions: await rows("action_execution"),
+      effects: await rows("action_effect"),
+      selection: await rows("action_workspace_selection"),
+      context: await rows("action_context"),
+      baseline: await rows("action_workspace_baseline"),
+      epoch: await rows("action_workspace_enrollment"),
     };
   } finally {
     client.close();
@@ -202,7 +205,13 @@ it.each([
     const finished = await initializationState();
     expect(finished.definitions).toEqual(before.definitions);
     for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
-      if (table !== "local_asset_manifest")
+      if (
+        ![
+          "local_asset_manifest",
+          "action_workspace_selection",
+          "action_workspace_run_context",
+        ].includes(table)
+      )
         expect(finished.tables[table]).toEqual(before.tables[table]);
     }
     expect(finished.tables.taskspace_local[0].last_seen_at).toBe(9007199254740993n);
@@ -213,33 +222,34 @@ it.each([
       expect(card.created_at).toBe(9007199254740993n);
       expect(card.updated_at).toBe(9223372036854775807n);
     }
-    expect(finished.tables.capture_run).toHaveLength(1);
-    expect(finished.tables.capture_run[0]).toMatchObject({
+    expect(finished.tables.action_effect_set).toHaveLength(1);
+    expect(finished.tables.action_effect_set[0]).toMatchObject({
       id: "repair-crash-effect",
       root_id: "repair-crash-root",
-      contract_ver: 3n,
       complete: 1n,
     });
-    expect(JSON.parse(String(finished.tables.capture_run[0].generated))).toEqual({});
-    expect(finished.tables.capture_execution).toHaveLength(1);
-    expect(finished.tables.capture_execution[0]).toMatchObject({
+    expect(finished.tables.action.find((row) => row.id === "repair-crash-root")).toMatchObject({
+      contract_ver: 3n,
+      generated: "{}",
+    });
+    expect(finished.tables.action_execution).toHaveLength(1);
+    expect(finished.tables.action_execution[0]).toMatchObject({
       action_id: "repair-crash-root",
       kind: "system.repair",
       parent_id: null,
       execution_ord: 0n,
     });
-    expect(finished.tables.capture_effect.length).toBeGreaterThan(0);
+    expect(finished.tables.action_effect.length).toBeGreaterThan(0);
     expect(
-      finished.tables.capture_effect.every(
-        (row) => row.action_id === "repair-crash-root" && row.execution_ord === 0n,
-      ),
+      finished.tables.action_effect.every((row) => row.action_id === "repair-crash-root"),
     ).toBe(true);
-    expect(finished.tables.capture_selection).toHaveLength(1);
-    expect(finished.tables.capture_context[0]).toMatchObject({
-      run_id: null,
+    expect(finished.tables.action_workspace_selection).toHaveLength(1);
+    expect(finished.tables.action_context[0]).toMatchObject({
+      root_id: null,
+      effect_set_id: null,
       action_id: null,
-      execution_ord: null,
-      next_effect_ord: 0n,
+      next_ord: 0n,
+      next_execution_ord: 0n,
     });
     const owners = finished.tables.local_asset_manifest;
     expect(owners.filter((row) => row.owner_kind !== "effect-set")).toEqual(
@@ -309,7 +319,7 @@ it.each([
     if (operation === "import-execute" && !committed) expect(after).toEqual(before);
     if (stop === "import-stage-1-before-commit") expect(after).toEqual(before);
     if (operation === "import-stage") {
-      expect(after.tables.capture_run).toEqual([]);
+      expect(after.tables.action_effect_set).toEqual([]);
       const stage = after.tables.local_asset_manifest.find(
         (owner) => owner.owner_kind === "pending-work",
       );
@@ -339,17 +349,17 @@ it.each([
     }
     await run("import-verify");
     const finished = await initializationState();
-    expect(finished.tables.capture_run).toHaveLength(1);
-    expect(finished.tables.capture_execution.map((entry) => entry.kind)).toEqual([
+    expect(finished.tables.action_effect_set).toHaveLength(1);
+    expect(finished.tables.action_execution.map((entry) => entry.kind)).toEqual([
       "system.compose",
       "system.import",
       "system.repair",
     ]);
-    expect(finished.tables.capture_selection).toHaveLength(1);
-    expect(finished.tables.capture_context[0]).toMatchObject({
-      run_id: null,
+    expect(finished.tables.action_workspace_selection).toHaveLength(1);
+    expect(finished.tables.action_context[0]).toMatchObject({
+      root_id: null,
+      effect_set_id: null,
       action_id: null,
-      execution_ord: null,
     });
     expect(finished.tables.card).toHaveLength(2);
     expect(finished.tables.card.map((row) => row.created_at)).toEqual([123n, 123n]);
@@ -425,7 +435,7 @@ it.each([
     const rolledBackWholeStep = stop.endsWith("1-before-commit");
     if (rolledBackWholeStep) expect(after).toEqual(before);
     if (stop === "initial-stage-1-before-commit") {
-      expect(after.tables.capture_epoch).toBeUndefined();
+      expect(after.tables.action_workspace_enrollment).toEqual([]);
       expect(after.tables.local_asset_manifest).toEqual([]);
     } else {
       await run("initial-verify");
@@ -434,36 +444,39 @@ it.each([
         operation === "initial-activate" ||
         stop === "initial-repair-1-committed";
       expect(after.tables.card[0].inventory_id).toBe(repaired ? null : "initial-inventory");
-      expect(after.tables.capture_migration_history).toHaveLength(repaired ? 1 : 0);
-      expect(after.tables.capture_epoch_transition[0].next_batch).toBe(repaired ? 1n : 0n);
-      expect(after.tables.capture_migration_boundary[0]).toMatchObject({
-        transition_id: null,
-        batch: null,
-      });
-      expect(after.tables.capture_run).toEqual([]);
-      expect(after.tables.capture_execution).toEqual([]);
-      expect(after.tables.capture_effect).toEqual([]);
+      expect(after.tables.action_workspace_transition[0].next_batch).toBe(repaired ? 1n : 0n);
+      expect(after.tables.action_workspace_boundary).toEqual([]);
+      expect(after.tables.action_effect_set).toEqual([]);
+      expect(after.tables.action_execution).toEqual([]);
+      expect(after.tables.action_effect).toEqual([]);
       const active = stop === "initial-activate-1-committed";
-      expect(after.tables.capture_epoch[0].epoch_id).toBe(
-        active ? "crash-first-active" : "initial",
-      );
-      expect(after.tables.capture_epoch_transition[0].state).toBe(active ? "completed" : "active");
-      expect(
-        after.tables.local_asset_manifest.find((row) => row.owner_kind === "pending-work")?.state,
-      ).toBe(active ? "released" : "pending");
+      if (active)
+        expect(
+          JSON.parse(String(after.tables.action_workspace_enrollment[0].descriptor)).epochId,
+        ).toBe("crash-first-active");
+      else expect(after.tables.action_workspace_enrollment).toEqual([]);
       const candidatePublished =
         active || operation === "initial-activate" || stop === "initial-prepare-2-committed";
-      expect(after.tables.capture_epoch_transition[0].candidate !== null).toBe(candidatePublished);
+      expect(after.tables.action_workspace_transition[0].candidate !== null).toBe(
+        candidatePublished,
+      );
+      expect(after.tables.action_workspace_transition[0].state).toBe(
+        active ? "completed" : candidatePublished ? "prepared" : "pending",
+      );
       const baselineOwners = after.tables.local_asset_manifest.filter(
         (row) => row.owner_kind === "baseline",
       );
       const candidateReserved =
         candidatePublished || (operation === "initial-prepare" && !rolledBackWholeStep);
-      expect(baselineOwners).toHaveLength(candidateReserved ? 1 : 0);
+      expect(baselineOwners).toHaveLength(candidateReserved ? 2 : 1);
       if (candidateReserved)
-        expect(baselineOwners[0].state).toBe(candidatePublished ? "retained" : "pending");
-      if (!active && before.tables.capture_baseline)
-        expect(after.tables.capture_baseline).toEqual(before.tables.capture_baseline);
+        expect(baselineOwners.filter((owner) => owner.state === "retained")).toHaveLength(
+          candidatePublished ? 1 : 0,
+        );
+      if (!active && before.tables.action_workspace_baseline)
+        expect(after.tables.action_workspace_baseline).toEqual(
+          before.tables.action_workspace_baseline,
+        );
     }
     await run("maintenance");
     expect(await initializationState()).toEqual(after);
@@ -477,8 +490,7 @@ it.each([
     if (stop !== "initial-activate-1-committed") await run("initial-prepare");
     await run("initial-activate");
     const completed = await initializationState();
-    expect(completed.tables.capture_migration_history).toHaveLength(1);
-    expect(completed.tables.capture_epoch_transition[0]).toMatchObject({
+    expect(completed.tables.action_workspace_transition[0]).toMatchObject({
       next_batch: 1n,
       state: "completed",
     });
@@ -489,10 +501,10 @@ it.each([
     });
     expect(completed.tables.taskspace_local).toEqual(initial.tables.taskspace_local);
     expect(completed.tables.local_asset_manifest.map((row) => row.state).sort()).toEqual([
-      "released",
+      "pending",
       "retained",
     ]);
-    expect(completed.tables.capture_epoch_archive).toHaveLength(1);
+    expect(completed.tables.action_workspace_baseline).toHaveLength(1);
     // Completed retries must not rerun repair, recapture the baseline or refresh pins.
     await run("initial-stage");
     await run("initial-repair");
@@ -550,7 +562,8 @@ it.each([
       expect(history.runs).toHaveLength(1);
       expect(history.runs[0]).toMatchObject({ id: "crash-action", complete: 1 });
       expect(history.executions).toHaveLength(1);
-      const invocation = JSON.parse(String(history.runs[0].invocation));
+      const original = history.originals.find((row) => row.id === history.runs[0].root_id)!;
+      const invocation = { input: JSON.parse(String(original.input)) };
       expect(invocation.input.cardId).toBe(initial.cards[0].id);
       expect(JSON.parse(String(history.executions[0].input))).toEqual(invocation.input);
       expect(history.selection).toHaveLength(1);
@@ -565,9 +578,8 @@ it.each([
       expect(
         JSON.parse(String(retained.manifest)).entries.map((entry: { name: string }) => entry.name),
       ).toEqual(expected);
-      expect(JSON.parse(String(history.runs[0].asset_manifest))).toEqual(
-        JSON.parse(String(retained.manifest)),
-      );
+      expect(history.buffers).toEqual([]);
+      expect(history.effectsBuffer).toEqual([]);
     }
     await run("capture-verify");
     await run("maintenance");

@@ -1,8 +1,15 @@
 # Action capture prototype
 
-The prototype tests persistent row capture and exact installation on libsql and
-SQLite WASM. The native, Node WASM and browser gates passed CI for `4572336c`.
-Production stamping remains disabled while production integration is completed.
+This document records the retired persistent-capture prototype. The native,
+Node WASM and browser gates passed CI for `4572336c`. CL-04 removed
+`test-utils/action-capture.ts` and moved its consumers to production enrollment,
+canonical history and workspace recovery. Migration 0049 supplies production
+capture triggers. The fixed gate commands and suite paths below remain current;
+descriptions of prototype tables and APIs are historical.
+
+See [production enrollment](action-workspace-enrollment.md),
+[history storage](action-history-storage.md) and
+[workspace recovery](action-workspace-recovery.md) for current behavior.
 
 ## Run the checks
 

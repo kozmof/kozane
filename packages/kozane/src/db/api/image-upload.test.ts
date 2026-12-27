@@ -7,7 +7,7 @@ import { withMigration } from "../../../../core/src/database.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
 import { applyMigrations } from "../../../../core/src/migrations/apply.js";
 import { localImageUploadTable } from "../../../../core/src/schema.js";
-import { installCapturePrototype, capturedTables } from "../../test-utils/action-capture.js";
+import { createCapturedWorkspace, capturedTables } from "../../test-utils/captured-workspace.js";
 const filename = "00000000-0000-4000-8000-000000000001.svg";
 const entry = {
   filename,
@@ -121,7 +121,7 @@ it("excludes all pin states from shared capture and preserves them through share
     },
   ]);
   const before = await db.select().from(localImageUploadTable);
-  const capture = await installCapturePrototype(db);
+  const capture = await createCapturedWorkspace(db);
   expect(capturedTables).toHaveLength(12);
   expect(capturedTables.some((table) => table.name === "local_image_upload")).toBe(false);
   await capture.restore(async () => (await createTestDB()) as unknown as DB, []);

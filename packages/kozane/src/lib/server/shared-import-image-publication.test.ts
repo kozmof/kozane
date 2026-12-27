@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
+import { failedCommit } from "../../test-utils/workspace-maintenance-fixture.js";
 import { withTx, type Tx } from "../../db/database.js";
 import { openDb } from "../../db/client.js";
 import { namespaceTable, taskspaceLocalTable, localAssetManifestTable } from "../../db/schema.js";
@@ -15,10 +16,10 @@ import { stageSharedImportImages, publishSharedImportImagesInTx } from "./shared
 import { collectUnusedImages, retryImageDeletions } from "./image-assets.js";
 import {
   captureApplicationRows,
-  installCapturePrototype,
-  openCapturePrototype,
+  createCapturedWorkspace,
+  openCapturedWorkspace,
   type CaptureAssetPublisher,
-} from "../../test-utils/action-capture.js";
+} from "../../test-utils/captured-workspace.js";
 import type { DB as CoreDB, Tx as CoreTx } from "../../../../core/src/database.js";
 import { sharedRecoveryPlan } from "../../../../core/src/actions/shared-recovery.js";
 import { createServiceActionRegistryV3 } from "../../../../core/src/actions/service-registry.js";
@@ -82,7 +83,9 @@ async function fixture(emptyImport = false) {
       await afterPublish();
     }
   };
-  const capture = await installCapturePrototype(core, catalog, publish);
+  const capture = await createCapturedWorkspace(core, catalog, publish, {
+    readAsset: (name) => fs.readFile(join(root, name)),
+  });
   const recover = async () => {};
   const registry = createServiceActionRegistryV3({
     "taskspaces.createFile": { recover },
@@ -91,9 +94,9 @@ async function fixture(emptyImport = false) {
     "taskspaces.renameEntry": { recover },
     "taskspaces.removeEntry": { recover },
   });
-  const run = () =>
+  const run = (database = core) =>
     runActionGroup({
-      db: core,
+      db: database,
       registry,
       schemaVersion: 39,
       invocation: {
@@ -292,7 +295,7 @@ it("publishes full import history and hands off protection before cleanup or res
   );
   const reopened = await openDb(`file:${f.dbPath}`);
   try {
-    const history = await openCapturePrototype(reopened.db as unknown as CoreDB);
+    const history = await openCapturedWorkspace(reopened.db as unknown as CoreDB);
     const read = async (name: string) => new Uint8Array(await fs.readFile(join(f.root, name)));
     await history.restore(async () => (await createTestDB()) as unknown as CoreDB, [], read);
     expect((await reopened.db.select().from(namespaceTable))[0].id).toBe("old");
@@ -337,7 +340,7 @@ it("retains replaced images when an empty import has no incoming requirements", 
 it.each([
   "incoming bytes",
   "replaced bytes",
-  "release trigger",
+  "owner mutation",
   "commit",
   "later publication",
 ] as const)(
@@ -349,36 +352,31 @@ it.each([
         join(f.root, f.names[failure === "incoming bytes" ? 1 : 0]),
         "Changed bytes",
       );
-    if (failure === "release trigger")
-      await f.db.run(
-        sql.raw(
-          `CREATE TRIGGER change_import_owner AFTER UPDATE ON local_asset_manifest WHEN NEW.state='released' BEGIN UPDATE local_asset_manifest SET verified_at=999 WHERE owner_kind='effect-set'; END`,
-        ),
-      );
-    if (failure === "commit") {
-      await f.db.run(sql`CREATE TABLE import_parent(id TEXT PRIMARY KEY)`);
-      await f.db.run(
-        sql`CREATE TABLE import_child(id TEXT REFERENCES import_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
-      await f.db.run(
-        sql.raw(
-          `CREATE TRIGGER reject_import_commit AFTER UPDATE ON local_asset_manifest WHEN NEW.state='released' BEGIN INSERT INTO import_child VALUES('missing'); END`,
-        ),
-      );
-    }
+    const release = manifests.releaseAssetManifestInTx;
+    const tamper =
+      failure === "owner mutation"
+        ? vi
+            .spyOn(manifests, "releaseAssetManifestInTx")
+            .mockImplementation(async (tx, owner, reason) => {
+              const released = await release(tx, owner, reason);
+              await tx.run(
+                sql`UPDATE local_asset_manifest SET verified_at=999 WHERE owner_kind='effect-set'`,
+              );
+              return released;
+            })
+        : null;
     if (failure === "later publication")
       f.failPublication(async () => {
         throw Error("Publication refused");
       });
     const before = await f.state();
-    await expect(f.run()).rejects.toThrow();
+    await expect(f.run(failure === "commit" ? failedCommit(f.core) : f.core)).rejects.toThrow();
     expect(await f.state()).toEqual(before);
     expect((await manifests.inspectAssetManifest(f.db, f.staged.owner)).record.state).toBe(
       "retained",
     );
     for (const [n, name] of f.names.entries()) await fs.writeFile(join(f.root, name), f.bytes[n]);
-    if (failure === "release trigger") await f.db.run(sql`DROP TRIGGER change_import_owner`);
-    if (failure === "commit") await f.db.run(sql`DROP TRIGGER reject_import_commit`);
+    tamper?.mockRestore();
     f.failPublication(async () => {});
     await f.run();
     expect((await manifests.inspectAssetManifest(f.db, f.staged.owner)).record.state).toBe(

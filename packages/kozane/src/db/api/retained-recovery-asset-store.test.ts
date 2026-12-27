@@ -29,7 +29,8 @@ import {
   validateLocalRecoverySnapshot,
 } from "@kozane/core/recovery";
 import { createTestDB } from "../../test-utils/db.js";
-import { installCapturePrototype, capturedTables } from "../../test-utils/action-capture.js";
+import { capturedTables } from "../../test-utils/action-tables.js";
+import { createCapturedWorkspace } from "../../test-utils/captured-workspace.js";
 import type { DB as SourceDB } from "../../../../core/src/database.js";
 import {
   retainedRecoveryAssetFixture,
@@ -362,8 +363,11 @@ it("preserves exact metadata through shared replacement and isolated local valid
     sql`SELECT descriptor,CAST(created_at AS TEXT) FROM local_recovery_retained_assets`,
   );
   expect(capturedTables.some(({ name }) => name === tables.assets)).toBe(false);
-  const capture = await installCapturePrototype(f.db as unknown as SourceDB);
-  await capture.restore(async () => (await database()) as unknown as SourceDB, []);
+  const capture = await createCapturedWorkspace(f.db as unknown as SourceDB);
+  await capture.restore(
+    async () => (await createTestDB()) as unknown as Parameters<typeof createCapturedWorkspace>[0],
+    [],
+  );
   expect(
     await f.db.values(
       sql`SELECT descriptor,CAST(created_at AS TEXT) FROM local_recovery_retained_assets`,

@@ -6,10 +6,10 @@ import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
 import {
   captureApplicationRows,
-  installCapturePrototype,
-  openCapturePrototype,
+  createCapturedWorkspace,
+  openCapturedWorkspace,
   type CaptureAssetPublisher,
-} from "../../test-utils/action-capture.js";
+} from "../../test-utils/captured-workspace.js";
 import { withTx, type DB, type Tx } from "../../../../core/src/database.js";
 import * as schema from "../../../../core/src/schema.js";
 import { createServiceContext } from "../../../../core/src/services/context.js";
@@ -67,7 +67,12 @@ afterEach(() => vi.unstubAllGlobals());
 
 const value = createServiceContext();
 async function fixture(
-  assets: { content?: string; catalog?: AssetManifest; publish?: CaptureAssetPublisher } = {},
+  assets: {
+    content?: string;
+    catalog?: AssetManifest;
+    publish?: CaptureAssetPublisher;
+    readAsset?: (name: string) => Promise<Uint8Array>;
+  } = {},
 ) {
   const db = (await createTestDB()) as unknown as DB;
   await db.insert(schema.namespaceTable).values({ id: "n", name: "Main", isDefault: true });
@@ -117,7 +122,9 @@ async function fixture(
   const registry = createServiceActionRegistryV3(recovery);
   const v2 = createServiceActionRegistryV2(recovery);
   const v1 = createServiceActionRegistryV1(recovery);
-  const capture = await installCapturePrototype(db, assets.catalog, assets.publish);
+  const capture = await createCapturedWorkspace(db, assets.catalog, assets.publish, {
+    readAsset: assets.readAsset,
+  });
   let runId = 0,
     nextId = 0;
   const allocateId = vi.fn(() => `allocated-${++nextId}`);
@@ -238,7 +245,7 @@ async function imageFixture(incoming: number[], afterPublish?: CaptureAssetPubli
       await releaseAssetManifestInTx(tx, staging, "Published import");
     await afterPublish?.(handle, publication);
   };
-  const f = await fixture({ content: imageRef(1), catalog, publish });
+  const f = await fixture({ content: imageRef(1), catalog, publish, readAsset: read });
   await reserveAssetManifest(
     f.db as unknown as HostDB,
     staging,
@@ -292,16 +299,24 @@ it("retains replaced and intermediate import images after live rows disappear an
   expect(await f.cards()).toEqual([]);
   const protectedNames = await withTx(f.db, (tx) => retainedImageNames(tx as unknown as HostTx));
   expect([...protectedNames].sort()).toEqual([1, 2, 3].map((n) => imageName(n).split("/").pop()));
-  const reopened = await openCapturePrototype(f.db);
+  const reopened = await openCapturedWorkspace(f.db);
   const before = await f.state();
-  const original = f.storage.get(imageName(2))!;
-  f.storage.set(imageName(2), new TextEncoder().encode("Changed bytes"));
+  const original = f.storage.get(imageName(3))!;
+  f.storage.set(imageName(3), new TextEncoder().encode("Changed bytes"));
   const database = async () => (await createTestDB()) as unknown as DB;
   await expect(reopened.restore(database, ["run-1"], f.read)).rejects.toThrow(
     "Asset bytes do not match",
   );
-  expect(await f.state()).toEqual(before);
-  f.storage.set(imageName(2), original);
+  const pending = await f.state();
+  expect({ ...pending, owners: before.owners }).toEqual(before);
+  expect(
+    pending.owners.filter((row) =>
+      before.owners.some(
+        (original) => original.ownerKind === row.ownerKind && original.ownerId === row.ownerId,
+      ),
+    ),
+  ).toEqual(before.owners);
+  f.storage.set(imageName(3), original);
   const clocks = f.now.mock.calls.length;
   await reopened.restore(database, ["run-1"], f.read);
   expect((await f.cards())[0].content).toBe(imageRef(3));
@@ -349,7 +364,11 @@ it.each(["missing manifest", "verification", "publication", "commit"] as const)(
     );
     fail = false;
     f.storage.set(imageName(2), original);
-    if (phase === "commit") await f.db.run(sql`DROP TRIGGER reject_import_publication`);
+    if (phase === "commit") {
+      await f.db.run(sql`DROP TRIGGER reject_import_publication`);
+      await f.db.run(sql`DROP TABLE import_deferred_child`);
+      await f.db.run(sql`DROP TABLE import_deferred_parent`);
+    }
     await f.run("system.import", input);
     expect((await f.cards())[0].content).toBe(imageRef(2));
     expect((await inspectAssetManifest(f.db as unknown as HostDB, f.staging)).record.state).toBe(
@@ -410,13 +429,16 @@ it("records and replays a registered import with original input and retained loc
   expect(await f.cards()).toEqual([
     { id: "card", content: "Imported", created: 123, updated: 123 },
   ]);
-  const replayed = await f.run("system.import", f.input, recorded.generated);
+  const destination = await fixture();
+  const replayed = await destination.run("system.import", f.input, recorded.generated);
   expect(replayed.invocation).toEqual(recorded.invocation);
   expect(replayed.generated).toEqual(recorded.generated);
   expect(f.now).toHaveBeenCalledOnce();
   expect(f.allocateId).not.toHaveBeenCalled();
   expect(await f.local()).toEqual(local);
-  await f.capture.verify();
+  expect(await destination.local()).toEqual(local);
+  expect(destination.now).not.toHaveBeenCalled();
+  await destination.capture.verify();
 });
 
 it("executes a public prepared import without exposing local or unused source fields", async () => {
@@ -486,7 +508,8 @@ it("records import, edits and explicit repair as version 3 composition children 
     ["system.repair", 3],
   ]);
   const rows = await captureApplicationRows(f.db);
-  await withActionReplayTransaction(f.db, async (session) => {
+  const destination = await fixture();
+  await withActionReplayTransaction(destination.db, async (session) => {
     await replayComposition({
       session,
       registry: f.registry,
@@ -494,13 +517,13 @@ it("records import, edits and explicit repair as version 3 composition children 
       invocation: recorded.invocation,
       generated: recorded.generated,
       value,
-      ...f.compositionPersistence(),
+      ...destination.compositionPersistence(),
     });
   });
   expect(operation).toHaveBeenCalledOnce();
-  expect(await captureApplicationRows(f.db)).toEqual(rows);
-  expect((await f.cards())[0].content).toBe("After");
-  await f.capture.verify();
+  expect(await captureApplicationRows(destination.db)).toEqual(rows);
+  expect((await destination.cards())[0].content).toBe("After");
+  await destination.capture.verify();
 });
 
 it("interprets nested version 3 compositions containing imports", async () => {
@@ -521,18 +544,19 @@ it("interprets nested version 3 compositions containing imports", async () => {
     "system.import",
   ]);
   expect(recorded.executions.every(({ contractVersion }) => contractVersion === 3)).toBe(true);
+  const destination = await fixture();
   await replayComposition({
-    db: f.db,
+    db: destination.db,
     registry: f.registry,
     schemaVersion: 39,
     invocation: recorded.invocation,
     generated: recorded.generated,
     value,
-    ...f.compositionPersistence(),
+    ...destination.compositionPersistence(),
   });
   expect(f.allocateId).toHaveBeenCalledTimes(2);
   expect(f.now).toHaveBeenCalledOnce();
-  await f.capture.verify();
+  await destination.capture.verify();
 });
 
 it("rolls back an imported replacement when a later child error is caught", async () => {
@@ -799,7 +823,8 @@ it("records and replays public version 3 compositions through the same persisten
     "system.repair",
   ]);
   const clocks = f.publicNow.mock.calls.length;
-  await publicActions.withActionReplayTransaction(f.db, async (session) => {
+  const destination = await publicFixture();
+  await publicActions.withActionReplayTransaction(destination.db, async (session) => {
     await session.replay({
       registry: f.registry,
       schemaVersion: 39,
@@ -808,13 +833,15 @@ it("records and replays public version 3 compositions through the same persisten
         mode: "replay",
         bindings: recorded.generated,
       }),
-      createContext: f.context,
-      ...f.persistence("public-replay"),
+      createContext: destination.context,
+      ...destination.persistence("public-replay"),
     });
   });
   expect(f.publicNow).toHaveBeenCalledTimes(clocks);
-  expect(await f.capture.runs()).toHaveLength(2);
-  await f.capture.verify();
+  expect(await f.capture.runs()).toHaveLength(1);
+  expect(await destination.capture.runs()).toHaveLength(1);
+  expect(destination.publicNow).not.toHaveBeenCalled();
+  await destination.capture.verify();
 });
 
 it("rolls back public action publication failures and accepts a fresh provider on retry", async () => {

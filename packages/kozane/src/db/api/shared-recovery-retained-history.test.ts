@@ -22,7 +22,7 @@ import {
   type SharedRecoveryExecutionHistory,
 } from "@kozane/core/recovery";
 import { createTestDB } from "../../test-utils/db.js";
-import { capturedTables } from "../../test-utils/action-capture.js";
+import { capturedTables } from "../../test-utils/action-tables.js";
 const identity = {
   workspaceId: "workspace",
   deviceId: "device",

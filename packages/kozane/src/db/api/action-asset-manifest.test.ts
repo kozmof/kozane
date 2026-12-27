@@ -2,9 +2,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
 import {
-  installCapturePrototype,
+  createCapturedWorkspace,
   captureApplicationRows,
-} from "../../test-utils/action-capture.js";
+} from "../../test-utils/captured-workspace.js";
 import type { DB, Tx } from "../../../../core/src/database.js";
 import {
   cardTable,
@@ -234,7 +234,9 @@ it("builds and verifies manifests from real captured history including a deleted
     .values({ id: "p", namespaceId: "n", name: "Inbox", isDefault: true });
   await db.insert(cardTable).values({ id: "c", layerId: "l", partitionId: "p", content: ref(1) });
   const staged = await buildAssetManifest([name(1), name(2), name(3)], async () => bytes);
-  const capture = await installCapturePrototype(db, staged);
+  const capture = await createCapturedWorkspace(db, staged, undefined, {
+    readAsset: async () => bytes,
+  });
   const registry = defineActionRegistry<{ replace: unknown }, { db: Tx }>({
     contractVersion: 1,
     schemaVersions: [24],

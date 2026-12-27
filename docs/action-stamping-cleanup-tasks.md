@@ -3,7 +3,7 @@
 Complete CL-01 through CL-09 before opening the stamping and restoration PR
 (PR-02 in the [completion checklist](action-stamping-tasks.md)). The
 [merge plan](action-stamping-merge-plan.en.md) defines the scope and rationale.
-CL-01 through CL-03 implementation and focused checks are complete. CL-04 through
+CL-01 through CL-04 implementation and focused checks are complete. CL-05 through
 CL-09 remain open. Earlier phase 1–5 evidence
 does not establish completion of the remaining cleanup.
 
@@ -1597,10 +1597,10 @@ open until that final CI evidence is recorded.
   verification. CL-04 through CL-09 remain open. Browser runtime verification
   and full CI remain required by CL-09 after the other cleanup tasks.
 
-- [ ] CL-04 Move prototype-dependent tests to production implementations, then
+- [x] CL-04 Move prototype-dependent tests to production implementations, then
       remove `test-utils/action-capture.ts`, `action-epochs.ts` and
-      `action-initialization.ts`. The plan currently identifies 108 affected test
-      files. The user selected persistent production recording on 2026-12-27.
+      `action-initialization.ts`. The original inventory identified 108 test
+      files, including indirect consumers. The user selected persistent production recording on 2026-12-27.
       Add migration 0049 without rewriting older migrations or corpus cohorts.
       Remove the persistent-capture prototype after production parity checks. Preserve the fixed native, Node WASM
       and browser gate coverage and update suite inventories when paths change.
@@ -1638,8 +1638,7 @@ open until that final CI evidence is recorded.
   The portable action suites keep their existing paths in all three adapter gates.
   The JSON import suite also uses production enrollment and capture at its
   existing parity path. Conversion checks no longer use the capture prototype.
-  The remaining prototype-dependent suites still require migration before these
-  helpers can be removed. The user confirmed all CI passed after `be6988f8` on
+  The user confirmed all CI passed after `be6988f8` on
   2026-12-27. No elapsed time was provided. Persistent production recording is
   implemented with migration 0049. Its two transaction buffers and 36 capture
   triggers replace per-root temporary schema DDL. Six buffer guards preserve
@@ -1661,7 +1660,47 @@ open until that final CI evidence is recorded.
   checks passed 100. Type checking, lint, formatting, CLI compilation and the
   Node package check passed. Browser runtime checks could not start because this environment
   denied the test server's loopback listener with `EACCES`. Full CI remains
-  required, and CL-04 remains open for the remaining prototype migrations.
+  required. This persistent-capture batch was committed as `65036617`.
+
+  The final batch removes all three prototype helpers and their remaining
+  imports. The [capture fixture](../packages/kozane/src/test-utils/captured-workspace.ts)
+  delegates to production initialization, enrollment, history capture and
+  restoration; it installs no schema. Table metadata remains in the shared
+  test inventory. Initialization and epoch checks now inspect canonical
+  transition, baseline, ownership and selection records. Migration callbacks
+  must preserve exact progress and boundary ownership before publication.
+
+  The [restoration receipt matrix](../packages/kozane/src/db/api/action-restoration-receipts.test.ts)
+  retains all 44 combinations of replacement boundaries and protected metadata.
+  Codec checks retain unsafe integers, storage classes, invalid UTF-8 and opaque
+  local observations. Replays use independent destinations so immutable original
+  actions are never inserted twice. Failed preparation preserves existing owners
+  while allowing the production protocol's new pending image protection.
+  Native initialization, epoch, image publication and acknowledged crash
+  boundaries use the same production protocols and actual image files.
+  Fixed native, Node WASM and browser suite paths and inventories are unchanged.
+  The prototype design documents remain as explicitly archived records.
+
+  Final source checks passed 253 tests across eight maintenance, restoration,
+  publication, import and manifest suites. All 1,077 affected API checks passed
+  on Node WASM across 31 suites, with the corrected import and asset-history
+  suites rerun separately. Native initialization, epoch, image publication,
+  CLI repair and import staging passed 121 checks across seven suites. All 61
+  acknowledged crash cases passed across the full run and isolated retries;
+  two retries were needed after local thread exhaustion. Three final fault
+  probes confirm repair SQL rejection and changed image-owner receipts at the
+  intended transaction boundary. The fixed adapter inventory passed all seven
+  runner checks. Type checking reported no errors or warnings; CLI compilation,
+  Node/core integration and lint passed. Browser runtime and full CI remain
+  required by CL-09. The latest user-confirmed CI pass remains `be6988f8`.
+
+  Packed-core runtime, declarations, native/WASM schema parity and browser export
+  builds passed in an isolated offline installation. The retained schema-48
+  producer upgraded to schema 49 without changing its ledger. Corpus checks
+  passed two same-ID view outcomes and 338 earlier-ID envelope outcomes; earlier
+  corpus files, migrations and generated manifests are unchanged in this batch.
+  This completes CL-04 implementation and focused verification. Continue with
+  CL-05; retain final browser runtime and full CI verification under CL-09.
 
 ## Consolidate contracts and formats
 

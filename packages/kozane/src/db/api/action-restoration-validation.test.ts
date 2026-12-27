@@ -4,8 +4,8 @@ import { createTestDB } from "../../test-utils/db.js";
 import {
   captureApplicationRows,
   capturedTables,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
+  createCapturedWorkspace,
+} from "../../test-utils/captured-workspace.js";
 import { validateApplicationProjection } from "../../test-utils/action-validation.js";
 import { createRowProjection, ProjectionError } from "../../../../core/src/actions/projection.js";
 import type { TaggedRow } from "../../../../core/src/actions/row-codec.js";
@@ -207,7 +207,7 @@ it("refuses an incompatible validation schema before loading any target rows", a
 
 it("validates final cascade states after unconstrained reconstruction and preserves the captured origin history", async () => {
   const f = await fixture();
-  const capture = await installCapturePrototype(f.db);
+  const capture = await createCapturedWorkspace(f.db);
   const recover = async () => {
     throw new Error("Unexpected recovery");
   };

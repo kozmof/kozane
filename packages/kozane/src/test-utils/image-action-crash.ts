@@ -1,4 +1,4 @@
-/** Native subprocess coverage for prototype action history and image protection handoff. */
+/** Native subprocess coverage for canonical action history and image protection handoff. */
 import { eq } from "drizzle-orm";
 import type { DB, Tx } from "../db/database.js";
 import { withTx, withReadTx } from "../db/database.js";
@@ -27,12 +27,13 @@ import { buildAssetManifest } from "../../../core/src/actions/asset-manifest.js"
 import { defineActionRegistry } from "../../../core/src/actions/registry.js";
 import { runActionGroup } from "../../../core/src/actions/execution.js";
 import { createActionBindings } from "../../../core/src/actions/bindings.js";
+import { nativeValidationDatabase } from "./native-validation-database.js";
 import { updateInTx, removeInTx } from "../../../core/src/services/internal/cards.js";
 import {
-  installCapturePrototype,
-  openCapturePrototype,
+  createCapturedWorkspace,
+  openCapturedWorkspace,
   type CaptureAssetPublisher,
-} from "./action-capture.js";
+} from "./captured-workspace.js";
 
 const staging = { kind: "pending-work" as const, id: "crash-action-staging" };
 const baseline = { kind: "baseline" as const, id: "crash-baseline" };
@@ -45,7 +46,7 @@ export async function runImageActionCrash(
   operation: string,
   boundary: (name: string) => Promise<void>,
 ) {
-  // Node subprocesses load the packaged host adapter and source prototype as separate
+  // Node subprocesses load packaged and source core modules as separate
   // core instances. Delegate their boundaries to the same native transaction owner.
   const core = createDatabaseAdapter(new Proxy(db, {}) as unknown as DatabaseHandle, {
     write: (work) =>
@@ -91,11 +92,19 @@ export async function runImageActionCrash(
     // This image is needed only by the recorded invocation. Its durable staging
     // owner protects it after explicit abandonment of the original upload pin.
     await abandonImageUpload(db, urls[2].split("/").pop()!, "Archived invocation input", true);
-    await installCapturePrototype(core, catalog, publish);
+    const validation = await nativeValidationDatabase(root);
+    try {
+      await createCapturedWorkspace(core, catalog, publish, {
+        createDatabase: async () => validation.db,
+        readAsset: (name) => readImage(root, name.split("/").pop()!),
+      });
+    } finally {
+      validation.close();
+    }
     return;
   }
   if (operation === "capture-verify") {
-    const capture = await openCapturePrototype(core);
+    const capture = await openCapturedWorkspace(core);
     await capture.verify();
     const committed = (await capture.runs()).length > 0;
     await withTx(db, async (tx) => {
@@ -107,7 +116,7 @@ export async function runImageActionCrash(
   if (operation !== "capture-action")
     throw new Error(`Unknown captured image operation ${operation}`);
   const catalog = (await readAssetManifest(db, staging)).manifest;
-  const capture = await openCapturePrototype(core, catalog, publish);
+  const capture = await openCapturedWorkspace(core, catalog, publish);
   const [namespace] = await db.select().from(namespaceTable);
   const [card] = await db.select().from(cardTable);
   const replacement = await db

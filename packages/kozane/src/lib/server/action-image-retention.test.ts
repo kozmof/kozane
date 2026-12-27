@@ -5,13 +5,14 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
+import { failedCommit } from "../../test-utils/workspace-maintenance-fixture.js";
 import { openDb } from "../../db/client.js";
 import {
-  installCapturePrototype,
-  openCapturePrototype,
+  createCapturedWorkspace,
+  openCapturedWorkspace,
   captureApplicationRows,
   type CaptureAssetPublisher,
-} from "../../test-utils/action-capture.js";
+} from "../../test-utils/captured-workspace.js";
 import type { DB as CoreDB, Tx as CoreTx } from "../../../../core/src/database.js";
 import type { Tx } from "../../db/database.js";
 import {
@@ -57,7 +58,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true });
 });
-const baselineOwner: AssetManifestOwner = { kind: "baseline", id: "prototype-baseline" };
+const baselineOwner: AssetManifestOwner = { kind: "baseline", id: "fixture-baseline" };
 const baselineStage: AssetManifestOwner = { kind: "pending-work", id: "baseline-staging" };
 const stage = (id: string): AssetManifestOwner => ({ kind: "pending-work", id: `staging:${id}` });
 const effectOwner = (id: string): AssetManifestOwner => ({ kind: "effect-set", id });
@@ -65,7 +66,7 @@ const effectOwner = (id: string): AssetManifestOwner => ({ kind: "effect-set", i
 const local = (tx: CoreTx) => tx as unknown as Tx;
 type Input = { sequence: string[]; extra?: string; remove?: boolean };
 
-async function fixture(uploads = false, beforeEffectPublication?: () => Promise<void>) {
+async function fixture(uploads = false, beforeEffectPublication?: (tx: CoreTx) => Promise<void>) {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
   const root = await fs.mkdtemp(join(tmpdir(), "kozane-captured-image-retention-"));
   roots.push(root);
@@ -119,7 +120,7 @@ async function fixture(uploads = false, beforeEffectPublication?: () => Promise<
       throw new Error("Staging bytes differ");
     await reserveAssetManifestInTx(local(tx), owner, publication.manifest);
     await retainImageManifestInTx(local(tx), root, owner);
-    if (publication.kind === "effect-set") await beforeEffectPublication?.();
+    if (publication.kind === "effect-set") await beforeEffectPublication?.(tx);
     await releaseAssetManifestInTx(local(tx), source, "Published captured image requirements");
   };
   const registry = defineActionRegistry<{ replace: Input }, { db: Tx }>({
@@ -144,13 +145,17 @@ async function fixture(uploads = false, beforeEffectPublication?: () => Promise<
       },
     },
   });
-  const install = () => installCapturePrototype(core, catalog, publish);
+  const install = (database = core) =>
+    createCapturedWorkspace(database, catalog, publish, {
+      readAsset: (name) => fs.readFile(join(root, name)),
+    });
   const run = (
     capture: Awaited<ReturnType<typeof install>>,
     input: Input = { sequence: refs.slice(1, 3), extra: refs[3], remove: true },
+    database = core,
   ) =>
     runActionGroup({
-      db: core,
+      db: database,
       registry,
       schemaVersion: 26,
       invocation: { id: "action", kind: "replace", contractVersion: 1, input },
@@ -185,7 +190,7 @@ async function fixture(uploads = false, beforeEffectPublication?: () => Promise<
   return { root, db, core, names, refs, catalog, install, run, queue, cleanup, state, publish };
 }
 
-it("publishes baseline ownership and installs capture guards in one transaction", async () => {
+it("publishes baseline image ownership and enforces production capture guards", async () => {
   const f = await fixture();
   const capture = await f.install();
   const owner = await inspectAssetManifest(f.db, baselineOwner);
@@ -202,15 +207,32 @@ it.each(["schema", "verification", "commit"] as const)(
   "preserves baseline staging after %s failure without partially installing capture",
   async (failure) => {
     const f = await fixture();
-    if (failure === "schema") await f.db.run(sql`CREATE TABLE capture_effect(existing TEXT)`);
+    if (failure === "schema")
+      await f.db.run(sql`CREATE TABLE unexpected_capture_test(existing TEXT)`);
     if (failure === "verification") await fs.rm(join(f.root, f.names[0]));
-    if (failure === "commit")
-      await rejectCommit(f.core, "local_asset_manifest", "NEW.state='retained'");
     const before = await f.state();
-    await expect(f.install()).rejects.toThrow();
-    expect(await f.state()).toEqual(before);
+    await expect(f.install(failure === "commit" ? failedCommit(f.core) : f.core)).rejects.toThrow();
+    const after = await f.state();
+    expect({ ...after, owners: before.owners }).toEqual(before);
+    expect(
+      after.owners.filter((row) =>
+        before.owners.some(
+          (original) => original.ownerKind === row.ownerKind && original.ownerId === row.ownerId,
+        ),
+      ),
+    ).toEqual(before.owners);
     expect((await inspectAssetManifest(f.db, baselineStage)).record.state).toBe("pending");
-    expect(await f.db.select().from(localAssetManifestTable)).toHaveLength(2);
+    expect(
+      after.owners
+        .filter(
+          (row) =>
+            !before.owners.some(
+              (original) =>
+                original.ownerKind === row.ownerKind && original.ownerId === row.ownerId,
+            ),
+        )
+        .every((row) => row.ownerKind === "baseline" && row.state === "pending"),
+    ).toBe(true);
   },
 );
 
@@ -231,7 +253,7 @@ it("retains full captured image requirements after the last card disappears and 
   await f.cleanup();
   expect(f.names.every((name) => existsSync(join(f.root, name)))).toBe(true);
   const localBefore = await f.db.select().from(localAssetManifestTable);
-  const reopened = await openCapturePrototype(f.core);
+  const reopened = await openCapturedWorkspace(f.core);
   await reopened.restore(
     async () => (await createTestDB()) as unknown as CoreDB,
     [],
@@ -239,7 +261,13 @@ it("retains full captured image requirements after the last card disappears and 
   );
   expect(await reopened.selection()).toEqual([]);
   expect(await reopened.runs()).toEqual([run]);
-  expect(await f.db.select().from(localAssetManifestTable)).toEqual(localBefore);
+  expect(
+    (await f.db.select().from(localAssetManifestTable)).filter((row) =>
+      localBefore.some(
+        (original) => original.ownerKind === row.ownerKind && original.ownerId === row.ownerId,
+      ),
+    ),
+  ).toEqual(localBefore);
   await f.cleanup();
   expect(f.names.every((name) => existsSync(join(f.root, name)))).toBe(true);
   await reopened.verify();
@@ -248,21 +276,22 @@ it("retains full captured image requirements after the last card disappears and 
 it.each(["statement", "verification", "commit"] as const)(
   "rolls back history, references and protection transfer after %s failure",
   async (failure) => {
-    const f = await fixture();
+    const f = await fixture(
+      false,
+      failure === "statement"
+        ? async (tx) => {
+            await tx.run(
+              sql`INSERT INTO local_asset_manifest SELECT * FROM local_asset_manifest LIMIT 1`,
+            );
+          }
+        : undefined,
+    );
     const capture = await f.install();
-    if (failure === "statement")
-      await f.db.run(
-        sql`CREATE TRIGGER reject_publication BEFORE UPDATE ON local_asset_manifest WHEN NEW.state='released' AND NEW.owner_id='staging:action' BEGIN SELECT RAISE(ABORT,'release refused'); END`,
-      );
     if (failure === "verification") await fs.writeFile(join(f.root, f.names[1]), "Changed bytes");
-    if (failure === "commit")
-      await rejectCommit(
-        f.core,
-        "local_asset_manifest",
-        "NEW.state='released' AND NEW.owner_id='staging:action'",
-      );
     const before = await f.state();
-    await expect(f.run(capture)).rejects.toThrow();
+    await expect(
+      f.run(capture, undefined, failure === "commit" ? failedCommit(f.core) : f.core),
+    ).rejects.toThrow();
     expect(await f.state()).toEqual(before);
     expect(await capture.runs()).toEqual([]);
     expect(await capture.selection()).toEqual([]);
@@ -343,18 +372,12 @@ it.each([false, true])(
   async (fail) => {
     const f = await fixture(true);
     const capture = await f.install();
-    if (fail)
-      await rejectCommit(
-        f.core,
-        "local_asset_manifest",
-        "NEW.state='released' AND NEW.owner_id='staging:action'",
-      );
     const before = await f.state();
-    const action = () => f.run(capture, { sequence: [f.refs[1]], remove: true });
+    const action = (database = f.core) =>
+      f.run(capture, { sequence: [f.refs[1]], remove: true }, database);
     if (fail) {
-      await expect(action()).rejects.toThrow();
+      await expect(action(failedCommit(f.core))).rejects.toThrow("Commit refused");
       expect(await f.state()).toEqual(before);
-      await f.db.run(sql`DROP TRIGGER reject_commit`);
     }
     await action();
     const uploads = await f.db.select().from(localImageUploadTable);
@@ -378,15 +401,3 @@ it.each([false, true])(
     expect(f.names.slice(0, 2).every((name) => existsSync(join(f.root, name)))).toBe(true);
   },
 );
-
-async function rejectCommit(db: CoreDB, table: string, condition: string) {
-  await db.run(sql`CREATE TABLE deferred_parent(id TEXT PRIMARY KEY)`);
-  await db.run(
-    sql`CREATE TABLE deferred_child(parent_id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-  );
-  await db.run(
-    sql.raw(
-      `CREATE TRIGGER reject_commit AFTER UPDATE ON ${table} WHEN ${condition} BEGIN INSERT INTO deferred_child VALUES('missing'); END`,
-    ),
-  );
-}

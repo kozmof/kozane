@@ -1,3 +1,4 @@
+import { afterStatement } from "../../test-utils/workspace-maintenance-fixture.js";
 import { afterEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -5,14 +6,16 @@ import { tmpdir } from "node:os";
 import { sql } from "drizzle-orm";
 import { openDb } from "../../db/client.js";
 import { migrateNodeDatabase } from "../../db/tx.js";
-import { installCapturePrototype, openCapturePrototype } from "../../test-utils/action-capture.js";
 import {
-  beginCaptureEpochTransition,
-  runCaptureMigrationBatch,
-  prepareCaptureEpochBaseline,
-  activateCaptureEpoch,
-  type PrototypeEpochTransition,
-} from "../../test-utils/action-epochs.js";
+  createCapturedWorkspace,
+  openCapturedWorkspace,
+} from "../../test-utils/captured-workspace.js";
+import {
+  beginActionWorkspaceEpochTransition,
+  runActionWorkspaceMigrationBatch,
+  prepareActionWorkspaceBaseline,
+  activateActionWorkspaceBaseline,
+} from "../../../../core/src/actions/workspace-maintenance.js";
 import {
   withTx,
   withReadTx,
@@ -42,16 +45,13 @@ async function fixture() {
     migrationsFolder: resolve("drizzle"),
   });
   await handle.db.run(sql`INSERT INTO scope VALUES('s','Before')`);
-  await installCapturePrototype(handle.db);
-  const epoch = await handle.db.values(sql`SELECT epoch_id,schema_id FROM capture_epoch`);
-  const request: PrototypeEpochTransition = {
+  await createCapturedWorkspace(handle.db, undefined, undefined, { createDatabase: factory });
+  const { request } = await beginActionWorkspaceEpochTransition(handle.db, {
     id: "migration",
-    sourceEpoch: String(epoch[0][0]),
-    sourceSchema: String(epoch[0][1]),
-    targetEpoch: "target",
-    targetSchema: "next-schema",
+    source: { workspaceId: "workspace", deviceId: "device", epochId: "initial" },
+    epochId: "target",
     batches: ["repair"],
-  };
+  });
   return { handle, request };
 }
 afterEach(async () => {
@@ -62,83 +62,84 @@ afterEach(async () => {
 });
 it("keeps application writes blocked across restarts before repair, after its commit and after baseline preparation", async () => {
   const { handle, request } = await fixture();
-  await beginCaptureEpochTransition(handle.db, request);
   handle.close();
   const resumed = await open();
   await expect(resumed.db.run(sql`UPDATE scope SET name='Unstamped'`)).rejects.toThrow();
   const repair = vi.fn(
-    async (tx: Parameters<Parameters<typeof runCaptureMigrationBatch>[3]>[0]) => {
+    async (tx: Parameters<Parameters<typeof runActionWorkspaceMigrationBatch>[3]>[0]) => {
       await tx.run(sql`UPDATE scope SET name='Repaired' WHERE id='s'`);
-      await tx.run(sql`CREATE TABLE repaired_once(id TEXT PRIMARY KEY)`);
-      await tx.run(sql`INSERT INTO repaired_once VALUES('only-once')`);
     },
   );
-  await runCaptureMigrationBatch(resumed.db, request, 0, repair);
+  await runActionWorkspaceMigrationBatch(resumed.db, request, 0, repair);
   resumed.close();
   const afterRepair = await open();
-  expect((await runCaptureMigrationBatch(afterRepair.db, request, 0, repair)).changed).toBe(false);
+  expect((await runActionWorkspaceMigrationBatch(afterRepair.db, request, 0, repair)).changed).toBe(
+    false,
+  );
   expect(repair).toHaveBeenCalledTimes(1);
   await expect(
-    prepareCaptureEpochBaseline(afterRepair.db, request, async () => {
+    prepareActionWorkspaceBaseline(afterRepair.db, request, async () => {
       throw Error("Interrupted capture");
     }),
   ).rejects.toThrow("Interrupted capture");
   afterRepair.close();
   const afterFailure = await open();
   await expect(afterFailure.db.run(sql`UPDATE scope SET name='Unstamped'`)).rejects.toThrow();
-  await prepareCaptureEpochBaseline(afterFailure.db, request, factory);
+  await prepareActionWorkspaceBaseline(afterFailure.db, request, factory);
   afterFailure.close();
   const afterCandidate = await open();
   await expect(afterCandidate.db.run(sql`UPDATE scope SET name='Unstamped'`)).rejects.toThrow();
-  expect((await activateCaptureEpoch(afterCandidate.db, request)).changed).toBe(true);
+  expect((await activateActionWorkspaceBaseline(afterCandidate.db, request)).changed).toBe(true);
   afterCandidate.close();
   const active = await open();
-  await (await openCapturePrototype(active.db)).verify();
+  await (await openCapturedWorkspace(active.db)).verify();
   expect((await active.db.values(sql`SELECT name FROM scope`))[0][0]).toBe("Repaired");
-  expect((await activateCaptureEpoch(active.db, request)).changed).toBe(false);
+  expect((await activateActionWorkspaceBaseline(active.db, request)).changed).toBe(false);
   expect(repair).toHaveBeenCalledTimes(1);
 });
 it("resumes a failed activation read-back without repeating committed migration work", async () => {
   const { handle, request } = await fixture();
-  await beginCaptureEpochTransition(handle.db, request);
   const repair = vi.fn(
-    async (tx: Parameters<Parameters<typeof runCaptureMigrationBatch>[3]>[0]) => {
+    async (tx: Parameters<Parameters<typeof runActionWorkspaceMigrationBatch>[3]>[0]) => {
       await tx.run(sql`UPDATE scope SET name='Repaired' WHERE id='s'`);
     },
   );
-  await runCaptureMigrationBatch(handle.db, request, 0, repair);
-  await handle.db.run(sql`CREATE TABLE activation_fault(enabled INTEGER)`);
-  await handle.db.run(sql`INSERT INTO activation_fault VALUES(1)`);
-  await handle.db.run(
-    sql`CREATE TRIGGER corrupt_active_epoch AFTER UPDATE OF state ON capture_epoch_transition WHEN NEW.state='completed' AND (SELECT enabled FROM activation_fault)=1 BEGIN UPDATE capture_epoch SET epoch_id='wrong'; END`,
-  );
-  await prepareCaptureEpochBaseline(handle.db, request, factory);
-  await expect(activateCaptureEpoch(handle.db, request)).rejects.toThrow(
-    "activation metadata changed",
-  );
+  await runActionWorkspaceMigrationBatch(handle.db, request, 0, repair);
+  await prepareActionWorkspaceBaseline(handle.db, request, factory);
+  const corrupted = afterStatement(handle.db, async (statement, tx) => {
+    if (statement.startsWith("UPDATE action_workspace_transition SET state='completed'"))
+      await tx.run(
+        sql`UPDATE action_workspace_enrollment SET descriptor=json_set(descriptor,'$.epochId','wrong')`,
+      );
+  });
+  await expect(activateActionWorkspaceBaseline(corrupted, request)).rejects.toThrow();
   handle.close();
   const resumed = await open();
-  expect((await resumed.db.values(sql`SELECT epoch_id FROM capture_epoch`))[0][0]).toBe(
-    request.sourceEpoch,
+  expect(
+    (
+      await resumed.db.values(
+        sql`SELECT json_extract(descriptor,'$.epochId') FROM action_workspace_enrollment`,
+      )
+    )[0][0],
+  ).toBe(request.sourceEpochId);
+  expect((await resumed.db.values(sql`SELECT count(*) FROM action_workspace_baseline`))[0][0]).toBe(
+    1,
   );
-  expect((await resumed.db.values(sql`SELECT count(*) FROM capture_epoch_archive`))[0][0]).toBe(0);
-  expect((await resumed.db.values(sql`SELECT state FROM local_asset_manifest`))[0][0]).toBe(
-    "retained",
-  );
+  expect(
+    await resumed.db.values(sql`SELECT state FROM local_asset_manifest WHERE state='retained'`),
+  ).toHaveLength(2);
   await expect(resumed.db.run(sql`UPDATE scope SET name='Unstamped'`)).rejects.toThrow();
-  expect(await runCaptureMigrationBatch(resumed.db, request, 0, repair)).toEqual({
+  expect(await runActionWorkspaceMigrationBatch(resumed.db, request, 0, repair)).toEqual({
     changed: false,
   });
   expect(repair).toHaveBeenCalledOnce();
-  await resumed.db.run(sql`UPDATE activation_fault SET enabled=0`);
-  expect(await activateCaptureEpoch(resumed.db, request)).toEqual({ changed: true });
-  await (await openCapturePrototype(resumed.db)).verify();
+  expect((await activateActionWorkspaceBaseline(resumed.db, request)).changed).toBe(true);
+  await (await openCapturedWorkspace(resumed.db)).verify();
 });
 
 it("serializes competing batch callbacks and preserves committed progress after waiting writers retry", async () => {
   const { handle, request } = await fixture();
   const second = await open();
-  await beginCaptureEpochTransition(handle.db, request);
   await second.db.values(sql`PRAGMA busy_timeout=1`);
   const entered = Promise.withResolvers<void>(),
     proceed = Promise.withResolvers<void>();
@@ -153,11 +154,11 @@ it("serializes competing batch callbacks and preserves committed progress after 
       }),
   });
   const callback = vi.fn(
-    async (tx: Parameters<Parameters<typeof runCaptureMigrationBatch>[3]>[0]) => {
+    async (tx: Parameters<Parameters<typeof runActionWorkspaceMigrationBatch>[3]>[0]) => {
       await tx.run(sql`UPDATE scope SET name='Once' WHERE id='s'`);
     },
   );
-  const pending = runCaptureMigrationBatch(wrapped, request, 0, callback),
+  const pending = runActionWorkspaceMigrationBatch(wrapped, request, 0, callback),
     settled = pending.then(
       (result) => ({ result, error: null }),
       (error) => ({ result: null, error }),
@@ -170,14 +171,22 @@ it("serializes competing batch callbacks and preserves committed progress after 
       }),
     ]);
     const duplicate = vi.fn(async () => {});
-    await expect(runCaptureMigrationBatch(second.db, request, 0, duplicate)).rejects.toThrow();
+    await expect(
+      runActionWorkspaceMigrationBatch(second.db, request, 0, duplicate),
+    ).rejects.toThrow();
     expect(duplicate).not.toHaveBeenCalled();
     expect(
-      (await second.db.values(sql`SELECT next_batch FROM capture_epoch_transition`))[0][0],
+      (
+        await second.db.values(
+          sql`SELECT next_batch FROM action_workspace_transition WHERE id='migration'`,
+        )
+      )[0][0],
     ).toBe(0);
     proceed.resolve();
     expect((await settled).error).toBeNull();
-    expect((await runCaptureMigrationBatch(second.db, request, 0, duplicate)).changed).toBe(false);
+    expect((await runActionWorkspaceMigrationBatch(second.db, request, 0, duplicate)).changed).toBe(
+      false,
+    );
     expect(callback).toHaveBeenCalledTimes(1);
     expect(duplicate).not.toHaveBeenCalled();
     await expect(second.db.run(sql`UPDATE scope SET name='Unstamped'`)).rejects.toThrow();

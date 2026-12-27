@@ -21,7 +21,8 @@ import {
   inspectLocalRecoveryCheckpoint,
 } from "../../../../core/src/actions/local-recovery-store.js";
 import { validateLocalRecoverySnapshot } from "../../../../core/src/actions/local-recovery-validation.js";
-import { installCapturePrototype, capturedTables } from "../../test-utils/action-capture.js";
+import { capturedTables } from "../../test-utils/action-tables.js";
+import { createCapturedWorkspace } from "../../test-utils/captured-workspace.js";
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
 });
@@ -179,10 +180,13 @@ it("preserves catalog records and exact timestamps through shared restoration an
   const before = await db.values(
     sql`SELECT descriptor,CAST(created_at AS TEXT) FROM local_recovery_checkpoint`,
   );
-  const capture = await installCapturePrototype(db);
+  const capture = await createCapturedWorkspace(db);
+  await capture.restore(
+    async () => (await createTestDB()) as unknown as Parameters<typeof createCapturedWorkspace>[0],
+    [],
+  );
   expect(capturedTables).toHaveLength(12);
   expect(capturedTables.some((table) => table.name === "local_recovery_checkpoint")).toBe(false);
-  await capture.restore(database, []);
   expect(
     await db.values(sql`SELECT descriptor,CAST(created_at AS TEXT) FROM local_recovery_checkpoint`),
   ).toEqual(before);

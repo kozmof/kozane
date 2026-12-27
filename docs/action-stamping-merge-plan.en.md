@@ -49,6 +49,7 @@ Change log:
 - 2026-12-27 Recorded the user-confirmed full CI pass after `be6988f8`, covering CL-01 through CL-03. CL-09 remains open for final cleanup verification
 - 2026-12-27 Selected persistent production recording for CL-04. Add migration 0049 and append its corpus cohort while preserving all existing migrations and cohorts. Prototype removal follows production parity checks
 - 2026-12-27 Implemented persistent production recording in migration 0049 with guarded transaction buffers and no per-action schema DDL. Focused native and WASM checks, packed schema-48 enrollment upgrade and the appended schema-49 boundary corpus passed. Browser runtime verification remains pending because the local listener was denied. CL-04 remains open for prototype-dependent tests
+- 2026-12-27 Completed CL-04 implementation and focused verification. Removed all three prototype helpers and migrated their remaining consumers to production initialization, canonical capture and workspace recovery. Source, Node WASM, native image and restart checks, acknowledged crash boundaries and packed corpus checks passed. Fixed gate inventories remain unchanged. CL-05 through CL-09 remain open
 
 ## 1. Assumptions
 
@@ -80,8 +81,8 @@ The flow is "complete phases 1–5 → PR → sync". A task closes when its prod
 
 Total: 27 done, 2 open (PR-02, PR-03).
 
-Cleanup status: CL-01 through CL-03 implementation and focused checks are
-complete. CL-04 through CL-09 remain open. The legacy JSON helper, public
+Cleanup status: CL-01 through CL-04 implementation and focused checks are
+complete. CL-05 through CL-09 remain open. The legacy JSON helper, public
 `composeWrite` alias, unused image deletion wrapper and standalone repair
 runners are removed. Shared service and record transaction writers are internal.
 Read-only stacking and local attachment transaction helpers remain public.
@@ -239,7 +240,7 @@ Guards are now mandatory, so remove these before opening the PR, following the p
 - Opt-in branches: optional arguments such as `recording?` in the HTTP and CLI wrappers, and paths that do not record. Keep the explicit `@kozane/core/actions` boundary published for portable embeddings that supply their own capture and recovery host (`docs/action-execution-scopes.md`)
 - Write entry points that bypass actions. CL-03 removes `composeWrite`, replaces image maintenance uses with explicit local transactions and removes the unused image deletion wrapper. All shared service and record transaction writers are internal. Read-only stacking and local attachment transaction helpers remain public
 - Record removal of published exports as an `@kozane/core` breaking change in release notes. Existing exports include `records.cardUpdate.updateCardInTx` through `@kozane/core/database`. List each removed export and document how callers migrate to the supported action boundary while preserving caller-owned transaction needs.
-- Test-only prototypes: `test-utils/action-capture.ts`, `action-epochs.ts` and `action-initialization.ts` (after moving the 108 test files that use them to the production implementation)
+- Test-only prototypes: `test-utils/action-capture.ts`, `action-epochs.ts` and `action-initialization.ts`. The original inventory counted 108 direct and indirect test consumers; CL-02 and CL-04 migrate them to production protocols before removing the helpers
 - Merge duplicate implementations:
   - JSON import: the production path became captured in P3-02. The legacy application local replacement helper was removed in the final CL-02 batch. Conversion-only fixture setup remains under `test-utils`
   - Inventory repair: standalone Node runner removed. Keep the enrolled CLI path and public captured action dispatch
@@ -332,7 +333,7 @@ These costs matter when applied to every write all the time, so this approach is
 - How to include them in migrations:
   - Migrations are not squashed, so the persistent guards stay in 0047.
   - Migration 0049 updates current enrollment admission and restore guards without editing migrations 0020 through 0048. Append a schema-49 corpus cohort while preserving existing producer bytes.
-- Per-root temporary schema creation and dropping have been removed from `createActionHistoryCaptureHooks`. Migrating the remaining prototype-dependent tests and removing `test-utils/action-capture.ts` remains part of CL-04.
+- Per-root temporary schema creation and dropping have been removed from `createActionHistoryCaptureHooks`. CL-04 also removes all three prototype helpers after migrating their remaining consumers to canonical history and production workspace recovery.
 
 ## 9. Pre-PR cleanup plan
 
@@ -353,7 +354,7 @@ Use the [cleanup checklist](action-stamping-cleanup-tasks.md) to record completi
 | CL-01 | Remove compatibility for old clients (combined rename `PATCH`, directory movement in `renameTaskspace`, legacy combined rename journal and recovery, `managed-taskspace-rename-action.ts`, V1 local-only taskspace lifecycle, small compatibility behaviors, HTTP error compatibility mappings) | 3.2      |
 | CL-02 | Remove opt-in branches from managed hosts (optional arguments such as `recording?`). Keep the explicit boundary for portable embeddings                                                                                                                                                         | 5        |
 | CL-03 | Clean up write entry points that bypass actions (`composeWrite`, exported `*InTx` functions) and merge duplicate implementations (legacy local replacement helper, standalone inventory repair runner). Record published core API removals as breaking changes and provide migration guidance   | 5        |
-| CL-04 | Remove test-only prototypes (`test-utils/action-capture.ts`, `action-epochs.ts`, `action-initialization.ts`). Move the 108 test files that use them to the production implementation                                                                                                            | 5        |
+| CL-04 | Remove test-only prototypes (`test-utils/action-capture.ts`, `action-epochs.ts`, `action-initialization.ts`). Migrate all direct and indirect consumers to production protocols; the original inventory counted 108 files                                                                       | 5        |
 | CL-05 | Merge contract versions V1–V8 into one, restarting as version 1. Also rename public APIs whose names include a version (such as `createServiceActionRegistryV3` and `composeActionsV3` in `@kozane/core/actions`)                                                                               | 3.1      |
 | CL-06 | Keep migrations 0020–0048 (no squash). Remove intermediate-schema support code (schema lists, schema 44/47 epoch handling in startup and maintenance, intermediate epoch upgrade tests)                                                                                                         | 3.3      |
 | CL-07 | Stop reading unreleased JSON export formats 10–25 (keep 7–9 and the current 26). Keep the compatibility corpus as is                                                                                                                                                                            | 3.4, 3.5 |
@@ -378,7 +379,7 @@ under CL-09 before closing the task.
 ### 9.4 Risks and notes
 
 - This makes large changes after CI passed through phase 5, so opening the PR will take longer.
-- CL-04 (removing prototypes) involves moving 108 test files and is the largest piece of work.
+- CL-04's original inventory counted 108 direct and indirect consumers. Migrations span CL-02 and CL-04; the final import audit must find no remaining consumers of the removed helpers.
 - Local databases enrolled at an intermediate schema with branch builds during development may stop opening after the intermediate-epoch code is removed. Recreate them.
 - `@kozane/client` gets a breaking change (CL-01). Removing published core APIs also breaks `@kozane/core` callers (CL-03). Cover both packages in release notes and provide migration guidance for the removed core exports.
 

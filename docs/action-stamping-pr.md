@@ -44,13 +44,16 @@ cleanup. Worker crashes remain failures with diagnostic artifacts.
 The checkpoint review traced the shipping constructors, service admission,
 composition dispatch, trusted maintenance and filesystem boundaries against these
 inventories. It found no remaining opt-in capture dependency in the normal managed
-write path. Prototype fixtures and low-level unenrolled adapters retain their
-explicit roles. Active guides have been reconciled with that distinction.
+write path. Former prototype consumers now use production initialization,
+canonical capture and workspace recovery. Low-level unenrolled adapters retain
+their explicit embedding role. The prototype design notes are archived; the
+fixed adapter gate paths remain current.
 
 ## Validation
 
-The user confirmed all CI checks passed after `6aaf17f5` in 35m 48s. This
-checkpoint covers CL-01, CL-02, the CI fixes and the selected performance changes.
+The latest user-confirmed full CI pass follows `be6988f8` and covers CL-01
+through CL-03. No elapsed time was provided. The earlier `6aaf17f5` checkpoint
+passed in 35m 48s and covers CL-01, CL-02, the CI fixes and selected performance changes.
 The earlier phase 1–5 CI pass followed `d4e3dcff`. The
 [workflow](../.github/workflows/ci.yml) requires package checks and production
 audit, source coverage and merge checks on both Node matrix entries, Node WASM,
@@ -60,8 +63,12 @@ types, lint and formatting. See the [verification guide](verification.md) for
 commands and artifact checks.
 
 Earlier PR preparation passed all 44 contract, production routing and filesystem
-audit checks locally. The latest reported CI pass applies to `6aaf17f5`.
-CL-03 through CL-08 remain open, and CL-09 requires final verification after that
+audit checks locally. CL-04 adds migration 0049 for persistent production capture
+and moves the remaining prototype fixtures to production protocols. The
+[cleanup evidence](action-stamping-cleanup-tasks.md) records focused adapter,
+restoration, image and interruption checks separately from full CI.
+CL-01 through CL-04 implementation and focused verification are complete.
+CL-05 through CL-08 remain open, and CL-09 requires final verification after that
 cleanup. The 15-minute CI target remains unmet. Per-job and queue timings from
 several complete runs are still needed for further performance work.
 

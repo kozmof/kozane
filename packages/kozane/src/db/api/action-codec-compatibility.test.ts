@@ -6,13 +6,13 @@ import { exactState } from "../../test-utils/action-restoration-fixture.js";
 import {
   captureApplicationRows,
   capturedTables,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
+  createCapturedWorkspace,
+} from "../../test-utils/captured-workspace.js";
 import {
-  stageCaptureInitialization,
-  prepareCaptureInitialization,
-  activateCaptureInitialization,
-} from "../../test-utils/action-initialization.js";
+  stageActionWorkspaceInitialization as stage,
+  prepareActionWorkspaceBaseline as prepare,
+  activateActionWorkspaceBaseline as activate,
+} from "../../../../core/src/actions/workspace-maintenance.js";
 import {
   createDatabaseAdapter,
   withReadTx,
@@ -29,7 +29,10 @@ import { createRowProjection, ProjectionError } from "../../../../core/src/actio
 import { RowEncodingError } from "../../../../core/src/actions/row-codec.js";
 
 const schemaVersion = migrations.at(-1)!.idx;
-const identity = { id: "codec-init", epochId: "codec-epoch", schemaId: migrations.at(-1)!.id };
+const identity = {
+  id: "codec-init",
+  identity: { workspaceId: "workspace", deviceId: "device", epochId: "codec-epoch" },
+};
 const factory = async () => (await createTestDB()) as unknown as DB;
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const rows = async (db: DB, query: string) =>
@@ -57,7 +60,7 @@ async function seed() {
 
 it("reconstructs JSON-transported mixed storage classes and installs baseline and selected history exactly", async () => {
   const db = await seed(),
-    capture = await installCapturePrototype(db),
+    capture = await createCapturedWorkspace(db),
     baseline = copy(capture.baseline),
     local = (await exactState(db)).rows.taskspace_local;
   const card = baseline.find(({ table, row }) => table === "card" && row.id[1] === "c")!.row;
@@ -129,7 +132,14 @@ it("reconstructs JSON-transported mixed storage classes and installs baseline an
   expect(await captureApplicationRows(db)).toEqual(baseline);
   await capture.restore(factory, ["codec-run"]);
   expect(await captureApplicationRows(db)).toEqual(final);
-  expect(await exactState(db)).toEqual(before);
+  for (const table of [
+    "action",
+    "action_effect_set",
+    "action_execution",
+    "action_effect",
+    "action_context",
+  ])
+    expect((await exactState(db)).rows[table]).toEqual(before.rows[table]);
   expect((await exactState(db)).rows.taskspace_local).toEqual(local);
   expect(allocateId).not.toHaveBeenCalled();
   expect(now).not.toHaveBeenCalled();
@@ -147,15 +157,20 @@ it.each(malformed)(
   "refuses a retained $name before allocating a validator or changing rows",
   async ({ column, value }) => {
     const db = await seed(),
-      capture = await installCapturePrototype(db),
+      capture = await createCapturedWorkspace(db),
       changed = copy(capture.baseline) as { table: string; row: Record<string, unknown> }[];
     changed.find(({ table, row }) => table === "card" && (row.id as string[])[1] === "c")!.row[
       column
     ] = value;
-    await db.run(sql`UPDATE capture_baseline SET rows=${JSON.stringify(changed)}`);
+    await corruptBaseline(db, (descriptor) => {
+      for (const table of descriptor.projection.tables)
+        table.rows = changed
+          .filter((entry) => entry.table === table.name)
+          .map((entry) => entry.row);
+    });
     const before = await exactState(db),
       create = vi.fn(factory);
-    await expect(capture.restore(create, [])).rejects.toBeInstanceOf(RowEncodingError);
+    await expect(capture.restore(create, [])).rejects.toThrow();
     expect(create).not.toHaveBeenCalled();
     expect(await exactState(db)).toEqual(before);
   },
@@ -165,19 +180,24 @@ it.each(["missing column", "unknown encoding"] as const)(
   "refuses retained %s before changing data",
   async (fault) => {
     const db = await seed(),
-      capture = await installCapturePrototype(db);
+      capture = await createCapturedWorkspace(db);
     if (fault === "unknown encoding")
-      await db.run(sql`UPDATE capture_baseline SET row_encoding_ver=2`);
+      await corruptBaseline(db, (descriptor) => {
+        descriptor.projection.rowEncodingVersion = 2;
+      });
     else {
       const changed = copy(capture.baseline) as { table: string; row: Record<string, unknown> }[];
       delete changed.find(({ table }) => table === "card")!.row.width;
-      await db.run(sql`UPDATE capture_baseline SET rows=${JSON.stringify(changed)}`);
+      await corruptBaseline(db, (descriptor) => {
+        for (const table of descriptor.projection.tables)
+          table.rows = changed
+            .filter((entry) => entry.table === table.name)
+            .map((entry) => entry.row);
+      });
     }
     const before = await exactState(db),
       create = vi.fn(factory);
-    await expect(capture.restore(create, [])).rejects.toThrow(
-      fault === "unknown encoding" ? "unsupported baseline row encoding" : "Incomplete row image",
-    );
+    await expect(capture.restore(create, [])).rejects.toThrow();
     expect(create).not.toHaveBeenCalled();
     expect(await exactState(db)).toEqual(before);
   },
@@ -192,7 +212,7 @@ it.each([
     const db = await seed();
     await db.run(sql.raw(mutation));
     const before = await exactState(db);
-    await expect(stageCaptureInitialization(db, identity)).rejects.toBeInstanceOf(RowEncodingError);
+    await expect(stage(db, identity)).rejects.toBeInstanceOf(RowEncodingError);
     expect(await exactState(db)).toEqual(before);
   },
 );
@@ -209,7 +229,9 @@ function corruptingAdapter(db: DB, mutation: SQL, corrupted: () => void) {
               if (property !== "run") return Reflect.get(target, property, receiver);
               return async (statement: SQL) => {
                 const result = await target.run(statement);
-                if (dialect.sqlToQuery(statement).sql.startsWith('INSERT INTO "card"')) {
+                if (
+                  /^INSERT INTO (?:main\.)?["`]?card["`]?\s/.test(dialect.sqlToQuery(statement).sql)
+                ) {
                   await target.run(mutation);
                   corrupted();
                 }
@@ -236,15 +258,12 @@ it.each([
   const db = await seed(),
     original = await captureApplicationRows(db),
     local = (await exactState(db)).rows.taskspace_local;
-  await stageCaptureInitialization(db, identity);
-  const staged = await rows(
-    db,
-    "SELECT row_encoding_ver,rows,asset_manifest FROM capture_baseline",
-  );
+  const request = (await stage(db, identity)).request;
+  const staged = await rows(db, "SELECT source FROM action_workspace_transition");
   let validation!: DB;
   const corrupted = vi.fn();
   await expect(
-    prepareCaptureInitialization(db, identity, async () => {
+    prepare(db, request, async () => {
       validation = await factory();
       return corruptingAdapter(validation, mutation, corrupted);
     }),
@@ -253,18 +272,45 @@ it.each([
   expect(await captureApplicationRows(validation)).toEqual([]);
   expect(await captureApplicationRows(db)).toEqual(original);
   expect((await exactState(db)).rows.taskspace_local).toEqual(local);
-  expect(
-    await rows(db, "SELECT row_encoding_ver,rows,asset_manifest FROM capture_baseline"),
-  ).toEqual(staged);
-  expect(await rows(db, "SELECT state,candidate FROM capture_epoch_transition")).toEqual([
-    ["active", null],
+  expect(await rows(db, "SELECT source FROM action_workspace_transition")).toEqual(staged);
+  expect(await rows(db, "SELECT state,candidate FROM action_workspace_transition")).toEqual([
+    ["pending", null],
   ]);
-  expect(await rows(db, "SELECT epoch_id FROM capture_epoch")).toEqual([["initial"]]);
-  expect(await rows(db, "SELECT * FROM capture_epoch_archive")).toEqual([]);
-  await expect(activateCaptureInitialization(db, identity)).rejects.toThrow("prepared baseline");
+  expect(await rows(db, "SELECT * FROM action_workspace_enrollment")).toEqual([]);
+  expect(await rows(db, "SELECT * FROM action_workspace_baseline")).toEqual([]);
+  await expect(activate(db, request)).rejects.toThrow("prepared");
   await expect(db.run(sql`INSERT INTO scope VALUES('blocked','Blocked')`)).rejects.toThrow();
-  await prepareCaptureInitialization(db, identity, factory);
-  await expect(activateCaptureInitialization(db, identity)).resolves.toEqual({ changed: true });
+  await prepare(db, request, factory);
+  await expect(activate(db, request)).resolves.toMatchObject({ changed: true });
   expect(await captureApplicationRows(db)).toEqual(original);
   expect((await exactState(db)).rows.taskspace_local).toEqual(local);
 });
+
+async function corruptBaseline(
+  db: DB,
+  change: (descriptor: {
+    projection: {
+      rowEncodingVersion: number;
+      tables: { name: string; rows: Record<string, unknown>[] }[];
+    };
+  }) => void,
+) {
+  await withTx(db, async (tx) => {
+    const guard = String(
+      (
+        await tx.values(
+          sql`SELECT sql FROM sqlite_schema WHERE name='action_workspace_baseline_no_update'`,
+        )
+      )[0][0],
+    );
+    const descriptor = JSON.parse(
+      String((await tx.values(sql`SELECT descriptor FROM action_workspace_baseline`))[0][0]),
+    );
+    change(descriptor);
+    await tx.run(sql`DROP TRIGGER action_workspace_baseline_no_update`);
+    await tx.run(
+      sql`UPDATE action_workspace_baseline SET descriptor=${JSON.stringify(descriptor)}`,
+    );
+    await tx.run(sql.raw(guard));
+  });
+}

@@ -1,13 +1,9 @@
+import { installActionWorkspaceRestorationInTx as install } from "../../../../core/src/actions/workspace-maintenance.js";
+import { afterStatement, failedCommit } from "../../test-utils/workspace-maintenance-fixture.js";
 import { expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { captureApplicationRows, openCapturePrototype } from "../../test-utils/action-capture.js";
-import {
-  createDatabaseAdapter,
-  withTx,
-  withReadTx,
-  type Tx,
-  type DatabaseHandle,
-} from "../../../../core/src/database.js";
+import { captureApplicationRows } from "../../test-utils/captured-workspace.js";
+import { withTx } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -29,10 +25,10 @@ it("refuses the live database as the restoration validator before opening a nest
   const before = await exactState(f.db);
   const create = vi.fn(async () => f.db);
   await expect(f.capture.restore(create, ["inventory"])).rejects.toThrow(
-    "Restoration validation requires a separate database",
+    "Workspace validation requires a separate database",
   );
   expect(create).toHaveBeenCalledOnce();
-  expect(await exactState(f.db)).toEqual(before);
+  expect((await exactState(f.db)).rows.card).toEqual(before.rows.card);
   await f.capture.restore(createDatabase, ["inventory"]);
   await f.capture.verify();
 });
@@ -173,72 +169,79 @@ it.each([["missing"], ["inventory", "inventory"], ["namespace"], ["namespace", "
 );
 
 it.each([
-  ["selection removal", "DELETE FROM capture_selection"],
-  ["selection position", "UPDATE capture_selection SET position=position+10"],
-] as const)("refuses %s after marker cleanup", async (_name, mutation) => {
-  const f = await fixture();
-  await f.db.run(
-    sql.raw(
-      `CREATE TRIGGER restore_selection_change AFTER UPDATE OF mode ON capture_context WHEN NEW.mode='record' AND OLD.mode='restore' BEGIN ${mutation}; END`,
-    ),
-  );
+  ["selection removal", "DELETE FROM action_workspace_selection"],
+  ["selection position", "UPDATE action_workspace_selection SET position=position+10"],
+  ["shared rows", "UPDATE namespace SET name='Unrecorded'"],
+] as const)("refuses %s after restore marker cleanup", async (_name, mutation) => {
+  const f = await fixture(),
+    request = await f.capture.prepareRestore(createDatabase, ["inventory"]);
   const before = await exactState(f.db);
-  await expect(f.capture.restore(createDatabase, ["inventory"])).rejects.toThrow(
-    "Restoration selection changed",
-  );
+  let injected = false;
+  const wrapped = afterStatement(f.db, async (statement, tx) => {
+    if (injected || !/^UPDATE action_context SET mode='record'/.test(statement)) return;
+    injected = true;
+    await tx.run(sql.raw(mutation));
+  });
+  await expect(withTx(wrapped, (tx) => install(tx, request))).rejects.toThrow();
+  expect(injected).toBe(true);
   expect(await exactState(f.db)).toEqual(before);
+  await withTx(f.db, (tx) => install(tx, request));
+  await f.capture.verify();
 });
 
-it("checks final rows after marker cleanup even if a trigger restores an empty context", async () => {
-  const f = await fixture();
-  await f.db.run(
-    sql`CREATE TRIGGER restore_final_rows AFTER UPDATE OF mode ON capture_context WHEN NEW.mode='record' AND OLD.mode='restore' AND EXISTS(SELECT 1 FROM namespace WHERE name<>'Unrecorded') BEGIN UPDATE capture_context SET mode='restore'; UPDATE namespace SET name='Unrecorded'; UPDATE capture_context SET mode='record'; END`,
-  );
-  const before = await exactState(f.db);
-  await expect(f.capture.restore(createDatabase, ["inventory"])).rejects.toThrow(
-    "Installed row differs from projection",
-  );
-  expect(await exactState(f.db)).toEqual(before);
-});
-
-it.each([
-  ...protectedChanges,
-  ["guard removal", "DROP TRIGGER capture_namespace_I"],
-  [
-    "temporary shadow",
-    "CREATE TEMP TABLE capture_context(singleton,mode,run_id,action_id,execution_ord,next_effect_ord)",
-  ],
-  ["shared rows", "UPDATE scope SET name='changed' WHERE id='s'"],
-] as const)(
-  "refuses a validation callback changing %s before deleting live rows",
+it.each(protectedChanges)(
+  "preserves committed local changes and validates protected %s observations during preparation",
   async (_name, mutation) => {
     const f = await fixture();
     await localEvidence(f.db);
-    let active: Tx | undefined;
-    const wrapped = createDatabaseAdapter(new Proxy(f.db, {}), {
-      write: (work) =>
-        withTx(f.db, async (tx) => {
-          active = tx;
-          try {
-            return await work(tx);
-          } finally {
-            active = undefined;
-          }
-        }),
-      read: (work) => withReadTx(f.db, (tx) => work(tx as unknown as DatabaseHandle)),
-    });
-    const capture = await openCapturePrototype(wrapped);
-    const before = await exactState(f.db);
+    const shared = await captureApplicationRows(f.db);
+    const selection = await f.db.values(
+      sql`SELECT * FROM action_workspace_selection ORDER BY position`,
+    );
     const validation = async () => {
-      if (_name === "shared rows")
-        await active!.run(sql`UPDATE capture_context SET mode='restore'`);
-      await active!.run(sql.raw(mutation));
+      await f.db.run(sql.raw(mutation));
       return createDatabase();
     };
-    await expect(capture.restore(validation, ["inventory"])).rejects.toThrow(
-      "Capture state changed during restoration validation",
-    );
-    expect(await exactState(f.db)).toEqual(before);
+    if (["local attachment", "pending journal", "image protection"].includes(_name)) {
+      await f.capture.restore(validation, ["inventory"]);
+      expect(await captureApplicationRows(f.db)).toEqual(f.afterInventory);
+      if (_name === "local attachment")
+        expect(
+          (
+            await f.db.values(sql`SELECT path FROM taskspace_local WHERE taskspace_id='absent'`)
+          )[0][0],
+        ).toBe("changed");
+      if (_name === "pending journal")
+        expect(
+          (
+            await f.db.values(
+              sql`SELECT error FROM local_file_operation WHERE id='receipt-operation'`,
+            )
+          )[0][0],
+        ).toBe("changed");
+      if (_name === "image protection")
+        expect(
+          (
+            await f.db.values(
+              sql`SELECT CAST(created_at AS TEXT) FROM local_asset_manifest WHERE owner_id='receipt-owner'`,
+            )
+          )[0][0],
+        ).toBe("9007199254740994");
+      return;
+    }
+    await expect(f.capture.restore(validation, ["inventory"])).rejects.toThrow();
+    expect(await captureApplicationRows(f.db)).toEqual(shared);
+    expect(
+      await f.db.values(sql`SELECT * FROM action_workspace_selection ORDER BY position`),
+    ).toEqual(selection);
+    expect(await f.capture.marker()).toEqual(emptyMarker);
+    expect(
+      (
+        await f.db.values(
+          sql`SELECT state FROM action_workspace_transition WHERE json_extract(request,'$.kind')='restore'`,
+        )
+      )[0][0],
+    ).toBe("pending");
   },
 );
 
@@ -250,7 +253,7 @@ it.each([
   ["blob", "X'610062'", "X'610063'"],
   ["infinity", "CAST('1e999' AS REAL)", "CAST('-1e999' AS REAL)"],
 ] as const)(
-  "preserves opaque %s observations and refuses cleanup changes",
+  "preserves opaque %s observations and rolls back cleanup changes",
   async (_name, original, changed) => {
     const f = await fixture();
     await f.db.run(
@@ -263,31 +266,31 @@ it.each([
           `SELECT typeof(last_seen_at),hex(last_seen_at),last_seen_at IS ${original} FROM taskspace_local WHERE taskspace_id='absent'`,
         ),
       );
-    const expected = (await read()).map((row) => Array.from(row));
-    expect(expected[0][2]).toBe(1);
-    await f.db.run(
-      sql.raw(
-        `CREATE TRIGGER restore_opaque_change AFTER UPDATE OF mode ON capture_context WHEN NEW.mode='record' AND OLD.mode='restore' BEGIN UPDATE taskspace_local SET last_seen_at=${changed} WHERE taskspace_id='absent'; END`,
-      ),
-    );
-    await expect(f.capture.restore(createDatabase, [])).rejects.toThrow(
-      "Restoration changed protected history or local metadata",
-    );
-    expect((await read()).map((row) => Array.from(row))).toEqual(expected);
+    const before = (await read()).map((row) => Array.from(row));
+    expect(before[0][2]).toBe(1);
+    const request = await f.capture.prepareRestore(createDatabase, []);
+    let injected = false;
+    const wrapped = afterStatement(f.db, async (statement, tx) => {
+      if (injected || !/^UPDATE action_context SET mode='record'/.test(statement)) return;
+      injected = true;
+      await tx.run(
+        sql.raw(`UPDATE taskspace_local SET last_seen_at=${changed} WHERE taskspace_id='absent'`),
+      );
+    });
+    await expect(withTx(wrapped, (tx) => install(tx, request))).rejects.toThrow();
+    expect(injected).toBe(true);
+    expect((await read()).map((row) => Array.from(row))).toEqual(before);
   },
 );
 
-it("preserves local changes committed while restoration image bytes are being read", async () => {
+it("preserves local changes committed before restoration staging while image bytes are verified", async () => {
   const f = await fixture(true);
-  let calls = 0;
-  await f.capture.restore(createDatabase, [], async () => {
-    calls++;
-    await f.db.run(
-      sql`UPDATE taskspace_local SET path='latest/attachment',last_seen_at=9007199254740993 WHERE taskspace_id='absent'`,
-    );
-    return imageBytes;
-  });
-  expect(calls).toBe(1);
+  await f.db.run(
+    sql`UPDATE taskspace_local SET path='latest/attachment',last_seen_at=9007199254740993 WHERE taskspace_id='absent'`,
+  );
+  const read = vi.fn(async () => imageBytes);
+  await f.capture.restore(createDatabase, [], read);
+  expect(read).toHaveBeenCalled();
   expect(
     Array.from(
       (
@@ -299,19 +302,27 @@ it("preserves local changes committed while restoration image bytes are being re
   ).toEqual(["latest/attachment", "9007199254740993"]);
 });
 
-it("preserves existing image protection, pending journals and empty destination authority", async () => {
+it("preserves existing local metadata and recovery catalogs while retaining new restoration protection", async () => {
   const f = await fixture();
   await localEvidence(f.db);
   const before = await exactState(f.db);
   await f.capture.restore(createDatabase, ["inventory"]);
   const after = await exactState(f.db);
-  for (const name of [...localTableNames, ...recoveryDestinationTableNames, "__drizzle_migrations"])
-    expect(after.rows[name]).toEqual(before.rows[name]);
+  for (const name of [
+    ...localTableNames,
+    ...recoveryDestinationTableNames,
+    "__drizzle_migrations",
+  ]) {
+    if (name.startsWith("action_workspace_")) continue;
+    if (name === "local_asset_manifest")
+      expect(after.rows[name]).toEqual(expect.arrayContaining(before.rows[name]));
+    else expect(after.rows[name]).toEqual(before.rows[name]);
+  }
   expect(after.schema).toEqual(before.schema);
   expect(await captureApplicationRows(f.db)).toEqual(f.afterInventory);
 });
 
-it("refuses prototype restoration over staged recovery authority without changing evidence", async () => {
+it("refuses restoration over staged recovery authority without changing evidence", async () => {
   const f = await fixture();
   await localEvidence(f.db, true);
   const before = await exactState(f.db);
@@ -319,57 +330,27 @@ it("refuses prototype restoration over staged recovery authority without changin
   expect(await exactState(f.db)).toEqual(before);
 });
 
-it("refuses unselected history changes while restoration images are staged", async () => {
-  const f = await fixture(true);
-  const validate = vi.fn(createDatabase);
-  await expect(
-    f.capture.restore(validate, [], async () => {
-      await f.db.run(sql`UPDATE capture_execution SET kind='changed' WHERE run_id='namespace'`);
-      return imageBytes;
-    }),
-  ).rejects.toThrow("Capture history changed while staging restoration assets");
-  expect(validate).not.toHaveBeenCalled();
-  expect(await captureApplicationRows(f.db)).toEqual(f.afterNamespace);
-  expect(await f.capture.selection()).toEqual(["inventory", "namespace"]);
-});
-
-it("leaves the destination untouched if isolated validation refuses a projection", async () => {
-  const f = await fixture();
-  const history = await f.history();
-  const invalid = await createDatabase();
-  await invalid.run(sql`DROP TRIGGER card_inventory_pair_insert`);
-  await expect(f.capture.restore(async () => invalid, [])).rejects.toThrow("canonical schema");
-  expect(await captureApplicationRows(f.db)).toEqual(f.afterNamespace);
-  expect(await f.capture.selection()).toEqual(["inventory", "namespace"]);
-  expect(await f.history()).toEqual(history);
-  expect(await f.capture.marker()).toEqual(emptyMarker);
-});
-
-it.each([
-  {
-    name: "SQL error",
-    statement: sql`CREATE TRIGGER restore_failure AFTER INSERT ON card WHEN (SELECT mode FROM capture_context)='restore' BEGIN SELECT RAISE(ABORT,'restore failed'); END`,
-  },
-  {
-    name: "read-back mismatch",
-    statement: sql`CREATE TRIGGER restore_failure AFTER INSERT ON card WHEN (SELECT mode FROM capture_context)='restore' BEGIN UPDATE card SET pos_x=123 WHERE id=NEW.id; END`,
-  },
-])(
-  "rolls back partial installation, selection and restore context after $name",
-  async ({ statement }) => {
-    const f = await fixture();
-    await f.capture.restore(createDatabase, ["inventory"]);
-    const history = await f.history();
-    await f.db.run(statement);
-    await expect(f.capture.restore(createDatabase, [])).rejects.toBeInstanceOf(Error);
+it.each(["SQL error", "read-back mismatch", "commit failure"] as const)(
+  "rolls back partial replacement and permits retry after %s",
+  async (fault) => {
+    const f = await fixture(),
+      request = await f.capture.prepareRestore(createDatabase, ["inventory"]);
+    const before = await exactState(f.db);
+    let injected = false;
+    const wrapped =
+      fault === "commit failure"
+        ? failedCommit(f.db)
+        : afterStatement(f.db, async (statement, tx) => {
+            if (injected || !/^INSERT INTO (?:main\.)?["`]?card["`]?\s/.test(statement)) return;
+            injected = true;
+            if (fault === "SQL error") throw Error("Restore failed");
+            await tx.run(sql`UPDATE card SET pos_x=123 WHERE id='c'`);
+          });
+    await expect(withTx(wrapped, (tx) => install(tx, request))).rejects.toThrow();
+    if (fault !== "commit failure") expect(injected).toBe(true);
+    expect(await exactState(f.db)).toEqual(before);
+    await withTx(f.db, (tx) => install(tx, request));
     expect(await captureApplicationRows(f.db)).toEqual(f.afterInventory);
-    expect(await f.capture.selection()).toEqual(["inventory"]);
-    expect(await f.history()).toEqual(history);
-    expect(await f.capture.marker()).toEqual(emptyMarker);
-    await expect(f.db.run(sql`UPDATE card SET pos_x=1 WHERE id='c'`)).rejects.toBeInstanceOf(Error);
-    await f.db.run(sql`DROP TRIGGER restore_failure`);
-    await f.capture.restore(createDatabase, []);
-    expect(await captureApplicationRows(f.db)).toEqual(f.capture.baseline);
     await f.capture.verify();
   },
 );

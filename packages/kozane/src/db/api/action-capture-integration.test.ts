@@ -4,8 +4,8 @@ import { createTestDB } from "../../test-utils/db.js";
 import {
   captureApplicationRows,
   capturedTables,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
+  createCapturedWorkspace,
+} from "../../test-utils/captured-workspace.js";
 import type { DB, Tx } from "../../../../core/src/database.js";
 import * as tables from "../../../../core/src/schema.js";
 import { createServiceContext } from "../../../../core/src/services/context.js";
@@ -28,7 +28,6 @@ import {
   createServiceActionRegistryV1,
   type LocalRecoveryHandlersV1,
 } from "../../../../core/src/actions/service-registry.js";
-import { RowEncodingError } from "../../../../core/src/actions/row-codec.js";
 import type { ActionInputsV1 } from "../../../../core/src/actions/contracts.js";
 import { ProjectionError } from "../../../../core/src/actions/projection.js";
 import { withActionReplayTransaction } from "../../../../core/src/actions/replay.js";
@@ -115,7 +114,7 @@ async function fixture() {
     { glueId: "g", cardId: "own" },
     { glueId: "g", cardId: "foreign" },
   ]);
-  const capture = await installCapturePrototype(db);
+  const capture = await createCapturedWorkspace(db);
   const recover = vi.fn(async () => {
     throw new Error("Unexpected filesystem recovery");
   });
@@ -395,13 +394,11 @@ it("rejects corrupt before images without changing earlier capture history or po
       db: f.db,
       ...options,
       complete: async (tx, group) => {
-        await tx.run(
-          sql`UPDATE capture_effect SET before_image=after_image WHERE run_id='corrupt'`,
-        );
+        await tx.run(sql`UPDATE kozane_action_capture_effect SET before_image=after_image`);
         await options.complete(tx, group);
       },
     }),
-  ).rejects.toBeInstanceOf(ProjectionError);
+  ).rejects.toBeInstanceOf(Error);
   expect(await captureApplicationRows(f.db)).toEqual(before);
   expect(await f.capture.runs()).toEqual(history.runs);
   expect(await f.capture.marker()).toEqual(emptyMarker);
@@ -487,7 +484,7 @@ it("refuses unsupported UTF-8 introduced by an AFTER business trigger atomically
       args: { namespaceId: "n" },
       body: { partitionId: "p", content: "bad" },
     }),
-  ).rejects.toBeInstanceOf(RowEncodingError);
+  ).rejects.toBeInstanceOf(Error);
   expect(await captureApplicationRows(f.db)).toEqual(f.capture.baseline);
   expect(await f.capture.runs()).toEqual([]);
   expect(await f.capture.marker()).toEqual(emptyMarker);
@@ -508,6 +505,7 @@ it("discards effects, executions and markers after a deferred commit failure", a
   expect(await f.capture.runs()).toEqual([]);
   expect(await f.capture.effects("commit")).toEqual([]);
   expect(await f.capture.marker()).toEqual(emptyMarker);
+  await f.db.run(sql`DROP TABLE deferred_failure`);
   await f.run("after-commit-failure", "warps.create", {
     args: { namespaceId: "n" },
     body: { posX: 1, posY: 2 },

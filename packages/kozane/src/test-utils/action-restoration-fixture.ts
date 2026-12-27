@@ -3,7 +3,7 @@ import { vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 // Keep the adapter gate's fixture substitution explicit for Node WASM and browsers.
 import { createTestDB } from "../test-utils/db.js";
-import { captureApplicationRows, installCapturePrototype } from "./action-capture.js";
+import { captureApplicationRows, createCapturedWorkspace } from "./captured-workspace.js";
 import type { DB } from "../../../core/src/database.js";
 import { captureRowSql } from "../../../core/src/actions/sql-codec.js";
 import { buildAssetManifest } from "../../../core/src/actions/asset-manifest.js";
@@ -63,7 +63,12 @@ export async function fixture(image = false) {
     .where(eq(tables.cardTable.id, "c"));
   await db.insert(tables.scopeRelTable).values({ scopeId: "s", cardId: "c" });
   const catalog = image ? await buildAssetManifest([imageName], async () => imageBytes) : undefined;
-  const capture = await installCapturePrototype(db, catalog);
+  const capture = await createCapturedWorkspace(
+    db,
+    catalog,
+    undefined,
+    image ? { readAsset: async () => imageBytes } : {},
+  );
   const recover = vi.fn(async () => {
     throw new Error("Unexpected recovery");
   });
@@ -164,9 +169,15 @@ export async function localEvidence(db: DB, includeAuthority = false) {
 }
 
 export const protectedChanges = [
-  ["unselected run", "UPDATE capture_run SET root_id='changed' WHERE id='namespace'"],
-  ["unselected execution", "UPDATE capture_execution SET kind='changed' WHERE run_id='namespace'"],
-  ["unselected effect", "UPDATE capture_effect SET action_id='changed' WHERE run_id='namespace'"],
+  ["unselected run", "UPDATE action_effect_set SET root_id='changed' WHERE id='namespace'"],
+  [
+    "unselected execution",
+    "UPDATE action_execution SET kind='changed' WHERE effect_set_id='namespace'",
+  ],
+  [
+    "unselected effect",
+    "UPDATE action_effect SET action_id='changed' WHERE effect_set_id='namespace'",
+  ],
   ["local attachment", "UPDATE taskspace_local SET path='changed' WHERE taskspace_id='absent'"],
   [
     "pending journal",
@@ -189,5 +200,5 @@ export const protectedChanges = [
     `INSERT INTO shared_only_recovery_installation VALUES(1,'${authorityDescriptor}','${JSON.stringify(authorityIdentity)}',9007199254740993)`,
   ],
   ["migration history", "UPDATE __drizzle_migrations SET hash=hash||'-changed'"],
-  ["capture sequence", "UPDATE sqlite_sequence SET seq=seq+1 WHERE name='capture_run'"],
+  ["capture sequence", "UPDATE sqlite_sequence SET seq=seq+1 WHERE name='action'"],
 ] as const;

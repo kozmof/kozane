@@ -14,7 +14,7 @@ import {
   retainedImageNames,
   type AssetManifestOwner,
 } from "./asset-manifest.js";
-import { installCapturePrototype, capturedTables } from "../../test-utils/action-capture.js";
+import { createCapturedWorkspace, capturedTables } from "../../test-utils/captured-workspace.js";
 import type { DB as CoreDB } from "../../../../core/src/database.js";
 import { withMigration } from "../../../../core/src/database.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
@@ -187,11 +187,17 @@ it("keeps pending, retained and released local owners through shared replacement
   await reserveAssetManifest(db, released, manifest);
   await releaseAssetManifest(db, released, "Transferred");
   const before = await db.select().from(localAssetManifestTable);
-  const capture = await installCapturePrototype(db as unknown as CoreDB);
+  const capture = await createCapturedWorkspace(db as unknown as CoreDB);
   expect(capturedTables).toHaveLength(12);
   expect(capturedTables.some((table) => table.name === "local_asset_manifest")).toBe(false);
   await capture.restore(async () => (await createTestDB()) as unknown as CoreDB, []);
-  expect(await db.select().from(localAssetManifestTable)).toEqual(before);
+  expect(
+    (await db.select().from(localAssetManifestTable)).filter((row) =>
+      before.some(
+        (original) => original.ownerKind === row.ownerKind && original.ownerId === row.ownerId,
+      ),
+    ),
+  ).toEqual(before);
 });
 
 it.each(["", " ", "\0", "x".repeat(1001), "\ud800", "\udfff"])(

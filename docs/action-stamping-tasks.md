@@ -9,7 +9,7 @@ and maps every original open requirement to a task below.
 | Stage      | Status                      | Completion gate           |
 | ---------- | --------------------------- | ------------------------- |
 | Phases 1–5 | CI pass confirmed by user   | Passed after `d4e3dcff`   |
-| Cleanup    | CL-01 through CL-03 done    | Complete before PR-02     |
+| Cleanup    | CL-01 through CL-04 done    | Complete before PR-02     |
 | PR         | Brief prepared locally      | Open PR, review and merge |
 | Phases 6–9 | Deferred until after the PR | Separate sync checklist   |
 
@@ -20,10 +20,12 @@ After `6aaf17f5`, the user confirmed that all CI checks passed in 35m 48s. This
 validates the current CL-01 and CL-02 checkpoint, including the CI fixes and
 performance changes. CL-03 implementation and focused checks are now complete.
 The user confirmed all CI passed after `be6988f8` on 2026-12-27, covering
-CL-01 through CL-03. No elapsed time was provided. CL-04 through CL-08 remain open.
+CL-01 through CL-03. No elapsed time was provided. CL-05 through CL-08 remain open.
 Persistent production recording is implemented in migration 0049 for CL-04,
-with an appended compatibility cohort. Remaining prototype migrations keep
-CL-04 open. Keep CL-09 open for final
+with an appended compatibility cohort. CL-04 removes all three prototype helpers
+and moves their remaining consumers to production protocols. Source, Node WASM,
+native restart and image checks, acknowledged crash cases and packed corpus
+checks passed. Fixed adapter gate paths are unchanged. Keep CL-09 open for final
 verification after the remaining cleanup is implemented.
 The selected [CI time improvements](action-stamping-cleanup-tasks.md#ci-time-proposals)
 CI-02 and CI-03 are implemented. The 15-minute target remains unmet, and the other
@@ -123,7 +125,7 @@ and their aggregate aliases, covering 48 qualified exports. Public DB-level
 helpers, readers and types remain. The stacking read helper and local attachment
 transaction helper remain public. Source, WASM, native capture, interruption,
 packed API and unchanged corpus checks passed. CL-03 implementation and focused
-verification are complete. Continue with CL-04. Full CI remains under CL-09.
+verification are complete. CL-04 is also complete; continue with CL-05. Full CI remains under CL-09.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.
 CLI card layer and partition assignment now require a host and accept no recording

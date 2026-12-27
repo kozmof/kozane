@@ -149,7 +149,9 @@ Only the next uncommitted batch can run. Matching earlier retries acknowledge
 durable progress without invoking the callback. The callback runs inside the
 owning write transaction and trusted migrate mode. Schema, rows, migration
 history, progress and mode cleanup share the commit. The bundled schema and its
-guards must be present when the batch completes. A callback, guard, validation
+guards must be present when the batch completes. The callback must preserve the
+exact transition progress and owning boundary rows; publication refuses changes
+instead of overwriting them. A callback, guard, validation
 or commit failure rolls back the batch.
 
 After all batches complete, prepare and activate the target baseline with the
@@ -235,4 +237,5 @@ The [codec compatibility checks](../packages/kozane/src/db/api/action-codec-comp
 and [restoration plan checks](../packages/kozane/src/services/action-restoration-plan.test.ts)
 cover exact storage classes, REAL bits, malformed rows and unsupported dependency
 graphs. Packed consumers exercise the retained compatibility corpus against the
-bundled schema. Browser runtime verification runs in CI after the P4 batch.
+bundled schema. Browser runtime verification remains part of the fixed adapter
+and restoration CI gates.

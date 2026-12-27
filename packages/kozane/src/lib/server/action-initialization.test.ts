@@ -6,13 +6,14 @@ import { sql } from "drizzle-orm";
 import { openDb } from "../../db/client.js";
 import { migrateNodeDatabase } from "../../db/tx.js";
 import {
-  stageCaptureInitialization,
-  prepareCaptureInitialization,
-  activateCaptureInitialization,
-  repairCaptureInitialization,
-  inspectCaptureInitialization,
-} from "../../test-utils/action-initialization.js";
-import { openCapturePrototype } from "../../test-utils/action-capture.js";
+  stageActionWorkspaceInitialization as stage,
+  prepareActionWorkspaceBaseline as prepare,
+  activateActionWorkspaceBaseline as activate,
+  repairActionWorkspaceInitialization as repair,
+  inspectActionWorkspaceTransition as inspect,
+} from "../../../../core/src/actions/workspace-maintenance.js";
+import { failedCommit, afterStatement } from "../../test-utils/workspace-maintenance-fixture.js";
+import { openCapturedWorkspace } from "../../test-utils/captured-workspace.js";
 import {
   withReadTx,
   withTx,
@@ -20,7 +21,6 @@ import {
   type DB,
   type DatabaseHandle,
 } from "../../../../core/src/database.js";
-import { migrations } from "../../../../core/src/generated/migrations.js";
 import { buildAssetManifest } from "../../../../core/src/actions/asset-manifest.js";
 import { inspectAssetManifest, releaseAssetManifest } from "../../db/api/asset-manifest.js";
 import { collectUnusedImages, imageDirectory, readImage } from "./image-assets.js";
@@ -28,7 +28,10 @@ import { collectUnusedImages, imageDirectory, readImage } from "./image-assets.j
 vi.setConfig({ testTimeout: 30_000 });
 const roots: string[] = [],
   handles: Awaited<ReturnType<typeof openDb>>[] = [];
-const identity = { id: "initial-enable", epochId: "first-active", schemaId: migrations.at(-1)!.id };
+const identity = {
+  id: "initial-enable",
+  identity: { workspaceId: "workspace", deviceId: "device", epochId: "first-active" },
+};
 const repairing = { ...identity, repair: "inventories" as const };
 async function open(path: string) {
   const handle = await openDb(path);
@@ -80,12 +83,11 @@ async function seedInitialRepair(db: DB) {
   await db.run(sql.raw(String(trigger)));
 }
 it.each(["preparation", "activation"] as const)(
-  "inspects one consistent snapshot while another connection commits %s",
+  "inspects a consistent snapshot while another connection commits %s",
   async (phase) => {
-    const f = await fixture();
-    await stageCaptureInitialization(f.core, identity, f.catalog);
-    if (phase === "activation")
-      await prepareCaptureInitialization(f.core, identity, factory, f.catalog, f.read);
+    const f = await fixture(),
+      staged = await stage(f.core, identity, f.catalog);
+    if (phase === "activation") await prepare(f.core, staged.request, factory, f.catalog, f.read);
     const other = await open(f.path);
     const write = vi.fn(async () => {
       throw Error("Inspection must not write");
@@ -93,169 +95,83 @@ it.each(["preparation", "activation"] as const)(
     const wrapped = createDatabaseAdapter(new Proxy(f.core, {}), {
       read: (work) =>
         withReadTx(f.core, async (tx) => {
-          await tx.values(sql`SELECT candidate FROM capture_epoch_transition`);
+          await tx.values(sql`SELECT candidate FROM action_workspace_transition`);
           if (phase === "preparation")
-            await prepareCaptureInitialization(
-              other.db as unknown as DB,
-              identity,
-              factory,
-              f.catalog,
-              f.read,
-            );
-          else await activateCaptureInitialization(other.db as unknown as DB, identity, f.read);
+            await prepare(other.db as unknown as DB, staged.request, factory, f.catalog, f.read);
+          else await activate(other.db as unknown as DB, staged.request, f.read);
           return work(tx as unknown as DatabaseHandle);
         }),
       write,
     });
-    const captured = await inspectCaptureInitialization(wrapped, identity);
-    expect(captured.phase).toBe(
+    expect((await inspect(wrapped, staged.request)).phase).toBe(
       phase === "preparation" ? "validation-pending" : "activation-pending",
     );
-    expect(captured.stagingProtection).toBe("pending");
-    const current = await inspectCaptureInitialization(f.core, identity);
-    expect(current.phase).toBe(phase === "preparation" ? "activation-pending" : "active");
-    expect(current.stagingProtection).toBe(phase === "preparation" ? "pending" : "released");
+    expect((await inspect(f.core, staged.request)).phase).toBe(
+      phase === "preparation" ? "activation-pending" : "active",
+    );
     expect(write).not.toHaveBeenCalled();
   },
 );
 
 it("inspects a prepared initialization without reading missing image bytes or activating writes", async () => {
-  const f = await fixture();
-  await stageCaptureInitialization(f.core, identity, f.catalog);
-  const prepared = await prepareCaptureInitialization(f.core, identity, factory, f.catalog, f.read);
+  const f = await fixture(),
+    staged = await stage(f.core, identity, f.catalog);
+  const prepared = await prepare(f.core, staged.request, factory, f.catalog, f.read);
   await fs.unlink(join(f.root, f.name));
-  const current = await inspectCaptureInitialization(f.core, identity);
+  const current = await inspect(f.core, staged.request);
   expect(current.phase).toBe("activation-pending");
-  expect(current.candidate?.owner).toEqual(prepared.owner);
-  expect(current.candidate?.protection).toBe("retained");
-  await expect(activateCaptureInitialization(f.core, identity, f.read)).rejects.toThrow();
-  expect((await inspectCaptureInitialization(f.core, identity)).phase).toBe("activation-pending");
+  expect(current.baseline).toEqual(prepared.baseline);
+  await expect(activate(f.core, staged.request, f.read)).rejects.toThrow();
   await expect(f.db.run(sql`INSERT INTO scope VALUES('raw','unstamped')`)).rejects.toThrow();
 });
 
-it("resumes initial repair across restarts without repeating a committed batch", async () => {
-  const f = await fixture();
-  await seedInitialRepair(f.core);
-  const staged = await stageCaptureInitialization(f.core, repairing, f.catalog);
-  const original = (await f.db.values(sql`SELECT rows FROM capture_baseline`))[0][0];
-  f.handle.close();
-  const started = await open(f.path);
-  const core = started.db as unknown as DB;
-  const validation = vi.fn(factory);
-  await expect(
-    prepareCaptureInitialization(core, repairing, validation, f.catalog, f.read),
-  ).rejects.toThrow("batches are incomplete");
-  expect(validation).not.toHaveBeenCalled();
-  expect(await repairCaptureInitialization(core, repairing)).toEqual({ changed: true });
-  expect((await started.db.values(sql`SELECT rows FROM capture_baseline`))[0][0]).toBe(original);
-  started.close();
-  const repaired = await open(f.path);
-  await repaired.db.run(
-    sql`CREATE TRIGGER refuse_repair_reexecution BEFORE UPDATE OF inventory_id,inventory_slot ON card BEGIN SELECT RAISE(ABORT,'Repair repeated'); END`,
-  );
-  expect(await repairCaptureInitialization(repaired.db as unknown as DB, repairing)).toEqual({
-    changed: false,
-  });
-  const prepared = await prepareCaptureInitialization(
-    repaired.db as unknown as DB,
-    repairing,
-    factory,
-    f.catalog,
-    f.read,
-  );
-  repaired.close();
-  const ready = await open(f.path);
-  await expect(ready.db.run(sql`INSERT INTO scope VALUES('raw','unstamped')`)).rejects.toThrow();
-  await activateCaptureInitialization(ready.db as unknown as DB, repairing, f.read);
-  ready.close();
-  const active = await open(f.path);
-  expect(await repairCaptureInitialization(active.db as unknown as DB, repairing)).toEqual({
-    changed: false,
-  });
-  expect(
-    (await active.db.values(sql`SELECT next_batch,state FROM capture_epoch_transition`))[0][0],
-  ).toBe(1);
-  expect((await active.db.values(sql`SELECT count(*) FROM capture_migration_history`))[0][0]).toBe(
-    1,
-  );
-  expect(
-    (
-      await active.db.values(sql`SELECT inventory_id,inventory_slot FROM card WHERE id='seeded'`)
-    )[0][0],
-  ).toBeNull();
-  expect(
-    (await active.db.values(sql`SELECT CAST(last_seen_at AS TEXT) FROM taskspace_local`))[0][0],
-  ).toBe("9007199254740993");
-  expect((await inspectAssetManifest(active.db, staged.owner)).record.state).toBe("released");
-  expect((await inspectAssetManifest(active.db, prepared.owner)).record.state).toBe("retained");
-  await (await openCapturePrototype(active.db as unknown as DB)).verify();
-});
-it("resumes an initial repair whose data and progress commit failed", async () => {
-  const f = await fixture();
-  await seedInitialRepair(f.core);
-  const staged = await stageCaptureInitialization(f.core, repairing, f.catalog);
-  const wrapped = createDatabaseAdapter(new Proxy(f.core, {}), {
-    read: (work) => withReadTx(f.core, (tx) => work(tx as unknown as DatabaseHandle)),
-    write: (work) =>
-      withTx(f.core, async (tx) => {
-        await work(tx);
-        throw Error("Initial repair commit failed");
-      }),
-  });
-  await expect(repairCaptureInitialization(wrapped, repairing)).rejects.toThrow(
-    "Initial repair commit failed",
-  );
-  f.handle.close();
-  const resumed = await open(f.path);
-  const core = resumed.db as unknown as DB;
-  expect(
-    (await resumed.db.values(sql`SELECT next_batch FROM capture_epoch_transition`))[0][0],
-  ).toBe(0);
-  expect((await resumed.db.values(sql`SELECT count(*) FROM capture_migration_history`))[0][0]).toBe(
-    0,
-  );
-  expect(
-    (await resumed.db.values(sql`SELECT inventory_id FROM card WHERE id='seeded'`))[0][0],
-  ).toBe("i");
-  expect((await inspectAssetManifest(resumed.db, staged.owner)).record.state).toBe("pending");
-  await expect(resumed.db.run(sql`INSERT INTO scope VALUES('raw','unstamped')`)).rejects.toThrow();
-  expect((await stageCaptureInitialization(core, repairing)).changed).toBe(false);
-  expect(await repairCaptureInitialization(core, repairing)).toEqual({ changed: true });
-  await prepareCaptureInitialization(core, repairing, factory, f.catalog, f.read);
-  await activateCaptureInitialization(core, repairing, f.read);
-  await (await openCapturePrototype(core)).verify();
-});
-it("resumes a staged initial baseline across restarts while preserving seeded rows and local metadata", async () => {
+it.each([false, true])(
+  "resumes explicit repair after restart with failed commit=%s and never repeats a committed batch",
+  async (fail) => {
+    const f = await fixture();
+    await seedInitialRepair(f.core);
+    const staged = await stage(f.core, repairing, f.catalog);
+    const clocks = await f.db.values(
+      sql`SELECT CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card`,
+    );
+    if (fail) {
+      await expect(repair(failedCommit(f.core), staged.request)).rejects.toThrow("Commit refused");
+      expect(
+        (await f.db.values(sql`SELECT next_batch FROM action_workspace_transition`))[0][0],
+      ).toBe(0);
+    }
+    await repair(f.core, staged.request);
+    f.handle.close();
+    const reopened = await open(f.path),
+      core = reopened.db as unknown as DB;
+    expect((await repair(core, staged.request)).changed).toBe(false);
+    expect(
+      (await reopened.db.values(sql`SELECT next_batch FROM action_workspace_transition`))[0][0],
+    ).toBe(1);
+    await prepare(core, staged.request, factory, f.catalog, f.read);
+    await activate(core, staged.request, f.read);
+    expect(
+      await reopened.db.values(
+        sql`SELECT CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card`,
+      ),
+    ).toEqual(clocks);
+    expect(await reopened.db.values(sql`SELECT * FROM action`)).toEqual([]);
+    await (await openCapturedWorkspace(core)).verify();
+  },
+);
+
+it("resumes staged and prepared initialization across reopen without recapturing source rows", async () => {
   const f = await fixture(),
-    staged = await stageCaptureInitialization(f.core, identity, f.catalog);
+    staged = await stage(f.core, identity, f.catalog);
+  const source = (await f.db.values(sql`SELECT source FROM action_workspace_transition`))[0][0];
   f.handle.close();
-  const resumed = await open(f.path),
-    core = resumed.db as unknown as DB;
-  await expect(resumed.db.run(sql`INSERT INTO scope VALUES('raw','unstamped')`)).rejects.toThrow();
-  expect((await stageCaptureInitialization(core, identity)).changed).toBe(false);
-  const prepared = await prepareCaptureInitialization(core, identity, factory, f.catalog, f.read);
-  resumed.close();
-  const ready = await open(f.path);
-  await expect(ready.db.run(sql`INSERT INTO scope VALUES('raw','unstamped')`)).rejects.toThrow();
-  await activateCaptureInitialization(ready.db as unknown as DB, identity, f.read);
-  ready.close();
-  const active = await open(f.path);
-  await (await openCapturePrototype(active.db as unknown as DB)).verify();
-  expect((await inspectAssetManifest(active.db, staged.owner)).record.state).toBe("released");
-  expect((await inspectAssetManifest(active.db, prepared.owner)).record.state).toBe("retained");
-  expect(
-    (await active.db.values(sql`SELECT CAST(last_seen_at AS TEXT) FROM taskspace_local`))[0][0],
-  ).toBe("9007199254740993");
-  expect((await active.db.values(sql`SELECT id FROM card`))[0][0]).toBe("seeded");
-});
-it("keeps initial and candidate pins after failed validation and resumes without recapturing rows", async () => {
-  const f = await fixture(),
-    staged = await stageCaptureInitialization(f.core, identity, f.catalog);
-  const original = (await f.db.values(sql`SELECT rows FROM capture_baseline`))[0][0];
+  const pending = await open(f.path),
+    core = pending.db as unknown as DB;
+  expect((await stage(core, identity, f.catalog)).changed).toBe(false);
   await expect(
-    prepareCaptureInitialization(
-      f.core,
-      identity,
+    prepare(
+      core,
+      staged.request,
       async () => {
         throw Error("Validation interrupted");
       },
@@ -263,208 +179,110 @@ it("keeps initial and candidate pins after failed validation and resumes without
       f.read,
     ),
   ).rejects.toThrow("Validation interrupted");
-  const pending = await f.db.values(
-    sql`SELECT owner_id,state FROM local_asset_manifest WHERE owner_kind='baseline'`,
+  await expect(pending.db.run(sql`UPDATE card SET content='Raw'`)).rejects.toThrow();
+  await prepare(core, staged.request, factory, f.catalog, f.read);
+  pending.close();
+  const ready = await open(f.path),
+    reopened = ready.db as unknown as DB;
+  expect((await ready.db.values(sql`SELECT source FROM action_workspace_transition`))[0][0]).toBe(
+    source,
   );
-  expect(pending[0][1]).toBe("pending");
-  f.handle.close();
-  const resumed = await open(f.path),
-    core = resumed.db as unknown as DB;
-  expect((await inspectAssetManifest(resumed.db, staged.owner)).record.state).toBe("pending");
-  expect((await resumed.db.values(sql`SELECT rows FROM capture_baseline`))[0][0]).toBe(original);
-  const prepared = await prepareCaptureInitialization(core, identity, factory, f.catalog, f.read);
-  expect(prepared.owner.id).toBe(pending[0][0]);
-  await activateCaptureInitialization(core, identity, f.read);
-});
-it("rolls back changed activation metadata after staging completion and resumes the retained candidate after restart", async () => {
-  const f = await fixture();
-  await seedInitialRepair(f.core);
-  const staged = await stageCaptureInitialization(f.core, repairing, f.catalog);
-  await repairCaptureInitialization(f.core, repairing);
-  await f.db.run(sql`CREATE TABLE activation_fault(enabled INTEGER)`);
-  await f.db.run(sql`INSERT INTO activation_fault VALUES(1)`);
-  await f.db.run(
-    sql`CREATE TRIGGER corrupt_initial_baseline AFTER UPDATE OF state ON local_asset_manifest WHEN NEW.owner_kind='pending-work' AND NEW.state='released' AND (SELECT enabled FROM activation_fault)=1 BEGIN UPDATE capture_baseline SET rows='[]'; END`,
-  );
-  const prepared = await prepareCaptureInitialization(
-    f.core,
-    repairing,
-    factory,
-    f.catalog,
-    f.read,
-  );
-  await expect(activateCaptureInitialization(f.core, repairing, f.read)).rejects.toThrow(
-    "baseline or selection changed",
-  );
-  expect((await inspectAssetManifest(f.db, staged.owner)).record.state).toBe("pending");
-  expect((await inspectAssetManifest(f.db, prepared.owner)).record.state).toBe("retained");
-  f.handle.close();
-  const resumed = await open(f.path);
-  const core = resumed.db as unknown as DB;
-  expect((await resumed.db.values(sql`SELECT epoch_id FROM capture_epoch`))[0][0]).toBe("initial");
-  expect((await resumed.db.values(sql`SELECT state FROM capture_epoch_transition`))[0][0]).toBe(
-    "active",
-  );
-  expect((await resumed.db.values(sql`SELECT count(*) FROM capture_epoch_archive`))[0][0]).toBe(0);
-  await expect(resumed.db.run(sql`INSERT INTO scope VALUES('raw','unstamped')`)).rejects.toThrow();
-  expect(await repairCaptureInitialization(core, repairing)).toEqual({ changed: false });
-  await resumed.db.run(sql`UPDATE activation_fault SET enabled=0`);
-  await activateCaptureInitialization(core, repairing, f.read);
-  expect((await resumed.db.values(sql`SELECT count(*) FROM capture_migration_history`))[0][0]).toBe(
-    1,
-  );
-  expect((await inspectAssetManifest(resumed.db, staged.owner)).record.state).toBe("released");
-  expect((await inspectAssetManifest(resumed.db, prepared.owner)).record.state).toBe("retained");
-  expect(new TextDecoder().decode(await f.read(f.name))).toBe(new TextDecoder().decode(f.data));
-  await (await openCapturePrototype(core)).verify();
+  await activate(reopened, staged.request, f.read);
+  expect((await inspect(reopened, staged.request)).phase).toBe("active");
+  expect(
+    (await ready.db.values(sql`SELECT CAST(last_seen_at AS TEXT) FROM taskspace_local`))[0][0],
+  ).toBe("9007199254740993");
 });
 
-it("preserves blocking and image protection after failed activation commit and completes after restart", async () => {
-  const f = await fixture(),
-    staged = await stageCaptureInitialization(f.core, identity, f.catalog);
-  const prepared = await prepareCaptureInitialization(f.core, identity, factory, f.catalog, f.read);
-  const wrapped = createDatabaseAdapter(new Proxy(f.core, {}), {
-    read: (work) => withReadTx(f.core, (tx) => work(tx as unknown as DatabaseHandle)),
-    write: (work) =>
-      withTx(f.core, async (tx) => {
-        await work(tx);
-        throw Error("Activation commit failed");
-      }),
-  });
-  await expect(activateCaptureInitialization(wrapped, identity, f.read)).rejects.toThrow(
-    "Activation commit failed",
-  );
-  expect((await inspectAssetManifest(f.db, staged.owner)).record.state).toBe("pending");
-  expect((await inspectAssetManifest(f.db, prepared.owner)).record.state).toBe("retained");
-  f.handle.close();
-  const resumed = await open(f.path),
-    core = resumed.db as unknown as DB;
-  await expect(resumed.db.run(sql`INSERT INTO scope VALUES('raw','unstamped')`)).rejects.toThrow();
-  await activateCaptureInitialization(core, identity, f.read);
-  expect((await inspectAssetManifest(resumed.db, staged.owner)).record.state).toBe("released");
-  await (await openCapturePrototype(core)).verify();
-});
-it("refuses initial candidate publication after another connection releases its staging pin during validation", async () => {
-  const f = await fixture();
-  const staged = await stageCaptureInitialization(f.core, identity, f.catalog);
-  const other = await open(f.path);
-  const entered = Promise.withResolvers<void>();
-  const proceed = Promise.withResolvers<void>();
-  const pending = prepareCaptureInitialization(
-    f.core,
-    identity,
-    async () => {
-      entered.resolve();
-      await proceed.promise;
-      return factory();
-    },
-    f.catalog,
-    f.read,
-  );
-  const settled = pending.then(
-    (result) => ({ result, error: null }),
-    (error) => ({ result: null, error }),
-  );
-  try {
-    await Promise.race([
-      entered.promise,
-      settled.then(({ error }) => {
-        throw error ?? Error("Preparation ended early");
-      }),
-    ]);
-    await releaseAssetManifest(other.db, staged.owner, "Cancelled while validating");
-    proceed.resolve();
-    await expect(pending).rejects.toThrow("staging protection is not active");
-    expect((await inspectAssetManifest(f.db, staged.owner)).record.state).toBe("released");
-    expect(
-      (
-        await f.db.values(sql`SELECT state FROM local_asset_manifest WHERE owner_kind='baseline'`)
-      )[0][0],
-    ).toBe("pending");
-    expect(
-      (await f.db.values(sql`SELECT candidate FROM capture_epoch_transition`))[0][0],
-    ).toBeNull();
-    expect(new TextDecoder().decode(await f.read(f.name))).toBe(new TextDecoder().decode(f.data));
-    await expect(f.db.run(sql`INSERT INTO scope VALUES('raw','unstamped')`)).rejects.toThrow();
-  } finally {
-    proceed.resolve();
-    await settled;
-  }
-});
-
-it.each(["stage", "repair", "preparation", "activation"] as const)(
-  "serializes %s with another connection's application writes and cleanup",
+it.each(["candidate", "activation"] as const)(
+  "keeps protection and resumes after failed %s commit",
   async (phase) => {
     const f = await fixture(),
-      other = await open(f.path);
-    const requested = phase === "repair" ? repairing : identity;
-    if (phase === "repair" || phase === "preparation")
-      await stageCaptureInitialization(f.core, requested, f.catalog);
-    if (phase === "activation") {
-      await stageCaptureInitialization(f.core, identity, f.catalog);
-      await prepareCaptureInitialization(f.core, identity, factory, f.catalog, f.read);
-    }
-    const entered = Promise.withResolvers<void>(),
-      proceed = Promise.withResolvers<void>();
-    let writes = 0;
+      staged = await stage(f.core, identity, f.catalog);
     const wrapped = createDatabaseAdapter(new Proxy(f.core, {}), {
       read: (work) => withReadTx(f.core, (tx) => work(tx as unknown as DatabaseHandle)),
       write: (work) =>
         withTx(f.core, async (tx) => {
           const result = await work(tx);
-          if (phase !== "preparation" || ++writes === 2) {
-            entered.resolve();
-            await proceed.promise;
-          }
+          if (
+            phase === "activation" ||
+            (result &&
+              typeof result === "object" &&
+              "phase" in result &&
+              result.phase === "prepared")
+          )
+            throw Error("Publication refused");
           return result;
         }),
     });
-    const pending =
-      phase === "stage"
-        ? stageCaptureInitialization(wrapped, identity, f.catalog)
-        : phase === "repair"
-          ? repairCaptureInitialization(wrapped, requested)
-          : phase === "preparation"
-            ? prepareCaptureInitialization(wrapped, requested, factory, f.catalog, f.read)
-            : activateCaptureInitialization(wrapped, identity, f.read);
-    const settled = pending.then(
-      (result) => ({ result, error: null }),
-      (error) => ({ result: null, error }),
-    );
-    try {
-      await Promise.race([
-        entered.promise,
-        settled.then((value) => {
-          throw value.error ?? Error("Initialization ended early");
-        }),
-      ]);
-      await other.db.values(sql`PRAGMA busy_timeout=1`);
-      await expect(
-        other.db.run(sql`INSERT INTO scope VALUES('raw','unstamped')`),
-      ).rejects.toThrow();
-      if (phase !== "stage") {
-        const pin = await other.db.values(
-          sql`SELECT owner_id,state FROM local_asset_manifest WHERE owner_kind='pending-work'`,
-        );
-        expect(pin[0][1]).toBe("pending");
-        await expect(
-          releaseAssetManifest(
-            other.db,
-            { kind: "pending-work", id: String(pin[0][0]) },
-            "Concurrent release",
-          ),
-        ).rejects.toThrow();
-      }
-      await expect(
-        collectUnusedImages(f.root, other.db, Date.now() + 3 * 86400000),
-      ).rejects.toThrow();
-      proceed.resolve();
-      expect((await settled).error).toBeNull();
-      await collectUnusedImages(f.root, other.db, Date.now() + 3 * 86400000);
-      expect(new TextDecoder().decode(await f.read(f.name))).toBe(new TextDecoder().decode(f.data));
-    } finally {
-      proceed.resolve();
-      await settled;
+    if (phase === "candidate")
+      await expect(prepare(wrapped, staged.request, factory, f.catalog, f.read)).rejects.toThrow(
+        "Publication refused",
+      );
+    else {
+      await prepare(f.core, staged.request, factory, f.catalog, f.read);
+      await expect(activate(wrapped, staged.request, f.read)).rejects.toThrow(
+        "Publication refused",
+      );
     }
+    f.handle.close();
+    const resumed = await open(f.path),
+      core = resumed.db as unknown as DB;
+    await expect(resumed.db.run(sql`UPDATE card SET content='Raw'`)).rejects.toThrow();
+    await prepare(core, staged.request, factory, f.catalog, f.read);
+    await activate(core, staged.request, f.read);
+    await collectUnusedImages(f.root, resumed.db, Date.now() + 3 * 86400000);
+    expect(Array.from(await f.read(f.name))).toEqual(Array.from(f.data));
   },
 );
+
+it("rolls back changed activation metadata and retries the retained candidate after reopen", async () => {
+  const f = await fixture(),
+    staged = await stage(f.core, identity, f.catalog);
+  await prepare(f.core, staged.request, factory, f.catalog, f.read);
+  let injected = false;
+  const wrapped = afterStatement(f.core, async (statement, tx) => {
+    if (
+      injected ||
+      !statement.startsWith("UPDATE action_workspace_transition SET state='completed'")
+    )
+      return;
+    injected = true;
+    await tx.run(sql`UPDATE action_workspace_baseline SET descriptor='{}'`);
+  });
+  await expect(activate(wrapped, staged.request, f.read)).rejects.toThrow();
+  expect(injected).toBe(true);
+  f.handle.close();
+  const resumed = await open(f.path),
+    core = resumed.db as unknown as DB;
+  expect((await inspect(core, staged.request)).phase).toBe("activation-pending");
+  await activate(core, staged.request, f.read);
+  await (await openCapturedWorkspace(core)).verify();
+});
+
+it("refuses candidate publication after another connection releases protection during validation", async () => {
+  const f = await fixture(),
+    staged = await stage(f.core, identity, f.catalog),
+    other = await open(f.path);
+  const source = JSON.parse(
+    String((await f.db.values(sql`SELECT source FROM action_workspace_transition`))[0][0]),
+  );
+  const owner = { kind: "baseline" as const, id: source.provisional.ownerId };
+  await expect(
+    prepare(
+      f.core,
+      staged.request,
+      async () => {
+        await releaseAssetManifest(other.db, owner, "Reviewed cancellation");
+        return factory();
+      },
+      f.catalog,
+      f.read,
+    ),
+  ).rejects.toThrow();
+  expect((await inspectAssetManifest(other.db, owner)).record.state).toBe("released");
+  expect(
+    (await f.db.values(sql`SELECT candidate FROM action_workspace_transition`))[0][0],
+  ).toBeNull();
+  await expect(f.db.run(sql`INSERT INTO scope VALUES('raw','unstamped')`)).rejects.toThrow();
+});

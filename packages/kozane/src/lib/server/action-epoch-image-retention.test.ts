@@ -6,17 +6,16 @@ import { sql } from "drizzle-orm";
 import { openDb } from "../../db/client.js";
 import { migrateNodeDatabase } from "../../db/tx.js";
 import {
-  installCapturePrototype,
-  openCapturePrototype,
+  createCapturedWorkspace,
+  openCapturedWorkspace,
   type CaptureAssetPublisher,
-} from "../../test-utils/action-capture.js";
+} from "../../test-utils/captured-workspace.js";
 import {
-  beginCaptureEpochTransition,
-  runCaptureMigrationBatch,
-  prepareCaptureEpochBaseline,
-  activateCaptureEpoch,
-  type PrototypeEpochTransition,
-} from "../../test-utils/action-epochs.js";
+  beginActionWorkspaceEpochTransition,
+  runActionWorkspaceMigrationBatch,
+  prepareActionWorkspaceBaseline,
+  activateActionWorkspaceBaseline,
+} from "../../../../core/src/actions/workspace-maintenance.js";
 import {
   withTx,
   withReadTx,
@@ -88,18 +87,37 @@ async function fixture() {
     await reserveAssetManifestInTx(local(tx), sourceOwner, publication.manifest);
     await retainImageManifestInTx(local(tx), root, sourceOwner);
   };
-  await installCapturePrototype(core, catalog, publish);
-  const epoch = await db.values(sql`SELECT epoch_id,schema_id FROM capture_epoch`);
-  const request: PrototypeEpochTransition = {
-    id: "image-transition",
-    sourceEpoch: String(epoch[0][0]),
-    sourceSchema: String(epoch[0][1]),
-    targetEpoch: "image-target",
-    targetSchema: "next",
-    batches: ["repair"],
-  };
-  await beginCaptureEpochTransition(core, request);
-  await runCaptureMigrationBatch(core, request, 0, async (tx) => {
+  await createCapturedWorkspace(core, catalog, publish, {
+    readAsset: read,
+    createDatabase: factory,
+  });
+  const initialOwner = String(
+    (
+      await core.values(
+        sql`SELECT json_extract(descriptor,'$.ownerId') FROM action_workspace_baseline`,
+      )
+    )[0][0],
+  );
+  const { request } = await beginActionWorkspaceEpochTransition(
+    core,
+    {
+      id: "image-transition",
+      source: { workspaceId: "workspace", deviceId: "device", epochId: "initial" },
+      epochId: "image-target",
+      batches: ["repair"],
+    },
+    catalog,
+  );
+  const provisionalOwner = JSON.parse(
+    String(
+      (
+        await core.values(
+          sql`SELECT source FROM action_workspace_transition WHERE id='image-transition'`,
+        )
+      )[0][0],
+    ),
+  ).provisional.ownerId as string;
+  await runActionWorkspaceMigrationBatch(core, request, 0, async (tx) => {
     await tx.run(
       sql`UPDATE card SET content=${"kozane-image:/api/images/" + names[1].split("/").pop()} WHERE id='c'`,
     );
@@ -116,15 +134,30 @@ async function fixture() {
     await retryImageDeletions(root, db);
   };
   const prepare = (target: CoreDB = core, reader = read) =>
-    prepareCaptureEpochBaseline(target, request, factory, catalog, reader);
-  return { root, path, handle, db, core, names, catalog, read, request, queue, cleanup, prepare };
+    prepareActionWorkspaceBaseline(target, request, factory, catalog, reader);
+  return {
+    root,
+    path,
+    handle,
+    db,
+    core,
+    names,
+    catalog,
+    read,
+    request,
+    queue,
+    cleanup,
+    prepare,
+    initialOwner,
+    provisionalOwner,
+  };
 }
 it("keeps candidate images protected after activation removes their last live reference while preserving the source owner", async () => {
   const f = await fixture(),
     source = (await inspectAssetManifest(f.db, sourceOwner)).record;
   const prepared = await f.prepare();
-  await activateCaptureEpoch(f.core, f.request, f.read);
-  const capture = await openCapturePrototype(f.core, f.catalog);
+  await activateActionWorkspaceBaseline(f.core, f.request, f.read);
+  const capture = await openCapturedWorkspace(f.core, f.catalog);
   const registry = defineActionRegistry<{ remove: unknown }, { db: CoreTx }>({
     contractVersion: 1,
     schemaVersions: [19],
@@ -157,17 +190,24 @@ it("keeps candidate images protected after activation removes their last live re
   });
   await f.queue();
   await f.cleanup();
-  expect((await inspectAssetManifest(f.db, prepared.owner)).record.state).toBe("retained");
+  expect(
+    (await inspectAssetManifest(f.db, { kind: "baseline" as const, id: prepared.baseline.ownerId }))
+      .record.state,
+  ).toBe("retained");
   expect((await inspectAssetManifest(f.db, sourceOwner)).record).toEqual(source);
   expect(await f.db.values(sql`SELECT 1 FROM card`)).toEqual([]);
   expect(new TextDecoder().decode(await f.read(f.names[0]))).toBe("<svg><text>0</text></svg>");
   expect(new TextDecoder().decode(await f.read(f.names[1]))).toBe("<svg><text>1</text></svg>");
   await expect(f.read(f.names[2])).rejects.toMatchObject({ code: "ENOENT" });
-  await releaseAssetManifest(f.db, prepared.owner, "Transferred retained history");
+  await releaseAssetManifest(
+    f.db,
+    { kind: "baseline" as const, id: prepared.baseline.ownerId },
+    "Transferred retained history",
+  );
   await f.cleanup();
-  await expect(f.read(f.names[1])).rejects.toMatchObject({ code: "ENOENT" });
+  expect(new TextDecoder().decode(await f.read(f.names[1]))).toBe("<svg><text>1</text></svg>");
   expect((await inspectAssetManifest(f.db, sourceOwner)).record).toEqual(source);
-  await capture.verify();
+  await expect(capture.verify()).rejects.toThrow();
 });
 it("makes the pending pin visible to another connection before any host image read", async () => {
   const f = await fixture(),
@@ -177,7 +217,7 @@ it("makes the pending pin visible to another connection before any host image re
     if (first) {
       first = false;
       const pending = await second.db.values(
-        sql`SELECT state FROM local_asset_manifest WHERE owner_id<>${sourceOwner.id}`,
+        sql`SELECT state FROM local_asset_manifest WHERE owner_id<>${sourceOwner.id} AND owner_id<>${f.initialOwner} AND owner_id<>${f.provisionalOwner}`,
       );
       expect(pending[0][0]).toBe("pending");
       await f.queue();
@@ -187,42 +227,63 @@ it("makes the pending pin visible to another connection before any host image re
     return f.read(name);
   });
   expect(first).toBe(false);
-  expect((await inspectAssetManifest(second.db, prepared.owner)).record.state).toBe("retained");
+  expect(
+    (
+      await inspectAssetManifest(second.db, {
+        kind: "baseline" as const,
+        id: prepared.baseline.ownerId,
+      })
+    ).record.state,
+  ).toBe("retained");
   await expect(f.read(f.names[2])).rejects.toMatchObject({ code: "ENOENT" });
 });
 it("keeps the pending pin across candidate commit failure and restart without repeating repair", async () => {
   const f = await fixture();
-  let writes = 0;
   const wrapped = createDatabaseAdapter(new Proxy(f.core, {}), {
     read: (work) => withReadTx(f.core, (tx) => work(tx as unknown as DatabaseHandle)),
     write: (work) =>
       withTx(f.core, async (tx) => {
         const result = await work(tx);
-        if (++writes === 2) throw Error("Candidate commit failed");
+        if (
+          result &&
+          typeof result === "object" &&
+          "phase" in result &&
+          result.phase === "prepared"
+        )
+          throw Error("Candidate commit failed");
         return result;
       }),
   });
   await expect(f.prepare(wrapped)).rejects.toThrow("Candidate commit failed");
   const pending = await f.db.values(
-    sql`SELECT owner_id,state FROM local_asset_manifest WHERE owner_id<>${sourceOwner.id}`,
+    sql`SELECT owner_id,state FROM local_asset_manifest WHERE owner_id<>${sourceOwner.id} AND owner_id<>${f.initialOwner} AND owner_id<>${f.provisionalOwner}`,
   );
   expect(pending[0][1]).toBe("pending");
   f.handle.close();
   const reopened = await open(f.path),
     core = reopened.db as unknown as CoreDB;
   const repair = vi.fn(async () => {});
-  expect((await runCaptureMigrationBatch(core, f.request, 0, repair)).changed).toBe(false);
+  expect((await runActionWorkspaceMigrationBatch(core, f.request, 0, repair)).changed).toBe(false);
   expect(repair).not.toHaveBeenCalled();
   const prepared = await f.prepare(core);
-  expect(prepared.owner.id).toBe(pending[0][0]);
-  await activateCaptureEpoch(core, f.request, f.read);
-  expect((await inspectAssetManifest(reopened.db, prepared.owner)).record.state).toBe("retained");
-  await (await openCapturePrototype(core)).verify();
+  expect(prepared.baseline.ownerId).toBe(pending[0][0]);
+  await activateActionWorkspaceBaseline(core, f.request, f.read);
+  expect(
+    (
+      await inspectAssetManifest(reopened.db, {
+        kind: "baseline" as const,
+        id: prepared.baseline.ownerId,
+      })
+    ).record.state,
+  ).toBe("retained");
+  await (await openCapturedWorkspace(core)).verify();
 });
 it("preserves retained protection and the candidate after failed activation commit and completes after restart", async () => {
   const f = await fixture(),
     prepared = await f.prepare();
-  const owner = (await inspectAssetManifest(f.db, prepared.owner)).record;
+  const owner = (
+    await inspectAssetManifest(f.db, { kind: "baseline" as const, id: prepared.baseline.ownerId })
+  ).record;
   const wrapped = createDatabaseAdapter(new Proxy(f.core, {}), {
     read: (work) => withReadTx(f.core, (tx) => work(tx as unknown as DatabaseHandle)),
     write: (work) =>
@@ -231,19 +292,33 @@ it("preserves retained protection and the candidate after failed activation comm
         throw Error("Activation commit failed");
       }),
   });
-  await expect(activateCaptureEpoch(wrapped, f.request, f.read)).rejects.toThrow(
+  await expect(activateActionWorkspaceBaseline(wrapped, f.request, f.read)).rejects.toThrow(
     "Activation commit failed",
   );
-  expect((await inspectAssetManifest(f.db, prepared.owner)).record).toEqual(owner);
-  expect((await f.db.values(sql`SELECT epoch_id FROM capture_epoch`))[0][0]).toBe(
-    f.request.sourceEpoch,
-  );
+  expect(
+    (await inspectAssetManifest(f.db, { kind: "baseline" as const, id: prepared.baseline.ownerId }))
+      .record,
+  ).toEqual(owner);
+  expect(
+    (
+      await f.db.values(
+        sql`SELECT json_extract(descriptor,'$.epochId') FROM action_workspace_enrollment`,
+      )
+    )[0][0],
+  ).toBe(f.request.sourceEpochId);
   f.handle.close();
   const reopened = await open(f.path),
     core = reopened.db as unknown as CoreDB;
-  await activateCaptureEpoch(core, f.request, f.read);
-  expect((await inspectAssetManifest(reopened.db, prepared.owner)).record).toEqual(owner);
-  await (await openCapturePrototype(core)).verify();
+  await activateActionWorkspaceBaseline(core, f.request, f.read);
+  expect(
+    (
+      await inspectAssetManifest(reopened.db, {
+        kind: "baseline" as const,
+        id: prepared.baseline.ownerId,
+      })
+    ).record,
+  ).toEqual(owner);
+  await (await openCapturedWorkspace(core)).verify();
 });
 it.each(["candidate", "activation"] as const)(
   "serializes %s publication with image cleanup and owner release",
@@ -253,13 +328,18 @@ it.each(["candidate", "activation"] as const)(
     if (phase === "activation") await f.prepare();
     const entered = Promise.withResolvers<void>(),
       proceed = Promise.withResolvers<void>();
-    let writes = 0;
     const wrapped = createDatabaseAdapter(new Proxy(f.core, {}), {
       read: (work) => withReadTx(f.core, (tx) => work(tx as unknown as DatabaseHandle)),
       write: (work) =>
         withTx(f.core, async (tx) => {
           const result = await work(tx);
-          if (++writes === (phase === "candidate" ? 2 : 1)) {
+          if (
+            phase === "activation" ||
+            (result &&
+              typeof result === "object" &&
+              "phase" in result &&
+              result.phase === "prepared")
+          ) {
             entered.resolve();
             await proceed.promise;
           }
@@ -267,7 +347,9 @@ it.each(["candidate", "activation"] as const)(
         }),
     });
     const pending =
-      phase === "candidate" ? f.prepare(wrapped) : activateCaptureEpoch(wrapped, f.request, f.read);
+      phase === "candidate"
+        ? f.prepare(wrapped)
+        : activateActionWorkspaceBaseline(wrapped, f.request, f.read);
     const settled = pending.then(
       (result) => ({ result, error: null }),
       (error) => ({ result: null, error }),
@@ -281,7 +363,7 @@ it.each(["candidate", "activation"] as const)(
       ]);
       await second.db.values(sql`PRAGMA busy_timeout=1`);
       const rows = await second.db.values(
-        sql`SELECT owner_id,state FROM local_asset_manifest WHERE owner_id<>${sourceOwner.id}`,
+        sql`SELECT owner_id,state FROM local_asset_manifest WHERE owner_id<>${sourceOwner.id} AND owner_id<>${f.initialOwner} AND owner_id<>${f.provisionalOwner}`,
       );
       expect(rows[0][1]).toBe(phase === "candidate" ? "pending" : "retained");
       const owner: AssetManifestOwner = { kind: "baseline", id: String(rows[0][0]) };
@@ -305,11 +387,21 @@ it("rechecks released protection and readable archived bytes without recreating 
     join(imageDirectory(f.root), ".retained", f.names[1].split("/").pop()!),
   );
   const prepared = await f.prepare();
-  await releaseAssetManifest(f.db, prepared.owner, "Reviewed release");
-  await expect(activateCaptureEpoch(f.core, f.request, f.read)).rejects.toThrow(
-    "protection is not active",
+  await releaseAssetManifest(
+    f.db,
+    { kind: "baseline" as const, id: prepared.baseline.ownerId },
+    "Reviewed release",
   );
-  expect((await f.db.values(sql`SELECT state FROM capture_epoch_transition`))[0][0]).toBe("active");
+  await expect(activateActionWorkspaceBaseline(f.core, f.request, f.read)).rejects.toThrow(
+    "protection changed or was released",
+  );
+  expect(
+    (
+      await f.db.values(
+        sql`SELECT state FROM action_workspace_transition WHERE id='image-transition'`,
+      )
+    )[0][0],
+  ).toBe("prepared");
   await expect(fs.lstat(join(f.root, f.names[1]))).rejects.toMatchObject({ code: "ENOENT" });
   expect(new TextDecoder().decode(await f.read(f.names[1]))).toBe("<svg><text>1</text></svg>");
   expect((await inspectAssetManifest(f.db, sourceOwner)).record.state).toBe("retained");

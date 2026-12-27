@@ -4,8 +4,8 @@ import { createTestDB } from "../../test-utils/db.js";
 import {
   capturedTables,
   captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
+  createCapturedWorkspace,
+} from "../../test-utils/captured-workspace.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
 import {
   parseSharedRecoveryProjection,
@@ -365,7 +365,7 @@ it("reconstructs real captured cascades without changing source rows, local path
   await source.run(
     sql`INSERT INTO taskspace_local VALUES('absent','device-only','workspace_relative',0)`,
   );
-  const capture = await installCapturePrototype(source);
+  const capture = await createCapturedWorkspace(source);
   const baseline = projection(capture.baseline);
   const recover = async () => {
     throw new Error("Unexpected filesystem recovery");

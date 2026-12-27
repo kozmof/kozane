@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 import { sql } from "drizzle-orm";
-import { captureApplicationRows } from "../../test-utils/action-capture.js";
+import { withTx } from "../../../../core/src/database.js";
+import { installActionWorkspaceRestorationInTx as install } from "../../../../core/src/actions/workspace-maintenance.js";
+import { afterStatement } from "../../test-utils/workspace-maintenance-fixture.js";
+import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import {
   fixture,
   createDatabase,
@@ -11,49 +14,30 @@ import {
 } from "../../test-utils/action-restoration-fixture.js";
 
 const boundaries = [
-  ["deletion", "AFTER DELETE ON card", "(SELECT mode FROM capture_context)='restore'"],
-  ["loading", "AFTER INSERT ON card", "(SELECT mode FROM capture_context)='restore'"],
-  ["selection", "AFTER INSERT ON capture_selection", "1"],
-  [
-    "marker cleanup",
-    "AFTER UPDATE OF mode ON capture_context",
-    "NEW.mode='record' AND OLD.mode='restore'",
-  ],
+  ["deletion", /^DELETE FROM (?:main\.)?["`]?card["`]?\b/i],
+  ["loading", /^INSERT INTO (?:main\.)?["`]?card["`]?\s/i],
+  ["selection", /^INSERT INTO action_workspace_selection/i],
+  ["marker cleanup", /^UPDATE action_context SET mode='record'/i],
 ] as const;
-for (const [boundary, event, condition] of boundaries) {
+for (const [boundary, pattern] of boundaries) {
   it.each(protectedChanges)(
     `rolls back ${boundary} changes to %s and permits a clean retry`,
-    async (name, mutation) => {
+    async (_name, mutation) => {
       const f = await fixture();
-      await f.capture.restore(createDatabase, ["inventory"]);
       await localEvidence(f.db);
-      await f.db.run(
-        sql.raw(
-          `CREATE TRIGGER restore_receipt_change ${event} WHEN ${condition} BEGIN ${mutation}; END`,
-        ),
-      );
+      const request = await f.capture.prepareRestore(createDatabase, ["inventory"]);
       const before = await exactState(f.db);
-      const earlyGuard =
-        (boundary === "deletion" || boundary === "loading") &&
-        ["local authority", "shared authority", "shared-only authority"].includes(name);
-      await expect(f.capture.restore(createDatabase, ["inventory"])).rejects.toSatisfy(
-        (error: unknown) => {
-          const messages: string[] = [];
-          for (let cause = error; cause instanceof Error; cause = cause.cause)
-            messages.push(cause.message);
-          return messages.some((message) =>
-            message.includes(
-              earlyGuard
-                ? "Enrolled workspace requires stamped capture or its owning maintenance boundary"
-                : "Restoration changed protected history or local metadata",
-            ),
-          );
-        },
-      );
+      let injected = false;
+      const wrapped = afterStatement(f.db, async (statement, tx) => {
+        if (injected || !pattern.test(statement)) return;
+        injected = true;
+        await tx.run(sql.raw(mutation));
+      });
+      await expect(withTx(wrapped, (tx) => install(tx, request))).rejects.toThrow();
+      expect(injected).toBe(true);
       expect(await exactState(f.db)).toEqual(before);
-      await f.db.run(sql`DROP TRIGGER restore_receipt_change`);
-      await f.capture.restore(createDatabase, []);
-      expect(await captureApplicationRows(f.db)).toEqual(f.capture.baseline);
+      await withTx(f.db, (tx) => install(tx, request));
+      expect(await captureApplicationRows(f.db)).toEqual(f.afterInventory);
       expect(await f.capture.marker()).toEqual(emptyMarker);
       await f.capture.verify();
     },

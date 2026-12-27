@@ -516,8 +516,8 @@ Import rows, captured history and image ownership commit together. Failed byte
 verification, capture publication or commit preserves the earlier staging owner
 and newer disk contents. Retry with fresh recording bindings. The runner returns
 the root input, generated bindings and execution records. It does not install
-capture tables or provide an enrollment workflow. Native tests use the persistent
-capture prototype with actual image files. The
+capture tables or provide an enrollment workflow. Native tests use production
+workspace enrollment and canonical history with actual image files. The
 [managed importer](action-workspace-enrollment.md#capture-json-imports) supplies
 production enrollment, canonical history and CLI routing.
 
@@ -640,10 +640,10 @@ context updates. The completion hook receives all execution records and generate
 bindings before commit, so persistence can remain atomic with application data.
 A completion-hook failure rolls back the entire group.
 
-The [capture integration fixture](action-capture-prototype.md#capture-real-service-actions)
+The [capture integration suite](../packages/kozane/src/db/api/action-capture-integration.test.ts)
 uses these hooks to persist parent and child attribution, finalized invocation
 inputs and bindings on all application tables. It verifies the full projection
-before commit and tests rollback of data and history together. Production uses
+before commit and tests rollback of data and history together. It uses
 [canonical history](action-history-storage.md) and persistent enrollment guards.
 
 `actions/service-frame.ts` connects every core service function ending in `InTx`

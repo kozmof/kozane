@@ -1,10 +1,15 @@
 # Prototype durable epoch transitions
 
+This document records the retired test prototype. CL-04 removed
+`test-utils/action-epochs.ts`; the examples below are historical. Current epoch
+changes use the [production workspace recovery protocol](action-workspace-recovery.md).
+The existing epoch, image-retention and restart suites exercise that protocol.
+
 The capture prototype keeps application writes blocked while a migration is
 incomplete. It persists progress and a candidate baseline so restart recovery
 can resume without rerunning a committed repair.
 
-These helpers live in `packages/kozane/src/test-utils/action-epochs.ts`.
+These helpers lived in `packages/kozane/src/test-utils/action-epochs.ts`.
 The tables and guards below exist only in test databases. Production epoch tables,
 migration hooks and activation use the separate
 [workspace recovery protocol](action-workspace-recovery.md).

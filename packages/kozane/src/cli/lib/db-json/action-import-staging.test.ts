@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../../test-utils/db.js";
+import { failedCommit } from "../../../test-utils/workspace-maintenance-fixture.js";
 import { openDb } from "../../../db/client.js";
 import type { Tx } from "../../../db/database.js";
 import { namespaceTable } from "../../../db/schema.js";
@@ -32,10 +33,10 @@ import {
   type JsonObject,
 } from "./format.js";
 import {
-  installCapturePrototype,
-  openCapturePrototype,
+  createCapturedWorkspace,
+  openCapturedWorkspace,
   captureApplicationRows,
-} from "../../../test-utils/action-capture.js";
+} from "../../../test-utils/captured-workspace.js";
 import type { DB as CoreDB, Tx as CaptureTx } from "../../../../../core/src/database.js";
 import {
   localTableNames,
@@ -301,9 +302,11 @@ async function seedLocalState(includeStaging = false) {
     sql`INSERT INTO shared_only_recovery_installation VALUES(1,${authority},${JSON.stringify(identity)},9223372036854775807)`,
   );
 }
-async function localState() {
+async function localState(stableOnly = false) {
   const result: Record<string, unknown> = {};
   for (const name of [...localTableNames, ...recoveryDestinationTableNames]) {
+    if (stableOnly && ["action_workspace_selection", "action_workspace_run_context"].includes(name))
+      continue;
     const columns = (await db.values(sql`SELECT name FROM pragma_table_info(${name})`)).map((row) =>
       String(row[0]),
     );
@@ -322,7 +325,7 @@ it("refuses application import into incomplete recovery authority while retainin
   await seedLocalState(true);
   const before = await localState(),
     shared = await captureApplicationRows(db as unknown as CoreDB);
-  await expect(f.run()).rejects.toMatchObject({ code: "action-scope-required" });
+  await expect(f.run()).rejects.toThrow("Workspace");
   expect(await localState()).toEqual(before);
   expect(await captureApplicationRows(db as unknown as CoreDB)).toEqual(shared);
 });
@@ -346,6 +349,8 @@ it.each([false, true])(
       "recovery_materialization_installation",
       "recovery_write_block",
       "action_capture_scope",
+      "kozane_action_capture_context",
+      "kozane_action_capture_effect",
       "recovery_epoch_activation",
       "recovery_materialization",
     ]);
@@ -356,7 +361,7 @@ it.each([false, true])(
     await db.insert(namespaceTable).values({ id: "old", name: "Existing", isDefault: true });
     const staged = await stage();
     expect(await localState()).toEqual(before);
-    const capture = await installCapturePrototype(
+    const capture = await createCapturedWorkspace(
       db as unknown as CoreDB,
       staged.manifest,
       async (tx, publication) => {
@@ -366,6 +371,7 @@ it.each([false, true])(
         }
       },
     );
+    const enrolled = await localState(true);
     const recover = async () => {};
     const registry = createServiceActionRegistryV3({
       "taskspaces.createFile": { recover },
@@ -395,7 +401,7 @@ it.each([false, true])(
     });
     if (rollback) await expect(operation).rejects.toThrow("Refused after image handoff");
     else await operation;
-    expect(await localState()).toEqual(before);
+    expect(await localState(true)).toEqual(enrolled);
     expect((await db.select().from(namespaceTable))[0].id).toBe(rollback ? "old" : "n");
     expect((await inspectAssetManifest(db, staged.owner)).record.state).toBe(
       rollback ? "retained" : "released",
@@ -441,11 +447,16 @@ async function executionFixture(withBeforeImage = false, discover = false, sourc
     ],
   };
   const core = db as unknown as CoreDB;
-  const history = await installCapturePrototype(core, catalog, async (tx, publication) => {
-    const owner = { kind: "baseline" as const, id: "runner-baseline" };
-    await reserveAssetManifestInTx(tx as unknown as Tx, owner, publication.manifest);
-    await retainImageManifestInTx(tx as unknown as Tx, workspace, owner);
-  });
+  const history = await createCapturedWorkspace(
+    core,
+    catalog,
+    async (tx, publication) => {
+      const owner = { kind: "baseline" as const, id: "runner-baseline" };
+      await reserveAssetManifestInTx(tx as unknown as Tx, owner, publication.manifest);
+      await retainImageManifestInTx(tx as unknown as Tx, workspace, owner);
+    },
+    { readAsset: (name) => fs.readFile(join(workspace, name)) },
+  );
   const recover = async () => {
     throw Error("File recovery is unavailable in this test");
   };
@@ -469,7 +480,7 @@ async function executionFixture(withBeforeImage = false, discover = false, sourc
   let transaction: Tx;
   const capture: SharedImportCaptureFactory = async (publish) => {
     callback = publish;
-    const opened = await openCapturePrototype(core, catalog, async (tx, publication) => {
+    const opened = await openCapturedWorkspace(core, catalog, async (tx, publication) => {
       if (publication.kind !== "effect-set") throw Error("Unexpected baseline publication");
       transaction = tx as unknown as Tx;
       await publish(transaction, publication);
@@ -523,8 +534,8 @@ async function executionFixture(withBeforeImage = false, discover = false, sourc
 
 it("runs a staged JSON import through capture and transfers only its image ownership", async () => {
   await seedLocalState();
-  const local = await localState();
   const f = await executionFixture();
+  const local = await localState(true);
   const result = await f.run();
   expect(result.invocation).toMatchObject({
     id: f.staged.id,
@@ -534,7 +545,7 @@ it("runs a staged JSON import through capture and transfers only its image owner
   });
   expect(result.executions).toHaveLength(1);
   expect(f.now).toHaveBeenCalledOnce();
-  expect(await localState()).toEqual(local);
+  expect(await localState(true)).toEqual(local);
   expect((await inspectAssetManifest(db, f.staged.owner)).record.state).toBe("released");
   expect(
     (await inspectAssetManifest(db, { kind: "effect-set", id: "executed-import" })).record.state,
@@ -573,8 +584,8 @@ it.each([false, true])(
   "repairs imported overlaps only when requested (repair=%s)",
   async (repair) => {
     await seedLocalState();
-    const local = await localState();
     const f = await executionFixture(true, true, overlappingDump());
+    const local = await localState(true);
     const result = await f.run({
       repair: repair ? "inventories" : undefined,
       bindings: compositionBindings(f.now),
@@ -609,7 +620,7 @@ it.each([false, true])(
     if (repair) expect(slots[1][0]).toBeGreaterThan(6);
     else expect(slots[1][0]).toBe(6);
     expect(f.now).toHaveBeenCalledTimes(2);
-    expect(await localState()).toEqual(local);
+    expect(await localState(true)).toEqual(local);
     expect((await inspectAssetManifest(db, f.staged.owner)).record.state).toBe("released");
     expect(
       (await inspectAssetManifest(db, { kind: "effect-set", id: "executed-import" })).manifest
@@ -623,19 +634,6 @@ it.each(["repair entry", "repair SQL", "publication", "commit"] as const)(
   "rolls back the complete import and repair group after %s and permits a fresh retry",
   async (failure) => {
     const f = await executionFixture(true, true, overlappingDump());
-    if (failure === "repair SQL")
-      await db.run(
-        sql`CREATE TRIGGER refuse_import_repair BEFORE UPDATE OF inventory_slot ON card BEGIN SELECT RAISE(ABORT, 'Repair refused'); END`,
-      );
-    if (failure === "commit") {
-      await db.run(sql`CREATE TABLE repair_parent(id TEXT PRIMARY KEY)`);
-      await db.run(
-        sql`CREATE TABLE repair_child(id TEXT REFERENCES repair_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
-      await db.run(
-        sql`CREATE TRIGGER refuse_import_repair_commit AFTER UPDATE ON local_asset_manifest WHEN NEW.state='released' BEGIN INSERT INTO repair_child VALUES('missing'); END`,
-      );
-    }
     const before = await f.state();
     const capture: SharedImportCaptureFactory = async (publish) => {
       const hooks = await f.capture(async (tx, publication) => {
@@ -646,18 +644,32 @@ it.each(["repair entry", "repair SQL", "publication", "commit"] as const)(
         ...hooks,
         enter: async (tx, entry) => {
           await hooks.enter(tx, entry);
+          if (failure === "repair SQL" && entry.kind === "system.repair")
+            await tx.run(
+              sql`CREATE TRIGGER refuse_import_repair BEFORE UPDATE OF inventory_slot ON card BEGIN SELECT RAISE(ABORT, 'Repair refused'); END`,
+            );
           if (failure === "repair entry" && entry.kind === "system.repair")
             throw Error("Repair entry refused");
         },
       };
     };
-    await expect(
-      f.run({ repair: "inventories", bindings: compositionBindings(f.now), capture }),
-    ).rejects.toThrow();
+    const operation = f.run({
+      repair: "inventories",
+      bindings: compositionBindings(f.now),
+      capture,
+      ...(failure === "commit"
+        ? { db: failedCommit(db as unknown as CoreDB) as unknown as typeof db }
+        : {}),
+    });
+    if (failure === "repair SQL")
+      await expect(operation).rejects.toHaveProperty(
+        "cause.message",
+        expect.stringContaining("Repair refused"),
+      );
+    else
+      await expect(operation).rejects.toThrow(failure === "commit" ? "Commit refused" : undefined);
     expect(await f.state()).toEqual(before);
     expect((await inspectAssetManifest(db, f.staged.owner)).record.state).toBe("retained");
-    if (failure === "repair SQL") await db.run(sql`DROP TRIGGER refuse_import_repair`);
-    if (failure === "commit") await db.run(sql`DROP TRIGGER refuse_import_repair_commit`);
     await f.run({ repair: "inventories", bindings: compositionBindings(f.now) });
     expect(await f.history.runs()).toHaveLength(1);
     await f.history.verify();
@@ -802,15 +814,6 @@ it.each([
   "commit",
 ] as const)("rolls back the import and its history after %s", async (failure) => {
   const f = await executionFixture();
-  if (failure === "commit") {
-    await db.run(sql`CREATE TABLE runner_parent(id TEXT PRIMARY KEY)`);
-    await db.run(
-      sql`CREATE TABLE runner_child(id TEXT REFERENCES runner_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-    );
-    await db.run(
-      sql`CREATE TRIGGER reject_runner_commit AFTER UPDATE ON local_asset_manifest WHEN NEW.state='released' BEGIN INSERT INTO runner_child VALUES('missing'); END`,
-    );
-  }
   const before = await f.state();
   const capture: SharedImportCaptureFactory = (publish) =>
     f.capture(async (tx, publication) => {
@@ -827,10 +830,16 @@ it.each([
       if (failure === "duplicate publication") await publish(tx, publication).catch(() => {});
       if (failure === "later failure") throw Error("Capture refused after publication");
     });
-  await expect(f.run({ capture })).rejects.toThrow();
+  await expect(
+    f.run({
+      capture,
+      ...(failure === "commit"
+        ? { db: failedCommit(db as unknown as CoreDB) as unknown as typeof db }
+        : {}),
+    }),
+  ).rejects.toThrow();
   expect(await f.state()).toEqual(before);
   expect((await inspectAssetManifest(db, f.staged.owner)).record.state).toBe("retained");
-  if (failure === "commit") await db.run(sql`DROP TRIGGER reject_runner_commit`);
   await f.run();
   expect(await f.history.runs()).toHaveLength(1);
 });
@@ -937,13 +946,13 @@ it.each([false, true])(
     const capture: SharedImportCaptureFactory = async (publish) => {
       const hooks = await f.capture(async (tx, publication) => {
         void publish(tx, publication);
+        resolveComplete();
+        if (throws) throw cause;
       });
       return {
         ...hooks,
         complete: async (tx, group) => {
           await hooks.complete(tx, group);
-          resolveComplete();
-          if (throws) throw cause;
         },
       };
     };
@@ -960,7 +969,7 @@ it.each([false, true])(
       release();
     }
     if (throws) await expect(operation).rejects.toBe(cause);
-    else await expect(operation).rejects.toThrow("must await image publication");
+    else await expect(operation).rejects.toThrow("Asset manifest owner not found");
     expect(await f.state()).toEqual(before);
     await f.run();
     expect(await f.history.runs()).toHaveLength(1);

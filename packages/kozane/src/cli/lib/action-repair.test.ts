@@ -10,6 +10,7 @@ import {
   type CompositionPersistence,
 } from "@kozane/core/actions";
 import { createTestDB } from "../../test-utils/db.js";
+import { failedCommit } from "../../test-utils/workspace-maintenance-fixture.js";
 import { createServiceContext, type Tx } from "../../db/database.js";
 import {
   inspectAssetManifest,
@@ -23,10 +24,10 @@ import type {
 } from "../../lib/server/captured-action-images.js";
 import { recordImageActionFixture } from "../../test-utils/record-image-action.js";
 import {
-  installCapturePrototype,
-  openCapturePrototype,
+  createCapturedWorkspace,
+  openCapturedWorkspace,
   captureApplicationRows,
-} from "../../test-utils/action-capture.js";
+} from "../../test-utils/captured-workspace.js";
 import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
 import {
   localTableNames,
@@ -59,9 +60,14 @@ afterEach(async () => {
   await fs.rm(parent, { recursive: true, force: true });
 });
 
-async function localState(except?: string) {
+async function localState(except?: string, stableOnly = false) {
   const rows: Record<string, unknown[]> = {};
   for (const table of [...localTableNames, ...recoveryDestinationTableNames]) {
+    if (
+      stableOnly &&
+      ["action_workspace_selection", "action_workspace_run_context"].includes(table)
+    )
+      continue;
     const columns = (await db.values(sql.raw(`PRAGMA main.table_info("${table}")`))).map((row) =>
       String(row[1]),
     );
@@ -104,11 +110,16 @@ async function fixture() {
     sql`UPDATE local_asset_manifest SET created_at=9007199254740993 WHERE owner_id='other'`,
   );
   const source = db as unknown as SourceDB;
-  const history = await installCapturePrototype(source, manifest, async (tx, publication) => {
-    const owner = { kind: "baseline" as const, id: "repair-baseline" };
-    await reserveAssetManifestInTx(tx as unknown as Tx, owner, publication.manifest);
-    await retainImageManifestInTx(tx as unknown as Tx, root, owner);
-  });
+  const history = await createCapturedWorkspace(
+    source,
+    manifest,
+    async (tx, publication) => {
+      const owner = { kind: "baseline" as const, id: "repair-baseline" };
+      await reserveAssetManifestInTx(tx as unknown as Tx, owner, publication.manifest);
+      await retainImageManifestInTx(tx as unknown as Tx, root, owner);
+    },
+    { readAsset: (name) => fs.readFile(join(root, name)) },
+  );
   const now = vi.fn(() => {
     throw Error("Repair must not allocate clocks");
   });
@@ -131,7 +142,7 @@ async function fixture() {
     (id = effectId): ActionCaptureFactory =>
     async (publish) => {
       published = publish;
-      const opened = await openCapturePrototype(source, manifest, async (tx, publication) => {
+      const opened = await openCapturedWorkspace(source, manifest, async (tx, publication) => {
         if (publication.kind !== "effect-set") throw Error("Unexpected baseline publication");
         transaction = tx as unknown as Tx;
         await publish(transaction, publication);
@@ -146,6 +157,7 @@ async function fixture() {
     };
   const run = (
     overrides: Partial<{
+      db: typeof db;
       id: string;
       effectSetId: string;
       schemaVersion: number;
@@ -162,7 +174,7 @@ async function fixture() {
       ...overrides,
     };
     return recordImageActionFixture({
-      db,
+      db: overrides.db ?? db,
       root,
       effectSetId: options.effectSetId,
       capture: options.capture,
@@ -203,7 +215,7 @@ async function fixture() {
 
 it("records requested repair with retained images and preserves local authorities and card timestamps", async () => {
   const f = await fixture(),
-    local = await localState();
+    local = await localState(undefined, true);
   const group = await f.run();
   expect(group.invocation).toMatchObject({
     id: "repair-request",
@@ -228,7 +240,7 @@ it("records requested repair with retained images and preserves local authoritie
     [1600000000, 1600000001],
     [1600000000, 1600000001],
   ]);
-  expect(await localState(effectId)).toEqual(local);
+  expect(await localState(effectId, true)).toEqual(local);
   expect((await inspectAssetManifest(db, { kind: "effect-set", id: effectId })).manifest).toEqual(
     manifest,
   );
@@ -250,7 +262,7 @@ it("captures a no-op repair with an empty manifest and no allocations", async ()
   const f = await fixture();
   await f.run();
   const before = await captureApplicationRows(db as unknown as SourceDB),
-    local = await localState();
+    local = await localState(undefined, true);
   const group = await f.run({
     id: "noop-request",
     effectSetId: "noop-effect",
@@ -259,7 +271,7 @@ it("captures a no-op repair with an empty manifest and no allocations", async ()
   expect(group.result).toEqual({ moved: [], cleared: [], unglued: [] });
   expect(group.generated).toEqual({});
   expect(await captureApplicationRows(db as unknown as SourceDB)).toEqual(before);
-  expect(await localState("noop-effect")).toEqual(local);
+  expect(await localState("noop-effect", true)).toEqual(local);
   expect(
     (await inspectAssetManifest(db, { kind: "effect-set", id: "noop-effect" })).manifest.entries,
   ).toEqual([]);
@@ -292,22 +304,9 @@ it.each([
   "rolls back rows, history and image ownership after %s and retries with a fresh provider",
   async (failure) => {
     const f = await fixture();
-    if (failure === "commit") {
-      await db.run(sql`CREATE TABLE repair_parent(id TEXT PRIMARY KEY)`);
-      await db.run(
-        sql`CREATE TABLE repair_child(id TEXT REFERENCES repair_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
-      );
-      await db.run(
-        sql`CREATE TRIGGER fail_repair_commit AFTER INSERT ON local_asset_manifest WHEN NEW.owner_kind='effect-set' BEGIN INSERT INTO repair_child VALUES('missing'); END`,
-      );
-    }
-    if (failure === "repair SQL")
-      await db.run(
-        sql`CREATE TRIGGER fail_repair_sql BEFORE UPDATE OF inventory_slot ON card BEGIN SELECT RAISE(ABORT,'Repair refused'); END`,
-      );
     const before = await f.state();
-    const capture: ActionCaptureFactory = (publish) =>
-      f.captureFor()(async (tx, publication) => {
+    const capture: ActionCaptureFactory = async (publish) => {
+      const hooks = await f.captureFor()(async (tx, publication) => {
         if (failure === "missing") return;
         if (failure === "wrong transaction") {
           await publish(new Proxy(tx, {}), publication).catch(() => {});
@@ -321,10 +320,31 @@ it.each([
         if (failure === "duplicate") await publish(tx, publication).catch(() => {});
         if (failure === "later failure") throw Error("Capture refused after publication");
       });
-    await expect(f.run({ capture })).rejects.toThrow();
+      return {
+        ...hooks,
+        enter: async (tx, entry) => {
+          await hooks.enter!(tx, entry);
+          if (failure === "repair SQL" && entry.kind === "system.repair")
+            await tx.run(
+              sql`CREATE TRIGGER fail_repair_sql BEFORE UPDATE OF inventory_slot ON card BEGIN SELECT RAISE(ABORT,'Repair refused'); END`,
+            );
+        },
+      };
+    };
+    const operation = f.run({
+      capture,
+      ...(failure === "commit"
+        ? { db: failedCommit(db as unknown as SourceDB) as unknown as typeof db }
+        : {}),
+    });
+    if (failure === "repair SQL")
+      await expect(operation).rejects.toHaveProperty(
+        "cause.message",
+        expect.stringContaining("Repair refused"),
+      );
+    else
+      await expect(operation).rejects.toThrow(failure === "commit" ? "Commit refused" : undefined);
     expect(await f.state()).toEqual(before);
-    if (failure === "commit") await db.run(sql`DROP TRIGGER fail_repair_commit`);
-    if (failure === "repair SQL") await db.run(sql`DROP TRIGGER fail_repair_sql`);
     await f.run();
     expect(await f.history.runs()).toHaveLength(1);
     await f.history.verify();

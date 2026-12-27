@@ -7,8 +7,8 @@ import { createTestDB } from "../../test-utils/db.js";
 import {
   capturedTables,
   captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
+  createCapturedWorkspace,
+} from "../../test-utils/captured-workspace.js";
 import { actionHistoryTableNames } from "../../../../core/src/actions/history-tables.js";
 import { sharedRecoveryPlan } from "../../../../core/src/actions/shared-recovery.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
@@ -137,13 +137,13 @@ it("retains origin, rebase and authoritative executions without overwriting orig
 
 it("preserves populated history during shared restoration and refuses history in its isolated validator", async () => {
   const db = await createTestDB();
-  const capture = await installCapturePrototype(
-    db as unknown as Parameters<typeof installCapturePrototype>[0],
+  const capture = await createCapturedWorkspace(
+    db as unknown as Parameters<typeof createCapturedWorkspace>[0],
   );
   await complete(db);
   const before = await snapshot(db);
   await capture.restore(
-    async () => (await createTestDB()) as unknown as Parameters<typeof installCapturePrototype>[0],
+    async () => (await createTestDB()) as unknown as Parameters<typeof createCapturedWorkspace>[0],
     [],
   );
   expect(await snapshot(db)).toEqual(before);
@@ -151,7 +151,7 @@ it("preserves populated history during shared restoration and refuses history in
     capture.restore(async () => {
       const validation = await createTestDB();
       await complete(validation);
-      return validation as unknown as Parameters<typeof installCapturePrototype>[0];
+      return validation as unknown as Parameters<typeof createCapturedWorkspace>[0];
     }, []),
   ).rejects.toThrow("empty history");
   expect(await snapshot(db)).toEqual(before);

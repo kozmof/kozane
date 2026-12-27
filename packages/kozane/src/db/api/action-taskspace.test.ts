@@ -2,8 +2,8 @@ import { expect, it, vi } from "vitest";
 import { createTestDB } from "../../test-utils/db.js";
 import {
   captureApplicationRows,
-  installCapturePrototype,
-} from "../../test-utils/action-capture.js";
+  createCapturedWorkspace,
+} from "../../test-utils/captured-workspace.js";
 import type { DB, Tx } from "../../../../core/src/database.js";
 import * as schema from "../../../../core/src/schema.js";
 import * as taskspaces from "../../../../core/src/api/internal/taskspace.js";
@@ -42,7 +42,7 @@ async function fixture(handler: ActionHandler<Input, Context>) {
     pathKind: "workspace_relative",
     lastSeenAt: stamp,
   });
-  const capture = await installCapturePrototype(db);
+  const capture = await createCapturedWorkspace(db);
   const registry = defineActionRegistry<{ root: Input }, Context>({
     contractVersion: 1,
     schemaVersions: [19],
@@ -53,12 +53,17 @@ async function fixture(handler: ActionHandler<Input, Context>) {
   const allocateId = vi.fn(() => "taskspace-id");
   const now = vi.fn(() => 1700000000);
   let nextRun = 0;
-  const run = (input: Input = {}, generated?: ActionBindingMap) =>
+  const run = (input: Input = {}, generated?: ActionBindingMap, rootId?: string) =>
     runActionGroup({
       db,
       registry,
       schemaVersion: 19,
-      invocation: { id: "root", kind: "root", contractVersion: 1, input },
+      invocation: {
+        id: rootId ?? (nextRun === 0 || generated ? "root" : `root-${nextRun + 1}`),
+        kind: "root",
+        contractVersion: 1,
+        input,
+      },
       bindings:
         generated === undefined
           ? createActionBindings({ mode: "record", allocateId, now })
@@ -67,9 +72,8 @@ async function fixture(handler: ActionHandler<Input, Context>) {
       ...capture.hooks(`run-${++nextRun}`),
     });
   const row = () => taskspaces.getTaskspace({ db, taskspaceId: "seed" });
-  return { db, capture, run, row, allocateId, now };
+  return { db, capture, run, row, allocateId, now, fork: () => fixture(handler) };
 }
-const createDatabase = async () => (await createTestDB()) as unknown as DB;
 
 it("binds taskspace identity and one shared creation timestamp and reuses both during replay", async () => {
   const f = await fixture((_input, { context }) =>
@@ -96,7 +100,7 @@ it("binds taskspace identity and one shared creation timestamp and reuses both d
       .map(({ type }) => type)
       .sort(),
   ).toEqual(["clock", "entity-id"]);
-  await f.capture.restore(createDatabase, []);
+  const destination = await f.fork();
   const defaults = [
     schema.taskspaceTable.id,
     schema.taskspaceTable.createdAt,
@@ -108,11 +112,11 @@ it("binds taskspace identity and one shared creation timestamp and reuses both d
     });
   });
   try {
-    const replay = await f.run({}, origin.generated);
+    const replay = await destination.run({}, origin.generated);
     expect(replay.generated).toEqual(origin.generated);
-    expect(await taskspaces.getTaskspace({ db: f.db, taskspaceId: "taskspace-id" })).toEqual(
-      created,
-    );
+    expect(
+      await taskspaces.getTaskspace({ db: destination.db, taskspaceId: "taskspace-id" }),
+    ).toEqual(created);
     expect(f.allocateId).toHaveBeenCalledOnce();
     expect(f.now).toHaveBeenCalledOnce();
     for (const fallback of defaults) expect(fallback).not.toHaveBeenCalled();
@@ -130,9 +134,13 @@ it("edits only the label with a recorded clock while preserving creation and loc
   const origin = await f.run();
   expect(await f.row()).toEqual({ ...before, name: "After", updatedAt: new Date(1700000000000) });
   expect(Object.values(origin.generated)).toEqual([{ type: "clock", value: 1700000000 }]);
-  await f.capture.restore(createDatabase, []);
-  await f.run({}, origin.generated);
-  expect(await f.row()).toEqual({ ...before, name: "After", updatedAt: new Date(1700000000000) });
+  const destination = await f.fork();
+  await destination.run({}, origin.generated);
+  expect(await destination.row()).toEqual({
+    ...before,
+    name: "After",
+    updatedAt: new Date(1700000000000),
+  });
   expect(f.now).toHaveBeenCalledOnce();
   expect(f.allocateId).not.toHaveBeenCalled();
 });
@@ -149,9 +157,11 @@ it("binds unchanged-label requests for a changed replay branch while preserving 
   expect((await f.row())!.updatedAt).toEqual(stamp);
   f.now.mockReturnValue(1800000000);
   await f.run({ name: "Other" });
-  await f.run({ name: "Before" }, origin.generated);
-  expect((await f.row())!.name).toBe("Before");
-  expect((await f.row())!.updatedAt).toEqual(new Date(1700000000000));
+  const destination = await f.fork();
+  await destination.run({ name: "Other" }, undefined, "branch-root");
+  await destination.run({ name: "Before" }, origin.generated);
+  expect((await destination.row())!.name).toBe("Before");
+  expect((await destination.row())!.updatedAt).toEqual(new Date(1700000000000));
   expect(origin.invocation.input).toEqual({ name: "Before" });
   expect(f.now).toHaveBeenCalledTimes(2);
   await f.capture.verify();

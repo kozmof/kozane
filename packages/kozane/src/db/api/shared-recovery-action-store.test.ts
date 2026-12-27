@@ -30,7 +30,8 @@ import {
 } from "@kozane/core/recovery";
 import { createTestDB } from "../../test-utils/db.js";
 import type { DB as SourceDB } from "../../../../core/src/database.js";
-import { capturedTables, installCapturePrototype } from "../../test-utils/action-capture.js";
+import { capturedTables } from "../../test-utils/action-tables.js";
+import { createCapturedWorkspace } from "../../test-utils/captured-workspace.js";
 const database = async () => (await createTestDB()) as unknown as DB;
 const key = {
   workspaceId: "workspace",
@@ -427,8 +428,11 @@ it("preserves exact original metadata through shared restoration and local valid
     sql`SELECT descriptor,local_descriptor,CAST(created_at AS TEXT) FROM local_recovery_actions`,
   );
   expect(capturedTables.some(({ name }) => name === "local_recovery_actions")).toBe(false);
-  const capture = await installCapturePrototype(f.db as unknown as SourceDB);
-  await capture.restore(async () => (await database()) as unknown as SourceDB, []);
+  const capture = await createCapturedWorkspace(f.db as unknown as SourceDB);
+  await capture.restore(
+    async () => (await createTestDB()) as unknown as Parameters<typeof createCapturedWorkspace>[0],
+    [],
+  );
   expect(
     await f.db.values(
       sql`SELECT descriptor,local_descriptor,CAST(created_at AS TEXT) FROM local_recovery_actions`,

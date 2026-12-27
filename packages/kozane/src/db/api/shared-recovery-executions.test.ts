@@ -18,7 +18,7 @@ import {
 } from "../../../../core/src/actions/shared-recovery-executions.js";
 import { sharedRecoveryAssetManifest } from "../../../../core/src/actions/shared-recovery-assets.js";
 import { createTestDB } from "../../test-utils/db.js";
-import { capturedTables, installCapturePrototype } from "../../test-utils/action-capture.js";
+import { capturedTables, createCapturedWorkspace } from "../../test-utils/captured-workspace.js";
 
 const identity = {
   workspaceId: "workspace",
@@ -571,7 +571,7 @@ it.each(["description", "verification"])(
 
 it("accepts persisted capture scopes with no-op children and exact SQL effect attribution", async () => {
   const db = (await createTestDB()) as unknown as DB;
-  const capture = await installCapturePrototype(db, manifest(0, 1, 2, 3, 4));
+  const capture = await createCapturedWorkspace(db, manifest(0, 1, 2, 3, 4));
   type Context = { db: Tx; actions: ActionFrameAccess };
   const registry = defineActionRegistry<{ root: unknown; branch: unknown; noop: unknown }, Context>(
     {

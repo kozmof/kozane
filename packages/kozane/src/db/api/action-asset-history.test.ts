@@ -3,9 +3,9 @@ import { eq, sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
 import {
   captureApplicationRows,
-  installCapturePrototype,
-  openCapturePrototype,
-} from "../../test-utils/action-capture.js";
+  createCapturedWorkspace,
+  openCapturedWorkspace,
+} from "../../test-utils/captured-workspace.js";
 import type { DB, Tx } from "../../../../core/src/database.js";
 import {
   cardTable,
@@ -56,7 +56,8 @@ async function fixture() {
   });
   const catalog = await buildAssetManifest([...storage.keys()], read);
   read.mockClear();
-  const capture = await installCapturePrototype(db, catalog);
+  const capture = await createCapturedWorkspace(db, catalog, undefined, { readAsset: read });
+  read.mockClear();
   const registry = defineActionRegistry<{ replace: Input }, { db: Tx }>({
     contractVersion: 1,
     schemaVersions: [24],
@@ -117,9 +118,12 @@ it("selects only required catalog entries and refuses missing names without chan
 it("stores manifests with baseline rows and finalized actions, then reopens them from SQL", async () => {
   const f = await fixture();
   expect(f.capture.baselineManifest.entries.map((entry) => entry.name)).toEqual([name(1)]);
-  const [baseline] = await f.db.values(sql`SELECT rows,asset_manifest FROM capture_baseline`);
-  expect(JSON.parse(String(baseline[0]))).toEqual(f.capture.baseline);
-  expect(parseAssetManifest(JSON.parse(String(baseline[1])))).toEqual(f.capture.baselineManifest);
+  const [baseline] = await f.db.values(sql`SELECT descriptor FROM action_workspace_baseline`);
+  const descriptor = JSON.parse(String(baseline[0]));
+  expect(
+    descriptor.projection.tables.flatMap((table: { rows: unknown[] }) => table.rows),
+  ).toHaveLength(f.capture.baseline.length);
+  expect(parseAssetManifest(descriptor.assets)).toEqual(f.capture.baselineManifest);
   await f.run("replace", { next: ref(2), extra: ref(3) });
   expect(f.read).not.toHaveBeenCalled();
   const [run] = await f.capture.runs();
@@ -129,7 +133,7 @@ it("stores manifests with baseline rows and finalized actions, then reopens them
     name(2),
     name(3),
   ]);
-  const reopened = await openCapturePrototype(f.db);
+  const reopened = await openCapturedWorkspace(f.db);
   expect(reopened.baseline).toEqual(f.capture.baseline);
   expect(reopened.baselineManifest).toEqual(f.capture.baselineManifest);
   await reopened.verify();
@@ -144,16 +148,16 @@ it("refuses baseline installation without required metadata and leaves rows and 
   await db.insert(namespaceTable).values({ id: "n", name: ref(1), isDefault: true });
   const before = await captureApplicationRows(db);
   const objects = await db.values(sql`SELECT name,sql FROM sqlite_schema ORDER BY name`);
-  await expect(installCapturePrototype(db)).rejects.toThrow("missing from staged catalog");
+  await expect(createCapturedWorkspace(db)).rejects.toThrow("missing from staged catalog");
   expect(await captureApplicationRows(db)).toEqual(before);
   expect(await db.values(sql`SELECT name,sql FROM sqlite_schema ORDER BY name`)).toEqual(objects);
 });
 
 it("rolls back baseline rows and manifests if installation fails after creating their tables", async () => {
   const db = await database();
-  await db.run(sql`CREATE TABLE capture_effect(existing TEXT)`);
+  await db.run(sql`CREATE TABLE unexpected_capture_test(existing TEXT)`);
   const before = await db.values(sql`SELECT name,sql FROM sqlite_schema ORDER BY name`);
-  await expect(installCapturePrototype(db)).rejects.toThrow();
+  await expect(createCapturedWorkspace(db)).rejects.toThrow();
   expect(await db.values(sql`SELECT name,sql FROM sqlite_schema ORDER BY name`)).toEqual(before);
 });
 
@@ -184,17 +188,21 @@ it.each([false, true])(
         sql`CREATE TABLE deferred_child(parent_id TEXT REFERENCES deferred_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
       );
       await f.db.run(
-        sql`CREATE TRIGGER reject_manifest AFTER UPDATE ON capture_run WHEN NEW.complete=1 BEGIN INSERT INTO deferred_child VALUES('missing'); END`,
+        sql`CREATE TRIGGER reject_manifest AFTER UPDATE ON action_effect_set WHEN NEW.complete=1 BEGIN INSERT INTO deferred_child VALUES('missing'); END`,
       );
     } else
       await f.db.run(
-        sql`CREATE TRIGGER reject_manifest BEFORE UPDATE ON capture_run WHEN NEW.complete=1 BEGIN SELECT RAISE(ABORT,'manifest refused'); END`,
+        sql`CREATE TRIGGER reject_manifest BEFORE UPDATE ON action_effect_set WHEN NEW.complete=1 BEGIN SELECT RAISE(ABORT,'manifest refused'); END`,
       );
     const before = await f.state();
     await expect(f.run("failed", { next: ref(2) })).rejects.toThrow();
     expect(await f.state()).toEqual(before);
     expect(await f.capture.effects("failed")).toEqual([]);
     await f.db.run(sql`DROP TRIGGER reject_manifest`);
+    if (commit) {
+      await f.db.run(sql`DROP TABLE deferred_child`);
+      await f.db.run(sql`DROP TABLE deferred_parent`);
+    }
     await f.run("success", { next: ref(2) });
     expect((await f.capture.runs())[0].assets).not.toBeNull();
   },
@@ -219,17 +227,21 @@ it.each(["missing", "corrupt", "missing-manifest", "extra-manifest"] as const)(
   async (failure) => {
     const f = await fixture();
     await f.run("replace", { next: ref(2), extra: ref(3) });
-    if (failure === "missing") f.storage.delete(name(3));
+    if (failure === "missing") f.storage.delete(name(2));
     if (failure === "corrupt") f.storage.set(name(2), bytes("Invalid"));
     if (failure === "missing-manifest")
-      await f.db.run(sql`UPDATE capture_run SET asset_manifest='{"version":1,"entries":[]}'`);
+      await f.db.run(
+        sql`UPDATE local_asset_manifest SET manifest='{"version":1,"entries":[]}' WHERE owner_kind='effect-set' AND owner_id='replace'`,
+      );
     if (failure === "extra-manifest")
-      await f.db.run(sql`UPDATE capture_run SET asset_manifest=${JSON.stringify(f.catalog)}`);
-    const before = await f.state();
+      await f.db.run(
+        sql`UPDATE local_asset_manifest SET manifest=${JSON.stringify(f.catalog)} WHERE owner_kind='effect-set' AND owner_id='replace'`,
+      );
+    const before = await captureApplicationRows(f.db);
     const validate = vi.fn(database);
     await expect(f.capture.restore(validate, ["replace"], f.read)).rejects.toThrow();
     expect(validate).not.toHaveBeenCalled();
-    expect(await f.state()).toEqual(before);
+    expect(await captureApplicationRows(f.db)).toEqual(before);
   },
 );
 
@@ -240,7 +252,7 @@ it("restores the baseline without requiring assets from unselected history", asy
   f.storage.delete(name(3));
   f.read.mockClear();
   await f.capture.restore(database, [], f.read);
-  expect(f.read.mock.calls.map(([name]) => name)).toEqual([name(1)]);
+  expect(new Set(f.read.mock.calls.map(([name]) => name))).toEqual(new Set([name(1)]));
   expect((await f.db.select().from(cardTable))[0].content).toBe(ref(1));
   expect(await f.capture.selection()).toEqual([]);
   expect(await f.capture.runs()).toHaveLength(1);
@@ -250,43 +262,40 @@ it("requires an asset reader for nonempty restoration and never silently skips b
   const f = await fixture();
   await f.run("replace", { next: ref(2) });
   const before = await f.state();
-  await expect(f.capture.restore(database, [])).rejects.toThrow("Asset reader is required");
+  await expect(f.capture.restore(database, [])).rejects.toThrow("requires an image reader");
   expect(await f.state()).toEqual(before);
 });
 
-it("reads and transfers assets outside the write transaction and refuses history changed during staging", async () => {
+it("keeps restoration staged after an image read fails and refuses intervening capture", async () => {
   const f = await fixture();
   await f.run("replace", { next: ref(2) });
-  let changed = false;
-  const read = async (asset: string) => {
-    if (!changed) {
-      changed = true;
-      // This action can commit because no restoration transaction holds the writer lock.
-      await f.run("concurrent", { next: ref(4) });
-    }
-    return f.read(asset);
-  };
+  const failure = Error("Image reader refused staging");
+  const read = vi.fn(async (_asset: string): Promise<Uint8Array> => {
+    throw failure;
+  });
   const validate = vi.fn(database);
-  await expect(f.capture.restore(validate, [], read)).rejects.toThrow(
-    "history changed while staging",
-  );
+  await expect(f.capture.restore(validate, [], read)).rejects.toBe(failure);
+  expect(read).toHaveBeenCalled();
   expect(validate).not.toHaveBeenCalled();
-  expect((await f.db.select().from(cardTable))[0].content).toBe(ref(4));
-  expect(await f.capture.selection()).toEqual(["replace", "concurrent"]);
+  await expect(f.run("concurrent", { next: ref(4) })).rejects.toThrow("blocked by a transition");
+  expect((await f.db.select().from(cardTable))[0].content).toBe(ref(2));
+  expect(await f.capture.selection()).toEqual(["replace"]);
   expect(await f.capture.marker()).toEqual(emptyMarker);
+  await f.capture.restore(database, [], f.read);
   await f.capture.verify();
 });
 
 it("refuses changed baseline encoding after reopening instead of trusting a cached baseline", async () => {
   const f = await fixture();
-  const reopened = await openCapturePrototype(f.db);
-  await f.db.run(sql`UPDATE capture_baseline SET row_encoding_ver=2`);
+  const reopened = await openCapturedWorkspace(f.db);
   const before = await f.state();
-  await expect(reopened.restore(database, [], f.read)).rejects.toThrow(
-    "unsupported baseline row encoding",
-  );
-  await expect(openCapturePrototype(f.db)).rejects.toThrow("unsupported baseline row encoding");
+  await expect(
+    f.db.run(
+      sql`UPDATE action_workspace_baseline SET descriptor=json_set(descriptor,'$.projection.rowEncodingVersion',2)`,
+    ),
+  ).rejects.toThrow();
   expect(await f.state()).toEqual(before);
+  await reopened.verify();
 });
 
 it("owns staged catalog metadata before an action begins", async () => {
