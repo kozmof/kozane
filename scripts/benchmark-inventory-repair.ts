@@ -1,13 +1,13 @@
+import { withTx } from "@kozane/core/database";
+// Measures the private kernel in an adapter transaction. Earlier reports include the removed DB wrapper.
+import { repairInventoriesInTx } from "../packages/core/dist/packages/core/src/api/internal/inventory-repair.js";
 /** Build core, then run with node --expose-gc --import tsx. Preparation is excluded. */
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { getHeapStatistics } from "node:v8";
-import {
-  repairInventories,
-  findInventoryConflicts,
-} from "../packages/core/dist/packages/core/src/api/inventory.js";
+import { findInventoryConflicts } from "../packages/core/dist/packages/core/src/api/inventory.js";
 import { benchmarkDatabase } from "./benchmarks/native-database.js";
 
 const options = new Map(
@@ -21,6 +21,7 @@ const samples = Number(options.get("--samples") ?? 3);
 assert.ok(Number.isSafeInteger(samples) && samples > 0);
 const median = (values: number[]) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+const inventoryRepairMeasurement = "private-kernel-adapter-transaction";
 const results = [];
 for (const [inventories, cardsPerInventory, canvasCards] of [
   [1000, 8, 0],
@@ -96,7 +97,7 @@ for (const [inventories, cardsPerInventory, canvasCards] of [
       const timer = setInterval(observeMemory, 2);
       let repaired;
       try {
-        repaired = await repairInventories({ db: opened.db });
+        repaired = await withTx(opened.db, (tx) => repairInventoriesInTx({ db: tx }));
         observeMemory();
       } finally {
         clearInterval(timer);
@@ -140,7 +141,7 @@ for (const [inventories, cardsPerInventory, canvasCards] of [
     observations,
   };
   results.push(result);
-  console.log(JSON.stringify(result));
+  console.log(JSON.stringify({ inventoryRepairMeasurement, ...result }));
 }
 const output = options.get("--output");
 if (output) {
@@ -148,7 +149,13 @@ if (output) {
   writeFileSync(
     output,
     JSON.stringify(
-      { node: process.version, platform: process.platform, samples, results },
+      {
+        node: process.version,
+        platform: process.platform,
+        samples,
+        inventoryRepairMeasurement,
+        results,
+      },
       null,
       2,
     ) + "\n",

@@ -1,7 +1,7 @@
 import type { Tx } from "../database.js";
 import { ValidationError } from "../errors.js";
 import type { ServiceContext } from "../services/context.js";
-import { repairInventoriesInTx } from "../api/inventory/repair.js";
+import { repairInventoriesInTx } from "../api/internal/inventory-repair.js";
 import { prepareInput } from "../services/prepare-input.js";
 import { withActionService } from "./service-frame.js";
 

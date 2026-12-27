@@ -133,6 +133,13 @@ if (!process.execArgv.includes(flag)) {
       Object.keys(entries).sort(),
       `Node table exports differ: ${name}`,
     );
+    if (name === "inventory" || name === "inventoryRepair") {
+      for (const removed of ["repairInventories", "repairInventoriesInTx"]) {
+        assert.equal(Object.hasOwn(aliases, removed), false, name + "." + removed);
+        assert.equal(Object.hasOwn(entries, removed), false, name + "." + removed);
+      }
+      assert.equal(typeof aliases.findInventoryConflicts, "function");
+    }
     for (const [key, value] of Object.entries(aliases))
       assert.equal(value, entries[key], `Node table helper must use public core: ${name}.${key}`);
   }

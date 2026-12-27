@@ -398,7 +398,7 @@ const otherRecordFamilies = {
     "takeCards",
     "takeCardsInTx",
   ],
-  inventoryRepair: ["repairInventories", "repairInventoriesInTx"],
+  inventoryRepair: [],
   compositeCards: ["deleteNamespaceCards", "deleteNamespaceCardsInTx"],
   compositeMove: ["moveCardsToNamespace", "moveCardsToNamespaceInTx"],
   compositeReassign: [

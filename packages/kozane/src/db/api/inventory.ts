@@ -17,10 +17,6 @@ export const deleteInventory: typeof records.inventory.deleteInventory =
 export const deleteInventoryInTx: typeof records.inventory.deleteInventoryInTx =
   records.inventory.deleteInventoryInTx;
 export type StoredCard = records.inventory.StoredCard;
-export const repairInventories: typeof records.inventory.repairInventories =
-  records.inventory.repairInventories;
-export const repairInventoriesInTx: typeof records.inventory.repairInventoriesInTx =
-  records.inventory.repairInventoriesInTx;
 export const findInventoryConflicts: typeof records.inventory.findInventoryConflicts =
   records.inventory.findInventoryConflicts;
 export type InventoryRepair = records.inventory.InventoryRepair;

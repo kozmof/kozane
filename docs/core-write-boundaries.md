@@ -123,7 +123,12 @@ exports remain open under CL-03.
 ## Request inventory repair through an action
 
 `inventories.repair` and `inventories.repairInTx` are removed from
-`@kozane/core/services`. Request a workspace-wide repair through `system.repair`
+`@kozane/core/services`. The `repairInventories` and `repairInventoriesInTx`
+exports are also removed from both `records.inventory` and
+`records.inventoryRepair` in `@kozane/core/database` and their application
+aliases. Both namespaces retain `findInventoryConflicts`, `InventoryConflicts`
+and `InventoryRepair`. The repair kernel is private and has no supported package
+subpath. Request a workspace-wide repair through `system.repair`
 with the exact target body. Inside a captured composition, dispatch it as a child.
 
 ```ts

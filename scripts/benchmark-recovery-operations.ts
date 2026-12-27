@@ -1,3 +1,5 @@
+// Measures the private kernel in an adapter transaction. Earlier reports include the removed DB wrapper.
+import { repairInventoriesInTx } from "../packages/core/dist/packages/core/src/api/internal/inventory-repair.js";
 /** Build core, then run with node --expose-gc --import tsx. Preparation is never timed. */
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -16,10 +18,7 @@ import {
   decodeCapturedRow,
 } from "../packages/core/dist/packages/core/src/actions/sql-codec.js";
 import { migrations } from "@kozane/core/migrations";
-import {
-  repairInventories,
-  findInventoryConflicts,
-} from "../packages/core/dist/packages/core/src/api/inventory.js";
+import { findInventoryConflicts } from "../packages/core/dist/packages/core/src/api/inventory.js";
 
 const options = new Map(
   process.argv.slice(2).map((arg) => {
@@ -32,6 +31,7 @@ const samples = Number(options.get("--samples") ?? 5);
 assert.ok(Number.isSafeInteger(samples) && samples > 0);
 const median = (values: number[]) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+const inventoryRepairMeasurement = "private-kernel-adapter-transaction";
 const results: object[] = [];
 type Database = Awaited<ReturnType<typeof benchmarkDatabase>>;
 async function board(opened: Database) {
@@ -74,7 +74,7 @@ async function measure(
   }
   const result = { name, medianMs: median(observations.map((s) => s.elapsedMs)), observations };
   results.push(result);
-  console.log(JSON.stringify(result));
+  console.log(JSON.stringify({ inventoryRepairMeasurement, ...result }));
 }
 for (const count of [1000, 10000]) {
   const source = await benchmarkDatabase();
@@ -138,7 +138,7 @@ for (const [count, overlap] of [
       FROM json_each(${JSON.stringify(cards)})`);
     return {
       opened,
-      run: () => repairInventories({ db: opened.db }),
+      run: () => withTx(opened.db, (tx) => repairInventoriesInTx({ db: tx })),
       verify: async () => {
         const conflicts = await findInventoryConflicts({ db: opened.db });
         assert.deepEqual(conflicts, { overlapping: [], glued: [], halfPlaced: [] });
@@ -152,7 +152,13 @@ if (output) {
   writeFileSync(
     output,
     JSON.stringify(
-      { node: process.version, platform: process.platform, samples, results },
+      {
+        node: process.version,
+        platform: process.platform,
+        samples,
+        inventoryRepairMeasurement,
+        results,
+      },
       null,
       2,
     ) + "\n",

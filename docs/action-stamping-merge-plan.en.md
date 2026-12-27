@@ -38,6 +38,8 @@ Change log:
 
 - 2026-12-27 Removed the final two card transaction service exports and their application wrappers. All service transaction handlers are internal. Managed card writes retain upload completion. Raw card fixtures refuse managed, enrolled, recorded and recovery databases. Record-level transaction exports remain open
 
+- 2026-12-27 Removed the record-level inventory repair writers from both public record namespaces and application aliases. Requested repair uses the unchanged private kernel. Conflict readers and result types remain public. Other record transaction exports remain open
+
 ## 1. Assumptions
 
 - The branch is unmerged and unreleased. All published npm versions (`kozane` 0.24.0, `@kozane/core` 0.2.0, `@kozane/client` 0.3.0) were published from main before the branch point.
@@ -83,7 +85,9 @@ the public action API. Nine service families now use internal transaction
 handlers and their public `*InTx` exports are removed. The `cardBatch` namespace
 retains types. Eight card operation transaction exports are also removed.
 Card creation and editing transaction exports are also removed, completing the
-published service `*InTx` removals. CL-03 still tracks record transaction exports.
+published service `*InTx` removals. Record-level inventory repair writers are also
+removed from both public inventory namespaces. Their conflict readers and result
+types remain. CL-03 still tracks other record transaction exports.
 
 - Guards became mandatory in P5-05.
 - Completed 12/12–12/13:

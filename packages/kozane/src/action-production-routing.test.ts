@@ -137,7 +137,7 @@ it("admits every exported record writer before SQL, validation and no-effect ret
   for (const [file, method] of [
     ["card/create.ts", "addCards"],
     ["glue.ts", "unglueCards"],
-    ["inventory/repair.ts", "repairInventories"],
+    ["internal/inventory-repair.ts", "repairInventoriesInTx"],
     ["composite/move.ts", "moveCardsToNamespace"],
   ]) {
     expect(functions.get(`${join(api, file)}:${method}`)?.writes).toBe(true);

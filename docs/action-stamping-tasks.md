@@ -99,6 +99,10 @@ application wrappers. Every published service transaction export is now removed.
 Managed creation and editing keep captured upload completion. Raw card fixtures
 are test-only and reject managed connections and canonical recording or recovery
 authority. Record-level transaction exports remain open.
+The tenth CL-03 batch removes `repairInventories` and `repairInventoriesInTx`
+from both inventory record namespaces and application aliases. The registered
+`system.repair` action uses the unchanged private kernel. Conflict readers and
+repair result types remain public. Other record transaction exports remain open.
 Other CL-03 work remains open.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.

@@ -36,6 +36,15 @@ import * as database from "@kozane/core/database";
 import * as services from "@kozane/core/services";
 import { inventories, namespaces, layers, partitions, scopes, warps, glues, taskspaces, cardBatch, cards } from "@kozane/core/services";
 assert.equal(Object.hasOwn(database, "composeWrite"), false);
+for (const name of ["inventory", "inventoryRepair"]) {
+  const records = database.records[name];
+  for (const removed of ["repairInventories", "repairInventoriesInTx"])
+    assert.equal(Object.hasOwn(records, removed), false, name + "." + removed);
+  assert.equal(typeof records.findInventoryConflicts, "function");
+}
+assert.deepEqual(Object.keys(database.records.inventoryRepair), ["findInventoryConflicts"]);
+assert.equal(database.records.inventory.findInventoryConflicts, database.records.inventoryRepair.findInventoryConflicts);
+await assert.rejects(import("@kozane/core/dist/packages/core/src/api/internal/inventory-repair.js"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
 for (const [name, service] of Object.entries(services))
   if (service && typeof service === "object")
     assert.deepEqual(Object.keys(service).filter(key => key.endsWith("InTx")), [], name);

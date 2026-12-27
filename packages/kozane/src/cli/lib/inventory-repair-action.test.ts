@@ -1,3 +1,4 @@
+import { repairInventoriesInTx } from "../../../../core/src/api/internal/inventory-repair.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { ValidationError } from "@kozane/core";
@@ -19,7 +20,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -96,7 +97,8 @@ async function fixture(captured = true, mode: "dirty" | "consistent" | "empty" |
     await db.run(
       sql`INSERT INTO glue_rel VALUES('broken','c'),('broken','d'),('keep','retained'),('keep','other-canvas')`,
     );
-    if (mode === "consistent") await records.inventory.repairInventories({ db });
+    if (mode === "consistent")
+      await withTx(db, (tx) => repairInventoriesInTx({ db: tx as unknown as SourceTx }));
   }
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('attached','local/attached','workspace_relative',9007199254740993),('absent','local/keep','workspace_relative',9223372036854775807)`,

@@ -65,6 +65,18 @@ import {
   warps,
   glues,
 } from "@kozane/core/services";
+/* oxlint-disable import/namespace -- Negative declarations verify removed record APIs. */
+// @ts-expect-error Record repair writers were removed. Dispatch system.repair.
+void records.inventory.repairInventories;
+// @ts-expect-error Record repair writers were removed. Use a recording session.
+void records.inventory.repairInventoriesInTx;
+// @ts-expect-error The repair namespace keeps readers and result types only.
+void records.inventoryRepair.repairInventories;
+// @ts-expect-error The repair namespace keeps readers and result types only.
+void records.inventoryRepair.repairInventoriesInTx;
+/* oxlint-enable import/namespace */
+// @ts-expect-error Private repair kernel has no published package subpath.
+import { repairInventoriesInTx as privateRepairKernel } from "@kozane/core/dist/packages/core/src/api/internal/inventory-repair.js";
 // @ts-expect-error Internal handlers have no published package subpath.
 import { createInTx as privateLayerHandler } from "@kozane/core/services/internal/layers";
 import {
@@ -380,6 +392,7 @@ void partitions.renameInTx;
 // @ts-expect-error Partition transaction handlers are private. Record a partition action.
 void partitions.removeInTx;
 void privateLayerHandler;
+void privateRepairKernel;
 // @ts-expect-error Taskspace transaction handlers are private. Record taskspaces.create.
 void taskspaces.createInTx;
 // @ts-expect-error Taskspace transaction handlers are private. Record taskspaces.rename.
@@ -598,6 +611,15 @@ void bytes;
 void nameIssue;
 void message;
 const context = createServiceContext();
+void withTx(db, async (tx) => {
+  const conflicts: records.inventory.InventoryConflicts =
+    await records.inventoryRepair.findInventoryConflicts({ db: tx });
+  const otherConflicts: records.inventoryRepair.InventoryConflicts =
+    await records.inventory.findInventoryConflicts({ db: tx });
+  const repaired: records.inventoryRepair.InventoryRepair = { moved: [], unglued: [], cleared: [] };
+  const sameRepair: records.inventory.InventoryRepair = repaired;
+  void [conflicts, otherConflicts, sameRepair];
+});
 void withReadTx(db, async (tx) => {
   // @ts-expect-error Read transactions do not expose mutation builders.
   tx.insert(cardTable);

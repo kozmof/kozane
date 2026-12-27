@@ -1101,7 +1101,8 @@ open until that final CI evidence is recorded.
       and card batch transaction handlers are internal. Eight card operation
       transaction exports are removed. Card creation and editing transaction
       exports are also removed, completing published service `*InTx` cleanup.
-      Record-level transaction exports stay open.
+      Record-level inventory repair writers are removed from both public
+      namespaces. Other record-level transaction exports stay open.
       Extend the release guidance as more APIs are removed.
 
   The first batch removes `composeWrite` from the public core database entry.
@@ -1425,6 +1426,44 @@ open until that final CI evidence is recorded.
   Migrations, registry versions, corpus cohorts and fixed gate inventories are
   unchanged. CL-03 stays open for record-level transaction exports. Browser
   runtime checks and full CI remain required by CL-09 after cleanup implementation.
+
+  The tenth batch removes `repairInventories` and `repairInventoriesInTx`
+  from both `records.inventory` and `records.inventoryRepair` and their
+  application aliases. The unused DB-level wrapper is removed. The requested
+  `system.repair` action calls the same guarded private kernel. Function
+  comparison confirms unchanged repair and conflict-reader signatures and
+  bodies, including inventory batching and timestamp preservation.
+
+  Both namespaces retain `findInventoryConflicts`, `InventoryConflicts`
+  and `InventoryRepair`. Packed consumers check all four qualified removals,
+  retained reader and type signatures, and refusal of the private package path.
+  Node integration checks verify both application aliases. Raw algorithm checks
+  and consistent seed setup use the private kernel in an explicit fixture
+  transaction. Managed repair, import and caller-owned recording sessions keep
+  the public action boundary. The
+  [release note](../.changeset/remove-record-inventory-repair-writers.md) and
+  [migration guide](core-write-boundaries.md#request-inventory-repair-through-an-action)
+  name the removed exports and supported replacements.
+
+  Inventory repair benchmark scripts now measure the private kernel in an
+  adapter transaction and label new output with that measurement scope.
+  Historical performance reports and raw results are unchanged. These script
+  changes establish no new performance claim.
+
+  Validation passed with 312 source checks across eight suites and 271 Node
+  WASM checks across five suites. Nineteen native interruption checks passed
+  the six requested-repair boundaries, eleven staged-import boundaries and
+  two initial-repair boundaries. Sixty-two unrelated cases were outside that
+  additional import and crash selection. Packed runtime, declarations, native
+  and WASM consumers, browser exports and the unchanged compatibility corpus
+  passed. Both same-ID view outcomes and all 336 earlier-ID envelope outcomes
+  passed. Type checking, lint, CLI compilation and Node/core integration passed.
+  Both benchmark scripts passed a one-sample smoke run with their existing
+  workloads and result assertions. Formatting passed for all 1,889 files and
+  all 350 local documentation links and anchors passed. Migrations, registry
+  versions, corpus cohorts and fixed gate inventories are unchanged. CL-03 stays
+  open for other record-level transaction exports. Browser runtime checks and
+  full CI remain required by CL-09 after cleanup implementation.
 
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
       remove `test-utils/action-capture.ts`, `action-epochs.ts` and

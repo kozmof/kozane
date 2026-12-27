@@ -295,7 +295,10 @@ bookkeeping. It does not replace captured shared writes.
 
 Inventory repair uses the registered `system.repair` action with
 `{ args: {}, body: { target: "inventories" } }`. The service exports
-`inventories.repair` and `inventories.repairInTx` are removed. Dispatch repair
+`inventories.repair` and `inventories.repairInTx` are removed. The record writers
+`repairInventories` and `repairInventoriesInTx` are also removed from
+`records.inventory` and `records.inventoryRepair`. Both retain
+`findInventoryConflicts`, `InventoryConflicts` and `InventoryRepair`. Dispatch repair
 through the captured registry, including when an import and repair must share a
 transaction. See the [repair migration guidance](../../docs/core-write-boundaries.md#request-inventory-repair-through-an-action).
 
