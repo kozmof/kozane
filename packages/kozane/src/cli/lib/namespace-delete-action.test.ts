@@ -5,7 +5,7 @@ import {
   createActionBindings,
   runActionGroup,
   withActionReplayTransaction,
-  composeActionsV3,
+  composeActions,
   readActionHistoryRoot,
 } from "@kozane/core/actions";
 import {
@@ -21,7 +21,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -131,7 +131,7 @@ async function fixture(
     throw Error("Unexpected clock");
   };
   const portable = (allocateId: () => string) =>
-    composeActionsV3({
+    composeActions({
       db,
       id: "namespace-delete-portable-root",
       registry: prepareCliReferenceAction(value).registry,
@@ -179,7 +179,7 @@ async function fixture(
       db,
       schemaVersion: migrations.at(-1)!.idx,
       registry: registry(),
-      invocation: { id, kind, contractVersion: 3, input },
+      invocation: { id, kind, contractVersion: 1, input },
       bindings: createActionBindings({
         mode: "record",
         allocateId: () => {
@@ -215,7 +215,7 @@ it("records the full namespace ID and preserves exact cascades, surviving glue a
   expect(result.group.invocation).toEqual({
     id: result.group.invocation.id,
     kind: "system.compose",
-    contractVersion: 3,
+    contractVersion: 1,
     input: {
       args: {},
       body: {
@@ -415,7 +415,7 @@ it("captures ordinary namespace deletion with UUIDv7 identities", async () => {
     result = await f.run();
   for (const id of [result.group.invocation.id, result.group.executions[1].id])
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-  expect(result.group.invocation.contractVersion).toBe(3);
+  expect(result.group.invocation.contractVersion).toBe(1);
   expect(Object.values(result.group.generated)).toEqual([
     { type: "child-id", value: result.group.executions[1].id },
   ]);

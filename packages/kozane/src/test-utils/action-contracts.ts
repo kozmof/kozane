@@ -1,21 +1,6 @@
-import { actionContractsV1 } from "../../../core/src/actions/contracts.js";
-import { actionContractsV2 } from "../../../core/src/actions/contracts-v2.js";
-import { actionContractsV3 } from "../../../core/src/actions/contracts-v3.js";
-import { actionContractsV4 } from "../../../core/src/actions/contracts-v4.js";
-import { actionContractsV5 } from "../../../core/src/actions/contracts-v5.js";
-import { actionContractsV6 } from "../../../core/src/actions/contracts-v6.js";
-import { actionContractsV7 } from "../../../core/src/actions/contracts-v7.js";
-import { actionContractsV8, type ActionInputsV8 } from "../../../core/src/actions/contracts-v8.js";
-import {
-  createServiceActionRegistryV1,
-  createServiceActionRegistryV2,
-  createServiceActionRegistryV3,
-  createServiceActionRegistryV4,
-  createServiceActionRegistryV5,
-  createServiceActionRegistryV6,
-  createServiceActionRegistryV7,
-  createServiceActionRegistryV8,
-} from "../../../core/src/actions/service-registry.js";
+import { actionContracts, type ActionInputs } from "../../../core/src/actions/contracts.js";
+
+import { createServiceActionRegistry } from "../../../core/src/actions/service-registry.js";
 
 const namespace = { namespaceId: "namespace" };
 const card = { ...namespace, cardId: "card" };
@@ -117,7 +102,7 @@ export const actionInputSamples = {
   "taskspaces.createDirectory": { args: taskspace, body: { path: "directory" } },
   "taskspaces.renameEntry": { args: taskspace, body: { path: "file.md", name: "renamed.md" } },
   "taskspaces.removeEntry": { args: { ...taskspace, path: "file.md" } },
-} satisfies ActionInputsV8;
+} satisfies ActionInputs;
 
 export function actionContractRegistries(
   recover = async (): Promise<unknown> => {
@@ -132,17 +117,5 @@ export function actionContractRegistries(
     "taskspaces.renameEntry": recovery,
     "taskspaces.removeEntry": recovery,
   };
-  return [
-    {
-      contracts: actionContractsV1,
-      registry: createServiceActionRegistryV1(fileRecovery),
-    },
-    { contracts: actionContractsV2, registry: createServiceActionRegistryV2(fileRecovery) },
-    { contracts: actionContractsV3, registry: createServiceActionRegistryV3(fileRecovery) },
-    { contracts: actionContractsV4, registry: createServiceActionRegistryV4(fileRecovery) },
-    { contracts: actionContractsV5, registry: createServiceActionRegistryV5(fileRecovery) },
-    { contracts: actionContractsV6, registry: createServiceActionRegistryV6(fileRecovery) },
-    { contracts: actionContractsV7, registry: createServiceActionRegistryV7(fileRecovery) },
-    { contracts: actionContractsV8, registry: createServiceActionRegistryV8(fileRecovery) },
-  ];
+  return [{ contracts: actionContracts, registry: createServiceActionRegistry(fileRecovery) }];
 }

@@ -4,7 +4,7 @@ import { BATCH_MAX, ValidationError } from "@kozane/core";
 import {
   actionBindingPath,
   createActionBindings,
-  createServiceActionRegistryV8,
+  createServiceActionRegistry,
   withActionReplayTransaction,
   runActionGroup,
   readActionHistoryRoot,
@@ -21,7 +21,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -62,7 +62,7 @@ function registry() {
   const recover = async () => {
     throw Error("Unexpected file recovery");
   };
-  return createServiceActionRegistryV8({
+  return createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -146,7 +146,7 @@ async function fixture(
       db,
       registry: registry(),
       schemaVersion: migrations.at(-1)!.idx,
-      invocation: { id: "portable-move-root", kind: "cards.move", contractVersion: 8, input },
+      invocation: { id: "portable-move-root", kind: "cards.move", contractVersion: 1, input },
       bindings: createActionBindings({ mode: "record", allocateId: () => allocate(next++), now }),
       createContext: (actions, db) => ({ actions, db, value }),
       ...persistence("portable-move-set"),
@@ -194,7 +194,7 @@ it.each([undefined, "partition", "layer", "both"] as const)(
     expect(group.invocation).toEqual({
       id: expect.any(String),
       kind: "cards.move",
-      contractVersion: 8,
+      contractVersion: 1,
       input,
     });
     expect(group.executions).toHaveLength(1);
@@ -437,7 +437,7 @@ it("owns database routing, original arrays and context before execution", async 
   expect((await execute()).group.invocation).toEqual({
     id: expect.any(String),
     kind: "cards.move",
-    contractVersion: 8,
+    contractVersion: 1,
     input,
   });
   expect(await other.state()).toEqual(otherBefore);

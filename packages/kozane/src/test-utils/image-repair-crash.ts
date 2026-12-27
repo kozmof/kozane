@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import {
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   type CompositionPersistence,
 } from "@kozane/core/actions";
 import {
@@ -137,7 +137,7 @@ export async function runImageRepairCrash(
             throw Error("Repair must not allocate clocks");
           },
         }),
-        registry: createServiceActionRegistryV3({
+        registry: createServiceActionRegistry({
           "taskspaces.createFile": { recover },
           "taskspaces.saveFile": { recover },
           "taskspaces.createDirectory": { recover },
@@ -147,7 +147,7 @@ export async function runImageRepairCrash(
         invocation: {
           id: "repair-crash-root",
           kind: "system.repair",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: {}, body: { target: "inventories" } },
         },
         createContext: (actions, db) => ({ actions, db, value: createServiceContext() }),

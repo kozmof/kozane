@@ -6,7 +6,7 @@ import {
   createActionBindings,
   runActionGroup,
   withActionReplayTransaction,
-  composeActionsV3,
+  composeActions,
   readActionHistoryRoot,
 } from "@kozane/core/actions";
 import {
@@ -24,7 +24,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -154,7 +154,7 @@ async function fixture(
   });
   const registry = () => prepareCliReferenceAction(value).registry;
   const portable = (kind: Kind) =>
-    composeActionsV3({
+    composeActions({
       db,
       registry: registry(),
       value,
@@ -192,7 +192,7 @@ for (const kind of ["warp", "inventory"] as const) {
       if ("name" in row) expect(row.name).toBe("New");
       expect(result.group.invocation).toMatchObject({
         kind: "system.compose",
-        contractVersion: 3,
+        contractVersion: 1,
         input: {
           body: {
             children: [
@@ -262,7 +262,7 @@ for (const kind of ["warp", "inventory"] as const) {
       invocation: {
         id: "default-root",
         kind: "namespaces.setDefault",
-        contractVersion: 3,
+        contractVersion: 1,
         input: { args: { namespaceId: other } },
       },
       bindings: createActionBindings({

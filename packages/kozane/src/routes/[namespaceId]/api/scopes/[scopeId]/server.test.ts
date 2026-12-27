@@ -142,7 +142,7 @@ it.each(["rename", "remove"] as const)("records the actual HTTP %s request", asy
   expect(group.invocation).toEqual({
     id: group.invocation.id,
     kind: `scopes.${method}`,
-    contractVersion: 3,
+    contractVersion: 1,
     input: method === "rename" ? { args, body } : { args },
   });
   expect(group.generated).toEqual({});

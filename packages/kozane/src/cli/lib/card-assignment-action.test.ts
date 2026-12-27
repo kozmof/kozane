@@ -183,7 +183,7 @@ it.each(["Review", "review", "eeeeeee", layer.toUpperCase()])(
     });
     expect(result.group.invocation).toMatchObject({
       kind: "system.compose",
-      contractVersion: 3,
+      contractVersion: 1,
       input: {
         body: {
           children: [
@@ -443,7 +443,7 @@ for (const operation of ["layer", "partition"] as const) {
         {
           id: "rename-root",
           kind: operation === "layer" ? "layers.rename" : "partitions.rename",
-          contractVersion: 3,
+          contractVersion: 1,
           input: {
             args: {
               namespaceId: namespace,
@@ -458,7 +458,7 @@ for (const operation of ["layer", "partition"] as const) {
         {
           id: "collision-root",
           kind: operation === "layer" ? "layers.create" : "partitions.create",
-          contractVersion: 3,
+          contractVersion: 1,
           input: {
             args: { namespaceId: namespace },
             body: { name: operation === "layer" ? "Review" : "Archive" },
@@ -470,7 +470,7 @@ for (const operation of ["layer", "partition"] as const) {
         {
           id: "card-collision-root",
           kind: "cards.create",
-          contractVersion: 3,
+          contractVersion: 1,
           input: {
             args: { namespaceId: namespace },
             body: { partitionId: basePartition, layerId: baseLayer, content: "Collision" },
@@ -482,7 +482,7 @@ for (const operation of ["layer", "partition"] as const) {
         {
           id: "default-root",
           kind: "namespaces.setDefault",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: { namespaceId: namespace } },
         },
       ],

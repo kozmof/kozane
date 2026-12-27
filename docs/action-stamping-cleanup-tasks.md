@@ -3,7 +3,7 @@
 Complete CL-01 through CL-09 before opening the stamping and restoration PR
 (PR-02 in the [completion checklist](action-stamping-tasks.md)). The
 [merge plan](action-stamping-merge-plan.en.md) defines the scope and rationale.
-CL-01 through CL-04 implementation and focused checks are complete. CL-05 through
+CL-01 through CL-05 implementation and focused checks are complete. CL-06 through
 CL-09 remain open. Earlier phase 1–5 evidence
 does not establish completion of the remaining cleanup.
 
@@ -1704,12 +1704,54 @@ open until that final CI evidence is recorded.
 
 ## Consolidate contracts and formats
 
-- [ ] CL-05 Consolidate contracts V1–V8 into contract version 1 using the latest
+- [x] CL-05 Consolidate contracts V1–V8 into contract version 1 using the latest
       semantics. Resolve which local-only kinds remain in the registry. Switch
       production callers and client operation kinds to the consolidated registry and
       types. Rename public APIs whose names include a version. Keep persisted
       `contract_ver` and version-based selection for future contracts. Replace obsolete
       per-version tests with final-behavior coverage.
+
+  The consolidated implementation uses contract 1 and unversioned public APIs.
+  It removes the 21 version-specific contract, composition and registry files.
+  Production service preparation, CLI preparation, JSON import and the client
+  operation classification use the same contract and types. Shared taskspace
+  lifecycle, exact creation, pruning, reattachment, imports and card batches
+  remain syncable. Exactly five filesystem kinds remain local-only with
+  required host recovery handlers. Namespace moves always bind identities to
+  the destination and exact source name, including a single missing name.
+
+  Persisted `contract_ver`, generic registry catalogs and version/schema refusal
+  remain. No original actions or generated bindings are relabeled. The
+  [migration guide](core-write-boundaries.md#replace-version-suffixed-action-apis)
+  and [release note](../.changeset/consolidate-action-contract.md) explain the
+  breaking API change and development-workspace reset. Audited schema admission
+  remains 19–49 for this task. CL-06 narrows intermediate-schema support.
+  Migrations, retained corpus bytes and fixed adapter gate paths remain unchanged.
+
+  Final focused source checks passed 66 tests across five suites. The broader
+  Node WASM run covered 2,012 affected checks across 45 suites, with the corrected
+  composition suite rerun separately. Native managed-host and HTTP checks passed
+  all 353 tests across 24 suites. Six selected CLI and exact-creation checks
+  passed, including fresh-process commands, repair, batch creation, namespace
+  moves, pruning and reattachment. Import and staging checks passed 83 tests
+  across the full run and targeted retries. Follow-up checks use the bundled
+  enrollment schema and verify unsupported-schema refusal before allocation.
+  Generic registry catalog tests retain future version selection and refusal.
+  The fixed adapter inventory passed all seven runner checks. Client contract
+  coverage passed for 55 methods. Type checking reported no errors or warnings;
+  CLI compilation, Node/core integration and lint passed.
+
+  Packed core and client checks passed runtime, declarations, native/WASM
+  adapters, SSR, browser compilation, stylesheet retention and error identity.
+  Packed exports and archive contents exclude the retired implementations.
+  The unchanged schema-48 producer records contract 8; its exact ledger survives
+  upgrade and epoch activation before a new contract 1 root is recorded.
+  Retained corpus checks passed two same-ID view outcomes and 338 earlier-ID
+  envelope outcomes without changing producer bytes or retention policy.
+  This completes CL-05 implementation and focused verification. Continue with
+  CL-06. Browser runtime and full CI remain under CL-09. The latest user-confirmed
+  full CI pass remains `be6988f8`.
+
 - [ ] CL-06 Remove support code for unreleased intermediate schemas. Keep
       migrations 0020–0048, their metadata and handwritten DDL unchanged. Narrow the
       consolidated registry's supported schema list to schemas where released records

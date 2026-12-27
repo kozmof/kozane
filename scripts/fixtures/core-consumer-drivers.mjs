@@ -39,8 +39,8 @@ import {
 import {
   createActionBindings,
   actionBindingPath,
-  createServiceActionRegistryV8,
-  composeActionsV8,
+  createServiceActionRegistry,
+  composeActions,
   createActionHistoryCaptureHooks,
   enrollEmptyActionWorkspace,
   readActionWorkspaceEnrollment,
@@ -48,16 +48,6 @@ import {
   inspectActionHistoryOrigin,
   effectAssetNames,
   selectAssetManifest,
-  createServiceActionRegistryV3,
-  createServiceActionRegistryV4,
-  createServiceActionRegistryV5,
-  createServiceActionRegistryV6,
-  createServiceActionRegistryV7,
-  composeActionsV7,
-  composeActionsV3,
-  composeActionsV4,
-  composeActionsV5,
-  composeActionsV6,
   runActionGroup,
   withActionReplayTransaction,
   withActionRecordingTransaction,
@@ -170,7 +160,7 @@ for (const driver of ["libsql", "wasm"]) {
     const recover = async () => {
       throw Error("File recovery is unavailable in this fixture");
     };
-    const registry = createServiceActionRegistryV3({
+    const registry = createServiceActionRegistry({
       "taskspaces.createFile": { recover },
       "taskspaces.saveFile": { recover },
       "taskspaces.createDirectory": { recover },
@@ -191,7 +181,7 @@ for (const driver of ["libsql", "wasm"]) {
         schemaVersion,
         bindings: bindings(),
         createContext,
-        invocation: { id, kind, contractVersion: 3, input },
+        invocation: { id, kind, contractVersion: 1, input },
       });
     const ns = await namespaces.create(db, context, { name: `Packed ${driver}` });
     const initial = await snapshot.get(db, context, ns.id);
@@ -364,7 +354,7 @@ for (const driver of ["libsql", "wasm"]) {
       updated_at: 0,
     });
     const input = prepareSharedImportInput(tables);
-    const group = await composeActionsV3({
+    const group = await composeActions({
       db,
       id: "public-import-composition",
       schemaVersion,
@@ -404,14 +394,14 @@ for (const driver of ["libsql", "wasm"]) {
         invocation: {
           id,
           kind: "system.repair",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: {}, body: { target: "inventories" } },
         },
       });
       const first = await session.record(repairOptions(`packed-record-first-${driver}`));
       const taskspaceOptions = (id, kind, input) => ({
         ...repairOptions(id),
-        invocation: { id, kind, contractVersion: 3, input },
+        invocation: { id, kind, contractVersion: 1, input },
       });
       const createdTaskspace = await session.record(
         taskspaceOptions(`packed-record-taskspace-create-${driver}`, "taskspaces.create", {
@@ -428,7 +418,7 @@ for (const driver of ["libsql", "wasm"]) {
           invocation: {
             id: `packed-record-failed-${driver}`,
             kind: "system.import",
-            contractVersion: 3,
+            contractVersion: 1,
             input: invalid,
           },
         }),
@@ -475,7 +465,7 @@ for (const driver of ["libsql", "wasm"]) {
         invocation: {
           id: "closed-recording",
           kind: "system.repair",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: {}, body: { target: "inventories" } },
         },
       }),
@@ -489,7 +479,7 @@ for (const driver of ["libsql", "wasm"]) {
           invocation: {
             id: "failed-import",
             kind: "system.import",
-            contractVersion: 3,
+            contractVersion: 1,
             input: invalid,
           },
           bindings: createActionBindings({ mode: "replay", bindings: {} }),
@@ -513,7 +503,7 @@ for (const driver of ["libsql", "wasm"]) {
         invocation: {
           id: "refused-public-import",
           kind: "system.import",
-          contractVersion: 3,
+          contractVersion: 1,
           input,
         },
         bindings: bindings(),
@@ -526,15 +516,9 @@ for (const driver of ["libsql", "wasm"]) {
     );
     assert.deepEqual(await db.select().from(schema.cardTable).get(), imported);
     assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), local);
-    const batchRegistry = createServiceActionRegistryV4({
-      "taskspaces.createFile": { recover },
-      "taskspaces.saveFile": { recover },
-      "taskspaces.createDirectory": { recover },
-      "taskspaces.renameEntry": { recover },
-      "taskspaces.removeEntry": { recover },
-    });
-    assert.throws(() => registry.assertSyncable("cards.createBatch"));
-    const batchGroup = await composeActionsV4({
+    const batchRegistry = registry;
+    assert.doesNotThrow(() => registry.assertSyncable("cards.createBatch"));
+    const batchGroup = await composeActions({
       db,
       id: "public-batch-composition",
       schemaVersion,
@@ -555,7 +539,7 @@ for (const driver of ["libsql", "wasm"]) {
         assert.equal(batch.inventory.name, "Squash 1");
       },
     });
-    assert.equal(batchGroup.invocation.contractVersion, 4);
+    assert.equal(batchGroup.invocation.contractVersion, 1);
     assert.deepEqual(
       batchGroup.executions.map(({ kind }) => kind),
       ["system.compose", "cards.createBatch"],
@@ -570,7 +554,7 @@ for (const driver of ["libsql", "wasm"]) {
       db,
       schemaVersion,
       registry,
-      invocation: { id: "restore-import", kind: "system.import", contractVersion: 3, input },
+      invocation: { id: "restore-import", kind: "system.import", contractVersion: 1, input },
       bindings: bindings(),
       createContext,
     });
@@ -602,14 +586,8 @@ for (const driver of ["libsql", "wasm"]) {
         .where(sql`${schema.cardTable.id}='public-import-card'`),
     );
     const retainedLocal = await records.taskspace.getAllTaskspaceLocalMetadata({ db });
-    const pruneRegistry = createServiceActionRegistryV5({
-      "taskspaces.createFile": { recover },
-      "taskspaces.saveFile": { recover },
-      "taskspaces.createDirectory": { recover },
-      "taskspaces.renameEntry": { recover },
-      "taskspaces.removeEntry": { recover },
-    });
-    assert.throws(() => batchRegistry.assertSyncable("taskspaces.prune"));
+    const pruneRegistry = registry;
+    assert.doesNotThrow(() => batchRegistry.assertSyncable("taskspaces.prune"));
     await assert.rejects(
       runActionGroup({
         db,
@@ -618,7 +596,7 @@ for (const driver of ["libsql", "wasm"]) {
         invocation: {
           id: "refused-prune",
           kind: "taskspaces.prune",
-          contractVersion: 5,
+          contractVersion: 1,
           input: { args: { taskspaceId: prunable.id } },
         },
         bindings: bindings(),
@@ -636,7 +614,7 @@ for (const driver of ["libsql", "wasm"]) {
         .where(sql`${schema.taskspaceTable.id}=${prunable.id}`)
         .get(),
     );
-    const pruneGroup = await composeActionsV5({
+    const pruneGroup = await composeActions({
       db,
       id: "public-prune-composition",
       schemaVersion,
@@ -650,7 +628,7 @@ for (const driver of ["libsql", "wasm"]) {
         });
       },
     });
-    assert.equal(pruneGroup.invocation.contractVersion, 5);
+    assert.equal(pruneGroup.invocation.contractVersion, 1);
     assert.deepEqual(
       pruneGroup.executions.map(({ kind }) => kind),
       ["system.compose", "taskspaces.prune"],
@@ -695,14 +673,8 @@ for (const driver of ["libsql", "wasm"]) {
       undefined,
     );
     assert.deepEqual(await records.taskspace.getAllTaskspaceLocalMetadata({ db }), retainedLocal);
-    const reattachRegistry = createServiceActionRegistryV6({
-      "taskspaces.createFile": { recover },
-      "taskspaces.saveFile": { recover },
-      "taskspaces.createDirectory": { recover },
-      "taskspaces.renameEntry": { recover },
-      "taskspaces.removeEntry": { recover },
-    });
-    assert.throws(() => pruneRegistry.assertSyncable("taskspaces.reattach"));
+    const reattachRegistry = registry;
+    assert.doesNotThrow(() => pruneRegistry.assertSyncable("taskspaces.reattach"));
     const reattachInput = {
       args: { taskspaceId: prunable.id },
       body: { namespaceId: null, name: " Exact discovered name " },
@@ -715,7 +687,7 @@ for (const driver of ["libsql", "wasm"]) {
         invocation: {
           id: "refused-reattach",
           kind: "taskspaces.reattach",
-          contractVersion: 6,
+          contractVersion: 1,
           input: reattachInput,
         },
         bindings: bindings(),
@@ -734,7 +706,7 @@ for (const driver of ["libsql", "wasm"]) {
         .get(),
       undefined,
     );
-    const reattachGroup = await composeActionsV6({
+    const reattachGroup = await composeActions({
       db,
       schemaVersion,
       id: "public-reattach-composition",
@@ -746,7 +718,7 @@ for (const driver of ["libsql", "wasm"]) {
         await access.dispatch(["reattach"], "taskspaces.reattach", reattachInput);
       },
     });
-    assert.equal(reattachGroup.invocation.contractVersion, 6);
+    assert.equal(reattachGroup.invocation.contractVersion, 1);
     const restored = await db
       .select()
       .from(schema.taskspaceTable)
@@ -787,14 +759,8 @@ for (const driver of ["libsql", "wasm"]) {
       partitionId: sourcePartition,
       content: "Bound namespace move",
     });
-    const moveRegistry = createServiceActionRegistryV8({
-      "taskspaces.createFile": { recover },
-      "taskspaces.saveFile": { recover },
-      "taskspaces.createDirectory": { recover },
-      "taskspaces.renameEntry": { recover },
-      "taskspaces.removeEntry": { recover },
-    });
-    const moveGroup = await composeActionsV8({
+    const moveRegistry = registry;
+    const moveGroup = await composeActions({
       db,
       id: "public-name-bound-move",
       schemaVersion,
@@ -808,7 +774,7 @@ for (const driver of ["libsql", "wasm"]) {
           body: { cardIds: [movingCard.id], targetNamespaceId: moveTarget.id },
         }),
     });
-    assert.equal(moveGroup.invocation.contractVersion, 8);
+    assert.equal(moveGroup.invocation.contractVersion, 1);
     const movePaths = Object.keys(moveGroup.generated).map((key) => JSON.parse(key).at(-1));
     for (const [table, name] of [
       ["partition", " Move partition "],
@@ -829,15 +795,9 @@ for (const driver of ["libsql", "wasm"]) {
     await namespaces.remove(db, context, moveTarget.id);
     await namespaces.remove(db, context, moveSource.id);
 
-    const exactRegistry = createServiceActionRegistryV7({
-      "taskspaces.createFile": { recover },
-      "taskspaces.saveFile": { recover },
-      "taskspaces.createDirectory": { recover },
-      "taskspaces.renameEntry": { recover },
-      "taskspaces.removeEntry": { recover },
-    });
-    assert.throws(() => reattachRegistry.assertSyncable("taskspaces.createExact"));
-    const exactGroup = await composeActionsV7({
+    const exactRegistry = registry;
+    assert.doesNotThrow(() => reattachRegistry.assertSyncable("taskspaces.createExact"));
+    const exactGroup = await composeActions({
       db,
       schemaVersion,
       id: "public-exact",
@@ -852,7 +812,7 @@ for (const driver of ["libsql", "wasm"]) {
         });
       },
     });
-    assert.equal(exactGroup.invocation.contractVersion, 7);
+    assert.equal(exactGroup.invocation.contractVersion, 1);
     const exactRows = await db
       .select()
       .from(schema.taskspaceTable)
@@ -911,7 +871,7 @@ for (const driver of ["libsql", "wasm"]) {
         });
       },
     );
-    const captured = await composeActionsV3({
+    const captured = await composeActions({
       db,
       id: `packed-capture-root-${driver}`,
       registry,
@@ -1324,7 +1284,7 @@ for (const driver of ["libsql", "wasm"]) {
       (await readRecoveryEpochActivation(destination)).destinationIdentity.deviceId,
       destinationExpected.deviceId,
     );
-    await composeActionsV7({
+    await composeActions({
       db: destination,
       id: `packed-active-root-${driver}`,
       registry: exactRegistry,
@@ -1380,7 +1340,7 @@ for (const driver of ["libsql", "wasm"]) {
     const enrollment = await enrollEmptyActionWorkspace(enrolledDb, enrolledIdentity);
     assert.deepEqual(await readActionWorkspaceEnrollment(enrolledDb), enrollment);
     await assert.rejects(enrolledDb.run(sql`INSERT INTO namespace VALUES('raw','Raw',0)`));
-    await composeActionsV7({
+    await composeActions({
       db: enrolledDb,
       id: `packed-enrolled-root-${driver}`,
       registry: exactRegistry,
@@ -1419,5 +1379,5 @@ for (const driver of ["libsql", "wasm"]) {
   }
 }
 console.log(
-  "Packed public libsql and wasm adapters passed migrations, services, version 3 imports, version 4 batches, version 5 pruning, version 6 reattachment, version 7 exact creation, composition, replay, durable SQL capture, retained-history reading and replay, canonical recovery checkpoint and archive capture, current and broader image manifests, complete bundle indexes, atomic registration, and rollback checks.",
+  "Packed public libsql and wasm adapters passed migrations, services, contract-1 imports, batches, pruning, reattachment and exact creation, composition, replay, durable SQL capture, retained-history reading and replay, canonical recovery checkpoint and archive capture, current and broader image manifests, complete bundle indexes, atomic registration, and rollback checks.",
 );

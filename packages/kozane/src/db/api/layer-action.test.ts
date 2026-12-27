@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { NAME_MAX, ValidationError, UnavailableError } from "@kozane/core";
 import {
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   withActionReplayTransaction,
   runActionGroup,
   readActionHistoryRoot,
@@ -21,7 +21,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -47,17 +47,17 @@ const cases = [
 const sharedPreparationCases = [
   {
     kind: "layers.create",
-    version: 3,
+    version: 1,
     input: { args: { namespaceId: "n" }, body: { name: "Shared" } },
   },
   {
     kind: "taskspaces.createExact",
-    version: 7,
+    version: 1,
     input: { args: { namespaceId: "n" }, body: { name: "Exact shared", scopeId: null } },
   },
   {
     kind: "cards.move",
-    version: 8,
+    version: 1,
     input: {
       args: { namespaceId: "n" },
       body: { cardIds: ["moving-a"], targetNamespaceId: "other" },
@@ -70,7 +70,7 @@ function registry() {
   const recover = async () => {
     throw Error("Unexpected filesystem recovery");
   };
-  return createServiceActionRegistryV3({
+  return createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -173,7 +173,7 @@ it.each(cases)(
     expect(group.invocation).toEqual({
       id: group.invocation.id,
       kind: test.kind,
-      contractVersion: 3,
+      contractVersion: 1,
       input: test.input,
     });
     expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
@@ -422,7 +422,7 @@ it("rolls back a failed entity allocation and retries with a fresh provider", as
       invocation: {
         id: "portable-layer-root",
         kind: "layers.create",
-        contractVersion: 3,
+        contractVersion: 1,
         input: cases[0].input,
       },
       bindings: createActionBindings({

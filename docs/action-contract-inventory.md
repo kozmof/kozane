@@ -21,8 +21,8 @@ contract version's syncable kinds and complete envelopes.
 
 ## Registered kinds
 
-The table describes version 8. The first-version column records when each kind
-was introduced. Syncable handlers use the owning action transaction. Local-only
+The table describes the consolidated contract numbered 1. Every listed kind
+belongs to that contract. Syncable handlers use the owning action transaction. Local-only
 handlers enter explicit host journal recovery. Service handler names refer to
 `packages/core/src/services`. Namespace, layer, partition, scope, warp, inventory
 and glue handlers live in its `internal` directory and are not public service exports.
@@ -31,15 +31,16 @@ composition handlers refer to `packages/core/src/actions`.
 
 All card handlers also live in `services/internal/cards.ts`. DB-level service
 methods delegate to these internal handlers. Published service `*InTx` exports
-are removed. Record-level transaction exports remain tracked under CL-03.
+are removed. Record-level transaction writers are also internal. See the
+[write migration guide](core-write-boundaries.md).
 
 | Kind                         | First version | Routing keys                   | Body                           | Eligibility | Replay or recovery handler                              |
 | ---------------------------- | ------------- | ------------------------------ | ------------------------------ | ----------- | ------------------------------------------------------- |
 | `system.compose`             | 1             |                                | `{children}`                   | syncable    | Versioned composition dispatcher                        |
 | `system.repair`              | 1             |                                | `{target: "inventories"}`      | syncable    | `repair.runRequestedRepairInTx`                         |
-| `system.import`              | 3             |                                | `{tables: SharedImportTables}` | syncable    | `import-shared.importSharedRowsInTx`                    |
+| `system.import`              | 1             |                                | `{tables: SharedImportTables}` | syncable    | `import-shared.importSharedRowsInTx`                    |
 | `cards.create`               | 1             | namespaceId                    | `CardCreateInput`              | syncable    | `cards.createInTx`                                      |
-| `cards.createBatch`          | 4             | namespaceId                    | `CardBatchCreateInput`         | syncable    | `card-batch.createInTx`                                 |
+| `cards.createBatch`          | 1             | namespaceId                    | `CardBatchCreateInput`         | syncable    | `card-batch.createInTx`                                 |
 | `cards.update`               | 1             | namespaceId, cardId            | `CardUpdateInput`              | syncable    | `cards.updateInTx`                                      |
 | `cards.updatePositions`      | 1             | namespaceId                    | `CardUpdatePositionsInput`     | syncable    | `cards.updatePositionsInTx`                             |
 | `cards.remove`               | 1             | namespaceId                    | `CardRemoveInput`              | syncable    | `cards.removeInTx`                                      |
@@ -79,28 +80,27 @@ are removed. Record-level transaction exports remain tracked under CL-03.
 | `namespaces.rename`          | 1             | namespaceId                    | `NamedInput`                   | syncable    | `namespaces.renameInTx`                                 |
 | `namespaces.remove`          | 1             | namespaceId                    | none                           | syncable    | `namespaces.removeInTx`                                 |
 | `namespaces.setDefault`      | 1             | namespaceId                    | none                           | syncable    | `namespaces.setDefaultInTx`                             |
-| `taskspaces.create`          | 2             | namespaceId                    | `{name, scopeId}`              | syncable    | `taskspaces.createInTx`                                 |
-| `taskspaces.createExact`     | 7             | namespaceId                    | `TaskspaceExactCreateInput`    | syncable    | `taskspaces.createExactInTx`                            |
-| `taskspaces.rename`          | 2             | namespaceId, taskspaceId       | `NamedInput`                   | syncable    | `taskspaces.renameInTx`                                 |
-| `taskspaces.remove`          | 2             | namespaceId, taskspaceId       | none                           | syncable    | `taskspaces.removeInTx`                                 |
-| `taskspaces.prune`           | 5             | taskspaceId                    | none                           | syncable    | `taskspaces.pruneInTx`                                  |
-| `taskspaces.reattach`        | 6             | taskspaceId                    | `TaskspaceReattachInput`       | syncable    | `taskspaces.reattachInTx`                               |
+| `taskspaces.create`          | 1             | namespaceId                    | `{name, scopeId}`              | syncable    | `taskspaces.createInTx`                                 |
+| `taskspaces.createExact`     | 1             | namespaceId                    | `TaskspaceExactCreateInput`    | syncable    | `taskspaces.createExactInTx`                            |
+| `taskspaces.rename`          | 1             | namespaceId, taskspaceId       | `NamedInput`                   | syncable    | `taskspaces.renameInTx`                                 |
+| `taskspaces.remove`          | 1             | namespaceId, taskspaceId       | none                           | syncable    | `taskspaces.removeInTx`                                 |
+| `taskspaces.prune`           | 1             | taskspaceId                    | none                           | syncable    | `taskspaces.pruneInTx`                                  |
+| `taskspaces.reattach`        | 1             | taskspaceId                    | `TaskspaceReattachInput`       | syncable    | `taskspaces.reattachInTx`                               |
 | `taskspaces.createFile`      | 1             | namespaceId, taskspaceId       | `{path}`                       | local-only  | Explicit host registration using `recoverFileOperation` |
 | `taskspaces.saveFile`        | 1             | namespaceId, taskspaceId       | `{path, content, signature}`   | local-only  | Explicit host registration using `recoverFileOperation` |
 | `taskspaces.createDirectory` | 1             | namespaceId, taskspaceId       | `{path}`                       | local-only  | Explicit host registration using `recoverFileOperation` |
 | `taskspaces.renameEntry`     | 1             | namespaceId, taskspaceId       | `{path, name}`                 | local-only  | Explicit host registration using `recoverFileOperation` |
 | `taskspaces.removeEntry`     | 1             | namespaceId, taskspaceId, path | none                           | local-only  | Explicit host registration using `recoverFileOperation` |
 
-Version 1 no longer declares taskspace creation, rename or removal. CL-01 removed
-those unreleased local-only lifecycle kinds and their host registrations. Versions
-2–8 provide shared database lifecycle operations. File operations remain local-only
-in every version. `system.compose` uses its own version's eligibility map.
+Shared taskspace lifecycle, exact creation, pruning, reattachment, imports and
+card batches all belong to contract 1. The five filesystem kinds remain
+local-only. They require explicit host recovery and cannot become normal roots
+or composition children. `system.compose` validates every child against the
+consolidated eligibility map.
 
-Version 8 keeps version 7's envelopes and eligibility. It changes `cards.move`
-allocation paths to include the destination namespace and exact source name.
-Use version 8 for new namespace moves. Earlier versions retain their original
-paths when replaying retained history. See the
-[binding keys](action-execution-scopes.md#invocations-and-allocations).
+`cards.move` allocation paths include the destination namespace and exact source
+name. Matching names can skip allocations during replay without shifting later
+identities. See the [binding keys](action-execution-scopes.md#invocations-and-allocations).
 
 `scopes.create` retains the namespace argument for the client contract even though
 creation is workspace-wide. CLI creation records a `scopes.create` composition
@@ -128,7 +128,7 @@ observations, files and recovery authority outside shared invocations.
 | ------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | HTTP and CLI database edits                                                    | Registered service kind or versioned composition above               | Production capture and write coverage in P3-01 and P3-05                                                                                                                                   |
 | Direct record calls and composite helpers                                      | Owning service kind or named syncable handler with stable bindings   | Require the owning action scope in P3-01 and P3-03                                                                                                                                         |
-| Namespace initialization                                                       | Version 3 composition of namespace creation and default selection    | Restartable initial baseline activation in P4-02                                                                                                                                           |
+| Namespace initialization                                                       | Contract 1 composition of namespace creation and default selection   | Restartable initial baseline activation in P4-02                                                                                                                                           |
 | JSON import and explicit inventory repair                                      | `system.import` and `system.repair`, with separate exact restoration | Enrolled managed imports capture shared replacement, repair and staged image handoff together while preserving local authority. CI confirmation remains in P3-02                           |
 | Taskspace directory claim, attach, rename, removal and recovery                | Versioned shared lifecycle intent where shared rows change           | `taskspace.claim` and `taskspace.directory` journals with explicit evidence inspection in [local file operations](local-file-operations.md). Host registration and routing remain in P3-04 |
 | Taskspace file and directory-entry mutations                                   | None                                                                 | `taskspace.file` journal and `taskspace-service/recover-file.ts`. Bind explicit host recovery to the recorded operation ID and intent. Never replay the original disk callback             |
@@ -191,20 +191,20 @@ or become shared action kinds. P3-04 and P5-01 cover enforcement and host covera
 ## Coverage evidence
 
 [`action-contract-inventory.test.ts`](../packages/kozane/src/action-contract-inventory.test.ts)
-checks this table against all eight contract versions and the real service
-registries. It verifies complete routing and body presence, rejects malformed
-envelopes and prevents older versions from admitting later kinds. Service,
+checks this table against the consolidated contract and real service registry.
+It verifies complete routing and body presence, rejects malformed envelopes and
+checks shared execution and local recovery eligibility. Service,
 capture and host workflow tests cover execution and recovery.
 
 [`action-contract-compatibility.test.ts`](../packages/kozane/src/db/api/action-contract-compatibility.test.ts)
-checks malformed envelopes through the real registries for versions 1–8. It
+checks malformed envelopes through the real contract 1 registry. It
 verifies that incompatible versions and schemas leave SQL and binding sources
 untouched. Persisted roots select their recorded registry and reuse their clocks
 when replay changes the card edit branch. Later rebase and authoritative effect
 sets preserve the original invocation, bindings and origin effects.
 
 The same portable suite checks imported cards with missing, zero and supplied
-timestamps for versions 3–8. Distinct clocks remain attached to card IDs when the
+timestamps in the consolidated contract. Distinct clocks remain attached to card IDs when the
 handler processes a reversed working copy of the imported rows. Original input
 and local attachment metadata remain intact. The suite is required by the fixed
 native, Node WASM and browser capture gates. Browser runtime verification runs in CI.

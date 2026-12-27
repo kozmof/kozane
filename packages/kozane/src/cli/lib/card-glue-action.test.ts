@@ -5,7 +5,7 @@ import {
   createActionBindings,
   runActionGroup,
   withActionReplayTransaction,
-  composeActionsV3,
+  composeActions,
   readActionHistoryRoot,
 } from "@kozane/core/actions";
 import {
@@ -21,7 +21,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -213,7 +213,7 @@ async function fixture(
   const registry = () => prepareCliReferenceAction(value).registry;
   const portableAlign = () => {
     let index = 0;
-    return composeActionsV3({
+    return composeActions({
       db,
       ...prepareCliReferenceAction(value),
       ...persistence("portable"),
@@ -267,7 +267,7 @@ it.each(["short", "full"])(
     expect(result.namespaceId).toBe(namespace);
     expect(result.group.invocation).toMatchObject({
       kind: "system.compose",
-      contractVersion: 3,
+      contractVersion: 1,
       input: {
         body: {
           children: [
@@ -516,7 +516,7 @@ for (const mode of ["glue", "add", "align", "unglue"] as const) {
         {
           id: "regroup-root",
           kind: "glues.create",
-          contractVersion: 3,
+          contractVersion: 1,
           input: {
             args: { namespaceId: namespace },
             body: { cardIds: [mode === "unglue" ? cards[0] : cards[1], cards[4]] },
@@ -528,7 +528,7 @@ for (const mode of ["glue", "add", "align", "unglue"] as const) {
         {
           id: "move-root",
           kind: "cards.updatePositions",
-          contractVersion: 3,
+          contractVersion: 1,
           input: {
             args: { namespaceId: namespace },
             body: {
@@ -546,7 +546,7 @@ for (const mode of ["glue", "add", "align", "unglue"] as const) {
         {
           id: "collision-root",
           kind: "cards.create",
-          contractVersion: 3,
+          contractVersion: 1,
           input: {
             args: { namespaceId: namespace },
             body: { partitionId: "p-a", layerId: "l-a", content: "Collision" },
@@ -558,7 +558,7 @@ for (const mode of ["glue", "add", "align", "unglue"] as const) {
         {
           id: "default-root",
           kind: "namespaces.setDefault",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: { namespaceId: namespace } },
         },
       ],

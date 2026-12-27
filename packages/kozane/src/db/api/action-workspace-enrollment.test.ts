@@ -25,7 +25,11 @@ import {
 import { runActionGroup, type ActionFrameAccess } from "../../../../core/src/actions/execution.js";
 import { defineActionRegistry } from "../../../../core/src/actions/registry.js";
 import { createActionBindings } from "../../../../core/src/actions/bindings.js";
-import { workspaceCaptureAuthorityReceipt } from "../../../../core/src/actions/workspace-materialization.js";
+import {
+  workspaceCaptureAuthorityReceipt,
+  readActionWorkspaceMaterialization,
+  captureActionWorkspaceCheckpoint,
+} from "../../../../core/src/actions/workspace-materialization.js";
 import { withActionRecordingTransaction } from "../../../../core/src/actions/replay.js";
 import { sharedRecoveryPlan } from "../../../../core/src/actions/shared-recovery.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
@@ -37,21 +41,15 @@ import { runRequestedRepairInTx } from "../../../../core/src/actions/repair.js";
 import { createInTx as createLayerInTx } from "../../../../core/src/services/internal/layers.js";
 import { updateTaskspaceLocationInTx } from "../../../../core/src/api/taskspace.js";
 import { UNDO_ACTION_WORKSPACE_ENROLLMENT_SQL } from "../../test-utils/legacy-migrations.js";
-import { composeActionsV3 } from "../../../../core/src/actions/composition-v3.js";
-import { composeActionsV8 } from "../../../../core/src/actions/composition-v8.js";
 import {
+  composeActions,
   defineCompositionReader,
   type CompositionReadHandle,
 } from "../../../../core/src/actions/composition.js";
-import {
-  createServiceActionRegistryV3,
-  createServiceActionRegistryV8,
-} from "../../../../core/src/actions/service-registry.js";
+
+import { createServiceActionRegistry } from "../../../../core/src/actions/service-registry.js";
 import { captureHistoryWriterState as state } from "../../test-utils/action-history-writer.js";
-import {
-  readActionWorkspaceMaterialization,
-  captureActionWorkspaceCheckpoint,
-} from "../../../../core/src/actions/workspace-materialization.js";
+
 import { requireSharedRecoveryCheckpoint } from "../../../../core/src/actions/shared-recovery-checkpoint.js";
 import { requireLocalRecoveryCheckpoint } from "../../../../core/src/actions/local-recovery-checkpoint.js";
 import {
@@ -937,7 +935,7 @@ it.each([false, true])(
     const recover = async () => {
       throw Error("Unexpected filesystem recovery");
     };
-    const registry = createServiceActionRegistryV3({
+    const registry = createServiceActionRegistry({
       "taskspaces.createFile": { recover },
       "taskspaces.saveFile": { recover },
       "taskspaces.createDirectory": { recover },
@@ -947,7 +945,7 @@ it.each([false, true])(
     const read = vi.fn(async (handle: CompositionReadHandle) =>
       handle.select({ id: sql<string>`id` }).from(sql`namespace`),
     );
-    const pending = composeActionsV3({
+    const pending = composeActions({
       db: f.db,
       id: invocation.id,
       schemaVersion: migrations.at(-1)!.idx,
@@ -978,7 +976,7 @@ it.each([false, true])(
   },
 );
 
-it("publishes the finalized version 8 composition and its ordered captured children", async () => {
+it("publishes the finalized contract 1 composition and its ordered captured children", async () => {
   const f = await fixture();
   await enrollEmptyActionWorkspace(f.db, identity);
   const { invocation, enter, leave, complete } = f.options("composed-v8");
@@ -986,11 +984,11 @@ it("publishes the finalized version 8 composition and its ordered captured child
   const recover = async () => {
     throw Error("Unexpected filesystem recovery");
   };
-  const group = await composeActionsV8({
+  const group = await composeActions({
     db: f.db,
     id: invocation.id,
     schemaVersion: migrations.at(-1)!.idx,
-    registry: createServiceActionRegistryV8({
+    registry: createServiceActionRegistry({
       "taskspaces.createFile": { recover },
       "taskspaces.saveFile": { recover },
       "taskspaces.createDirectory": { recover },
@@ -1025,9 +1023,9 @@ it("publishes the finalized version 8 composition and its ordered captured child
       Array.from(row),
     ),
   ).toEqual([
-    ["system.compose", 8],
-    ["namespaces.create", 8],
-    ["system.repair", 8],
+    ["system.compose", 1],
+    ["namespaces.create", 1],
+    ["system.repair", 1],
   ]);
   expect(await f.db.values(sql`SELECT 1 FROM action_effect`)).toHaveLength(3);
   await markers(f.db);

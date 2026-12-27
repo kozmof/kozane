@@ -7,7 +7,7 @@ import {
   parseAssetManifest,
   prepareSharedImportInput,
   sharedImportAssetNames,
-  type ActionInputsV3,
+  type ActionInputs,
   type AssetManifest,
 } from "@kozane/core";
 import { withTx, type DB, type Tx } from "../../db/database.js";
@@ -34,16 +34,16 @@ import { describeRetainedImage } from "./image-manifest-discovery.js";
 export interface StagedSharedImportImages {
   readonly id: string;
   readonly root: string;
-  readonly contractVersion: 3;
+  readonly contractVersion: 1;
   readonly kind: "system.import";
-  readonly input: ActionInputsV3["system.import"];
+  readonly input: ActionInputs["system.import"];
   readonly requiredImages: readonly string[];
   readonly owner: AssetManifestOwner;
   readonly manifest: AssetManifest;
   readonly changed: boolean;
 }
 
-function importOwner(id: string, input: ActionInputsV3["system.import"]): AssetManifestOwner {
+function importOwner(id: string, input: ActionInputs["system.import"]): AssetManifestOwner {
   return Object.freeze({
     kind: "pending-work",
     id:
@@ -72,7 +72,7 @@ export function ownSharedImportImageStage(
   const prepared = prepareSharedImportInput(input.body.tables);
   const owner = importOwner(id, prepared);
   if (
-    contractVersion !== 3 ||
+    contractVersion !== 1 ||
     kind !== "system.import" ||
     source.kind !== owner.kind ||
     source.id !== owner.id
@@ -90,7 +90,7 @@ export function ownSharedImportImageStage(
     owner,
     manifest,
     requiredImages,
-    contractVersion: 3,
+    contractVersion: 1,
     kind: "system.import",
     changed,
   });
@@ -199,7 +199,7 @@ export async function stageSharedImportImages(options: {
   return Object.freeze({
     id,
     root: base,
-    contractVersion: 3,
+    contractVersion: 1,
     kind: "system.import",
     input,
     requiredImages,

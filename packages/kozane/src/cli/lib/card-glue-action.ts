@@ -2,13 +2,13 @@
 import { eq } from "drizzle-orm";
 import { ValidationError } from "@kozane/core";
 import {
-  composeActionsV3,
+  composeActions,
   defineCompositionReader,
   type ActionGroupResult,
   type CompositionPersistence,
 } from "@kozane/core/actions";
-import type { DB, ServiceContext } from "../../db/database.js";
-import type { create } from "../../services/glues.js";
+import { type DB, type ServiceContext } from "../../db/database.js";
+import { type create } from "../../services/glues.js";
 import { glueRelTable, cardTable, partitionTable } from "../../db/schema.js";
 import { clamp } from "../../lib/constants.js";
 import { estimateCardHeight } from "../../lib/warp-list.js";
@@ -180,7 +180,7 @@ export async function glueCardsWithActions(
     dispatchedError: ValidationError | undefined;
   let captureFailed = false;
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...protectCapture(persistence, () => {
@@ -234,7 +234,7 @@ export async function unglueCardsWithActions(
   let resolved: Targets | undefined, dispatchedError: ValidationError | undefined;
   let captureFailed = false;
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...protectCapture(persistence, () => {

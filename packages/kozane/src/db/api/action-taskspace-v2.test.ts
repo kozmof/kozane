@@ -11,20 +11,19 @@ import * as tables from "../../../../core/src/schema.js";
 import * as taskspaces from "../../../../core/src/services/internal/taskspaces.js";
 import { getTaskspace, getAllTaskspaceLocalMetadata } from "../../../../core/src/api/taskspace.js";
 import { createServiceContext } from "../../../../core/src/services/context.js";
-import { actionContractsV1 } from "../../../../core/src/actions/contracts.js";
 import {
-  actionContractsV2,
-  type ActionInputsV2,
-  type SyncableActionKindV2,
-} from "../../../../core/src/actions/contracts-v2.js";
+  actionContracts,
+  type ActionInputs,
+  type SyncableActionKind,
+} from "../../../../core/src/actions/contracts.js";
+
 import {
   createActionBindings,
   type ActionBindingMap,
 } from "../../../../core/src/actions/bindings.js";
 import {
-  createServiceActionRegistryV1,
-  createServiceActionRegistryV2,
-  type LocalRecoveryHandlersV2,
+  createServiceActionRegistry,
+  type LocalRecoveryHandlers,
   type ServiceActionContext,
 } from "../../../../core/src/actions/service-registry.js";
 import {
@@ -33,10 +32,9 @@ import {
 } from "../../../../core/src/actions/registry.js";
 import { runActionGroup, type ActionFrameAccess } from "../../../../core/src/actions/execution.js";
 import { ActionScopeRequiredError } from "../../../../core/src/actions/allocations.js";
-import { composeActionsV2 } from "../../../../core/src/actions/composition-v2.js";
 import {
-  replayComposition,
   composeActions,
+  replayComposition,
   type CompositionAccess,
 } from "../../../../core/src/actions/composition.js";
 
@@ -86,9 +84,8 @@ async function fixture() {
     "taskspaces.createDirectory": { recover },
     "taskspaces.renameEntry": { recover },
     "taskspaces.removeEntry": { recover },
-  } satisfies LocalRecoveryHandlersV2;
-  const registry = createServiceActionRegistryV2(recovery);
-  const v1 = createServiceActionRegistryV1(recovery);
+  } satisfies LocalRecoveryHandlers;
+  const registry = createServiceActionRegistry(recovery);
   let nextId = 0;
   let nextRun = 0;
   const allocateId = vi.fn(() => `allocated-${++nextId}`);
@@ -105,73 +102,37 @@ async function fixture() {
       invocation: {
         id: nextRun === 0 ? "root" : `root-${nextRun + 1}`,
         kind,
-        contractVersion: 2,
+        contractVersion: 1,
         input,
       },
       bindings: bindings(generated),
       createContext: (actions, db) => ({ actions, db, value }),
       ...capture.hooks(`run-${++nextRun}`),
     });
-  return { db, capture, recovery, registry, v1, run, bindings, allocateId, now, recover };
+  return { db, capture, recovery, registry, run, bindings, allocateId, now, recover };
 }
 const createInput = {
   args: { namespaceId: "n" },
   body: { name: "  Created / label  ", scopeId: "s" },
 };
 
-it("pins changed taskspace lifecycle semantics to version 2 and schema 20", async () => {
-  const f = await fixture();
-  const catalog = createActionRegistryCatalog([f.v1, f.registry]);
-  expect(catalog.select(1, 19)).toBe(f.v1);
-  expect(catalog.select(1, 20)).toBe(f.v1);
-  expect(catalog.select(2, 20)).toBe(f.registry);
-  expect(catalog.select(1, 21)).toBe(f.v1);
-  expect(catalog.select(2, 21)).toBe(f.registry);
-  expect(catalog.select(1, 22)).toBe(f.v1);
-  expect(catalog.select(2, 22)).toBe(f.registry);
-  expect(catalog.select(1, 23)).toBe(f.v1);
-  expect(catalog.select(2, 23)).toBe(f.registry);
-  expect(catalog.select(1, 24)).toBe(f.v1);
-  expect(catalog.select(2, 24)).toBe(f.registry);
-  expect(catalog.select(1, 25)).toBe(f.v1);
-  expect(catalog.select(2, 25)).toBe(f.registry);
-  expect(catalog.select(1, 27)).toBe(f.v1);
-  expect(catalog.select(2, 27)).toBe(f.registry);
-  expect(catalog.select(1, 28)).toBe(f.v1);
-  expect(catalog.select(2, 28)).toBe(f.registry);
-  expect(catalog.select(1, 29)).toBe(f.v1);
-  expect(catalog.select(2, 29)).toBe(f.registry);
-  expect(catalog.select(1, 30)).toBe(f.v1);
-  expect(catalog.select(2, 30)).toBe(f.registry);
-  expect(catalog.select(1, 31)).toBe(f.v1);
-  expect(catalog.select(2, 31)).toBe(f.registry);
-  expect(catalog.select(1, 32)).toBe(f.v1);
-  expect(catalog.select(2, 32)).toBe(f.registry);
-  expect(catalog.select(1, 33)).toBe(f.v1);
-  expect(catalog.select(2, 33)).toBe(f.registry);
-  expect(catalog.select(1, 34)).toBe(f.v1);
-  expect(catalog.select(2, 34)).toBe(f.registry);
-  expect(catalog.select(1, 35)).toBe(f.v1);
-  expect(catalog.select(2, 35)).toBe(f.registry);
-  expect(catalog.select(1, 39)).toBe(f.v1);
-  expect(catalog.select(2, 39)).toBe(f.registry);
-  for (let schemaVersion = 40; schemaVersion <= migrations.at(-1)!.idx; schemaVersion++) {
-    expect(catalog.select(1, schemaVersion)).toBe(f.v1);
-    expect(catalog.select(2, schemaVersion)).toBe(f.registry);
-  }
-  expect(() => catalog.select(2, migrations.at(-1)!.idx + 1)).toThrow();
-  expect(() => catalog.select(2, 19)).toThrow();
-  for (const kind of ["taskspaces.create", "taskspaces.rename", "taskspaces.remove"] as const) {
-    expect(actionContractsV1).not.toHaveProperty(kind);
-    expect(actionContractsV2[kind]).toBe("syncable");
-  }
+it("declares shared taskspace lifecycle in contract 1 with exactly five filesystem recovery kinds", async () => {
+  const f = await fixture(),
+    catalog = createActionRegistryCatalog([f.registry]);
+  for (let schema = 19; schema <= migrations.at(-1)!.idx; schema++)
+    expect(catalog.select(1, schema)).toBe(f.registry);
+  expect(() => catalog.select(1, 18)).toThrow();
+  expect(() => catalog.select(1, migrations.at(-1)!.idx + 1)).toThrow();
+  for (const version of [2, 3, 4, 5, 6, 7, 8]) expect(() => catalog.select(version, 20)).toThrow();
+  for (const kind of ["taskspaces.create", "taskspaces.rename", "taskspaces.remove"] as const)
+    expect(actionContracts[kind]).toBe("syncable");
   expect(
-    Object.entries(actionContractsV2)
+    Object.entries(actionContracts)
       .filter(([, eligibility]) => eligibility === "local-only")
       .map(([kind]) => kind),
   ).toEqual(Object.keys(f.recovery));
   expectTypeOf<
-    Extract<SyncableActionKindV2, "taskspaces.create" | "taskspaces.rename" | "taskspaces.remove">
+    Extract<SyncableActionKind, "taskspaces.create" | "taskspaces.rename" | "taskspaces.remove">
   >().toEqualTypeOf<"taskspaces.create" | "taskspaces.rename" | "taskspaces.remove">();
 });
 
@@ -246,11 +207,11 @@ it("refuses captured lifecycle writes when the canonical local metadata table is
   expect(await f.db.values(sql`SELECT id FROM action`)).toEqual([]);
 });
 
-it("records and replays version 2 composition children without rerunning the callback or file recovery", async () => {
+it("records and replays contract 1 composition children without rerunning the callback or file recovery", async () => {
   const f = await fixture();
   const local = await getAllTaskspaceLocalMetadata({ db: f.db });
   const operation = vi.fn(
-    async (access: CompositionAccess<{}, ActionInputsV2, SyncableActionKindV2>) => {
+    async (access: CompositionAccess<{}, ActionInputs, SyncableActionKind>) => {
       const created = (await access.dispatch(["taskspace"], "taskspaces.create", createInput)) as {
         id: string;
       };
@@ -268,7 +229,7 @@ it("records and replays version 2 composition children without rerunning the cal
       return created.id;
     },
   );
-  const origin = await composeActionsV2({
+  const origin = await composeActions({
     db: f.db,
     id: "composition",
     schemaVersion: 20,
@@ -280,8 +241,8 @@ it("records and replays version 2 composition children without rerunning the cal
     ...f.capture.hooks("composed"),
   });
   const rows = await captureApplicationRows(f.db);
-  expect(origin.executions.map(({ contractVersion }) => contractVersion)).toEqual([2, 2, 2, 2, 2]);
-  const input = origin.invocation.input as ActionInputsV2["system.compose"];
+  expect(origin.executions.map(({ contractVersion }) => contractVersion)).toEqual([1, 1, 1, 1, 1]);
+  const input = origin.invocation.input as ActionInputs["system.compose"];
   expect(input.body.children.map(({ kind }) => kind)).toEqual([
     "taskspaces.create",
     "taskspaces.rename",
@@ -374,7 +335,7 @@ it("refuses local metadata fields in label requests", async () => {
   expect(await getAllTaskspaceLocalMetadata({ db: f.db })).toEqual(before);
 });
 
-it("requires owning action handles for version 2 registry dispatch", async () => {
+it("requires owning action handles for contract 1 registry dispatch", async () => {
   const f = await fixture();
   await withTx(f.db, async (db) => {
     await expect(
@@ -390,7 +351,7 @@ it("requires owning action handles for version 2 registry dispatch", async () =>
 it("rolls back earlier shared writes when a named handler catches taskspace validation failure", async () => {
   const f = await fixture();
   const registry = defineActionRegistry<{ named: unknown }, ServiceActionContext>({
-    contractVersion: 2,
+    contractVersion: 1,
     schemaVersions: [20],
     definitions: {
       named: {
@@ -412,7 +373,7 @@ it("rolls back earlier shared writes when a named handler catches taskspace vali
       db: f.db,
       registry,
       schemaVersion: 20,
-      invocation: { id: "named", kind: "named", contractVersion: 2, input: {} },
+      invocation: { id: "named", kind: "named", contractVersion: 1, input: {} },
       bindings: f.bindings(),
       createContext: (actions, db) => ({ actions, db, value }),
       ...f.capture.hooks("caught"),
@@ -422,7 +383,7 @@ it("rolls back earlier shared writes when a named handler catches taskspace vali
   expect(await f.capture.runs()).toEqual([]);
 });
 
-it("refuses local file children and removed version 1 lifecycle requests", async () => {
+it("refuses local file children and unreleased contract versions", async () => {
   const f = await fixture();
   await expect(
     f.run("system.compose", {
@@ -442,23 +403,28 @@ it("refuses local file children and removed version 1 lifecycle requests", async
   await expect(
     runActionGroup({
       db: f.db,
-      registry: f.v1,
+      registry: f.registry,
       schemaVersion: 20,
-      invocation: { id: "v1", kind: "taskspaces.create", contractVersion: 1, input: createInput },
+      invocation: {
+        id: "unsupported",
+        kind: "taskspaces.create",
+        contractVersion: 2,
+        input: createInput,
+      },
       bindings: f.bindings(),
       createContext: (actions, db) => ({ actions, db, value }),
       ...f.capture.hooks("v1"),
     }),
-  ).rejects.toThrow("Unknown action kind");
+  ).rejects.toThrow("not supported");
   expect(await f.capture.runs()).toEqual([]);
   expect(f.recover).not.toHaveBeenCalled();
 });
 
-it("refuses schema 19 or a mismatched contract before handlers and preserves missing replay allocations atomically", async () => {
+it("refuses an unsupported schema or a mismatched contract before handlers and preserves missing replay allocations atomically", async () => {
   const f = await fixture();
   for (const [schemaVersion, contractVersion] of [
-    [19, 2],
-    [20, 1],
+    [18, 1],
+    [20, 2],
   ]) {
     await expect(
       runActionGroup({
@@ -481,70 +447,66 @@ it("refuses schema 19 or a mismatched contract before handlers and preserves mis
   expect(f.now).not.toHaveBeenCalled();
 });
 
-it("requires exactly the five version 2 local recovery registrations", async () => {
+it("requires exactly the five contract 1 local recovery registrations", async () => {
   const f = await fixture();
   const missing = { ...f.recovery };
   Reflect.deleteProperty(missing, "taskspaces.saveFile");
-  expect(() => createServiceActionRegistryV2(missing)).toThrow(
+  expect(() => createServiceActionRegistry(missing)).toThrow(
     "Missing action handler: taskspaces.saveFile",
   );
   expect(() =>
-    createServiceActionRegistryV2({
+    createServiceActionRegistry({
       ...f.recovery,
       "taskspaces.rename": { recover: f.recover },
-    } as unknown as LocalRecoveryHandlersV2),
+    } as unknown as LocalRecoveryHandlers),
   ).toThrow("Unexpected local recovery handler");
 });
 
-it("refuses the wrong composition registry before invoking its callback", async () => {
-  const f = await fixture();
-  const operation = vi.fn(async () => {});
-  const options = {
-    db: f.db,
-    id: "wrong",
-    schemaVersion: 20,
-    value,
-    bindings: f.bindings(),
-    readers: {},
-    operation,
-  };
-  // @ts-expect-error Version 1 omits the shared taskspace lifecycle signatures.
-  await expect(composeActionsV2({ ...options, registry: f.v1 })).rejects.toThrow("contract 2");
-  await expect(composeActions({ ...options, registry: f.registry })).rejects.toThrow("contract 1");
-  expect(operation).not.toHaveBeenCalled();
-  expect(await f.capture.runs()).toEqual([]);
-});
-
-it.each([1, 2])(
-  "retains the registry checked by the version %s composition wrapper",
-  async (version) => {
-    const f = await fixture();
-    const operation = vi.fn(async () => {});
-    const common = {
+it("refuses the wrong composition contract before invoking its callback", async () => {
+  const f = await fixture(),
+    operation = vi.fn(async () => {});
+  await expect(
+    composeActions({
       db: f.db,
-      id: "owned",
+      id: "wrong",
       schemaVersion: 20,
       value,
       bindings: f.bindings(),
       readers: {},
       operation,
-      ...f.capture.hooks("owned-run"),
-    };
-    const first = { ...common, registry: f.v1 };
-    const second = { ...common, registry: f.registry };
-    const getter = vi
-      .fn()
-      .mockReturnValueOnce(version === 1 ? f.v1 : f.registry)
-      .mockReturnValue(version === 1 ? f.registry : f.v1);
-    Object.defineProperty(version === 1 ? first : second, "registry", { get: getter });
-    const group = await (version === 1 ? composeActions(first) : composeActionsV2(second));
-    expect(getter).toHaveBeenCalledOnce();
-    expect(group.invocation.contractVersion).toBe(version);
-    expect(operation).toHaveBeenCalledOnce();
-    expect(await f.capture.runs()).toHaveLength(1);
-    expect(f.recover).not.toHaveBeenCalled();
-  },
-);
+      registry: { ...f.registry, contractVersion: 2 },
+    }),
+  ).rejects.toThrow("contract 1");
+  expect(operation).not.toHaveBeenCalled();
+  expect(await f.capture.runs()).toEqual([]);
+});
+
+it("owns the composition registry once before callback dispatch", async () => {
+  const f = await fixture(),
+    operation = vi.fn(async () => {});
+  const options = {
+    db: f.db,
+    id: "owned",
+    schemaVersion: 20,
+    value,
+    bindings: f.bindings(),
+    readers: {},
+    operation,
+    registry: f.registry,
+    ...f.capture.hooks("owned-run"),
+  };
+  const getter = vi
+    .fn()
+    .mockReturnValueOnce(f.registry)
+    .mockReturnValue({ ...f.registry, contractVersion: 2 });
+  Object.defineProperty(options, "registry", { get: getter });
+  const group = await composeActions(options);
+  expect(getter).toHaveBeenCalledOnce();
+  expect(group.invocation.contractVersion).toBe(1);
+  expect(operation).toHaveBeenCalledOnce();
+  expect(await f.capture.runs()).toHaveLength(1);
+  expect(f.recover).not.toHaveBeenCalled();
+});
 
 it("validates nested composition children using the selected contract's eligibility map", async () => {
   const f = await fixture();

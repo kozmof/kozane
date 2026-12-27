@@ -192,7 +192,7 @@ it.each(["short", "full"])(
     expect(result.cardIds).toEqual([cards[0]]);
     expect(result.group.invocation).toMatchObject({
       kind: "system.compose",
-      contractVersion: 3,
+      contractVersion: 1,
       input: {
         body: {
           children: [
@@ -474,7 +474,7 @@ for (const mode of ["put", "take", "position"] as const) {
         {
           id: "collision-root",
           kind: "cards.create",
-          contractVersion: 3,
+          contractVersion: 1,
           input: {
             args: { namespaceId: namespace },
             body: { partitionId: "p-a", layerId: "l-a", content: "Collision" },
@@ -486,7 +486,7 @@ for (const mode of ["put", "take", "position"] as const) {
         {
           id: "default-root",
           kind: "namespaces.setDefault",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: { namespaceId: namespace } },
         },
       ],
@@ -495,7 +495,7 @@ for (const mode of ["put", "take", "position"] as const) {
         {
           id: "rename-root",
           kind: "inventories.update",
-          contractVersion: 3,
+          contractVersion: 1,
           input: {
             args: { namespaceId: namespace, inventoryId: inventory },
             body: { name: "Changed" },

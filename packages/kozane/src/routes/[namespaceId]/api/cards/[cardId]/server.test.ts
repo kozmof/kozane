@@ -367,7 +367,7 @@ it.each(["text", "fields", "refit"] as const)(
     expect(runs[0].invocation).toEqual({
       id: expect.any(String),
       kind: "cards.update",
-      contractVersion: 3,
+      contractVersion: 1,
       input: { args: { namespaceId, cardId }, body },
     });
     expect(Object.values(runs[0].generated)).toEqual(
@@ -441,7 +441,7 @@ it("records the actual HTTP single-card deletion", async () => {
   expect(runs[0].generated).toEqual({});
   expect(runs[0].invocation).toMatchObject({
     kind: "cards.removeOne",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: { namespaceId, cardId } },
   });
   await history.verify();

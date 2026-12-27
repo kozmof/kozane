@@ -3,16 +3,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { ValidationError } from "@kozane/core";
 import {
-  ACTION_CONTRACT_VERSION_V6,
-  actionContractsV5,
-  actionContractsV6,
+  ACTION_CONTRACT_VERSION,
+  actionContracts,
   createActionBindings,
-  createServiceActionRegistryV3,
-  createServiceActionRegistryV4,
-  createServiceActionRegistryV5,
-  createServiceActionRegistryV6,
-  composeActionsV5,
-  composeActionsV6,
+  createServiceActionRegistry,
+  composeActions,
   runActionGroup,
   withActionReplayTransaction,
   ActionScopeRequiredError,
@@ -29,12 +24,8 @@ import {
   type Tx,
 } from "@kozane/core/database";
 import { taskspaces, type TaskspaceReattachInput } from "@kozane/core/services";
-import {
-  createServiceActionRegistryV1,
-  createServiceActionRegistryV2,
-} from "../../../../core/src/actions/service-registry.js";
 import { createActionRegistryCatalog } from "../../../../core/src/actions/registry.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -45,14 +36,7 @@ import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
 import { reattachTaskspaceWithActions } from "./taskspace-reattach-action.js";
-import {
-  prepareCliReferenceAction,
-  prepareCliReferenceActionV4,
-  prepareCliReferenceActionV5,
-  prepareCliReferenceActionV6,
-  prepareCliReferenceActionV8,
-  runHostedCliAction,
-} from "./reference-action.js";
+import { prepareCliReferenceAction, runHostedCliAction } from "./reference-action.js";
 
 const value = createServiceContext(),
   stamp = 1700000000;
@@ -159,8 +143,8 @@ async function fixture(
     writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
-  const registry = () => createServiceActionRegistryV6(recovery());
-  const root = (input: unknown, version = 6, schemaVersion = migrations.at(-1)!.idx) =>
+  const registry = () => createServiceActionRegistry(recovery());
+  const root = (input: unknown, version = 1, schemaVersion = migrations.at(-1)!.idx) =>
     runActionGroup({
       db,
       registry: registry(),
@@ -197,7 +181,7 @@ it("records the full discovered identity and one creation clock while preserving
   expect(group.invocation).toEqual({
     id: group.invocation.id,
     kind: "taskspaces.reattach",
-    contractVersion: 6,
+    contractVersion: 1,
     input: {
       args: { taskspaceId: "target" },
       body: { namespaceId: "n", name: " Discovered 日本語 " },
@@ -345,7 +329,7 @@ it("refuses replay without its bound creation clock and preserves the supplied b
         invocation: {
           id: "missing-clock",
           kind: "taskspaces.reattach",
-          contractVersion: 6,
+          contractVersion: 1,
           input: { args: { taskspaceId: "target" }, body: { namespaceId: null, name: "Exact" } },
         },
         bindings: createActionBindings({ mode: "replay", bindings }),
@@ -577,30 +561,17 @@ it("keeps an existing identity and retained metadata after a duplicate refusal",
   await f.run();
   await f.history!.verify();
 });
-it("keeps contracts 1–5 unchanged and selects version 6 from schema 39", () => {
-  const handlers = recovery();
-  const older = [
-      createServiceActionRegistryV1(handlers),
-      createServiceActionRegistryV2(handlers),
-      createServiceActionRegistryV3(handlers),
-      createServiceActionRegistryV4(handlers),
-      createServiceActionRegistryV5(handlers),
-    ],
-    current = createServiceActionRegistryV6(handlers),
-    catalog = createActionRegistryCatalog([...older, current]);
-  expect(ACTION_CONTRACT_VERSION_V6).toBe(6);
-  expect(Object.isFrozen(actionContractsV6)).toBe(true);
-  expect(actionContractsV6["taskspaces.reattach"]).toBe("syncable");
-  expect("taskspaces.reattach" in actionContractsV5).toBe(false);
-  for (const [kind, eligibility] of Object.entries(actionContractsV5))
-    expect(actionContractsV6[kind as keyof typeof actionContractsV6]).toBe(eligibility);
-  for (const registry of older)
-    expect(() => registry.assertSyncable("taskspaces.reattach")).toThrow("Unknown action kind");
-  expect(catalog.select(5, 39)).toBe(older[4]);
-  expect(catalog.select(6, 39)).toBe(current);
-  expect(() => catalog.select(6, 38)).toThrow();
+it("declares taskspaces.reattach in the consolidated contract", () => {
+  const current = createServiceActionRegistry(recovery()),
+    catalog = createActionRegistryCatalog([current]);
+  expect(ACTION_CONTRACT_VERSION).toBe(1);
+  expect(Object.isFrozen(actionContracts)).toBe(true);
+  expect(actionContracts["taskspaces.reattach"]).toBe("syncable");
+  expect(catalog.select(1, 39)).toBe(current);
+  for (const version of [2, 3, 4, 5, 6, 7, 8])
+    expect(() => catalog.select(version, 39)).toThrow("not supported");
 });
-it.each([20, 38, migrations.at(-1)!.idx + 1])(
+it.each([18, migrations.at(-1)!.idx + 1])(
   "rejects unsupported schema %s before clocks",
   async (schema) => {
     const f = await fixture(),
@@ -608,7 +579,7 @@ it.each([20, 38, migrations.at(-1)!.idx + 1])(
     await expect(
       f.root(
         { args: { taskspaceId: "target" }, body: { namespaceId: null, name: "A" } },
-        6,
+        1,
         schema,
       ),
     ).rejects.toThrow("not supported");
@@ -616,29 +587,16 @@ it.each([20, 38, migrations.at(-1)!.idx + 1])(
     expect(f.now).not.toHaveBeenCalled();
   },
 );
-it("refuses version 5 roots and composition children before allocation", async () => {
+it("refuses unsupported contracts before dispatch or allocation", async () => {
   const f = await fixture(),
-    before = await f.state(),
-    input = { args: { taskspaceId: "target" }, body: { namespaceId: null, name: "A" } };
-  await expect(f.root(input, 5)).rejects.toThrow();
-  await expect(
-    composeActionsV5({
-      db: f.db,
-      id: "reattach-old-contract-root",
-      registry: createServiceActionRegistryV5(recovery()),
-      schemaVersion: migrations.at(-1)!.idx,
-      value,
-      bindings: createActionBindings({ mode: "record", allocateId: f.allocate, now: f.now }),
-      ...f.persistence("old-contract"),
-      readers: {},
-      operation: async (actions) => {
-        await actions.dispatch(["reattach"], "taskspaces.reattach" as never, input as never);
-      },
-    }),
-  ).rejects.toThrow();
+    before = await f.state();
+  for (const version of [2, 8])
+    await expect(
+      f.root({ args: { taskspaceId: "target" }, body: { namespaceId: null, name: "A" } }, version),
+    ).rejects.toMatchObject({ code: "action-contract-required" });
   expect(await f.state()).toEqual(before);
-  expect(f.now).not.toHaveBeenCalled();
   expect(f.allocate).not.toHaveBeenCalled();
+  expect(f.now).not.toHaveBeenCalled();
 });
 it("requires an execution scope for registry handlers", async () => {
   const f = await fixture(),
@@ -662,7 +620,7 @@ it("rolls back earlier children when a later identity failure is caught", async 
     before = await f.state();
   let id = 0;
   await expect(
-    composeActionsV6({
+    composeActions({
       db: f.db,
       id: "reattach-compose-root",
       registry: f.registry(),
@@ -693,10 +651,10 @@ it("rolls back earlier children when a later identity failure is caught", async 
   await f.run();
   await f.history!.verify();
 });
-it("records and replays nested version 6 composition while retaining destination metadata", async () => {
+it("records and replays nested contract 1 composition while retaining destination metadata", async () => {
   const origin = await fixture();
   let id = 0;
-  const group = await composeActionsV6({
+  const group = await composeActions({
     db: origin.db,
     id: "reattach-nested-root",
     registry: origin.registry(),
@@ -758,13 +716,7 @@ it("keeps public standalone reattachment shared-only", async () => {
   expect(await f.local()).toEqual(before);
 });
 
-const sharedCliPreparations = [
-  { version: 3, prepare: prepareCliReferenceAction },
-  { version: 4, prepare: prepareCliReferenceActionV4 },
-  { version: 5, prepare: prepareCliReferenceActionV5 },
-  { version: 6, prepare: prepareCliReferenceActionV6 },
-  { version: 8, prepare: prepareCliReferenceActionV8 },
-] as const;
+const sharedCliPreparations = [{ version: 1, prepare: prepareCliReferenceAction }] as const;
 for (const test of sharedCliPreparations) {
   it(`shared CLI execution refuses an unbound contract ${test.version} before executing`, async () => {
     const f = await fixture(false),
@@ -819,7 +771,7 @@ for (const test of sharedCliPreparations) {
 it("shared CLI execution refuses copied runtimes before invoking the action", async () => {
   const f = await fixture(),
     before = await f.state(),
-    runtime = prepareCliReferenceActionV6(value),
+    runtime = prepareCliReferenceAction(value),
     execute = vi.fn(async () => {
       throw Error("Copied runtime executed");
     });
@@ -829,11 +781,9 @@ it("shared CLI execution refuses copied runtimes before invoking the action", as
   expect(execute).not.toHaveBeenCalled();
   expect(await f.state()).toEqual(before);
 });
-for (const version of [3, 6] as const) {
+for (const version of [1] as const) {
   const prepare = (completeLocal: (tx: Tx) => Promise<void>) =>
-    version === 3
-      ? prepareCliReferenceAction(value, completeLocal)
-      : prepareCliReferenceActionV6(value, completeLocal);
+    prepareCliReferenceAction(value, completeLocal);
   it(`shared CLI execution owns contract ${version} completion and leaves it outside replay`, async () => {
     const f = await fixture();
     let completions = 0;

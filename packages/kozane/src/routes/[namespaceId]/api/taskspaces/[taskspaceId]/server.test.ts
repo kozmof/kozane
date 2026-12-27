@@ -214,7 +214,7 @@ describe("/[namespaceId]/api/taskspaces/[taskspaceId]", () => {
       expect(group.invocation).toEqual({
         id: group.invocation.id,
         kind: "taskspaces.remove",
-        contractVersion: 3,
+        contractVersion: 1,
         input: { args: { namespaceId, taskspaceId } },
       });
       expect(group.generated).toEqual({});
@@ -271,7 +271,7 @@ describe("/[namespaceId]/api/taskspaces/[taskspaceId]", () => {
         expect(group.invocation).toEqual({
           id: group.invocation.id,
           kind: "taskspaces.remove",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: { namespaceId, taskspaceId } },
         });
         expect(group.generated).toEqual({});

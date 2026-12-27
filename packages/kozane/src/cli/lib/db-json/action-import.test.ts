@@ -81,7 +81,7 @@ it("separates the complete shared envelope from all local row groups and owns bo
   source.tables.card[0].private_note = "host-only";
   const original = structuredClone(source);
   const prepared = prepareDbJsonActionImport(source);
-  expect(prepared.contractVersion).toBe(3);
+  expect(prepared.contractVersion).toBe(1);
   expect(prepared.kind).toBe("system.import");
   expect(Object.keys(prepared.input.body.tables)).toHaveLength(12);
   expect(prepared.localTables).toHaveLength(14);

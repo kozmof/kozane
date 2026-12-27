@@ -70,7 +70,7 @@ it.each(["create", "remove"] as const)(
     expect(group.invocation).toEqual({
       id: group.invocation.id,
       kind: `glues.${operation}`,
-      contractVersion: 3,
+      contractVersion: 1,
       input: { args: { namespaceId }, body: { cardIds } },
     });
     expect(Object.values(group.generated)).toEqual(

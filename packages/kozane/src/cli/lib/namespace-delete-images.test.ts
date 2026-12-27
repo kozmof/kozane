@@ -191,7 +191,7 @@ it("captures all namespace partitions and retains image bytes for production his
     original = await f.run();
   expect(original.group.invocation).toMatchObject({
     kind: "system.compose",
-    contractVersion: 3,
+    contractVersion: 1,
     input: {
       body: {
         children: [{ kind: "namespaces.remove", input: { args: { namespaceId: f.namespaceId } } }],

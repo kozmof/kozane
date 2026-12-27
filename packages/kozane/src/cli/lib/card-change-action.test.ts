@@ -5,7 +5,7 @@ import {
   createActionBindings,
   runActionGroup,
   withActionReplayTransaction,
-  composeActionsV3,
+  composeActions,
   readActionHistoryRoot,
 } from "@kozane/core/actions";
 import {
@@ -22,7 +22,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -133,7 +133,7 @@ async function fixture(captured = true, shape?: "collision" | "full", uploads = 
   await history?.initialize();
   const persistence = (id = "change-portable") => history!.persistence(id);
   const portableEdit = (now: () => number) =>
-    composeActionsV3({
+    composeActions({
       db,
       id: "change-portable-root",
       registry: prepareCliReferenceAction(value).registry,
@@ -219,7 +219,7 @@ it.each(["short", "full"])(
     });
     expect(result.group.invocation).toMatchObject({
       kind: "system.compose",
-      contractVersion: 3,
+      contractVersion: 1,
       input: {
         body: {
           children: [
@@ -458,7 +458,7 @@ for (const mode of ["move", "edit"] as const) {
         {
           id: "collision-root",
           kind: "cards.create",
-          contractVersion: 3,
+          contractVersion: 1,
           input: {
             args: { namespaceId: namespace },
             body: { partitionId: "p-a", layerId: "l-a", content: "Collision" },
@@ -471,7 +471,7 @@ for (const mode of ["move", "edit"] as const) {
           ? {
               id: "intervening-root",
               kind: "cards.updatePositions",
-              contractVersion: 3,
+              contractVersion: 1,
               input: {
                 args: { namespaceId: namespace },
                 body: { positions: [{ cardId: cards[0], posX: 500, posY: 500 }] },
@@ -480,7 +480,7 @@ for (const mode of ["move", "edit"] as const) {
           : {
               id: "intervening-root",
               kind: "cards.update",
-              contractVersion: 3,
+              contractVersion: 1,
               input: {
                 args: { namespaceId: namespace, cardId: cards[0] },
                 body: { content: "Intervening" },
@@ -492,7 +492,7 @@ for (const mode of ["move", "edit"] as const) {
         {
           id: "default-root",
           kind: "namespaces.setDefault",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: { namespaceId: namespace } },
         },
       ],

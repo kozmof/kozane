@@ -14,13 +14,13 @@ import {
   type SharedRecoverySelection,
   type SharedRecoveryEffect,
 } from "../../../../core/src/actions/shared-recovery.js";
-import type { DB } from "../../../../core/src/database.js";
-import type { ProjectionRow } from "../../../../core/src/actions/projection.js";
-import type { TaggedRow } from "../../../../core/src/actions/row-codec.js";
+import { type DB } from "../../../../core/src/database.js";
+import { type ProjectionRow } from "../../../../core/src/actions/projection.js";
+import { type TaggedRow } from "../../../../core/src/actions/row-codec.js";
 import { runActionGroup } from "../../../../core/src/actions/execution.js";
 import { createActionBindings } from "../../../../core/src/actions/bindings.js";
 import { createServiceContext } from "../../../../core/src/services/context.js";
-import { createServiceActionRegistryV1 } from "../../../../core/src/actions/service-registry.js";
+import { createServiceActionRegistry } from "../../../../core/src/actions/service-registry.js";
 
 const database = async () => (await createTestDB()) as unknown as DB;
 const projection = (rows: readonly ProjectionRow[]) =>
@@ -370,7 +370,7 @@ it("reconstructs real captured cascades without changing source rows, local path
   const recover = async () => {
     throw new Error("Unexpected filesystem recovery");
   };
-  const registry = createServiceActionRegistryV1({
+  const registry = createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },

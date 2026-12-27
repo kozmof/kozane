@@ -10,7 +10,7 @@ import {
   createActionBindings,
   runActionGroup,
   withActionReplayTransaction,
-  composeActionsV3,
+  composeActions,
   readActionHistoryRoot,
 } from "@kozane/core/actions";
 import {
@@ -26,7 +26,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -110,7 +110,7 @@ async function fixture(captured = true, empty = false, collision = false) {
     throw Error("Namespace changes must not allocate clocks");
   };
   const portable = (allocateId: () => string) =>
-    composeActionsV3({
+    composeActions({
       db,
       id: "namespace-portable-root",
       registry: prepareCliReferenceAction(value).registry,
@@ -189,7 +189,7 @@ for (const request of requests) {
     expect(result.name).toBe(request.operation === "create" ? "New" : "Other");
     expect(result.group.invocation).toMatchObject({
       kind: "system.compose",
-      contractVersion: 3,
+      contractVersion: 1,
       input: {
         body: {
           children: [
@@ -438,7 +438,7 @@ it("replays all three created identities after the default namespace changes", a
   await target.invoke("default", {
     id: "default-root",
     kind: "namespaces.setDefault",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: { namespaceId: other } },
   });
   await withActionReplayTransaction(target.db, async (session) => {
@@ -476,7 +476,7 @@ it("replays default selection by full ID after rename and an ambiguous short pre
   await target.invoke("rename", {
     id: "rename-root",
     kind: "namespaces.rename",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: { namespaceId: other }, body: { name: "Changed" } },
   });
   await target.invoke(
@@ -484,7 +484,7 @@ it("replays default selection by full ID after rename and an ambiguous short pre
     {
       id: "collision-root",
       kind: "namespaces.create",
-      contractVersion: 3,
+      contractVersion: 1,
       input: { args: {}, body: { name: "Other" } },
     },
     ["22222222-0000-4000-8000-2222222fffff", "collision-p", "collision-l"],

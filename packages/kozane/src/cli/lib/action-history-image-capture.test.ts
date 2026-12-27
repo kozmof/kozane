@@ -10,9 +10,9 @@ import { brandDb } from "../../db/tx.js";
 import * as schema from "../../db/schema.js";
 import { classifyLibsqlFailure } from "../../db/internal/classify-failure.js";
 import {
-  composeActionsV3,
+  composeActions,
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   runActionGroup,
   type ActionHistoryCaptureOptions,
   withActionRecordingTransaction,
@@ -49,7 +49,7 @@ import {
 import { retainImageManifestInTx } from "../../lib/server/image-manifest-retention.js";
 import { collectUnusedImages } from "../../lib/server/image-assets.js";
 import { captureHistoryWriterState as state } from "../../test-utils/action-history-writer.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 
 let parent: string, root: string, db: Awaited<ReturnType<typeof createTestDB>>;
 const filenames = [
@@ -157,13 +157,13 @@ describe.each(["supplied", "discovered"] as const)("%s image catalog", (mode) =>
         effectSetId: value.effectSetId,
         capture: value.capture,
         action: {
-          registry: createServiceActionRegistryV3(recoveryHandlers),
+          registry: createServiceActionRegistry(recoveryHandlers),
           schemaVersion: value.schemaVersion,
           bindings: value.bindings,
           invocation: {
             id: value.id,
             kind: "system.repair",
-            contractVersion: 3,
+            contractVersion: 1,
             input: { args: {}, body: { target: "inventories" } },
           },
           createContext: (actions, db) => ({ actions, db, value: createServiceContext() }),
@@ -193,7 +193,7 @@ describe.each(["supplied", "discovered"] as const)("%s image catalog", (mode) =>
       invocation: {
         id: "repair-root",
         kind: "system.repair",
-        contractVersion: 3,
+        contractVersion: 1,
         input: { args: {}, body: { target: "inventories" } },
       },
       generated: {},
@@ -334,7 +334,7 @@ describe.each(["supplied", "discovered"] as const)("%s image catalog", (mode) =>
 
   it("protects an image that existed only between two real composition updates", async () => {
     const f = setup(),
-      registry = createServiceActionRegistryV3(f.recoveryHandlers);
+      registry = createServiceActionRegistry(f.recoveryHandlers);
     let allocated = 0;
     await runWithCapturedActionImages({
       root,
@@ -342,7 +342,7 @@ describe.each(["supplied", "discovered"] as const)("%s image catalog", (mode) =>
       capture: capture({ ...metadata, id: "edit-set" }),
       commitImages,
       execute: (persistence) =>
-        composeActionsV3({
+        composeActions({
           db,
           id: "edit-root",
           schemaVersion: metadata.schemaVersion,

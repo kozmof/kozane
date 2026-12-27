@@ -3,10 +3,10 @@ import { sql } from "drizzle-orm";
 import { ConflictError, NAME_MAX, ValidationError } from "@kozane/core";
 import {
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   runActionGroup,
   withActionReplayTransaction,
-  composeActionsV3,
+  composeActions,
   readActionHistoryRoot,
 } from "@kozane/core/actions";
 import {
@@ -22,7 +22,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -171,7 +171,7 @@ async function fixture(
   const recover = async () => {
     throw Error("Unexpected local recovery");
   };
-  const registry = createServiceActionRegistryV3({
+  const registry = createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -187,7 +187,7 @@ async function fixture(
     persistence,
     portableCreate: () => {
       let next = 0;
-      return composeActionsV3({
+      return composeActions({
         db,
         registry,
         value,
@@ -223,7 +223,7 @@ it.each(["short", "full"])(
     expect(result.cardIds).toEqual([cards[1]]);
     expect(result.group.invocation).toMatchObject({
       kind: "system.compose",
-      contractVersion: 3,
+      contractVersion: 1,
       input: {
         args: {},
         body: {
@@ -343,7 +343,7 @@ it.each(["add", "remove", "delete"] as const)(
         {
           id: "collision-root",
           kind: "scopes.create",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: { namespaceId: namespace }, body: { name: "Collision" } },
         },
       ],
@@ -352,7 +352,7 @@ it.each(["add", "remove", "delete"] as const)(
         {
           id: "default-root",
           kind: "namespaces.setDefault",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: { namespaceId: other } },
         },
       ],
@@ -518,7 +518,7 @@ it("records workspace scope creation with its generated identity and no namespac
   expect(result.name).toBe("New");
   expect(result.group.invocation).toMatchObject({
     kind: "system.compose",
-    contractVersion: 3,
+    contractVersion: 1,
     input: {
       body: {
         children: [
@@ -659,7 +659,7 @@ it("replays scope creation with the recorded identity after defaults change", as
     invocation: {
       id: "default-root",
       kind: "namespaces.setDefault",
-      contractVersion: 3,
+      contractVersion: 1,
       input: { args: { namespaceId: other } },
     },
     bindings: createActionBindings({
@@ -701,7 +701,7 @@ it("refuses replay name conflicts without substituting an existing scope identit
     invocation: {
       id: "collision-root",
       kind: "scopes.create",
-      contractVersion: 3,
+      contractVersion: 1,
       input: { args: { namespaceId: "" }, body: { name: "New" } },
     },
     bindings: createActionBindings({

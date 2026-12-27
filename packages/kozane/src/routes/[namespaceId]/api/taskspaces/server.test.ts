@@ -451,7 +451,7 @@ describe("POST /[namespaceId]/api/taskspaces", () => {
     expect(group.invocation).toEqual({
       id: group.invocation.id,
       kind: "taskspaces.create",
-      contractVersion: 3,
+      contractVersion: 1,
       input: { args: { namespaceId }, body: { name: " draft ", scopeId } },
     });
     expect(Object.values(group.generated)).toEqual(

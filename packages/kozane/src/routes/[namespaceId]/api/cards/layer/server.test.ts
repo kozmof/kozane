@@ -132,7 +132,7 @@ it("records the actual HTTP layer assignment and stacking reply", async () => {
   expect(runs[0].invocation).toEqual({
     id: expect.any(String),
     kind: "cards.setLayer",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: { namespaceId }, body },
   });
   await history.verify();

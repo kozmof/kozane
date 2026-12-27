@@ -203,7 +203,7 @@ for (const test of cases) {
     };
     expect(result.group.invocation).toMatchObject({
       kind: "system.compose",
-      contractVersion: 3,
+      contractVersion: 1,
       input: {
         body: {
           children: [
@@ -419,7 +419,7 @@ for (const test of cases) {
     await invoke("default", {
       id: "default-root",
       kind: "namespaces.setDefault",
-      contractVersion: 3,
+      contractVersion: 1,
       input: { args: { namespaceId: other } },
     });
     if (test.operation !== "create") {
@@ -431,7 +431,7 @@ for (const test of cases) {
         await invoke("rename", {
           id: "rename-root",
           kind: "layers.rename",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: { namespaceId: namespace, layerId: layer }, body: { name: "Changed" } },
         });
       await invoke(
@@ -439,7 +439,7 @@ for (const test of cases) {
         {
           id: "collision-root",
           kind: test.kind === "layer" ? "layers.create" : "partitions.create",
-          contractVersion: 3,
+          contractVersion: 1,
           input: {
             args: { namespaceId: namespace },
             body: { name: test.kind === "layer" ? "Draft" : "Collision" },

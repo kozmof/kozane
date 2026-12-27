@@ -89,7 +89,7 @@ it("commits only required protection before reading bytes and owns the prepared 
   expect(staged).toMatchObject({
     id: "import-root",
     root,
-    contractVersion: 3,
+    contractVersion: 1,
     kind: "system.import",
     changed: true,
   });

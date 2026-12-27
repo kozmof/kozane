@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import {
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   type CompositionPersistence,
 } from "@kozane/core/actions";
 import { createTestDB } from "../../test-utils/db.js";
@@ -18,9 +18,9 @@ import {
   reserveAssetManifestInTx,
 } from "../../db/api/asset-manifest.js";
 import { retainImageManifestInTx } from "../../lib/server/image-manifest-retention.js";
-import type {
-  ActionCaptureFactory,
-  ActionImagePublisher,
+import {
+  type ActionCaptureFactory,
+  type ActionImagePublisher,
 } from "../../lib/server/captured-action-images.js";
 import { recordImageActionFixture } from "../../test-utils/record-image-action.js";
 import {
@@ -28,7 +28,7 @@ import {
   openCapturedWorkspace,
   captureApplicationRows,
 } from "../../test-utils/captured-workspace.js";
-import type { DB as SourceDB, Tx as SourceTx } from "../../../../core/src/database.js";
+import { type DB as SourceDB, type Tx as SourceTx } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -179,13 +179,13 @@ async function fixture() {
       effectSetId: options.effectSetId,
       capture: options.capture,
       action: {
-        registry: createServiceActionRegistryV3(recoveryHandlers),
+        registry: createServiceActionRegistry(recoveryHandlers),
         schemaVersion: options.schemaVersion,
         bindings: options.bindings,
         invocation: {
           id: options.id,
           kind: "system.repair",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: {}, body: { target: "inventories" } },
         },
         createContext: (actions, db) => ({ actions, db, value: createServiceContext() }),
@@ -220,7 +220,7 @@ it("records requested repair with retained images and preserves local authoritie
   expect(group.invocation).toMatchObject({
     id: "repair-request",
     kind: "system.repair",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: {}, body: { target: "inventories" } },
   });
   expect(group.executions).toHaveLength(1);
@@ -358,7 +358,7 @@ it.each(["schema", "id", "effect ID", "replay", "missing hook", "early publicati
       before = await f.state();
     type Options = NonNullable<Parameters<typeof f.run>[0]>;
     const overrides: { -readonly [K in keyof Options]?: Options[K] } = {};
-    if (failure === "schema") overrides.schemaVersion = 19;
+    if (failure === "schema") overrides.schemaVersion = 18;
     if (failure === "id") overrides.id = "\0";
     if (failure === "effect ID") overrides.effectSetId = "";
     if (failure === "replay")

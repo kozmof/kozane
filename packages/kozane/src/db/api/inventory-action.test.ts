@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { INVENTORY_SLOT_MAX, NAME_MAX, ValidationError } from "@kozane/core";
 import {
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   withActionReplayTransaction,
   runActionGroup,
   readActionHistoryRoot,
@@ -20,7 +20,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -79,7 +79,7 @@ function registry() {
   const recover = async () => {
     throw Error("Unexpected file recovery");
   };
-  return createServiceActionRegistryV3({
+  return createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -164,7 +164,7 @@ it.each(cases)(
     expect(group.invocation).toEqual({
       id: group.invocation.id,
       kind: test.kind,
-      contractVersion: 3,
+      contractVersion: 1,
       input: test.input,
     });
     expect(await readActionHistoryRoot(f.db, group.invocation.id)).not.toBeNull();
@@ -588,7 +588,7 @@ it("rolls back allocation errors and retries with fresh bindings", async () => {
       invocation: {
         id: "portable-inventory-root",
         kind: "inventories.create",
-        contractVersion: 3,
+        contractVersion: 1,
         input: cases[0].input,
       },
       bindings: createActionBindings({

@@ -1,10 +1,10 @@
 /** Record namespace creation, default selection and deletion as version 3 children. */
 import {
-  composeActionsV3,
+  composeActions,
   defineCompositionReader,
   type ActionGroupResult,
 } from "@kozane/core/actions";
-import type { DB, Tx, ServiceContext } from "../../db/database.js";
+import { type DB, type Tx, type ServiceContext } from "../../db/database.js";
 import { namespaceTable } from "../../db/schema.js";
 import { resolveShortId, findById } from "./short-id.js";
 import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
@@ -50,7 +50,7 @@ export async function changeNamespaceWithActions(
     runtime = prepareCliReferenceAction(context);
   let resolved: Resolution | undefined;
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...persistence,
@@ -95,7 +95,7 @@ export async function deleteNamespaceWithActions(options: {
   const runtime = prepareCliReferenceAction(context, complete);
   let resolved: Resolution | undefined;
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...persistence,

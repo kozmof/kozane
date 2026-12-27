@@ -130,7 +130,7 @@ it("records the actual HTTP partition assignment", async () => {
   expect(runs[0].invocation).toEqual({
     id: expect.any(String),
     kind: "cards.setPartition",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: { namespaceId }, body },
   });
   await history.verify();

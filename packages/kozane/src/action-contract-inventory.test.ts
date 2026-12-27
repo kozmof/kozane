@@ -2,11 +2,11 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  actionContractsV8,
-  type ActionInputsV8,
-  type ActionKindV8,
-} from "../../core/src/actions/contracts-v8.js";
-import { prepareActionInputForContracts } from "../../core/src/actions/invocation.js";
+  actionContracts,
+  type ActionInputs,
+  type ActionKind,
+} from "../../core/src/actions/contracts.js";
+import { prepareActionInput } from "../../core/src/actions/invocation.js";
 import { migrations } from "../../core/src/generated/migrations.js";
 import {
   actionInputSamples as samples,
@@ -14,7 +14,7 @@ import {
 } from "./test-utils/action-contracts.js";
 
 const versions = actionContractRegistries();
-const firstSchemas = [19, 20, 20, 39, 39, 39, 39, 39];
+const firstSchemas = [19];
 const rows = readFileSync(resolve("docs/action-contract-inventory.md"), "utf8")
   .split("\n")
   .filter((line) => /^\| `[a-z]+\./.test(line))
@@ -34,18 +34,18 @@ const rows = readFileSync(resolve("docs/action-contract-inventory.md"), "utf8")
   });
 
 it("documents each registered kind once with its first version, envelope and handler", () => {
-  const kinds = Object.keys(actionContractsV8).sort();
+  const kinds = Object.keys(actionContracts).sort();
   expect(rows.map((row) => row.kind).sort()).toEqual(kinds);
   expect(Object.keys(samples).sort()).toEqual(kinds);
   for (const row of rows) {
-    const kind = row.kind as ActionKindV8;
+    const kind = row.kind as ActionKind;
     const sample = samples[kind];
     expect(row.first, kind).toBe(
       versions.findIndex(({ contracts }) => Object.hasOwn(contracts, kind)) + 1,
     );
     expect(row.routing.slice().sort(), kind).toEqual(Object.keys(sample.args).sort());
     expect(row.body, kind).toBe(Object.hasOwn(sample, "body"));
-    expect(row.eligibility, kind).toBe(actionContractsV8[kind]);
+    expect(row.eligibility, kind).toBe(actionContracts[kind]);
     expect(row.handler, kind).not.toBe("");
   }
 });
@@ -62,10 +62,10 @@ describe.each(versions)("contract version $registry.contractVersion", ({ contrac
   it("admits complete original envelopes and preserves historical handler eligibility", () => {
     expect(registry.supportsSchema(45)).toBe(true);
     for (const [kind, input] of Object.entries(samples) as [
-      ActionKindV8,
-      ActionInputsV8[ActionKindV8],
+      ActionKind,
+      ActionInputs[ActionKind],
     ][]) {
-      const prepare = () => prepareActionInputForContracts(kind, input, contracts);
+      const prepare = () => prepareActionInput(kind, input);
       if (!Object.hasOwn(contracts, kind)) {
         expect(prepare, kind).toThrow("Unknown action kind");
         expect(() => registry.assertSyncable(kind), kind).toThrow("Unknown action kind");
@@ -80,12 +80,12 @@ describe.each(versions)("contract version $registry.contractVersion", ({ contrac
 
   it("refuses missing, extra and mistyped routing and body presence for every admitted kind", () => {
     for (const [kind, input] of Object.entries(samples) as [
-      ActionKindV8,
-      ActionInputsV8[ActionKindV8],
+      ActionKind,
+      ActionInputs[ActionKind],
     ][]) {
       if (!Object.hasOwn(contracts, kind)) continue;
       const refuse = (value: unknown) =>
-        expect(() => prepareActionInputForContracts(kind, value, contracts), kind).toThrow();
+        expect(() => prepareActionInput(kind, value), kind).toThrow();
       refuse(null);
       refuse({ ...input, args: null });
       refuse({ ...input, args: [] });

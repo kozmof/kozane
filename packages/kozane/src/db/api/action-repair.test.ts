@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
-import type { DB, Tx } from "../../../../core/src/database.js";
+import { type DB, type Tx } from "../../../../core/src/database.js";
 import * as tables from "../../../../core/src/schema.js";
 import { INVENTORY_COLUMNS } from "../../../../core/src/constants/index.js";
 import { findInventoryConflicts } from "../../../../core/src/api/inventory.js";
@@ -22,8 +22,8 @@ import {
   type ActionGroupResult,
 } from "../../../../core/src/actions/execution.js";
 import {
-  createServiceActionRegistryV1,
-  type LocalRecoveryHandlersV1,
+  createServiceActionRegistry,
+  type LocalRecoveryHandlers,
 } from "../../../../core/src/actions/service-registry.js";
 import { runRequestedRepairInTx } from "../../../../core/src/actions/repair.js";
 import { defineActionRegistry } from "../../../../core/src/actions/registry.js";
@@ -93,8 +93,8 @@ async function fixture(completionFailure?: Error) {
     "taskspaces.createDirectory": { recover },
     "taskspaces.renameEntry": { recover },
     "taskspaces.removeEntry": { recover },
-  } satisfies LocalRecoveryHandlersV1;
-  const registry = createServiceActionRegistryV1(host);
+  } satisfies LocalRecoveryHandlers;
+  const registry = createServiceActionRegistry(host);
   const allocate = vi.fn((): string => {
     throw new Error("Repair allocated an ID");
   });

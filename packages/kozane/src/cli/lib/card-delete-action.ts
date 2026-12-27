@@ -1,11 +1,11 @@
 /** Resolve deletion references before one shared child, with optional host-local image work. */
 import { ValidationError } from "@kozane/core";
 import {
-  composeActionsV3,
+  composeActions,
   defineCompositionReader,
   type ActionGroupResult,
 } from "@kozane/core/actions";
-import type { DB, Tx, ServiceContext } from "../../db/database.js";
+import { type DB, type Tx, type ServiceContext } from "../../db/database.js";
 import { resolveCardGroup } from "./card-refs.js";
 import { ownCardReferences } from "./card-reference-input.js";
 import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
@@ -52,7 +52,7 @@ export async function deleteCardsWithActions(options: {
     }
   };
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...persistence,

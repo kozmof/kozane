@@ -4,7 +4,7 @@ import { DEFAULT_LAYER_NAME, DEFAULT_PARTITION_NAME } from "@kozane/core";
 import {
   createActionBindings,
   withActionReplayTransaction,
-  composeActionsV3,
+  composeActions,
   readActionHistoryRoot,
 } from "@kozane/core/actions";
 import {
@@ -19,7 +19,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -66,7 +66,7 @@ async function fixture(captured = true) {
   const persistence = (id = "seed-portable") => history!.persistence(id);
   const portable = (allocateId: () => string) => {
     const runtime = prepareCliReferenceAction(createServiceContext());
-    return composeActionsV3({
+    return composeActions({
       db,
       id: "seed-portable-root",
       registry: runtime.registry,
@@ -130,7 +130,7 @@ it.each(["main", ":memory:"] as const)(
     expect(result.group.invocation).toEqual({
       id: rootId,
       kind: "system.compose",
-      contractVersion: 3,
+      contractVersion: 1,
       input: {
         args: {},
         body: {

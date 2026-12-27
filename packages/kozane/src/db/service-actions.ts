@@ -2,9 +2,7 @@
 import { v7 as uuidv7 } from "uuid";
 import {
   createActionBindings,
-  createServiceActionRegistryV3,
-  createServiceActionRegistryV7,
-  createServiceActionRegistryV8,
+  createServiceActionRegistry,
   runActionGroup,
   type ActionGroupResult,
   type CompositionPersistence,
@@ -177,13 +175,7 @@ export function prepareHostedServiceAction<K extends keyof ServiceActionResults>
   const recover = async () => {
     throw Error("Shared service actions do not perform filesystem recovery");
   };
-  const serviceRegistry: ReturnType<typeof createServiceActionRegistryV3> = (
-    kind === "cards.move"
-      ? createServiceActionRegistryV8
-      : kind === "taskspaces.createExact"
-        ? createServiceActionRegistryV7
-        : createServiceActionRegistryV3
-  )({
+  const serviceRegistry = createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },

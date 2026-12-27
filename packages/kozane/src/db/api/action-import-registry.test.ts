@@ -18,28 +18,25 @@ import {
   type ActionBindingMap,
 } from "../../../../core/src/actions/bindings.js";
 import { runActionGroup, type ActionFrameAccess } from "../../../../core/src/actions/execution.js";
-import { composeActionsV3 } from "../../../../core/src/actions/composition-v3.js";
 import { composeActions, replayComposition } from "../../../../core/src/actions/composition.js";
-import { composeActionsV2 } from "../../../../core/src/actions/composition-v2.js";
-import { actionContractsV1 } from "../../../../core/src/actions/contracts.js";
-import { actionContractsV2 } from "../../../../core/src/actions/contracts-v2.js";
+
 import {
-  actionContractsV3,
-  type ActionInputsV3,
-  type SyncableActionKindV3,
-} from "../../../../core/src/actions/contracts-v3.js";
-import { createActionRegistryCatalog } from "../../../../core/src/actions/registry.js";
+  actionContracts,
+  type ActionInputs,
+  type SyncableActionKind,
+} from "../../../../core/src/actions/contracts.js";
+
 import {
-  createActionRegistryV3,
-  type ActionHandlersV3,
-} from "../../../../core/src/actions/registry-v3.js";
+  createActionRegistryCatalog,
+  createActionRegistry,
+  type ActionHandlers,
+} from "../../../../core/src/actions/registry.js";
+
 import {
-  createServiceActionRegistryV1,
-  createServiceActionRegistryV2,
-  createServiceActionRegistryV3,
-  type LocalRecoveryHandlersV3,
+  createServiceActionRegistry,
+  type LocalRecoveryHandlers,
 } from "../../../../core/src/actions/service-registry.js";
-import type { SharedImportCell } from "../../../../core/src/actions/import-shared.js";
+import { type SharedImportCell } from "../../../../core/src/actions/import-shared.js";
 import { sharedRecoveryPlan } from "../../../../core/src/actions/shared-recovery.js";
 import { withActionReplayTransaction } from "../../../../core/src/actions/replay.js";
 import { ActionScopeRequiredError } from "../../../../core/src/actions/allocations.js";
@@ -58,7 +55,7 @@ import {
   inspectAssetManifest,
   retainedImageNames,
 } from "./asset-manifest.js";
-import type { DB as HostDB, Tx as HostTx } from "../database.js";
+import { type DB as HostDB, type Tx as HostTx } from "../database.js";
 
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
@@ -110,7 +107,7 @@ async function fixture(
   tables.card[0].content = "Imported";
   delete tables.card[0].created_at;
   delete tables.card[0].updated_at;
-  const input: ActionInputsV3["system.import"] = { args: {}, body: { tables } };
+  const input: ActionInputs["system.import"] = { args: {}, body: { tables } };
   const recover = vi.fn(async () => {});
   const recovery = {
     "taskspaces.createFile": { recover },
@@ -118,10 +115,8 @@ async function fixture(
     "taskspaces.createDirectory": { recover },
     "taskspaces.renameEntry": { recover },
     "taskspaces.removeEntry": { recover },
-  } satisfies LocalRecoveryHandlersV3;
-  const registry = createServiceActionRegistryV3(recovery);
-  const v2 = createServiceActionRegistryV2(recovery);
-  const v1 = createServiceActionRegistryV1(recovery);
+  } satisfies LocalRecoveryHandlers;
+  const registry = createServiceActionRegistry(recovery);
   const capture = await createCapturedWorkspace(db, assets.catalog, assets.publish, {
     readAsset: assets.readAsset,
   });
@@ -158,7 +153,7 @@ async function fixture(
     db,
     registry,
     schemaVersion: 39,
-    invocation: { id: "root", kind, contractVersion: 3, input: request },
+    invocation: { id: "root", kind, contractVersion: 1, input: request },
     bindings: bindings(generated),
     createContext: (actions: ActionFrameAccess, db: Tx) => ({ value, db, actions }),
     ...hooks(catalog),
@@ -193,8 +188,6 @@ async function fixture(
   return {
     db,
     registry,
-    v1,
-    v2,
     recovery,
     recover,
     capture,
@@ -271,7 +264,7 @@ it("retains replaced and intermediate import images after live rows disappear an
   const first = prepareSharedImportInput(f.tables);
   f.tables.card[0].content = imageRef(3);
   const second = prepareSharedImportInput(f.tables);
-  await composeActionsV3({
+  await composeActions({
     ...f.composition(),
     operation: async (access) => {
       await access.dispatch(["first"], "system.import", first);
@@ -379,39 +372,29 @@ it.each(["missing manifest", "verification", "publication", "commit"] as const)(
   },
 );
 
-it("pins shared import to version 3 and preserves earlier declarations and schema compatibility", async () => {
-  const f = await fixture();
-  expect(Object.hasOwn(actionContractsV1, "system.import")).toBe(false);
-  expect(Object.hasOwn(actionContractsV2, "system.import")).toBe(false);
-  expect(actionContractsV3["system.import"]).toBe("syncable");
-  expect(actionContractsV3["taskspaces.create"]).toBe("syncable");
-  expect(actionContractsV3["taskspaces.createFile"]).toBe("local-only");
+it("declares shared imports in contract 1 and refuses other versions before allocation or capture", async () => {
+  const f = await fixture(),
+    catalog = createActionRegistryCatalog([f.registry]);
+  expect(actionContracts["system.import"]).toBe("syncable");
+  expect(actionContracts["taskspaces.create"]).toBe("syncable");
+  expect(actionContracts["taskspaces.createFile"]).toBe("local-only");
   expectTypeOf<
-    Extract<SyncableActionKindV3, "system.import" | "taskspaces.createFile">
+    Extract<SyncableActionKind, "system.import" | "taskspaces.createFile">
   >().toEqualTypeOf<"system.import">();
-  const catalog = createActionRegistryCatalog([f.v1, f.v2, f.registry]);
-  for (let schemaVersion = 20; schemaVersion <= migrations.at(-1)!.idx; schemaVersion++)
-    expect(catalog.select(3, schemaVersion)).toBe(f.registry);
-  expect(() => catalog.select(3, 19)).toThrow();
-  expect(() => catalog.select(3, migrations.at(-1)!.idx + 1)).toThrow();
-  for (const old of [f.v1, f.v2])
+  for (let schema = 19; schema <= migrations.at(-1)!.idx; schema++)
+    expect(catalog.select(1, schema)).toBe(f.registry);
+  expect(() => catalog.select(1, 18)).toThrow();
+  expect(() => catalog.select(1, migrations.at(-1)!.idx + 1)).toThrow();
+  for (const version of [2, 3, 4, 5, 6, 7, 8])
     await expect(
       runActionGroup({
         ...f.options(),
-        registry: old,
-        invocation: { ...f.options().invocation, contractVersion: old.contractVersion },
+        invocation: { ...f.options().invocation, contractVersion: version },
       }),
-    ).rejects.toThrow("Unknown action kind");
-  await expect(runActionGroup({ ...f.options(), schemaVersion: 19 })).rejects.toMatchObject({
-    code: "action-contract-required",
-  });
-  await expect(
-    runActionGroup({
-      ...f.options(),
-      invocation: { ...f.options().invocation, contractVersion: 2 },
-    }),
-  ).rejects.toMatchObject({ code: "action-contract-required" });
+    ).rejects.toMatchObject({ code: "action-contract-required" });
   expect(f.enter).not.toHaveBeenCalled();
+  expect(f.now).not.toHaveBeenCalled();
+  expect(f.allocateId).not.toHaveBeenCalled();
   expect(f.recover).not.toHaveBeenCalled();
   expect(await f.capture.runs()).toEqual([]);
 });
@@ -422,7 +405,7 @@ it("records and replays a registered import with original input and retained loc
   const recorded = await f.run();
   expect(recorded.invocation).toMatchObject({
     kind: "system.import",
-    contractVersion: 3,
+    contractVersion: 1,
     input: f.input,
   });
   expect(recorded.executions).toHaveLength(1);
@@ -461,29 +444,32 @@ it("executes a public prepared import without exposing local or unused source fi
   await f.capture.verify();
 });
 
-it.each([1, 2])("refuses serialized imports inside a version %s composition", async (version) => {
-  const f = await fixture();
-  const registry = version === 1 ? f.v1 : f.v2;
-  const options = f.options("system.compose", {
-    args: {},
-    body: { children: [{ id: "import", path: ["import"], kind: "system.import", input: f.input }] },
-  });
-  await expect(
-    runActionGroup({
-      ...options,
-      registry,
-      invocation: { ...options.invocation, contractVersion: version },
-    }),
-  ).rejects.toThrow("Invalid recorded composition child");
-  expect(f.now).not.toHaveBeenCalled();
-  expect(f.allocateId).not.toHaveBeenCalled();
-  expect(await f.capture.runs()).toEqual([]);
-});
+it.each([2, 8])(
+  "refuses an unsupported contract %s before interpreting composition children",
+  async (version) => {
+    const f = await fixture(),
+      options = f.options("system.compose", {
+        args: {},
+        body: {
+          children: [{ id: "import", path: ["import"], kind: "system.import", input: f.input }],
+        },
+      });
+    await expect(
+      runActionGroup({
+        ...options,
+        invocation: { ...options.invocation, contractVersion: version },
+      }),
+    ).rejects.toMatchObject({ code: "action-contract-required" });
+    expect(f.now).not.toHaveBeenCalled();
+    expect(f.allocateId).not.toHaveBeenCalled();
+    expect(await f.capture.runs()).toEqual([]);
+  },
+);
 
-it("records import, edits and explicit repair as version 3 composition children and replays without the callback", async () => {
+it("records import, edits and explicit repair as contract 1 composition children and replays without the callback", async () => {
   const f = await fixture();
   const operation = vi.fn(
-    async (access: Parameters<Parameters<typeof composeActionsV3>[0]["operation"]>[0]) => {
+    async (access: Parameters<Parameters<typeof composeActions>[0]["operation"]>[0]) => {
       await access.dispatch(["import"], "system.import", f.input);
       await access.dispatch(["edit"], "cards.update", {
         args: { namespaceId: "n", cardId: "card" },
@@ -499,13 +485,13 @@ it("records import, edits and explicit repair as version 3 composition children 
       });
     },
   );
-  const recorded = await composeActionsV3({ ...f.composition(), operation });
+  const recorded = await composeActions({ ...f.composition(), operation });
   expect(recorded.executions.map(({ kind, contractVersion }) => [kind, contractVersion])).toEqual([
-    ["system.compose", 3],
-    ["system.import", 3],
-    ["cards.update", 3],
-    ["taskspaces.create", 3],
-    ["system.repair", 3],
+    ["system.compose", 1],
+    ["system.import", 1],
+    ["cards.update", 1],
+    ["taskspaces.create", 1],
+    ["system.repair", 1],
   ]);
   const rows = await captureApplicationRows(f.db);
   const destination = await fixture();
@@ -526,15 +512,15 @@ it("records import, edits and explicit repair as version 3 composition children 
   await destination.capture.verify();
 });
 
-it("interprets nested version 3 compositions containing imports", async () => {
+it("interprets nested contract 1 compositions containing imports", async () => {
   const f = await fixture();
-  const input: ActionInputsV3["system.compose"] = {
+  const input: ActionInputs["system.compose"] = {
     args: {},
     body: {
       children: [{ id: "allocated-2", path: ["import"], kind: "system.import", input: f.input }],
     },
   };
-  const recorded = await composeActionsV3({
+  const recorded = await composeActions({
     ...f.composition(),
     operation: async (access) => access.dispatch(["nested"], "system.compose", input),
   });
@@ -543,7 +529,7 @@ it("interprets nested version 3 compositions containing imports", async () => {
     "system.compose",
     "system.import",
   ]);
-  expect(recorded.executions.every(({ contractVersion }) => contractVersion === 3)).toBe(true);
+  expect(recorded.executions.every(({ contractVersion }) => contractVersion === 1)).toBe(true);
   const destination = await fixture();
   await replayComposition({
     db: destination.db,
@@ -564,7 +550,7 @@ it("rolls back an imported replacement when a later child error is caught", asyn
   const before = await captureApplicationRows(f.db);
   const local = await f.local();
   await expect(
-    composeActionsV3({
+    composeActions({
       ...f.composition(),
       operation: async (access) => {
         await access.dispatch(["import"], "system.import", f.input);
@@ -665,29 +651,31 @@ it("requires exactly the existing five local recovery handlers and owns its impo
   const f = await fixture();
   const missing = { ...f.recovery };
   Reflect.deleteProperty(missing, "taskspaces.saveFile");
-  expect(() => createServiceActionRegistryV3(missing)).toThrow("Missing action handler");
+  expect(() => createServiceActionRegistry(missing)).toThrow("Missing action handler");
   expect(() =>
-    createServiceActionRegistryV3({
+    createServiceActionRegistry({
       ...f.recovery,
       "system.import": { recover: f.recover },
-    } as unknown as LocalRecoveryHandlersV3),
+    } as unknown as LocalRecoveryHandlers),
   ).toThrow("Unexpected local recovery handler");
   expect(f.recover).not.toHaveBeenCalled();
 });
 
 it.each(["missing", "recovery"] as const)(
-  "requires a syncable import handler in a generic version 3 registry (%s)",
+  "requires a syncable import handler in a generic contract 1 registry (%s)",
   (fault) => {
     const handler = vi.fn(async () => {});
     const handlers = Object.fromEntries(
-      Object.entries(actionContractsV3).map(([kind, eligibility]) => [
+      Object.entries(actionContracts).map(([kind, eligibility]) => [
         kind,
         eligibility === "syncable" ? { replay: handler } : { recover: handler },
       ]),
-    ) as unknown as ActionHandlersV3<unknown>;
+    ) as unknown as ActionHandlers<unknown>;
     if (fault === "missing") Reflect.deleteProperty(handlers, "system.import");
     else Reflect.set(handlers, "system.import", { recover: handler });
-    expect(() => createActionRegistryV3(handlers)).toThrow("Missing action handler: system.import");
+    expect(() => createActionRegistry([20], handlers)).toThrow(
+      "Missing action handler: system.import",
+    );
     expect(handler).not.toHaveBeenCalled();
   },
 );
@@ -709,14 +697,14 @@ it.each(["record", "replay"] as const)(
   },
 );
 
-it("refuses older recording wrappers and local-only composition children", async () => {
+it("refuses unsupported composition contracts and local-only children", async () => {
   const f = await fixture();
   const operation = vi.fn(async () => {});
   const options = { ...f.composition(), operation };
-  await expect(composeActions(options)).rejects.toThrow("contract 1");
-  await expect(composeActionsV2(options)).rejects.toThrow("contract 2");
-  Reflect.set(options, "registry", f.v2);
-  await expect(composeActionsV3(options)).rejects.toThrow("contract 3");
+  for (const version of [2, 8])
+    await expect(
+      composeActions({ ...options, registry: { ...f.registry, contractVersion: version } }),
+    ).rejects.toThrow("contract 1");
   await expect(
     f.run("system.compose", {
       args: {},
@@ -739,7 +727,7 @@ it("refuses older recording wrappers and local-only composition children", async
 
 async function publicFixture() {
   const f = await fixture();
-  const registry = publicActions.createServiceActionRegistryV3(f.recovery);
+  const registry = publicActions.createServiceActionRegistry(f.recovery);
   const db = f.db as unknown as HostDB;
   let childId = 0;
   const now = vi.fn(() => 123);
@@ -782,7 +770,7 @@ it("executes a prepared import through the public actions entry with the same co
     invocation: {
       id: "public-root",
       kind: "system.import",
-      contractVersion: publicActions.ACTION_CONTRACT_VERSION_V3,
+      contractVersion: publicActions.ACTION_CONTRACT_VERSION,
       input,
     },
     bindings: f.bindings(),
@@ -796,10 +784,10 @@ it("executes a prepared import through the public actions entry with the same co
   await f.capture.verify();
 });
 
-it("records and replays public version 3 compositions through the same persistent capture", async () => {
+it("records and replays public contract 1 compositions through the same persistent capture", async () => {
   const f = await publicFixture();
   const input = prepareSharedImportInput(f.tables);
-  const options: publicActions.CompositionOptionsV3<typeof value, {}> = {
+  const options: publicActions.CompositionOptions<typeof value, {}> = {
     db: f.db,
     registry: f.registry,
     schemaVersion: 39,
@@ -808,7 +796,7 @@ it("records and replays public version 3 compositions through the same persisten
     readers: {},
     bindings: f.bindings(),
     ...f.persistence("public-composition"),
-    operation: async (access: publicActions.CompositionAccessV3<{}>) => {
+    operation: async (access: publicActions.CompositionAccess<{}>) => {
       await access.dispatch(["import"], "system.import", input);
       await access.dispatch(["repair"], "system.repair", {
         args: {},
@@ -816,7 +804,7 @@ it("records and replays public version 3 compositions through the same persisten
       });
     },
   };
-  const recorded = await publicActions.composeActionsV3(options);
+  const recorded = await publicActions.composeActions(options);
   expect(recorded.executions.map(({ kind }) => kind)).toEqual([
     "system.compose",
     "system.import",
@@ -857,7 +845,7 @@ it("rolls back public action publication failures and accepts a fresh provider o
       invocation: {
         id: "public-root",
         kind: "system.import",
-        contractVersion: 3,
+        contractVersion: 1,
         input: prepareSharedImportInput(f.tables),
       },
       bindings: f.bindings(),

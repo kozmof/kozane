@@ -161,7 +161,7 @@ it.each([false, true])(
     expect(runs[0].invocation).toEqual({
       id: expect.any(String),
       kind: "cards.move",
-      contractVersion: 8,
+      contractVersion: 1,
       input: { args: { namespaceId: srcId }, body },
     });
     expect(Object.values(runs[0].generated)).toEqual(

@@ -20,8 +20,8 @@ import { brandDb } from "../../db/tx.js";
 import * as schema from "../../db/schema.js";
 import { createServiceContext } from "@kozane/core/database";
 import {
-  composeActionsV3,
-  createServiceActionRegistryV3,
+  composeActions,
+  createServiceActionRegistry,
   createActionBindings,
   createActionHistoryCaptureHooks,
 } from "@kozane/core/actions";
@@ -143,14 +143,14 @@ it.each(["complete", "shared-only"] as const)(
       const recover = async () => {
         throw Error("Unexpected filesystem recovery");
       };
-      const registry = createServiceActionRegistryV3({
+      const registry = createServiceActionRegistry({
         "taskspaces.createFile": { recover },
         "taskspaces.saveFile": { recover },
         "taskspaces.createDirectory": { recover },
         "taskspaces.renameEntry": { recover },
         "taskspaces.removeEntry": { recover },
       });
-      await composeActionsV3({
+      await composeActions({
         db,
         registry,
         schemaVersion,
@@ -196,7 +196,7 @@ it.each(["complete", "shared-only"] as const)(
       effectSetCount: 2,
       rootId: "cli-activation-root",
       status: "retained",
-      root: { kind: "system.compose", contractVersion: 3, actionCount: 2 },
+      root: { kind: "system.compose", contractVersion: 1, actionCount: 2 },
       effectSets: [
         { id: "cli-activation-set", source: "origin", executionCount: 2, effectCount: 1 },
       ],
@@ -408,7 +408,7 @@ it.each(["complete", "shared-only"] as const)(
         invocation: {
           id: "unused-root",
           kind: "system.repair",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: {}, body: { target: "inventories" } },
         },
         generated: {},
@@ -519,7 +519,7 @@ it("refuses replaced origin expectations after an actual CLI image read without 
     invocation: {
       id: "unused-root",
       kind: "system.repair",
-      contractVersion: 3,
+      contractVersion: 1,
       input: { args: {}, body: { target: "inventories" } },
     },
     generated: {},

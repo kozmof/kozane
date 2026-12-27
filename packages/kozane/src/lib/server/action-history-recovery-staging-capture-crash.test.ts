@@ -105,7 +105,7 @@ it.each([
         invocation: {
           id: "recovery-crash-root",
           kind: "system.compose",
-          contractVersion: 3,
+          contractVersion: 1,
           input: {
             args: {},
             body: {

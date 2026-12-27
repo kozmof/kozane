@@ -171,7 +171,7 @@ async function fixture(captured = true) {
           invocation: {
             id: runtime.id,
             kind: "system.import",
-            contractVersion: 3,
+            contractVersion: 1,
             input: prepared.input,
           },
           createContext: (actions, db) => ({ actions, db, value: runtime.value }),
@@ -188,7 +188,7 @@ async function fixture(captured = true) {
       invocation: {
         id: "portable-import",
         kind: "system.import",
-        contractVersion: 3,
+        contractVersion: 1,
         input: prepareDbJsonActionImport(dump()).input,
       },
       bindings,
@@ -232,7 +232,7 @@ it("captures shared import while preserving destination-local rows and replays s
   expect(group.invocation).toEqual({
     id: group.invocation.id,
     kind: "system.import",
-    contractVersion: 3,
+    contractVersion: 1,
     input: prepareDbJsonActionImport(input).input,
   });
   expect(group.executions).toHaveLength(1);

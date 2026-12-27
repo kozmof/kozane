@@ -1,8 +1,8 @@
-/** Project decoded export rows into the version 3 shared import envelope. */
+/** Project decoded export rows into the shared import envelope. */
 import { ValidationError } from "../errors.js";
 import { INPUT_MAX_NODES, prepareInput } from "../services/prepare-input.js";
-import { actionContractsV3, type ActionInputsV3 } from "./contracts-v3.js";
-import { prepareActionInputForContracts } from "./invocation.js";
+import { type ActionInputs } from "./contracts.js";
+import { prepareActionInput } from "./invocation.js";
 import { effectAssetNames } from "./asset-manifest.js";
 import { validateSharedImportTables, type SharedImportCell } from "./import-shared.js";
 import { sharedRecoveryPlan } from "./shared-recovery.js";
@@ -25,7 +25,7 @@ function field(input: object, name: string): unknown {
 }
 
 /** Read only shared tables and their SQL columns. Local tables and extra row fields are not copied. */
-export function prepareSharedImportInput(source: unknown): ActionInputsV3["system.import"] {
+export function prepareSharedImportInput(source: unknown): ActionInputs["system.import"] {
   record(source);
   const tables: Record<string, Record<string, SharedImportCell>[]> = {};
   // Bound projection itself before making the final JSON-compatible copy.
@@ -89,6 +89,6 @@ export function prepareSharedImportInput(source: unknown): ActionInputsV3["syste
 
 /** Incoming input requirements only. Captured before-images add replaced-row requirements. */
 export function sharedImportAssetNames(input: unknown): readonly string[] {
-  const prepared = prepareActionInputForContracts("system.import", input, actionContractsV3);
+  const prepared = prepareActionInput("system.import", input);
   return effectAssetNames([prepared], []);
 }

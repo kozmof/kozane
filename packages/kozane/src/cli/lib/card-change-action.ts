@@ -2,14 +2,14 @@
 import { eq } from "drizzle-orm";
 import { ValidationError } from "@kozane/core";
 import {
-  composeActionsV3,
+  composeActions,
   defineCompositionReader,
   type ActionGroupResult,
   type CompositionReadHandle,
   type CompositionPersistence,
 } from "@kozane/core/actions";
-import type { DB, Tx, ServiceContext } from "../../db/database.js";
-import type { update } from "../../services/cards.js";
+import { type DB, type Tx, type ServiceContext } from "../../db/database.js";
+import { type update } from "../../services/cards.js";
 import { cardTable, partitionTable } from "../../db/schema.js";
 import { clamp } from "../../lib/constants.js";
 import { movedCoordinate } from "./card-refs.js";
@@ -99,7 +99,7 @@ export async function moveCardWithActions(
   let dispatchedError: ValidationError | undefined;
   let captureFailed = false;
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...protectCapture(persistence, () => {
@@ -163,7 +163,7 @@ export async function editCardWithActions(
   let dispatchedError: ValidationError | undefined;
   let captureFailed = false;
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...protectCapture(persistence, () => {

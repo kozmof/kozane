@@ -2,11 +2,11 @@
 import { eq } from "drizzle-orm";
 import { ConflictError, UnavailableError, ValidationError } from "@kozane/core";
 import {
-  composeActionsV3,
+  composeActions,
   defineCompositionReader,
   type ActionGroupResult,
 } from "@kozane/core/actions";
-import type { DB, ServiceContext } from "../../db/database.js";
+import { type DB, type ServiceContext } from "../../db/database.js";
 import { namespaceTable, scopeTable, cardTable, partitionTable } from "../../db/schema.js";
 import { pickNamespaceId } from "./namespace-selection.js";
 import { resolveShortId } from "./short-id.js";
@@ -102,7 +102,7 @@ export async function createScopeWithActions(options: {
     );
   }
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...persistence,
@@ -167,7 +167,7 @@ export async function changeScopeWithActions(options: {
     );
   }
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...persistence,

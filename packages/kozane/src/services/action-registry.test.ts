@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { createActionBindings } from "../../../core/src/actions/bindings.js";
-import { actionContractsV1, type ActionKindV1 } from "../../../core/src/actions/contracts.js";
-import { prepareActionInputV1 } from "../../../core/src/actions/invocation.js";
+import { actionContracts, type ActionKind } from "../../../core/src/actions/contracts.js";
+import { prepareActionInput } from "../../../core/src/actions/invocation.js";
 import {
   ActionContractRequiredError,
   createActionRegistryCatalog,
-  createActionRegistryV1,
+  createActionRegistry,
   defineActionRegistry,
   type ActionDefinitions,
-  type ActionHandlersV1,
+  type ActionHandlers,
 } from "../../../core/src/actions/registry.js";
 
 function execution() {
@@ -19,13 +19,13 @@ function execution() {
 }
 function v1Handlers() {
   return Object.fromEntries(
-    Object.entries(actionContractsV1).map(([kind, eligibility]) => [
+    Object.entries(actionContracts).map(([kind, eligibility]) => [
       kind,
       eligibility === "syncable"
         ? { replay: vi.fn(async () => kind) }
         : { recover: vi.fn(async () => kind) },
     ]),
-  ) as unknown as ActionHandlersV1<{ writes: unknown[] }>;
+  ) as unknown as ActionHandlers<{ writes: unknown[] }>;
 }
 
 describe("versioned action registry", () => {
@@ -273,22 +273,22 @@ describe("versioned action registry", () => {
 
   it("requires every version 1 handler with the declared replay or recovery role", () => {
     const handlers = v1Handlers();
-    expect(() => createActionRegistryV1([19], handlers)).not.toThrow();
+    expect(() => createActionRegistry([19], handlers)).not.toThrow();
     Reflect.deleteProperty(handlers, "cards.update");
-    expect(() => createActionRegistryV1([19], handlers)).toThrow(
+    expect(() => createActionRegistry([19], handlers)).toThrow(
       "Missing action handler: cards.update",
     );
     const wrongRole = { ...v1Handlers(), "cards.update": { recover: vi.fn() } };
     expect(() =>
-      createActionRegistryV1([19], wrongRole as unknown as ReturnType<typeof v1Handlers>),
+      createActionRegistry([19], wrongRole as unknown as ReturnType<typeof v1Handlers>),
     ).toThrow("Missing action handler: cards.update");
     const extra = { ...v1Handlers(), unexpected: { replay: vi.fn() } };
-    expect(() => createActionRegistryV1([19], extra)).toThrow("Unknown version 1 action handler");
+    expect(() => createActionRegistry([19], extra)).toThrow("Unknown version 1 action handler");
   });
 
   it("keeps local file recovery explicit and never retries a failed callback", async () => {
     const handlers = v1Handlers();
-    const registry = createActionRegistryV1([19], handlers);
+    const registry = createActionRegistry([19], handlers);
     const request = {
       args: { namespaceId: "n", taskspaceId: "t" },
       body: { path: "a.md", content: "text", signature: null },
@@ -321,7 +321,7 @@ describe("versioned action registry", () => {
       args: { namespaceId: "n", cardId: "c" },
       body: { content: "original", posX: 1.25, width: null },
     };
-    const registry = createActionRegistryV1([19], handlers);
+    const registry = createActionRegistry([19], handlers);
     const dispatched = registry.replay("cards.update", input, execution());
     input.body.content = "changed";
     await dispatched;
@@ -336,7 +336,7 @@ describe("versioned action registry", () => {
 
   it("refuses invalid routes and unsafe input before a handler runs", async () => {
     const handlers = v1Handlers();
-    const registry = createActionRegistryV1([19], handlers);
+    const registry = createActionRegistry([19], handlers);
     await expect(
       registry.replay(
         "cards.update",
@@ -360,7 +360,7 @@ describe("versioned action registry", () => {
         execution(),
       ),
     ).rejects.toThrow("JSON-compatible");
-    await expect(registry.replay("__proto__" as ActionKindV1, {}, execution())).rejects.toThrow(
+    await expect(registry.replay("__proto__" as ActionKind, {}, execution())).rejects.toThrow(
       "Unknown action kind",
     );
     expect(getter).not.toHaveBeenCalled();
@@ -369,7 +369,7 @@ describe("versioned action registry", () => {
 
   it("refuses recording providers during intent replay before running a handler", async () => {
     const handlers = v1Handlers();
-    const registry = createActionRegistryV1([19], handlers);
+    const registry = createActionRegistry([19], handlers);
     const allocateId = vi.fn(() => "fresh-id");
     const now = vi.fn(() => 100);
     const bindings = createActionBindings({ mode: "record", allocateId, now });
@@ -390,7 +390,7 @@ describe("versioned action registry", () => {
     vi.mocked(handlers["cards.create"].replay).mockImplementation(async (_input, scope) =>
       scope.bindings.entityId("new-branch"),
     );
-    const registry = createActionRegistryV1([19], handlers);
+    const registry = createActionRegistry([19], handlers);
     const scope = execution();
     await expect(
       registry.replay(
@@ -447,10 +447,10 @@ describe("version 1 invocation envelopes", () => {
     ["cards.update", { args: null, body: {} }],
     ["cards.update", null],
     ["cards.update", { args: { namespaceId: "n", cardId: "c" }, body: {}, keepalive: true }],
-  ] as [ActionKindV1, unknown][])(
+  ] as [ActionKind, unknown][])(
     "refuses incomplete or extra envelope fields for %s",
     (kind, input) => {
-      expect(() => prepareActionInputV1(kind, input)).toThrow();
+      expect(() => prepareActionInput(kind, input)).toThrow();
     },
   );
 
@@ -466,7 +466,7 @@ describe("version 1 invocation envelopes", () => {
         { args: { namespaceId: "n", taskspaceId: "t", path: "sub/file.md" } },
       ],
       ["namespaces.create", { args: {}, body: { name: " new name " } }],
-    ] as [ActionKindV1, unknown][])
-      expect(prepareActionInputV1(kind, input)).toEqual(input);
+    ] as [ActionKind, unknown][])
+      expect(prepareActionInput(kind, input)).toEqual(input);
   });
 });

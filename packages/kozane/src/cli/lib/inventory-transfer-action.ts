@@ -1,14 +1,14 @@
 /** Resolve card and inventory references before recording a storage transfer. */
 import { asc, eq } from "drizzle-orm";
 import {
-  composeActionsV3,
+  composeActions,
   defineCompositionReader,
   type ActionGroupResult,
 } from "@kozane/core/actions";
-import type { DB, ServiceContext } from "../../db/database.js";
-import type { Inventory } from "../../db/api/types.js";
-import type { StowResult, TakeResult } from "../../db/api/inventory.js";
-import type { stow } from "../../services/inventories.js";
+import { type DB, type ServiceContext } from "../../db/database.js";
+import { type Inventory } from "../../db/api/types.js";
+import { type StowResult, type TakeResult } from "../../db/api/inventory.js";
+import { type stow } from "../../services/inventories.js";
 import { BatchValidationError } from "../../services/rejection.js";
 import { cardTable, partitionTable, inventoryTable } from "../../db/schema.js";
 import { clamp } from "../../lib/constants.js";
@@ -117,7 +117,7 @@ export async function transferInventoryWithActions(
   let output: PutOutput | TakeOutput | undefined;
   let dispatchedError: BatchValidationError | undefined;
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...persistence,

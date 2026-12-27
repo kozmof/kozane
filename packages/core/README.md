@@ -46,29 +46,24 @@ Import from these seven entry points. Private module paths are unsupported and m
 | `@kozane/core/database`   | Adapter registration, transactions, service context, and low-level records                                                          |
 | `@kozane/core/schema`     | Drizzle tables and relations                                                                                                        |
 | `@kozane/core/services`   | Resource operations and domain input validation                                                                                     |
-| `@kozane/core/actions`    | Opt-in version 3–7 service groups, bindings, composition and recording/replay savepoints                                            |
+| `@kozane/core/actions`    | Opt-in version 1–7 service groups, bindings, composition and recording/replay savepoints                                            |
 | `@kozane/core/migrations` | Migration application, history checks, and schema comparison                                                                        |
 | `@kozane/core/recovery`   | Shared reconstruction, content binding and projection validation, local snapshot capture, descriptor storage and asset requirements |
 
-The actions entry exposes version 3–7 service execution for trusted hosts.
-Version 4 adds atomic parsed-card batch creation on schema 39. Use
-`createServiceActionRegistryV4` and `composeActionsV4` for this intent. Version 5
-adds workspace-wide taskspace pruning on schema 39 through
-`createServiceActionRegistryV5` and `composeActionsV5`. Version 6 adds discovered
-taskspace identity reattachment on schema 39 through
-`createServiceActionRegistryV6` and `composeActionsV6`. Version 7 adds exact-name
-taskspace creation with an explicit scope ID or null through
-`createServiceActionRegistryV7` and `composeActionsV7`. Earlier contracts retain
-their existing meanings. Supply fresh bindings for each root attempt and register
-the five local file recovery handlers explicitly. Use persistence hooks to publish
-captured history in the owning transaction. Schema 40 adds durable history tables,
-and internal history writers publish trusted origin, rebase and authoritative
-capture receipts in the owning transaction while preserving original records.
-Import `createActionHistoryCaptureHooks` from `@kozane/core/actions` to collect
-these receipts with temporary SQL guards. Pass its hooks to the owning group or
-composition and propagate failures. The hooks remove temporary objects before
-durable publication. An optional trusted callback receives an immutable
-`ActionHistoryCaptureReceipt` for local publication in the same transaction.
+The actions entry exposes contract 1 service execution for trusted hosts. Use
+`createServiceActionRegistry`, `composeActions`, `ActionInputs` and
+`ActionKind` for imports, card batches, shared taskspace lifecycle, pruning,
+reattachment, exact creation and the other shared services. Namespace moves bind
+new identities to the destination and exact source name. The five filesystem
+kinds remain local-only and require explicit host recovery handlers.
+
+Supply fresh bindings for each root attempt. Use persistence hooks to publish
+captured history in the owning transaction. Import `createActionHistoryCaptureHooks`
+from `@kozane/core/actions` and pass its hooks to the group or composition.
+Migration 0049 supplies persistent capture triggers and guarded transaction
+buffers. Publication writes canonical history and clears the buffers atomically.
+An optional trusted callback receives an immutable `ActionHistoryCaptureReceipt`
+for local publication in the same transaction. Propagate every hook failure.
 `effectAssetNames` and `selectAssetManifest` select image descriptors from
 invocations and full before and after images. Hosts still supply trusted
 metadata, verify files and own commit. Hosts establish workspace enrollment or
@@ -280,7 +275,7 @@ registered action handlers. The `validation` and `guards` namespaces expose chec
 host filesystem adapters. The `rejection` namespace supplies batch validation errors
 and messages.
 
-`composeWrite` has been removed from `@kozane/core/database`. Use `composeActionsV8`
+`composeWrite` has been removed from `@kozane/core/database`. Use `composeActions`
 with a service registry, registered readers, fresh bindings and trusted capture
 hooks for shared writes that must commit together. Use
 `withActionRecordingTransaction` when a host needs several recorded roots and

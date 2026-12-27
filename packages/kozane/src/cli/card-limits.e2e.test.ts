@@ -255,7 +255,7 @@ describe("card squash", () => {
       const child = database
         .prepare("SELECT root_id,contract_ver,input FROM action WHERE kind='cards.createBatch'")
         .get()!;
-      expect(child.contract_ver).toBe(4);
+      expect(child.contract_ver).toBe(1);
       const input = JSON.parse(String(child.input));
       const cards = database
         .prepare(

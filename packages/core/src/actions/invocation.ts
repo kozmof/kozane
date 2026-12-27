@@ -1,13 +1,13 @@
 import { prepareInput } from "../services/prepare-input.js";
 import { ValidationError } from "../errors.js";
-import { actionContractsV1, type ActionKindV1 } from "./contracts.js";
-import type { ActionInputsV7, ActionKindV7 } from "./contracts-v7.js";
+import { actionContracts, type ActionKind, type ActionInputs } from "./contracts.js";
+
 import { validateSharedImportTables } from "./import-shared.js";
 
 type InputShapes = {
-  [K in ActionKindV7]: {
-    args: { [P in keyof ActionInputsV7[K]["args"]]: true };
-    body: "body" extends keyof ActionInputsV7[K] ? true : false;
+  [K in ActionKind]: {
+    args: { [P in keyof ActionInputs[K]["args"]]: true };
+    body: "body" extends keyof ActionInputs[K] ? true : false;
   };
 };
 const namespace = { namespaceId: true } as const;
@@ -85,12 +85,11 @@ const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
 function validateEnvelope(
-  kind: ActionKindV7,
+  kind: ActionKind,
   prepared: unknown,
   childIds: Set<string>,
-  contracts: Readonly<Record<string, "syncable" | "local-only">>,
 ): asserts prepared is PreparedActionInput {
-  if (!Object.hasOwn(contracts, kind) || !Object.hasOwn(inputShapes, kind))
+  if (!Object.hasOwn(actionContracts, kind) || !Object.hasOwn(inputShapes, kind))
     throw new ValidationError(`Unknown action kind: ${kind}`);
   if (!object(prepared) || !object(prepared.args))
     throw new ValidationError(`Action ${kind} requires an args object`);
@@ -151,7 +150,7 @@ function validateEnvelope(
       typeof child.id !== "string" ||
       !child.id ||
       typeof child.kind !== "string" ||
-      !Object.hasOwn(contracts, child.kind) ||
+      !Object.hasOwn(actionContracts, child.kind) ||
       !Object.hasOwn(inputShapes, child.kind) ||
       !Object.hasOwn(child, "input") ||
       !Array.isArray(child.path) ||
@@ -159,30 +158,21 @@ function validateEnvelope(
       child.path.some((key: unknown) => typeof key !== "string" || !key)
     )
       throw new ValidationError("Invalid recorded composition child");
-    const childKind = child.kind as ActionKindV7;
-    if (contracts[childKind] !== "syncable")
+    const childKind = child.kind as ActionKind;
+    if (actionContracts[childKind] !== "syncable")
       throw new ValidationError(`Composition child is local-only: ${childKind}`);
     const path = JSON.stringify([childKind, ...child.path]);
     if (childIds.has(child.id) || paths.has(path))
       throw new ValidationError("Duplicate composition child ID or path");
     childIds.add(child.id);
     paths.add(path);
-    validateEnvelope(childKind, child.input, childIds, contracts);
+    validateEnvelope(childKind, child.input, childIds);
   }
 }
 
 /** Copy the original envelope before domain validation, preserving unresolved body values. */
-export function prepareActionInputV1(kind: ActionKindV1, input: unknown): PreparedActionInput {
-  return prepareActionInputForContracts(kind, input, actionContractsV1);
-}
-
-/** Shared envelope shapes with a version-pinned eligibility map for recursive compositions. */
-export function prepareActionInputForContracts(
-  kind: ActionKindV7,
-  input: unknown,
-  contracts: Readonly<Record<string, "syncable" | "local-only">>,
-): PreparedActionInput {
+export function prepareActionInput(kind: ActionKind, input: unknown): PreparedActionInput {
   const prepared = prepareInput(input);
-  validateEnvelope(kind, prepared, new Set(), contracts);
+  validateEnvelope(kind, prepared, new Set());
   return prepared;
 }

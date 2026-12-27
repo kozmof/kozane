@@ -6,9 +6,9 @@ import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { sql } from "drizzle-orm";
 import {
-  composeActionsV3,
+  composeActions,
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   readActionHistoryRoot,
   inspectActionHistoryOrigin,
 } from "@kozane/core/actions";
@@ -89,7 +89,7 @@ try {
     const recover = async () => {
       throw Error("Unexpected filesystem action");
     };
-    const registry = createServiceActionRegistryV3({
+    const registry = createServiceActionRegistry({
       "taskspaces.createFile": { recover },
       "taskspaces.saveFile": { recover },
       "taskspaces.createDirectory": { recover },
@@ -110,7 +110,7 @@ try {
         return [retained.record, released.record];
       },
       execute: (persistence) =>
-        composeActionsV3({
+        composeActions({
           db: observed,
           id: rootId,
           schemaVersion: migrations.at(-1)!.idx,

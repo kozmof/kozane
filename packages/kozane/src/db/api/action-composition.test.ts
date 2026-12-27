@@ -1,35 +1,35 @@
-import { prepareActionInputV1 } from "../../../../core/src/actions/invocation.js";
+import { prepareActionInput } from "../../../../core/src/actions/invocation.js";
 import { expect, expectTypeOf, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
-import type { DB } from "../../../../core/src/database.js";
+import { type DB } from "../../../../core/src/database.js";
 import { createActionBindings } from "../../../../core/src/actions/bindings.js";
 import {
-  actionContractsV1,
-  type ActionInputsV1,
-  type CompositionChildV1,
+  actionContracts,
+  type ActionInputs,
+  type CompositionChild,
 } from "../../../../core/src/actions/contracts.js";
 import {
   composeActions,
-  createCompositionRegistryV1,
+  createCompositionRegistry,
   defineCompositionReader,
   replayComposition,
   type CompositionAccess,
   type CompositionContext,
   type CompositionReadHandle,
 } from "../../../../core/src/actions/composition.js";
-import type { ActionGroupResult } from "../../../../core/src/actions/execution.js";
+import { type ActionGroupResult } from "../../../../core/src/actions/execution.js";
 import {
   withActionReplayTransaction,
   type ActionReplaySession,
 } from "../../../../core/src/actions/replay.js";
-import type { ActionHandlersV1 } from "../../../../core/src/actions/registry.js";
+import { type ActionHandlers } from "../../../../core/src/actions/registry.js";
 
 type Handlers = {
   -readonly [K in Exclude<
-    keyof ActionHandlersV1<CompositionContext<undefined>>,
+    keyof ActionHandlers<CompositionContext<undefined>>,
     "system.compose"
-  >]: ActionHandlersV1<CompositionContext<undefined>>[K];
+  >]: ActionHandlers<CompositionContext<undefined>>[K];
 };
 
 const create = { args: { namespaceId: "n" }, body: { partitionId: "p", content: "initial" } };
@@ -39,7 +39,7 @@ async function fixture() {
   await db.run(sql`CREATE TABLE composition_card(id TEXT PRIMARY KEY,content TEXT)`);
   await db.run(sql`CREATE TABLE composition_log(input TEXT,generated TEXT,executions TEXT)`);
   const handlers = Object.fromEntries(
-    Object.entries(actionContractsV1)
+    Object.entries(actionContracts)
       .filter(([kind]) => kind !== "system.compose")
       .map(([kind, eligibility]) => [
         kind,
@@ -58,7 +58,7 @@ async function fixture() {
   ) as unknown as Handlers;
   const created = vi.fn(
     async (
-      input: ActionInputsV1["cards.create"],
+      input: ActionInputs["cards.create"],
       execution: Parameters<(typeof handlers)["cards.create"]["replay"]>[1],
     ) => {
       const id = execution.bindings.entityId("card");
@@ -71,7 +71,7 @@ async function fixture() {
   handlers["cards.create"] = { replay: created };
   const updated = vi.fn(
     async (
-      input: ActionInputsV1["cards.update"],
+      input: ActionInputs["cards.update"],
       execution: Parameters<(typeof handlers)["cards.update"]["replay"]>[1],
     ) => {
       await execution.context.db.run(
@@ -105,7 +105,7 @@ async function fixture() {
       read,
     }),
   };
-  const registry = createCompositionRegistryV1([19], handlers);
+  const registry = createCompositionRegistry([19], handlers);
   const allocateId = vi.fn((next: number) => `id-${next}`);
   const enter = vi.fn(async () => {});
   const complete = async (
@@ -236,7 +236,7 @@ it("records complete direct calls and resolved read arguments, then replays with
     return result;
   });
   const origin = await f.record(callback);
-  const input = origin.invocation.input as ActionInputsV1["system.compose"];
+  const input = origin.invocation.input as ActionInputs["system.compose"];
   expect(input.body.children).toEqual([
     { id: "id-1", path: ["create"], kind: "cards.create", input: create },
     {
@@ -361,10 +361,10 @@ it.each(["standalone", "session"] as const)(
       await access.dispatch(["create"], "cards.create", create);
     });
     await f.db.run(sql`DELETE FROM composition_card`);
-    const input = structuredClone(origin.invocation.input) as ActionInputsV1["system.compose"];
+    const input = structuredClone(origin.invocation.input) as ActionInputs["system.compose"];
     const generated = new Proxy(origin.generated, {
       ownKeys(target) {
-        (input.body.children[0].input as ActionInputsV1["cards.create"]).body.content = "changed";
+        (input.body.children[0].input as ActionInputs["cards.create"]).body.content = "changed";
         return Reflect.ownKeys(target);
       },
     });
@@ -374,7 +374,7 @@ it.each(["standalone", "session"] as const)(
       ? withActionReplayTransaction(f.db, replay)
       : replay());
     expect(group.invocation.input).toEqual(origin.invocation.input);
-    expect((input.body.children[0].input as ActionInputsV1["cards.create"]).body.content).toBe(
+    expect((input.body.children[0].input as ActionInputs["cards.create"]).body.content).toBe(
       "changed",
     );
     expect(await f.rows()).toEqual([{ id: "id-2", content: "initial" }]);
@@ -445,9 +445,7 @@ it("records only direct children and lets a named handler invoke its descendants
       body: { cardIds: [id], targetNamespaceId: "other" },
     });
   });
-  expect((origin.invocation.input as ActionInputsV1["system.compose"]).body.children).toHaveLength(
-    2,
-  );
+  expect((origin.invocation.input as ActionInputs["system.compose"]).body.children).toHaveLength(2);
   expect(origin.executions.map(({ kind }) => kind)).toEqual([
     "system.compose",
     "cards.create",
@@ -619,7 +617,7 @@ it("rejects a recorded child ID mismatch before its handler runs", async () => {
   });
   await f.db.run(sql`DELETE FROM composition_card`);
   f.created.mockClear();
-  const input = structuredClone(origin.invocation.input) as ActionInputsV1["system.compose"];
+  const input = structuredClone(origin.invocation.input) as ActionInputs["system.compose"];
   const children = input.body.children.map((child) => ({ ...child, id: "forged-child" }));
   const corrupted = {
     ...origin,
@@ -669,7 +667,7 @@ it("copies child input before a caller can mutate it while dispatch is pending",
     request.body.content = "changed";
     await pending;
   });
-  const [child] = (output.invocation.input as ActionInputsV1["system.compose"]).body.children;
+  const [child] = (output.invocation.input as ActionInputs["system.compose"]).body.children;
   expect(child.input).toEqual(create);
   expect(await f.rows()).toEqual([{ id: "id-2", content: "initial" }]);
 });
@@ -732,7 +730,7 @@ it("latches a caught reader domain error before SQL", async () => {
   expect(await f.rows()).toEqual([]);
 });
 
-const serializedChild: CompositionChildV1 = {
+const serializedChild: CompositionChild = {
   id: "child",
   path: ["update"],
   kind: "cards.update",
@@ -748,12 +746,12 @@ it.each(
     [
       {
         ...serializedChild,
-        kind: "taskspaces.remove",
-        input: { args: { namespaceId: "n", taskspaceId: "t" } },
+        kind: "taskspaces.removeEntry",
+        input: { args: { namespaceId: "n", taskspaceId: "t", path: "file.md" } },
       },
     ],
     [{ ...serializedChild, input: { args: { namespaceId: "n" }, body: { content: "text" } } }],
-    [{ ...serializedChild, contractVersion: 2 }],
+    [{ ...serializedChild, contractVersion: 1 }],
     [serializedChild, { ...serializedChild, path: ["another"] }],
     [serializedChild, { ...serializedChild, id: "other" }],
     [
@@ -767,11 +765,11 @@ it.each(
     ],
   ].map((children) => ({ children })),
 )("refuses malformed serialized composition children: $children", ({ children }) => {
-  expect(() => prepareActionInputV1("system.compose", { args: {}, body: { children } })).toThrow();
+  expect(() => prepareActionInput("system.compose", { args: {}, body: { children } })).toThrow();
 });
 
 it("accepts empty compositions and validates nested envelopes without flattening them", () => {
-  expect(prepareActionInputV1("system.compose", { args: {}, body: { children: [] } })).toEqual({
+  expect(prepareActionInput("system.compose", { args: {}, body: { children: [] } })).toEqual({
     args: {},
     body: { children: [] },
   });
@@ -788,7 +786,7 @@ it("accepts empty compositions and validates nested envelopes without flattening
       ],
     },
   };
-  expect(prepareActionInputV1("system.compose", input)).toEqual(input);
+  expect(prepareActionInput("system.compose", input)).toEqual(input);
 });
 
 it("replays nested serialized compositions without flattening their children", async () => {
@@ -799,9 +797,7 @@ it("replays nested serialized compositions without flattening their children", a
       body: { children: [{ id: "id-2", path: ["create"], kind: "cards.create", input: create }] },
     });
   });
-  expect((origin.invocation.input as ActionInputsV1["system.compose"]).body.children).toHaveLength(
-    1,
-  );
+  expect((origin.invocation.input as ActionInputs["system.compose"]).body.children).toHaveLength(1);
   expect(origin.executions.map(({ kind }) => kind)).toEqual([
     "system.compose",
     "system.compose",

@@ -1,11 +1,11 @@
 /** Opt-in shared JSON import execution with trusted capture and atomic image handoff. */
 import {
-  createServiceActionRegistryV3,
-  composeActionsV3,
+  createServiceActionRegistry,
+  composeActions,
   runActionGroup,
   type ActionBindings,
   type ActionGroupResult,
-  type LocalRecoveryHandlersV3,
+  type LocalRecoveryHandlers,
 } from "@kozane/core/actions";
 import { createServiceContext, type DB, type ServiceContext } from "../../../db/database.js";
 import { readAssetManifest } from "../../../db/api/asset-manifest.js";
@@ -19,7 +19,7 @@ import {
   type ActionImagePublisher,
   type ActionCaptureFactory,
 } from "../../../lib/server/captured-action-images.js";
-import type { StagedDbJsonSharedActionImport } from "./action-import-staging.js";
+import { type StagedDbJsonSharedActionImport } from "./action-import-staging.js";
 
 export type SharedImportImagePublisher = ActionImagePublisher;
 export type SharedImportCaptureFactory = ActionCaptureFactory;
@@ -31,7 +31,7 @@ export async function runStagedDbJsonSharedActionImport(options: {
   readonly schemaVersion: number;
   readonly effectSetId: string;
   readonly bindings: ActionBindings;
-  readonly recoveryHandlers: LocalRecoveryHandlersV3;
+  readonly recoveryHandlers: LocalRecoveryHandlers;
   readonly context?: ServiceContext;
   readonly repair?: "inventories";
   readonly capture: SharedImportCaptureFactory;
@@ -53,7 +53,7 @@ export async function runStagedDbJsonSharedActionImport(options: {
     throw Error("Shared JSON imports preserve existing local metadata");
   const owned = ownSharedImportImageStage(staged);
   const value = createServiceContext(context);
-  const registry = createServiceActionRegistryV3(recoveryHandlers);
+  const registry = createServiceActionRegistry(recoveryHandlers);
   if (!registry.supportsSchema(schemaVersion))
     throw Error("Unsupported shared import action schema");
   if (bindings.mode !== "record") throw Error("New JSON imports require recording bindings");
@@ -74,7 +74,7 @@ export async function runStagedDbJsonSharedActionImport(options: {
     },
     execute: (persistence) => {
       if (repair === "inventories")
-        return composeActionsV3({
+        return composeActions({
           db,
           id: owned.id,
           registry,
@@ -96,7 +96,7 @@ export async function runStagedDbJsonSharedActionImport(options: {
         registry,
         schemaVersion,
         bindings,
-        invocation: { id: owned.id, kind: owned.kind, contractVersion: 3, input: owned.input },
+        invocation: { id: owned.id, kind: owned.kind, contractVersion: 1, input: owned.input },
         createContext: (actions, db) => ({ actions, db, value }),
         ...persistence,
       });

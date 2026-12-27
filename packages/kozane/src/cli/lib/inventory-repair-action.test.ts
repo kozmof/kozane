@@ -167,7 +167,7 @@ it("records one repair root and repairs all namespaces while preserving exact ti
   expect(result.group.invocation).toEqual({
     id: result.group.invocation.id,
     kind: "system.repair",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: {}, body: { target: "inventories" } },
   });
   expect(result.group.executions).toHaveLength(1);

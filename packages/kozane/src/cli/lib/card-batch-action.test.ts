@@ -3,18 +3,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { ValidationError, INVENTORY_SLOT_MAX } from "@kozane/core";
 import {
-  actionContractsV3,
-  actionContractsV4,
-  ACTION_CONTRACT_VERSION_V4,
-  createServiceActionRegistryV3,
-  createServiceActionRegistryV4,
+  actionContracts,
+  ACTION_CONTRACT_VERSION,
+  createServiceActionRegistry,
   createActionBindings,
-  composeActionsV4,
+  composeActions,
   runActionGroup,
   withActionReplayTransaction,
   ActionScopeRequiredError,
   readActionHistoryRoot,
-  type ActionInputsV4,
+  type ActionInputs,
 } from "@kozane/core/actions";
 import {
   createServiceContext,
@@ -25,22 +23,18 @@ import {
   type DB,
 } from "@kozane/core/database";
 import { createActionRegistryCatalog } from "../../../../core/src/actions/registry.js";
-import {
-  createServiceActionRegistryV1,
-  createServiceActionRegistryV2,
-} from "../../../../core/src/actions/service-registry.js";
 import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../core/src/actions/sql-codec.js";
 import { createCardBatchWithActions } from "./card-batch-action.js";
-import { prepareCliReferenceActionV4 } from "./reference-action.js";
+import { prepareCliReferenceAction } from "./reference-action.js";
 import { cardCreationReaders } from "./card-create-action.js";
 
 afterEach(() => {
@@ -191,8 +185,8 @@ async function fixture(captured = true, empty = false, uploads = false) {
         sql`SELECT id,partition_id,layer_id,content,pos_x,pos_y,z_index,inventory_slot,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card WHERE inventory_id=${selected} ORDER BY inventory_slot`,
       )
     ).map((row) => Array.from({ length: 10 }, (_, index) => row[index]));
-  const registry = () => prepareCliReferenceActionV4(value).registry;
-  const input: ActionInputsV4["cards.createBatch"] = {
+  const registry = () => prepareCliReferenceAction(value).registry;
+  const input: ActionInputs["cards.createBatch"] = {
     args: { namespaceId: namespace },
     body: {
       partitionId: partition,
@@ -204,9 +198,9 @@ async function fixture(captured = true, empty = false, uploads = false) {
     },
   };
   const portableBatch = (bindings = portableBindings()) =>
-    composeActionsV4({
+    composeActions({
       db,
-      ...prepareCliReferenceActionV4(value),
+      ...prepareCliReferenceAction(value),
       bindings,
       ...persistence("portable"),
       readers: cardCreationReaders,
@@ -224,7 +218,7 @@ async function fixture(captured = true, empty = false, uploads = false) {
         });
       },
     });
-  const root = (body: unknown, version = 4, schemaVersion = latestSchema) =>
+  const root = (body: unknown, version = 1, schemaVersion = latestSchema) =>
     runActionGroup({
       db,
       registry: registry(),
@@ -275,7 +269,7 @@ it.each([false, true])(
     expect(result.ids).toHaveLength(3);
     expect(result.group.invocation).toMatchObject({
       kind: "system.compose",
-      contractVersion: 4,
+      contractVersion: 1,
       input: {
         body: {
           children: [
@@ -403,7 +397,7 @@ it("replays full batch targets after defaults and layer names change", async () 
       db: f.db,
       registry: f.registry(),
       schemaVersion: latestSchema,
-      invocation: { id, kind, contractVersion: 4, input },
+      invocation: { id, kind, contractVersion: 1, input },
       bindings: createActionBindings({
         mode: "record",
         allocateId: () => "collision",
@@ -727,34 +721,22 @@ it.each(["publication", "commit"] as const)(
   },
 );
 
-it("keeps contracts 1–3 pinned and selects version 4 explicitly on schema 39", () => {
-  const handlers = recovery();
-  const older = [
-    createServiceActionRegistryV1(handlers),
-    createServiceActionRegistryV2(handlers),
-    createServiceActionRegistryV3(handlers),
-  ];
-  expect(ACTION_CONTRACT_VERSION_V4).toBe(4);
-  expect(Object.isFrozen(actionContractsV4)).toBe(true);
-  expect(actionContractsV4["cards.createBatch"]).toBe("syncable");
-  expect("cards.createBatch" in actionContractsV3).toBe(false);
-  for (const entry of older)
-    expect(() => entry.assertSyncable("cards.createBatch")).toThrow("Unknown action kind");
-  const current = createServiceActionRegistryV4(handlers),
-    catalog = createActionRegistryCatalog([...older, current]);
-  expect(catalog.select(3, 39)).toBe(older[2]);
-  expect(catalog.select(4, 39)).toBe(current);
-  expect(catalog.select(3, 20)).toBe(older[2]);
-  expect(() => catalog.select(4, 38)).toThrow("not supported");
-  for (const [kind, eligibility] of Object.entries(actionContractsV3))
-    expect(actionContractsV4[kind as keyof typeof actionContractsV4]).toBe(eligibility);
+it("declares cards.createBatch in the consolidated contract", () => {
+  const current = createServiceActionRegistry(recovery()),
+    catalog = createActionRegistryCatalog([current]);
+  expect(ACTION_CONTRACT_VERSION).toBe(1);
+  expect(Object.isFrozen(actionContracts)).toBe(true);
+  expect(actionContracts["cards.createBatch"]).toBe("syncable");
+  expect(catalog.select(1, 39)).toBe(current);
+  for (const version of [2, 3, 4, 5, 6, 7, 8])
+    expect(() => catalog.select(version, 39)).toThrow("not supported");
 });
-it.each([20, 38, migrations.at(-1)!.idx + 1])(
-  "rejects unsupported version 4 schema %s before allocation",
+it.each([18, migrations.at(-1)!.idx + 1])(
+  "rejects unsupported contract 1 schema %s before allocation",
   async (schema) => {
     const f = await fixture(),
       before = await f.state();
-    await expect(f.root(f.input.body, 4, schema)).rejects.toThrow("not supported");
+    await expect(f.root(f.input.body, 1, schema)).rejects.toThrow("not supported");
     expect(f.allocate).not.toHaveBeenCalled();
     expect(await f.state()).toEqual(before);
   },
@@ -789,44 +771,24 @@ it("refuses unscoped direct batch registry execution", async () => {
   expect(f.allocate).not.toHaveBeenCalled();
   expect(await f.state()).toEqual(before);
 });
-it("rejects version 4 roots and batch children when selected through version 3", async () => {
+it("refuses unsupported contracts before dispatch or allocation", async () => {
   const f = await fixture(),
     before = await f.state();
-  await expect(f.root(f.input.body, 3)).rejects.toThrow("not supported");
-  await expect(
-    runActionGroup({
-      db: f.db,
-      registry: createServiceActionRegistryV3(recovery()),
-      schemaVersion: latestSchema,
-      invocation: {
-        id: "old-compose",
-        kind: "system.compose",
-        contractVersion: 3,
-        input: {
-          args: {},
-          body: {
-            children: [
-              { id: "batch-child", kind: "cards.createBatch", path: ["batch"], input: f.input },
-            ],
-          },
-        },
-      },
-      bindings: f.portableBindings(),
-      createContext: (actions, db) => ({ actions, db, value }),
-      ...f.persistence("old-compose"),
-    }),
-  ).rejects.toThrow("Invalid recorded composition child");
+  for (const version of [2, 8])
+    await expect(f.root(f.input.body, version)).rejects.toMatchObject({
+      code: "action-contract-required",
+    });
+  expect(await f.state()).toEqual(before);
   expect(f.allocate).not.toHaveBeenCalled();
   expect(f.now).not.toHaveBeenCalled();
-  expect(await f.state()).toEqual(before);
 });
 it("latches a caught later child failure and rolls back an earlier batch", async () => {
   const f = await fixture(),
     before = await f.state();
   await expect(
-    composeActionsV4({
+    composeActions({
       db: f.db,
-      ...prepareCliReferenceActionV4(value),
+      ...prepareCliReferenceAction(value),
       bindings: f.portableBindings(),
       ...f.persistence("caught-failure"),
       readers: {},
@@ -845,12 +807,12 @@ it("latches a caught later child failure and rolls back an earlier batch", async
   await f.run(refs);
   await f.history!.verify();
 });
-it("records and replays nested version 4 batch compositions", async () => {
+it("records and replays nested contract 1 batch compositions", async () => {
   const f = await fixture();
   let next = 0;
-  const group = await composeActionsV4({
+  const group = await composeActions({
     db: f.db,
-    ...prepareCliReferenceActionV4(value),
+    ...prepareCliReferenceAction(value),
     bindings: createActionBindings({
       mode: "record",
       allocateId: () => `nested-${++next}`,

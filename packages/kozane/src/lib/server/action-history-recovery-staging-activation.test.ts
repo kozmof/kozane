@@ -24,8 +24,8 @@ import {
   captureActiveRecoveryCheckpoint,
 } from "@kozane/core/recovery";
 import {
-  composeActionsV3,
-  createServiceActionRegistryV3,
+  composeActions,
+  createServiceActionRegistry,
   createActionBindings,
   createActionHistoryCaptureHooks,
 } from "@kozane/core/actions";
@@ -77,14 +77,14 @@ it.each(["complete", "shared-only"] as const)(
     const recover = async () => {
       throw Error("Unexpected filesystem action");
     };
-    const registry = createServiceActionRegistryV3({
+    const registry = createServiceActionRegistry({
       "taskspaces.createFile": { recover },
       "taskspaces.saveFile": { recover },
       "taskspaces.createDirectory": { recover },
       "taskspaces.renameEntry": { recover },
       "taskspaces.removeEntry": { recover },
     });
-    await composeActionsV3({
+    await composeActions({
       db: f.destination,
       id: "combined-active-root",
       schemaVersion: migrations.at(-1)!.idx,
@@ -517,7 +517,7 @@ it.each(["complete", "shared-only"] as const)(
     const recover = async () => {
       throw Error("Unexpected filesystem action");
     };
-    const registry = createServiceActionRegistryV3({
+    const registry = createServiceActionRegistry({
       "taskspaces.createFile": { recover },
       "taskspaces.saveFile": { recover },
       "taskspaces.createDirectory": { recover },
@@ -526,7 +526,7 @@ it.each(["complete", "shared-only"] as const)(
     });
     const record = (id: string, name: string) => {
       let allocation = 0;
-      return composeActionsV3({
+      return composeActions({
         db: f.destination,
         id,
         registry,

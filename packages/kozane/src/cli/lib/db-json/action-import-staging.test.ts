@@ -7,7 +7,7 @@ import { sql } from "drizzle-orm";
 import { createTestDB } from "../../../test-utils/db.js";
 import { failedCommit } from "../../../test-utils/workspace-maintenance-fixture.js";
 import { openDb } from "../../../db/client.js";
-import type { Tx } from "../../../db/database.js";
+import { type Tx } from "../../../db/database.js";
 import { namespaceTable } from "../../../db/schema.js";
 import {
   inspectAssetManifest,
@@ -37,14 +37,14 @@ import {
   openCapturedWorkspace,
   captureApplicationRows,
 } from "../../../test-utils/captured-workspace.js";
-import type { DB as CoreDB, Tx as CaptureTx } from "../../../../../core/src/database.js";
+import { type DB as CoreDB, type Tx as CaptureTx } from "../../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
 } from "../../../../../core/src/actions/local-tables.js";
 import { captureRowSql } from "../../../../../core/src/actions/sql-codec.js";
 import {
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   runActionGroup,
   createActionBindings,
   type CompositionPersistence,
@@ -373,7 +373,7 @@ it.each([false, true])(
     );
     const enrolled = await localState(true);
     const recover = async () => {};
-    const registry = createServiceActionRegistryV3({
+    const registry = createServiceActionRegistry({
       "taskspaces.createFile": { recover },
       "taskspaces.saveFile": { recover },
       "taskspaces.createDirectory": { recover },
@@ -385,7 +385,7 @@ it.each([false, true])(
       db,
       registry,
       schemaVersion: 39,
-      invocation: { id: staged.id, kind: staged.kind, contractVersion: 3, input: staged.input },
+      invocation: { id: staged.id, kind: staged.kind, contractVersion: 1, input: staged.input },
       bindings: createActionBindings({
         mode: "record",
         allocateId: () => {
@@ -540,7 +540,7 @@ it("runs a staged JSON import through capture and transfers only its image owner
   expect(result.invocation).toMatchObject({
     id: f.staged.id,
     kind: "system.import",
-    contractVersion: 3,
+    contractVersion: 1,
     input: f.staged.input,
   });
   expect(result.executions).toHaveLength(1);
@@ -870,7 +870,7 @@ it.each([
       }).catch(() => {});
       return f.capture(publish);
     };
-  if (failure === "unsupported schema") overrides.schemaVersion = 19;
+  if (failure === "unsupported schema") overrides.schemaVersion = 18;
   if (failure === "replay provider")
     overrides.bindings = createActionBindings({ mode: "replay", bindings: {} });
   if (failure === "changed policy") {

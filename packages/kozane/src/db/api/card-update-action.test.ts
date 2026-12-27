@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { ValidationError } from "@kozane/core";
 import {
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   withActionReplayTransaction,
   runActionGroup,
   readActionHistoryRoot,
@@ -20,7 +20,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -41,7 +41,7 @@ function registry() {
   const recover = async () => {
     throw Error("Unexpected file recovery");
   };
-  return createServiceActionRegistryV3({
+  return createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -115,7 +115,7 @@ async function fixture(captured = true, beforeCapture?: (db: SourceDB) => Promis
       db,
       registry: registry(),
       schemaVersion: migrations.at(-1)!.idx,
-      invocation: { id: "portable-update-root", kind: "cards.update", contractVersion: 3, input },
+      invocation: { id: "portable-update-root", kind: "cards.update", contractVersion: 1, input },
       bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
       createContext: (actions, db) => ({ actions, db, value }),
       ...persistence("portable-update-set"),
@@ -268,7 +268,7 @@ it.each(cases)(
     expect(group.invocation).toEqual({
       id: expect.any(String),
       kind: "cards.update",
-      contractVersion: 3,
+      contractVersion: 1,
       input: test.request,
     });
     expect(group.executions).toHaveLength(1);
@@ -398,7 +398,7 @@ it("owns routing, raw body, context and local callbacks before execution", async
   expect(group.invocation).toEqual({
     id: expect.any(String),
     kind: "cards.update",
-    contractVersion: 3,
+    contractVersion: 1,
     input: cases[2].request,
   });
   expect(result).toEqual(cases[2].reply);

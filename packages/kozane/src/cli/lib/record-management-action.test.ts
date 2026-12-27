@@ -187,7 +187,7 @@ for (const mode of modes) {
     expect(result.ids).toEqual([target, sibling]);
     expect(result.group.invocation).toMatchObject({
       kind: "system.compose",
-      contractVersion: 3,
+      contractVersion: 1,
       input: {
         body: {
           children: [
@@ -270,7 +270,7 @@ for (const mode of modes) {
         {
           id: "collision-root",
           kind: mode === "warp" ? "warps.create" : "inventories.create",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: { namespaceId: namespace }, body: { posX: 1, posY: 2 } },
         },
       ],
@@ -279,7 +279,7 @@ for (const mode of modes) {
         {
           id: "default-root",
           kind: "namespaces.setDefault",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: { namespaceId: other } },
         },
       ],

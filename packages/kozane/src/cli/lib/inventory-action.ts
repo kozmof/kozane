@@ -1,12 +1,12 @@
 /** Resolve inventory references before recording a rename or deletion. */
 import { asc, eq } from "drizzle-orm";
 import {
-  composeActionsV3,
+  composeActions,
   defineCompositionReader,
   type ActionGroupResult,
 } from "@kozane/core/actions";
-import type { DB, ServiceContext } from "../../db/database.js";
-import type { Inventory } from "../../db/api/types.js";
+import { type DB, type ServiceContext } from "../../db/database.js";
+import { type Inventory } from "../../db/api/types.js";
 import { namespaceTable, inventoryTable } from "../../db/schema.js";
 import { NAME_MAX } from "../../lib/constants.js";
 import { pickNamespaceId } from "./namespace-selection.js";
@@ -78,7 +78,7 @@ export async function changeInventoryWithActions(
   let saved: Inventory | undefined;
   let releasedCardIds: string[] = [];
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...persistence,

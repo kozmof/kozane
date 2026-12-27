@@ -96,7 +96,7 @@ it.each(["create", "update", "remove", "stow", "take"] as const)(
     expect(group.invocation).toEqual({
       id: group.invocation.id,
       kind: `inventories.${operation}`,
-      contractVersion: 3,
+      contractVersion: 1,
       input: operation === "remove" ? { args } : { args, body },
     });
     expect(Object.values(group.generated)).toEqual(

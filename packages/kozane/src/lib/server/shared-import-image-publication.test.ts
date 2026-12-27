@@ -20,9 +20,9 @@ import {
   openCapturedWorkspace,
   type CaptureAssetPublisher,
 } from "../../test-utils/captured-workspace.js";
-import type { DB as CoreDB, Tx as CoreTx } from "../../../../core/src/database.js";
+import { type DB as CoreDB, type Tx as CoreTx } from "../../../../core/src/database.js";
 import { sharedRecoveryPlan } from "../../../../core/src/actions/shared-recovery.js";
-import { createServiceActionRegistryV3 } from "../../../../core/src/actions/service-registry.js";
+import { createServiceActionRegistry } from "../../../../core/src/actions/service-registry.js";
 import { runActionGroup } from "../../../../core/src/actions/execution.js";
 import { createActionBindings } from "../../../../core/src/actions/bindings.js";
 import { createServiceContext } from "../../services/context.js";
@@ -87,7 +87,7 @@ async function fixture(emptyImport = false) {
     readAsset: (name) => fs.readFile(join(root, name)),
   });
   const recover = async () => {};
-  const registry = createServiceActionRegistryV3({
+  const registry = createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },

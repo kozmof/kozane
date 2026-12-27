@@ -52,7 +52,7 @@ it.each(["update", "remove"] as const)(
     expect(group.invocation).toEqual({
       id: group.invocation.id,
       kind: `warps.${operation}`,
-      contractVersion: 3,
+      contractVersion: 1,
       input:
         operation === "update"
           ? { args: { namespaceId, warpId: warp.id }, body: { posX: 120.6, posY: 230.4 } }

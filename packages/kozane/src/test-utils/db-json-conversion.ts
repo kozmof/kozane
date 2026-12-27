@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { v7 as uuidv7 } from "uuid";
 import {
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   runActionGroup,
 } from "@kozane/core/actions";
 import { migrations } from "@kozane/core/migrations";
@@ -13,7 +13,7 @@ import { serviceWorkspaceFile } from "../db/service-action-host.js";
 import { prepareDbJsonActionImport } from "../cli/lib/db-json/action-import.js";
 import { parseDump } from "../cli/lib/db-json/parse.js";
 import { chunked } from "../lib/constants.js";
-import type { ImportDbJsonOptions } from "../cli/lib/db-json/import.js";
+import { type ImportDbJsonOptions } from "../cli/lib/db-json/import.js";
 
 export async function importFixtureDbJson(
   url: string,
@@ -24,7 +24,7 @@ export async function importFixtureDbJson(
   const recover = async () => {
     throw Error("Conversion fixtures do not perform filesystem recovery");
   };
-  const registry = createServiceActionRegistryV3({
+  const registry = createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -42,7 +42,7 @@ export async function importFixtureDbJson(
       invocation: {
         id: uuidv7(),
         kind: "system.import",
-        contractVersion: 3,
+        contractVersion: 1,
         input: prepared.input,
       },
       bindings: createActionBindings({

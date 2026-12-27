@@ -688,7 +688,7 @@ it.each(
   expect(group.invocation).toEqual({
     id: group.invocation.id,
     kind: "taskspaces.createExact",
-    contractVersion: 7,
+    contractVersion: 1,
     input: { args: { namespaceId }, body: { name, scopeId: selectedScope } },
   });
   expect(Object.values(group.generated)).toEqual(
@@ -755,7 +755,7 @@ it.each(["creation", "compensation"] as const)(
       expect(disk).not.toHaveBeenCalled();
     } else {
       expect(capture.groups).toHaveLength(1);
-      expect(capture.groups[0].invocation.contractVersion).toBe(7);
+      expect(capture.groups[0].invocation.contractVersion).toBe(1);
       const id = (capture.groups[0].result as { id: string }).id;
       expect((await db.values(sql`SELECT id FROM taskspace`))[0][0]).toBe(id);
       expect(await operation()).toMatchObject({ taskspaceId: id, state: "pending", error: null });

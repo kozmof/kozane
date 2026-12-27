@@ -1,5 +1,5 @@
-import type { ActionKindV3 } from "@kozane/core";
-import type { KozaneClient } from "./contract.js";
+import { type ActionKind } from "@kozane/core";
+import { type KozaneClient } from "./contract.js";
 
 type ResourceKey = {
   [K in keyof KozaneClient]-?: NonNullable<KozaneClient[K]> extends object
@@ -14,7 +14,7 @@ type ResourceKey = {
 }[keyof KozaneClient];
 type OperationKinds = {
   [K in ResourceKey]: {
-    [M in keyof NonNullable<KozaneClient[K]>]: `${K & string}.${M & string}` extends ActionKindV3
+    [M in keyof NonNullable<KozaneClient[K]>]: `${K & string}.${M & string}` extends ActionKind
       ? "write"
       : "read";
   };

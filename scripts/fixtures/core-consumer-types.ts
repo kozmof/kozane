@@ -1,36 +1,43 @@
 import {
-  createServiceActionRegistryV8,
-  composeActionsV8,
-  type ActionInputsV8,
-  type CompositionOptionsV8,
-  type CompositionAccessV8,
-  type LocalRecoveryHandlersV8,
-  createServiceActionRegistryV7,
-  composeActionsV7,
-  type ActionInputsV7,
-  type CompositionOptionsV7,
-  type CompositionAccessV7,
-  type LocalRecoveryHandlersV7,
+  createServiceActionRegistry,
+  composeActions,
+  type ActionInputs,
+  type CompositionOptions,
+  type CompositionAccess,
+  type LocalRecoveryHandlers,
+  createActionBindings,
+  createActionHistoryCaptureHooks,
+  readActionHistoryRoot,
+  inspectActionHistoryOrigin,
+  type ActionHistoryOriginExpectation,
+  type ActionHistoryOriginInspection,
+  effectAssetNames,
+  selectAssetManifest,
+  type ActionHistoryCaptureReceipt,
+  runActionGroup,
+  withActionReplayTransaction,
+  withActionRecordingTransaction,
+  type ActionRecordingSession,
+  ActionRecordingCleanupError,
+  type ActionGroupResult,
+  type ServiceActionContext,
 } from "@kozane/core/actions";
-import type {
-  CardCreateInput,
-  CardBatchCreateInput,
-  Namespace,
-  ValidationError,
-  CardPositionUpdate,
-  CardData,
-  NamespaceDataSnapshot,
-  TaskspaceFileTree,
-  TaskspaceTruncation,
-  TakenCard,
-  Footprint,
-  SlotPlacement,
-  SharedTaskspace,
-  ActionInputsV2,
-  LocalRecoveryCheckpoint,
-  LocalRecoveryCheckpointKey,
-} from "@kozane/core";
 import {
+  type CardCreateInput,
+  type CardBatchCreateInput,
+  type Namespace,
+  type ValidationError,
+  type CardPositionUpdate,
+  type CardData,
+  type NamespaceDataSnapshot,
+  type TaskspaceFileTree,
+  type TaskspaceTruncation,
+  type TakenCard,
+  type Footprint,
+  type SlotPlacement,
+  type SharedTaskspace,
+  type LocalRecoveryCheckpoint,
+  type LocalRecoveryCheckpointKey,
   planStow,
   squashCardPositions,
   scanTagPositions,
@@ -50,9 +57,11 @@ import {
   type TagPosition,
   type TagHit,
 } from "@kozane/core";
+
 import { createServiceContext, withTx, withReadTx, records, type DB } from "@kozane/core/database";
 // @ts-expect-error composeWrite was removed. Captured writes use the actions entry.
 import { composeWrite } from "@kozane/core/database";
+
 import {
   cards,
   namespaces,
@@ -201,48 +210,7 @@ import { addScopeRelsInTx as privateMembershipKernel } from "@kozane/core/dist/p
 import { reorderLayersInTx as privateLayerReorder } from "@kozane/core/dist/packages/core/src/api/internal/layer.js";
 // @ts-expect-error Internal handlers have no published package subpath.
 import { createInTx as privateLayerHandler } from "@kozane/core/services/internal/layers";
-import {
-  createActionBindings,
-  createActionHistoryCaptureHooks,
-  readActionHistoryRoot,
-  inspectActionHistoryOrigin,
-  type ActionHistoryOriginExpectation,
-  type ActionHistoryOriginInspection,
-  effectAssetNames,
-  selectAssetManifest,
-  type ActionHistoryCaptureReceipt,
-  createServiceActionRegistryV3,
-  createServiceActionRegistryV4,
-  createServiceActionRegistryV5,
-  createServiceActionRegistryV6,
-  runActionGroup,
-  composeActionsV3,
-  composeActionsV4,
-  composeActionsV5,
-  composeActionsV6,
-  withActionReplayTransaction,
-  withActionRecordingTransaction,
-  type ActionRecordingSession,
-  ActionRecordingCleanupError,
-  type ActionInputsV3,
-  type CompositionAccessV3,
-  type CompositionOptionsV3,
-  type LocalRecoveryHandlersV3,
-  type ActionInputsV4,
-  type CompositionAccessV4,
-  type CompositionOptionsV4,
-  type LocalRecoveryHandlersV4,
-  type ActionInputsV5,
-  type CompositionAccessV5,
-  type CompositionOptionsV5,
-  type LocalRecoveryHandlersV5,
-  type ActionInputsV6,
-  type CompositionAccessV6,
-  type CompositionOptionsV6,
-  type LocalRecoveryHandlersV6,
-  type ActionGroupResult,
-  type ServiceActionContext,
-} from "@kozane/core/actions";
+
 import {
   captureLocalRecoveryCheckpoint,
   captureRecoveryCheckpoint,
@@ -833,7 +801,7 @@ void taskspaces
     void taskspaces.remove(db, context, "n", shared.id);
   });
 void withTx(db, async (tx) => {
-  const envelope: ActionInputsV2["taskspaces.create"] = {
+  const envelope: ActionInputs["taskspaces.create"] = {
     args: { namespaceId: "n" },
     body: { name: "Shared", scopeId: "s" },
   };
@@ -1617,16 +1585,16 @@ checkpoint.sha256 = "b".repeat(64);
 // @ts-expect-error History checks require an explicit supported mode.
 void validateMigrationHistory([], "automatic");
 
-declare const actionRecovery: LocalRecoveryHandlersV3;
-declare const importInput: ActionInputsV3["system.import"];
-const actionRegistry = createServiceActionRegistryV3(actionRecovery);
+declare const actionRecovery: LocalRecoveryHandlers;
+declare const importInput: ActionInputs["system.import"];
+const actionRegistry = createServiceActionRegistry(actionRecovery);
 const actionBindings = () =>
   createActionBindings({ mode: "record", allocateId: () => "allocated", now: () => 123 });
 const actionOptions = {
   db,
   schemaVersion: 39,
   registry: actionRegistry,
-  invocation: { id: "root", kind: "system.import", contractVersion: 3, input: importInput },
+  invocation: { id: "root", kind: "system.import", contractVersion: 1, input: importInput },
   bindings: actionBindings(),
   createContext: (
     actions: ServiceActionContext["actions"],
@@ -1659,7 +1627,7 @@ const historyCapture = createActionHistoryCaptureHooks(
   },
 );
 void runActionGroup({ ...actionOptions, ...historyCapture });
-const actionComposition: CompositionOptionsV3<typeof context, {}> = {
+const actionComposition: CompositionOptions<typeof context, {}> = {
   db,
   id: "composition",
   schemaVersion: 39,
@@ -1667,19 +1635,19 @@ const actionComposition: CompositionOptionsV3<typeof context, {}> = {
   bindings: actionBindings(),
   value: context,
   readers: {},
-  operation: async (access: CompositionAccessV3<{}>) => {
+  operation: async (access: CompositionAccess<{}>) => {
     await access.dispatch(["import"], "system.import", importInput);
     await access.dispatch(["repair"], "system.repair", {
       args: {},
       body: { target: "inventories" },
     });
-    // @ts-expect-error Batch creation is available starting with contract version 4.
+    // @ts-expect-error Batch creation requires complete routing and body fields.
     await access.dispatch(["batch"], "cards.createBatch", {});
     // @ts-expect-error Local-only methods cannot become syncable composition children.
     await access.dispatch(["local"], "taskspaces.saveFile", {});
   },
 };
-void composeActionsV3(actionComposition);
+void composeActions(actionComposition);
 void withActionReplayTransaction(db, (session) => session.replay(actionOptions));
 const recordingResult: Promise<string> = withActionRecordingTransaction(
   db,
@@ -1697,124 +1665,114 @@ const recordingCleanup = new ActionRecordingCleanupError(new Error("root"), new 
 const recordingCleanupCode: "action-recording-cleanup" = recordingCleanup.code;
 void recordingCleanupCode;
 
-declare const batchRecovery: LocalRecoveryHandlersV4;
+declare const batchRecovery: LocalRecoveryHandlers;
 declare const batchBody: CardBatchCreateInput;
-const batchInput: ActionInputsV4["cards.createBatch"] = {
+const batchInput: ActionInputs["cards.createBatch"] = {
   args: { namespaceId: "namespace" },
   body: batchBody,
 };
 // @ts-expect-error Batch contents are immutable caller input.
 batchBody.contents.push("extra");
-const batchComposition: CompositionOptionsV4<typeof context, {}> = {
+const batchComposition: CompositionOptions<typeof context, {}> = {
   ...actionComposition,
-  registry: createServiceActionRegistryV4(batchRecovery),
-  operation: async (access: CompositionAccessV4<{}>) => {
+  registry: createServiceActionRegistry(batchRecovery),
+  operation: async (access: CompositionAccess<{}>) => {
     await access.dispatch(["batch"], "cards.createBatch", batchInput);
-    // @ts-expect-error Workspace pruning starts with version 5.
     await access.dispatch(["prune"], "taskspaces.prune", { args: { taskspaceId: "global" } });
     await access.dispatch(["import"], "system.import", importInput);
-    // @ts-expect-error Local-only methods cannot become version 4 composition children.
+    // @ts-expect-error Local-only methods cannot become syncable composition children.
     await access.dispatch(["local"], "taskspaces.saveFile", {});
   },
 };
-void composeActionsV4(batchComposition);
+void composeActions(batchComposition);
 
-declare const pruneRecovery: LocalRecoveryHandlersV5;
-const pruneInput: ActionInputsV5["taskspaces.prune"] = { args: { taskspaceId: "global" } };
-const badPruneInput: ActionInputsV5["taskspaces.prune"] = {
+declare const pruneRecovery: LocalRecoveryHandlers;
+const pruneInput: ActionInputs["taskspaces.prune"] = { args: { taskspaceId: "global" } };
+const badPruneInput: ActionInputs["taskspaces.prune"] = {
   args: { taskspaceId: "global" },
   // @ts-expect-error Pruning has no local path or body payload.
   body: { path: "local" },
 };
 void badPruneInput;
-const pruneComposition: CompositionOptionsV5<typeof context, {}> = {
+const pruneComposition: CompositionOptions<typeof context, {}> = {
   ...batchComposition,
-  registry: createServiceActionRegistryV5(pruneRecovery),
-  operation: async (access: CompositionAccessV5<{}>) => {
+  registry: createServiceActionRegistry(pruneRecovery),
+  operation: async (access: CompositionAccess<{}>) => {
     await access.dispatch(["prune"], "taskspaces.prune", pruneInput);
-    // @ts-expect-error Discovered identity reattachment starts with version 6.
     await access.dispatch(["reattach"], "taskspaces.reattach", {
       args: { taskspaceId: "global" },
       body: { namespaceId: null, name: "Exact" },
     });
     await access.dispatch(["batch"], "cards.createBatch", batchInput);
-    // @ts-expect-error Local-only file operations remain unavailable in version 5 compositions.
+    // @ts-expect-error Local-only file operations remain unavailable in syncable compositions.
     await access.dispatch(["local"], "taskspaces.saveFile", {});
   },
 };
-void composeActionsV5(pruneComposition);
+void composeActions(pruneComposition);
 void taskspaces.prune(db, context, "global");
 
-declare const reattachRecovery: LocalRecoveryHandlersV6;
-const reattachInput: ActionInputsV6["taskspaces.reattach"] = {
+declare const reattachRecovery: LocalRecoveryHandlers;
+const reattachInput: ActionInputs["taskspaces.reattach"] = {
   args: { taskspaceId: "global" },
   body: { namespaceId: null, name: "Exact" },
 };
-const invalidReattach: ActionInputsV6["taskspaces.reattach"] = {
+const invalidReattach: ActionInputs["taskspaces.reattach"] = {
   args: { taskspaceId: "global" },
   // @ts-expect-error Reattachment requires an explicit namespace or null.
   body: { name: "Exact" },
 };
 void invalidReattach;
-const reattachComposition: CompositionOptionsV6<typeof context, {}> = {
+const reattachComposition: CompositionOptions<typeof context, {}> = {
   ...pruneComposition,
-  registry: createServiceActionRegistryV6(reattachRecovery),
-  operation: async (access: CompositionAccessV6<{}>) => {
+  registry: createServiceActionRegistry(reattachRecovery),
+  operation: async (access: CompositionAccess<{}>) => {
     await access.dispatch(["reattach"], "taskspaces.reattach", reattachInput);
     await access.dispatch(["prune"], "taskspaces.prune", pruneInput);
-    // @ts-expect-error File recovery remains local-only in version 6.
+    // @ts-expect-error File recovery remains local-only in syncable compositions.
     await access.dispatch(["local"], "taskspaces.saveFile", {});
   },
 };
-void composeActionsV6(reattachComposition);
+void composeActions(reattachComposition);
 void taskspaces.reattach(db, context, "global", { namespaceId: null, name: "Exact" });
 
-declare const exactRecovery: LocalRecoveryHandlersV7;
-const exactInput: ActionInputsV7["taskspaces.createExact"] = {
+declare const exactRecovery: LocalRecoveryHandlers;
+const exactInput: ActionInputs["taskspaces.createExact"] = {
   args: { namespaceId: "n" },
   body: { name: " Exact ", scopeId: null },
 };
-const badExact: ActionInputsV7["taskspaces.createExact"] = {
+const badExact: ActionInputs["taskspaces.createExact"] = {
   args: { namespaceId: "n" },
   // @ts-expect-error An explicit scope or null is required.
   body: { name: "Exact" },
 };
 void badExact;
-const exactComposition: CompositionOptionsV7<typeof context, {}> = {
+const exactComposition: CompositionOptions<typeof context, {}> = {
   ...reattachComposition,
-  registry: createServiceActionRegistryV7(exactRecovery),
-  operation: async (access: CompositionAccessV7<{}>) => {
+  registry: createServiceActionRegistry(exactRecovery),
+  operation: async (access: CompositionAccess<{}>) => {
     await access.dispatch(["exact"], "taskspaces.createExact", exactInput);
     await access.dispatch(["reattach"], "taskspaces.reattach", reattachInput);
     // @ts-expect-error Filesystem work remains local-only.
     await access.dispatch(["local"], "taskspaces.saveFile", {});
   },
 };
-void composeActionsV7(exactComposition);
-declare const namedMoveRecovery: LocalRecoveryHandlersV8;
-const namedMoveInput: ActionInputsV8["cards.move"] = {
+void composeActions(exactComposition);
+declare const namedMoveRecovery: LocalRecoveryHandlers;
+const namedMoveInput: ActionInputs["cards.move"] = {
   args: { namespaceId: "source" },
   body: { cardIds: ["card"], targetNamespaceId: "destination" },
 };
-const namedMoveComposition: CompositionOptionsV8<typeof context, {}> = {
+const namedMoveComposition: CompositionOptions<typeof context, {}> = {
   ...exactComposition,
-  registry: createServiceActionRegistryV8(namedMoveRecovery),
-  operation: async (access: CompositionAccessV8<{}>) => {
+  registry: createServiceActionRegistry(namedMoveRecovery),
+  operation: async (access: CompositionAccess<{}>) => {
     await access.dispatch(["move"], "cards.move", namedMoveInput);
     // @ts-expect-error Filesystem recovery is not a syncable composition child.
     await access.dispatch(["local"], "taskspaces.saveFile", {});
   },
 };
-void composeActionsV8(namedMoveComposition);
+void composeActions(namedMoveComposition);
 void taskspaces.createExact(db, context, "n", { name: " Exact ", scopeId: null });
-const oldExact: CompositionOptionsV6<typeof context, {}> = {
-  ...reattachComposition,
-  operation: async (access) => {
-    // @ts-expect-error Exact creation starts in version 7.
-    await access.dispatch(["exact"], "taskspaces.createExact", exactInput);
-  },
-};
-void oldExact;
 
 void readActionHistoryRoot(db, "root").then((history) => {
   if (!history) return;
@@ -1840,7 +1798,7 @@ const originExpectation: ActionHistoryOriginExpectation = {
   invocation: {
     id: "root",
     kind: "system.repair",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: {}, body: { target: "inventories" } },
   },
   generated: {},

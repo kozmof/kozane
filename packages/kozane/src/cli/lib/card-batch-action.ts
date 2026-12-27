@@ -1,7 +1,7 @@
 /** Record parsed batch creation as one version 4 child with shared ID and clock bindings. */
-import { composeActionsV4, type ActionGroupResult } from "@kozane/core/actions";
-import type { DB, ServiceContext } from "../../db/database.js";
-import type { Inventory } from "../../db/api/types.js";
+import { composeActions, type ActionGroupResult } from "@kozane/core/actions";
+import { type DB, type ServiceContext } from "../../db/database.js";
+import { type Inventory } from "../../db/api/types.js";
 import {
   cardCreationReaders,
   ownCardCreationReferences,
@@ -9,7 +9,7 @@ import {
   type CardCreationTargets,
 } from "./card-create-action.js";
 import { ownStringArray } from "./string-array-input.js";
-import { runHostedCliAction, prepareCliReferenceActionV4 } from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
 
 export async function createCardBatchWithActions(
   options: CardCreationReferences & {
@@ -31,11 +31,11 @@ export async function createCardBatchWithActions(
     contents = ownStringArray(supplied, "Invalid batch card contents");
   if (![x, y].every((value) => typeof value === "number" && Number.isFinite(value)))
     throw Error("Invalid card position");
-  const runtime = prepareCliReferenceActionV4(context);
+  const runtime = prepareCliReferenceAction(context);
   let resolved: CardCreationTargets | undefined,
     created: { inventory: Inventory; ids: string[] } | undefined;
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV4({
+    composeActions({
       db,
       ...runtime,
       ...persistence,

@@ -401,7 +401,7 @@ it("publishes a shared label action through its host after the queue without loc
     expect(f.group()!.invocation).toEqual({
       id: f.group()!.invocation.id,
       kind: "taskspaces.rename",
-      contractVersion: 3,
+      contractVersion: 1,
       input: { args: { namespaceId, taskspaceId }, body: { name: "  Recorded / label  " } },
     });
     expect(Object.values(f.group()!.generated)).toEqual([{ type: "clock", value: 1700000000 }]);

@@ -8,7 +8,7 @@ import {
 } from "@kozane/core";
 import {
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   withActionReplayTransaction,
   runActionGroup,
   readActionHistoryRoot,
@@ -25,7 +25,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -42,7 +42,7 @@ function registry() {
   const recover = async () => {
     throw Error("Unexpected file recovery");
   };
-  return createServiceActionRegistryV3({
+  return createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -105,7 +105,7 @@ async function fixture(captured = true, noNamespaces = false, onlyMain = false) 
       invocation: {
         id: "portable-namespace-root",
         kind: "namespaces.create",
-        contractVersion: 3,
+        contractVersion: 1,
         input: request,
       },
       bindings: createActionBindings({ mode: "record", allocateId: () => allocate(next++), now }),
@@ -164,7 +164,7 @@ it.each([false, true])(
     expect(group.invocation).toEqual({
       id: group.invocation.id,
       kind: "namespaces.create",
-      contractVersion: 3,
+      contractVersion: 1,
       input: request,
     });
     expect(group.executions).toHaveLength(1);
@@ -297,7 +297,7 @@ it("owns options, original nested body and context before execution", async () =
   expect(group.invocation).toEqual({
     id: group.invocation.id,
     kind: "namespaces.create",
-    contractVersion: 3,
+    contractVersion: 1,
     input: originalInput,
   });
   expect(result.name).toBe("New");
@@ -518,7 +518,7 @@ it.each(administration)(
       before = await f.state();
     const { result, group } = await prepareNamespaceAction({ ...f.options(), kind, input })();
     expect(result).toEqual({ ok: true });
-    expect(group.invocation).toEqual({ id: group.invocation.id, kind, contractVersion: 3, input });
+    expect(group.invocation).toEqual({ id: group.invocation.id, kind, contractVersion: 1, input });
     expect(group.executions).toHaveLength(1);
     expect(group.generated).toEqual({});
     expect(f.allocate).not.toHaveBeenCalled();

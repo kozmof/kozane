@@ -8,14 +8,14 @@ import {
 } from "../../test-utils/captured-workspace.js";
 import { validateApplicationProjection } from "../../test-utils/action-validation.js";
 import { createRowProjection, ProjectionError } from "../../../../core/src/actions/projection.js";
-import type { TaggedRow } from "../../../../core/src/actions/row-codec.js";
-import type { DB } from "../../../../core/src/database.js";
+import { type TaggedRow } from "../../../../core/src/actions/row-codec.js";
+import { type DB } from "../../../../core/src/database.js";
 import * as tables from "../../../../core/src/schema.js";
 import { runActionGroup } from "../../../../core/src/actions/execution.js";
 import { createActionBindings } from "../../../../core/src/actions/bindings.js";
 import {
-  createServiceActionRegistryV1,
-  type LocalRecoveryHandlersV1,
+  createServiceActionRegistry,
+  type LocalRecoveryHandlers,
 } from "../../../../core/src/actions/service-registry.js";
 import { createServiceContext } from "../../../../core/src/services/context.js";
 import { canonicalSchemaManifest } from "../../../../core/src/generated/schema-manifest.js";
@@ -217,8 +217,8 @@ it("validates final cascade states after unconstrained reconstruction and preser
     "taskspaces.createDirectory": { recover },
     "taskspaces.renameEntry": { recover },
     "taskspaces.removeEntry": { recover },
-  } satisfies LocalRecoveryHandlersV1;
-  const registry = createServiceActionRegistryV1(host);
+  } satisfies LocalRecoveryHandlers;
+  const registry = createServiceActionRegistry(host);
   const run = (id: string, kind: string, input: unknown) =>
     runActionGroup({
       db: f.db,

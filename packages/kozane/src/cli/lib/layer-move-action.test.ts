@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import {
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   withActionReplayTransaction,
   readActionHistoryRoot,
 } from "@kozane/core/actions";
@@ -18,7 +18,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import { namespaceTable, layerTable } from "../../db/schema.js";
 import { moveLayerWithActions } from "./layer-move-action.js";
 
@@ -87,7 +87,7 @@ async function fixture(captured = true, beforeCapture?: (db: SourceDB) => Promis
   const recover = async () => {
     throw Error("Unexpected local recovery");
   };
-  const registry = createServiceActionRegistryV3({
+  const registry = createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -121,7 +121,7 @@ it.each(["Draft", "DRAFT", "bbbbbbb", ids[1]])(
     });
     expect(result.group.invocation).toMatchObject({
       kind: "system.compose",
-      contractVersion: 3,
+      contractVersion: 1,
       input: {
         args: {},
         body: {

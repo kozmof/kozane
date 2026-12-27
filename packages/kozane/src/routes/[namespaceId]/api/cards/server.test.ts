@@ -440,7 +440,7 @@ it.each([false, true])(
     expect(runs[0].invocation).toEqual({
       id: expect.any(String),
       kind: "cards.updatePositions",
-      contractVersion: 3,
+      contractVersion: 1,
       input: { args: { namespaceId }, body },
     });
     await history.verify();
@@ -519,7 +519,7 @@ it.each([false, true])("records actual HTTP creation with automatic storage=%s",
   expect(runs[0].invocation).toEqual({
     id: expect.any(String),
     kind: "cards.create",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: { namespaceId }, body },
   });
   expect(Object.values(runs[0].generated)).toEqual(
@@ -600,7 +600,7 @@ it("records the actual HTTP batch deletion with its original IDs", async () => {
   const runs = history.groups;
   expect(runs[0].invocation).toMatchObject({
     kind: "cards.remove",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: { namespaceId }, body },
   });
   await history.verify();

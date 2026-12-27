@@ -67,8 +67,14 @@ audit checks locally. CL-04 adds migration 0049 for persistent production captur
 and moves the remaining prototype fixtures to production protocols. The
 [cleanup evidence](action-stamping-cleanup-tasks.md) records focused adapter,
 restoration, image and interruption checks separately from full CI.
-CL-01 through CL-04 implementation and focused verification are complete.
-CL-05 through CL-08 remain open, and CL-09 requires final verification after that
+CL-05 consolidates the unreleased registries into contract 1 and removes the
+version-suffixed public APIs. Five filesystem kinds retain explicit host recovery.
+Namespace moves always bind new IDs by destination and exact name. Packed
+core/client checks preserve old stored history and retained producers while
+verifying new contract 1 recording. The [API migration guide](core-write-boundaries.md#replace-version-suffixed-action-apis)
+and release note describe the breaking change.
+CL-01 through CL-05 implementation and focused verification are complete.
+CL-06 through CL-08 remain open, and CL-09 requires final verification after that
 cleanup. The 15-minute CI target remains unmet. Per-job and queue timings from
 several complete runs are still needed for further performance work.
 

@@ -4,15 +4,15 @@ import { eq, sql } from "drizzle-orm";
 // Keep the adapter gate's fixture substitution explicit for Node WASM and browsers.
 import { createTestDB } from "../test-utils/db.js";
 import { captureApplicationRows, createCapturedWorkspace } from "./captured-workspace.js";
-import type { DB } from "../../../core/src/database.js";
+import { type DB } from "../../../core/src/database.js";
 import { captureRowSql } from "../../../core/src/actions/sql-codec.js";
 import { buildAssetManifest } from "../../../core/src/actions/asset-manifest.js";
 import * as tables from "../../../core/src/schema.js";
 import { runActionGroup } from "../../../core/src/actions/execution.js";
 import { createActionBindings } from "../../../core/src/actions/bindings.js";
 import {
-  createServiceActionRegistryV1,
-  type LocalRecoveryHandlersV1,
+  createServiceActionRegistry,
+  type LocalRecoveryHandlers,
 } from "../../../core/src/actions/service-registry.js";
 import { createServiceContext } from "../../../core/src/services/context.js";
 
@@ -78,8 +78,8 @@ export async function fixture(image = false) {
     "taskspaces.createDirectory": { recover },
     "taskspaces.renameEntry": { recover },
     "taskspaces.removeEntry": { recover },
-  } satisfies LocalRecoveryHandlersV1;
-  const registry = createServiceActionRegistryV1(host);
+  } satisfies LocalRecoveryHandlers;
+  const registry = createServiceActionRegistry(host);
   const allocateId = vi.fn(() => {
     throw new Error("Unexpected ID");
   });

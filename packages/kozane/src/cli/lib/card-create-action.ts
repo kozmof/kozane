@@ -1,10 +1,10 @@
 /** Resolve card creation references before recording a version 3 creation child. */
 import {
-  composeActionsV3,
+  composeActions,
   defineCompositionReader,
   type ActionGroupResult,
 } from "@kozane/core/actions";
-import type { DB, Tx, ServiceContext } from "../../db/database.js";
+import { type DB, type Tx, type ServiceContext } from "../../db/database.js";
 import { resolvePartitionId, resolveLayerId, resolveScopeId } from "./card-refs.js";
 import { resolveNamespaceId } from "./namespace-selection.js";
 import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
@@ -68,7 +68,7 @@ export async function createCardWithActions(
   const runtime = prepareCliReferenceAction(context, completeLocal);
   let resolved: CardCreationTargets | undefined, id: string | undefined;
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...persistence,

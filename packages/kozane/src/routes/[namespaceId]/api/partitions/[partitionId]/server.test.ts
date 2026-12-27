@@ -59,7 +59,7 @@ it.each(["rename", "remove"] as const)(
     expect(group.invocation).toEqual({
       id: group.invocation.id,
       kind: `partitions.${operation}`,
-      contractVersion: 3,
+      contractVersion: 1,
       input:
         operation === "rename"
           ? { args: { namespaceId, partitionId }, body: { name: "  Recorded  " } }

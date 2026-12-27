@@ -3,13 +3,8 @@ import { sql } from "drizzle-orm";
 import { ValidationError } from "@kozane/core";
 import {
   createActionBindings,
-  createServiceActionRegistryV7,
-  createServiceActionRegistryV3,
-  createServiceActionRegistryV4,
-  createServiceActionRegistryV5,
-  createServiceActionRegistryV6,
-  composeActionsV6,
-  composeActionsV7,
+  createServiceActionRegistry,
+  composeActions,
   withActionReplayTransaction,
   runActionGroup,
   readActionHistoryRoot,
@@ -27,7 +22,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -42,7 +37,7 @@ const registry = () => {
   const recover = async () => {
     throw Error("Unexpected filesystem recovery");
   };
-  return createServiceActionRegistryV7({
+  return createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -153,7 +148,7 @@ it("publishes a bound shared identity with its local intent before capture compl
   expect(group.invocation).toEqual({
     id: group.invocation.id,
     kind: "taskspaces.createExact",
-    contractVersion: 7,
+    contractVersion: 1,
     input: { args: { namespaceId: "n" }, body: { name: " New ", scopeId: "scope" } },
   });
   expect(group.executions).toHaveLength(1);
@@ -261,7 +256,7 @@ it.each(["allocation", "clock"] as const)(
         invocation: {
           id: "portable-create",
           kind: "taskspaces.createExact",
-          contractVersion: 7,
+          contractVersion: 1,
           input: { args: { namespaceId: "n" }, body: { name: " New ", scopeId: "scope" } },
         },
         bindings: createActionBindings({
@@ -379,60 +374,38 @@ it.each([
   ).rejects.toThrow();
   expect(await f.state()).toEqual(before);
 });
-it("keeps versions 3 through 6 closed to exact creation", async () => {
-  const recover = async () => {},
-    handlers = {
-      "taskspaces.createFile": { recover },
-      "taskspaces.saveFile": { recover },
-      "taskspaces.createDirectory": { recover },
-      "taskspaces.renameEntry": { recover },
-      "taskspaces.removeEntry": { recover },
-    };
-  for (const create of [
-    createServiceActionRegistryV3,
-    createServiceActionRegistryV4,
-    createServiceActionRegistryV5,
-    createServiceActionRegistryV6,
-  ])
-    expect(() => create(handlers).assertSyncable("taskspaces.createExact" as never)).toThrow(
-      "Unknown action kind",
-    );
+it("admits exact creation in contract 1 and refuses unsupported composition contracts before allocation", async () => {
+  const current = registry();
+  expect(() => current.assertSyncable("taskspaces.createExact")).not.toThrow();
   const f = await fixture(),
     before = await f.state(),
-    allocate = vi.fn(() => "unexpected-identity"),
-    clock = vi.fn(() => 0);
-  await expect(
-    composeActionsV6({
-      db: f.db,
-      id: "old-compose",
-      registry: createServiceActionRegistryV6(handlers),
-      schemaVersion: migrations.at(-1)!.idx,
-      bindings: createActionBindings({
-        mode: "record",
-        allocateId: allocate,
-        now: clock,
+    allocate = vi.fn(() => "unexpected"),
+    clock = vi.fn(() => 0),
+    operation = vi.fn(async () => {});
+  for (const version of [2, 3, 4, 5, 6, 7, 8])
+    await expect(
+      composeActions({
+        db: f.db,
+        id: "unsupported",
+        registry: { ...current, contractVersion: version },
+        schemaVersion: migrations.at(-1)!.idx,
+        bindings: createActionBindings({ mode: "record", allocateId: allocate, now: clock }),
+        value,
+        readers: {},
+        ...f.persistence("unsupported-set"),
+        operation,
       }),
-      value,
-      readers: {},
-      ...f.persistence("old-compose-set"),
-      operation: async (actions) => {
-        await actions.dispatch(
-          ["exact"],
-          "taskspaces.createExact" as never,
-          { args: { namespaceId: "n" }, body: { name: "Exact", scopeId: null } } as never,
-        );
-      },
-    }),
-  ).rejects.toThrow("Unknown action kind");
+    ).rejects.toThrow("contract 1");
+  expect(operation).not.toHaveBeenCalled();
   expect(allocate).not.toHaveBeenCalled();
   expect(clock).not.toHaveBeenCalled();
   expect(await f.state()).toEqual(before);
 });
-it("records and replays exact creation nested under version 7 composition", async () => {
+it("records and replays exact creation nested in a captured composition", async () => {
   const f = await fixture(),
     target = await fixture(),
     id = "nested-compose";
-  const group = await composeActionsV7({
+  const group = await composeActions({
     db: f.db,
     id,
     registry: registry(),
@@ -455,7 +428,7 @@ it("records and replays exact creation nested under version 7 composition", asyn
       });
     },
   });
-  expect(group.invocation.contractVersion).toBe(7);
+  expect(group.invocation.contractVersion).toBe(1);
   expect(group.executions).toHaveLength(2);
   const local = await target.local();
   await withActionReplayTransaction(target.db, (session) =>
@@ -474,13 +447,14 @@ it("records and replays exact creation nested under version 7 composition", asyn
   await target.history!.verify();
 });
 it.each([{ taskspaceId: "n" }, { namespaceId: "n", path: "local" }])(
-  "requires the closed namespace envelope and schema 39",
+  "requires the closed namespace envelope and an audited schema",
   async (args) => {
     const f = await fixture(),
       before = await f.state(),
       r = registry();
     expect(r.supportsSchema(39)).toBe(true);
-    expect(r.supportsSchema(38)).toBe(false);
+    expect(r.supportsSchema(18)).toBe(false);
+    expect(r.supportsSchema(38)).toBe(true);
     expect(r.supportsSchema(40)).toBe(true);
     for (let schemaVersion = 41; schemaVersion <= 47; schemaVersion++)
       expect(r.supportsSchema(schemaVersion)).toBe(true);
@@ -503,7 +477,7 @@ it.each([{ taskspaceId: "n" }, { namespaceId: "n", path: "local" }])(
         invocation: {
           id: "invalid-envelope",
           kind: "taskspaces.createExact",
-          contractVersion: 7,
+          contractVersion: 1,
           input: { args, body: { name: "Exact", scopeId: null } },
         },
         createContext: (actions, db) => ({ actions, db, value }),

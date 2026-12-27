@@ -7,54 +7,32 @@ Portable embeddings supply their own trusted capture and recovery host.
 
 ## Use the public opt-in boundary
 
-`@kozane/core/actions` exposes version 3 service execution through the package
-export map. It provides `createServiceActionRegistryV3`, `createActionBindings`,
-`runActionGroup`, `composeActionsV3`, `withActionRecordingTransaction` and
-`withActionReplayTransaction`, with their public context, result, binding and error
-types. `CompositionOptionsV3` and
-`CompositionAccessV3` pin typed composition dispatch to version 3 inputs and
-syncable kinds.
+`@kozane/core/actions` exposes contract 1 service execution through the package
+export map. Use `createServiceActionRegistry`, `createActionBindings`,
+`runActionGroup`, `composeActions`, `withActionRecordingTransaction` and
+`withActionReplayTransaction`. `ActionInputs`, `ActionKind`,
+`CompositionOptions` and `CompositionAccess` describe the consolidated envelopes
+and syncable dispatch. The previous version-suffixed APIs are removed.
 
-Contract version 4 adds `cards.createBatch` on schema 39. Use
-`createServiceActionRegistryV4` and `composeActionsV4` with `ActionInputsV4`,
-`CompositionOptionsV4`, `CompositionAccessV4` and `LocalRecoveryHandlersV4`.
-It inherits version 3 intents and uses the same binding providers, root runner
-and replay sessions. Earlier contracts reject the new kind. The handler accepts
-full namespace, partition, layer and optional scope IDs, parsed string fragments
-and optional coordinates. It creates an inventory and the complete card batch
-atomically, with bound IDs and one creation timestamp across insert chunks.
-See [CLI batch creation](action-composition.md#cli-batch-card-creation) for the
-adapter boundary and replay rules.
+`cards.createBatch` creates an inventory and a complete parsed-card batch
+atomically. It accepts full namespace, partition, layer and optional scope IDs,
+string fragments and optional coordinates. IDs and one creation timestamp remain
+bound across insert chunks. See [CLI batch creation](action-composition.md#cli-batch-card-creation).
 
-Contract version 8 keeps version 7's envelopes and binds namespace-move identities
-to the destination namespace and exact source name. Use
-`createServiceActionRegistryV8` and `composeActionsV8` with `ActionInputsV8`,
-`CompositionOptionsV8`, `CompositionAccessV8` and `LocalRecoveryHandlersV8`.
-It supports schemas 39–49. New CLI and HTTP namespace moves select version 8.
-Earlier contracts retain their original allocation paths for historical replay.
+Namespace moves bind new partition and layer IDs to the destination namespace
+and exact source name. Matching names may skip allocations during replay without
+changing the remaining bindings. Card ordering does not change allocation paths.
 
-Contract version 5 adds `taskspaces.prune` on schema 39. Use
-`createServiceActionRegistryV5` and `composeActionsV5` with `ActionInputsV5`,
-`CompositionOptionsV5`, `CompositionAccessV5` and `LocalRecoveryHandlersV5`.
-Its envelope is `{args: {taskspaceId}}` without a body or namespace argument.
-The shared service clears card links and removes the selected record while
-retaining local attachments. An already-absent record succeeds without row
-effects. It works for unplaced taskspaces even when no namespace exists.
-Contracts 1–4 reject pruning and retain their existing meanings. Version 5
-inherits batch creation, shared imports and the other earlier intents.
-Filesystem discovery belongs to the host. See
-[CLI scan cleanup](action-composition.md#cli-taskspace-scan-cleanup).
+`taskspaces.prune` takes `{args: {taskspaceId}}`. It clears card links and
+removes shared identity while retaining local attachments. An absent record is a
+successful no-op. Unplaced taskspaces do not require a namespace.
+See [CLI scan cleanup](action-composition.md#cli-taskspace-scan-cleanup).
 
-Contract version 6 adds `taskspaces.reattach` on schema 39. Use
-`createServiceActionRegistryV6` and `composeActionsV6` with `ActionInputsV6`,
-`CompositionOptionsV6`, `CompositionAccessV6` and `LocalRecoveryHandlersV6`.
-Its arguments contain the full `taskspaceId`. Its body contains an exact `name`
-and an explicit `namespaceId` string or null. The service inserts the discovered
-identity with one bound creation timestamp and no local attachment. Existing
-identities fail, and a missing recorded namespace does not select a fallback.
-Contracts 1–5 reject the new kind. See
-[CLI scan reattachment](action-composition.md#cli-taskspace-scan-reattachment)
-for host selection, atomic local updates and marker publication.
+`taskspaces.reattach` takes a full `taskspaceId`, exact `name` and explicit
+`namespaceId` string or null. It recreates shared identity with one bound creation
+timestamp. Existing identities fail, and a missing recorded namespace has no
+fallback. Host discovery and local attachment publication remain separate from
+shared execution. See [CLI scan reattachment](action-composition.md#cli-taskspace-scan-reattachment).
 
 Register all five local recovery handlers when creating the service registry.
 Each handler belongs to the host's explicit file recovery workflow. Local-only
@@ -64,7 +42,7 @@ dispatch.
 Pass a registered adapter, service context and trusted capture hooks to the
 boundary. Allocate a fresh binding provider for each root attempt.
 
-Application layer services use prepared version 3 roots for the existing
+Application layer services use prepared version 1 roots for the existing
 HTTP endpoints. The managed host owns capture and rejects optional recording
 overrides. Portable embeddings supply trusted hooks through `@kozane/core/actions`.
 Optional wrapper arguments remain temporarily for low-level fixtures while
@@ -73,69 +51,69 @@ continues. Request body fields do not select the recording provider.
 See [HTTP layer writes](action-composition.md#http-layer-writes)
 for response compatibility, capture errors and replay behavior.
 
-Application partition services use the same prepared boundary for version 3
+Application partition services use the same prepared boundary for version 1
 creation, rename and removal roots. Creation binds its ID, while removal keeps
 the existing current-default reassignment semantics. See
 [HTTP partition writes](action-composition.md#http-partition-writes) for replay,
 retained card fields and endpoint compatibility.
 
-Application warp services use prepared version 3 creation, position update and
+Application warp services use prepared version 1 creation, position update and
 removal roots through the same service preparation code. Creation binds its ID.
 Position handling retains the service context's configured canvas limits and
 rounding rules. Replay uses the destination's context without rewriting original
 inputs. See [HTTP warp writes](action-composition.md#http-warp-writes).
 
-Application inventory services use prepared version 3 roots for creation,
+Application inventory services use prepared version 1 roots for creation,
 updates, removal, stowing and taking. Creation binds its ID, and storage changes
 retain their card, slot and glue semantics in the owning transaction. Original
 nested inputs remain available for replay, which uses the destination context's
 position limits. See [HTTP inventory writes](action-composition.md#http-inventory-writes).
 
-Application glue services use prepared version 3 creation and removal roots.
+Application glue services use prepared version 1 creation and removal roots.
 Creation binds the group ID and keeps the explicit card selection. Both methods
 retain orphan cleanup and cleared-card replies while preserving card fields.
 See [HTTP glue writes](action-composition.md#http-glue-writes) for group survival,
 replay and rollback behavior.
 
-Application scope services use prepared version 3 roots for creation, rename,
+Application scope services use prepared version 1 roots for creation, rename,
 board removal, membership changes and area changes. Creation and rename remain
 global, board removal retains other references, and area writes keep configured
 limits and ownership checks. See
 [HTTP scope writes](action-composition.md#http-scope-writes) for invocation routing,
 replay, replies and rollback behavior.
 
-Application namespace creation uses one prepared version 3 root with empty
+Application namespace creation uses one prepared version 1 root with empty
 routing arguments. It binds namespace, default partition and default layer IDs
 and preserves duplicate names and default selection. See
 [HTTP namespace creation](action-composition.md#http-namespace-creation) for
 replay, atomic creation, capture requirements and endpoint compatibility.
 
 Application card position, layer, partition and front/back stacking services use
-prepared version 3 roots with original arrays and namespace route IDs. They
+prepared version 1 roots with original arrays and namespace route IDs. They
 preserve card timestamps, storage and other links while retaining position limits
 and current-stack rules. See
 [HTTP card positions, assignments and stacking](action-composition.md#http-card-positions-assignments-and-stacking)
 for replay, no-op history, replies and rollback behavior.
 
-Application card namespace moves use one prepared version 3 root through the
+Application card namespace moves use one prepared version 1 root through the
 same boundary. Exact name remapping binds missing partitions and layers while
 retaining storage release, glue cleanup, taskspace ownership and timestamps. See
 [HTTP card namespace moves](action-composition.md#http-card-namespace-moves)
 for allocation paths, replay and rollback behavior.
 
-Application card splitting uses a prepared version 3 squash root. It binds the
+Application card splitting uses a prepared version 1 squash root. It binds the
 inventory and piece IDs and one nonzero clock while retaining inheritance,
 layout, stacking, scope transfer and source deletion in the same transaction. See
 [HTTP card splitting](action-composition.md#http-card-splitting) for replay,
 complete replies and failure rollback.
 
-Application card creation uses a prepared version 3 root with a bound card ID
+Application card creation uses a prepared version 1 root with a bound card ID
 and creation clock. An owned host callback completes upload pins before capture
 publication in the same transaction. Shared replay leaves destination pins
 untouched. See [HTTP card creation](action-composition.md#http-card-creation)
 for storage, replies, local completion and rollback behavior.
 
-Application card updates use a prepared version 3 root with full namespace and
+Application card updates use a prepared version 1 root with full namespace and
 card IDs. Text requests bind a clock while field-only edits preserve historical
 timestamps without clocks. Upload completion remains local and runs before
 capture publication. See [HTTP card updates](action-composition.md#http-card-updates)
@@ -144,11 +122,11 @@ for restacking, storage refits, replay, replies and rollback behavior.
 ```ts
 import {
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   runActionGroup,
 } from "@kozane/core/actions";
 
-const registry = createServiceActionRegistryV3(recoveryHandlers);
+const registry = createServiceActionRegistry(recoveryHandlers);
 const group = await runActionGroup({
   db,
   registry,
@@ -156,7 +134,7 @@ const group = await runActionGroup({
   invocation: {
     id: rootId,
     kind: "system.repair",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: {}, body: { target: "inventories" } },
   },
   bindings: createActionBindings({
@@ -188,13 +166,13 @@ classification. Network reconciliation remains in the
 
 ## Dispatch real service actions
 
-`actions/service-registry.ts` provides `createServiceActionRegistryV1`.
+`actions/service-registry.ts` provides `createServiceActionRegistry`.
 It installs handlers for every declared syncable database service kind and
 the built-in `system.compose` interpreter. Each database handler forwards its
 complete routing arguments and body to the corresponding `InTx` service.
 The registry supports schemas 19–49.
 
-Supply a complete `LocalRecoveryHandlersV1` map when constructing the registry.
+Supply a complete `LocalRecoveryHandlers` map when constructing the registry.
 Missing handlers, wrong handler roles, unknown kinds and attempts to replace a
 database handler are refused. Local-only kinds remain excluded from recording
 and intent replay. The registry invokes host recovery callbacks only through
@@ -227,11 +205,10 @@ compatibility reports. A later getter value cannot overwrite an earlier
 registration. Selection returns the registered instance without preparing input
 or invoking a handler.
 
-## Replay shared taskspace actions with version 2
+## Replay shared taskspace actions
 
-`createServiceActionRegistryV2` supports schemas 20–40 and action contract 2. It keeps
-the existing database handlers and adds shared taskspace creation, label changes
-and removal through `services/taskspaces.ts`. Supply `LocalRecoveryHandlersV2`
+`createServiceActionRegistry` supplies shared taskspace creation, label changes
+and removal under contract 1 through the internal taskspace services. Supply `LocalRecoveryHandlers`
 with exactly the five file operation recovery handlers. Lifecycle recovery
 overrides are refused.
 
@@ -247,14 +224,13 @@ configuration, read local metadata or invoke host filesystem callbacks. A label
 may contain characters that would be invalid in a directory name. Removal clears
 card references through the existing foreign key and preserves local metadata.
 
-Version 1 retains five local-only file declarations. Shared taskspace lifecycle
-handlers start with version 2. Its five file methods also remain local-only.
-Select the contract explicitly through the registry catalog. Version 2 refuses
-schema 19 before entering handlers.
+The five filesystem declarations remain local-only. Shared taskspace lifecycle
+uses the same consolidated contract as the other database services. Unsupported
+contracts and schemas are refused before entering handlers.
 
-Use `composeActionsV2` to record shared taskspace children. Both composition
-wrappers refuse the wrong registry version before running the callback.
-`replayComposition` accepts either matching registry and interprets its stored
+Use `composeActions` to record shared taskspace children. It refuses the wrong
+registry version before running the callback. `replayComposition` uses the
+matching registry and interprets its stored
 child list. Every descendant uses the root's contract and binding provider.
 
 Libsql and Node WASM tests cover local metadata independence, retained attachments,
@@ -290,7 +266,7 @@ and preserves card timestamps. It can run as a named composition child or inside
 a root replay savepoint.
 
 Exact restoration does not invoke this handler. Keep requested repair separate
-from loading recorded row images. Live `inventory repair` uses a version 3
+from loading recorded row images. Live `inventory repair` uses a version 1
 `system.repair` root through `cli/lib/inventory-repair-action.ts`. Managed imports
 record repair after import as ordered children of one captured composition. See
 [CLI inventory repair](action-composition.md#cli-inventory-repair) for transaction
@@ -300,9 +276,9 @@ and output behavior.
 
 `actions/import-shared.ts` provides the internal `importSharedRowsInTx` executor.
 It requires a live action handle and its owning binding provider.
-`createServiceActionRegistryV3` registers `system.import` on schemas 20–49 with
+`createServiceActionRegistry` registers `system.import` on schemas 20–49 with
 the envelope `{args: {}, body: {tables}}`. The `tables` field is the complete map
-described below. Version 3 inherits the version 2 database handlers and requires
+described below. Version 1 inherits the version 1 database handlers and requires
 the same five local recovery registrations. Versions 1 and 2 refuse imports as
 roots and serialized children. Managed imports use
 [production capture](action-workspace-enrollment.md#capture-json-imports).
@@ -315,16 +291,16 @@ zero values and boolean cells remain unchanged for action execution.
 
 The internal CLI `prepareDbJsonActionImport` helper validates supported dump
 versions, references and local path permissions before returning a plan. Its
-`input` field contains the version 3 shared envelope. Its `localTables` field
+`input` field contains the version 1 shared envelope. Its `localTables` field
 contains separately owned local row groups, with counts for every portable table.
 Legacy inline taskspace paths are split into local rows. Only explicit permission
 allows absolute paths, and that permission is captured before dump validation.
 Preparation opens no database and performs no filesystem work. The live CLI
-now uses one version 3 root and replaces local rows in owned host completion.
+now uses one version 1 root and replaces local rows in owned host completion.
 See [CLI JSON import](action-composition.md#cli-json-import) for the transaction
 and replay boundary.
 
-`sharedImportAssetNames` validates a version 3 input and returns sorted, unique
+`sharedImportAssetNames` validates a version 1 input and returns sorted, unique
 managed image names for incoming shared references. The CLI plan exposes this
 list as `requiredImages`, derived from its owned `input`. Local metadata and
 discarded export columns cannot add requirements. This list supports staging
@@ -352,7 +328,7 @@ remains intact. Legacy dump validation and explicit absolute-path permission
 checks still apply before staging.
 
 The bridge prepares and protects an import without executing it. A trusted caller
-must run its `input` through the version 3 action registry and publish the
+must run its `input` through the version 1 action registry and publish the
 [image ownership handoff](action-asset-manifests.md#publish-staged-import-images)
 with captured history. Node tests exercise that path and verify exact local and
 destination-authority preservation through successful publication and rollback,
@@ -382,13 +358,13 @@ const group = await withActionRecordingTransaction(db, async (session) => {
     commitImages,
     execute: (persistence) =>
       session.record({
-        registry: createServiceActionRegistryV3(recoveryHandlers),
+        registry: createServiceActionRegistry(recoveryHandlers),
         schemaVersion: actionSchemaVersion,
         bindings: freshRecordingBindings,
         invocation: {
           id: actionId,
           kind: "system.repair",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: {}, body: { target: "inventories" } },
         },
         createContext: (actions, db) => ({ actions, db, value: context }),
@@ -445,7 +421,7 @@ execution. Prototype outcome lookup remains pending.
 For canonical capture, match the original repair request through
 [`inspectActionHistoryOrigin`](action-history-storage.md#match-a-retained-origin-request).
 Retain its trusted capture stamp and invocation independently before attempting
-repair. The original version 3 `system.repair` input targets `inventories` and
+repair. The original version 1 `system.repair` input targets `inventories` and
 requires an empty generated binding map. In a verified recovery destination,
 [CLI origin matching](recovery-epoch-activation.md#match-an-original-request-from-the-cli)
 also reports the current selection without printing the request payload.
@@ -458,7 +434,7 @@ Browser runtime verification runs in CI.
 ### Run staged JSON imports through capture
 
 The internal `runStagedDbJsonSharedActionImport` runner executes a staged import
-through the public version 3 service boundary. Pass the staged result, a numeric
+through the public version 1 service boundary. Pass the staged result, a numeric
 schema index, the declared effect-set ID, fresh recording bindings and the five
 local recovery registrations. The shared-only policy preserves existing local
 metadata. Inventory repair runs only when explicitly requested.
@@ -783,20 +759,18 @@ invocation hierarchy.
 | A taskspace label request                                                                    | `["clock", "taskspace", "update", taskspaceId]`                      |
 | Taskspace reattachment with an explicit ID                                                   | `["clock", "taskspace", "reattach", taskspaceId]`                    |
 | An imported card with a missing or zero creation time                                        | `["system.import", "card", cardId, "created_at"]`                    |
-| A missing destination partition or layer in contract 8                                       | `["entity", table, "move", targetNamespaceId, JSON.stringify(name)]` |
+| A missing destination partition or layer                                                     | `["entity", table, "move", targetNamespaceId, JSON.stringify(name)]` |
 
-Namespace-move keys in version 8 stay the same when replay finds some destination
+Namespace-move keys in version 1 stay the same when replay finds some destination
 names already present. Reuse those rows and retain the original bindings for the
 remaining names. Names include historical whitespace and empty strings, encoded
 as JSON. Creation order follows card IDs rather than database read order.
 Unrecorded names or destinations refuse allocation and roll back the full move.
 No move allocates a clock.
 
-Contracts 1–7 retain `["entity", table]` for a single missing name and
-`["entity", table, "move", JSON.stringify(name)]` for multiple missing names.
-Their replay can refuse when a changed set of matching names requires a different
-path. Select the recorded contract for old history instead of interpreting it
-with version 8.
+The unreleased contracts and their alternative namespace-move paths are removed.
+New records use contract 1. Persisted contract numbers remain unchanged, and
+registry selection refuses unsupported intent versions before execution.
 
 Keys are encoded as JSON tuples. Batch indexes identify the original supplied
 input before chunking and database reads. Use stable child action paths for
@@ -992,6 +966,6 @@ hooks, scoped handlers and bound service values. Native, Node WASM and browser
 capture and restoration checks run in CI. Connecting replay transactions to the
 network protocol remains in the [later sync checklist](action-sync-tasks.md).
 
-Version 7 adds exact-name taskspace creation with explicit nullable scope selection.
+Version 1 adds exact-name taskspace creation with explicit nullable scope selection.
 See [CLI taskspace creation with exact names](action-composition.md#cli-taskspace-creation-with-exact-names)
 for bindings, local claim publication and shared replay.

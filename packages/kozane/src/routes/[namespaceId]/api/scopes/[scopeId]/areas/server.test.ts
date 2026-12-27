@@ -211,7 +211,7 @@ it.each(["createArea", "updateArea", "removeArea"] as const)(
     expect(group.invocation).toEqual({
       id: group.invocation.id,
       kind: `scopes.${method}`,
-      contractVersion: 3,
+      contractVersion: 1,
       input: method === "removeArea" ? { args } : { args, body },
     });
     expect(Object.values(group.generated)).toEqual(

@@ -50,11 +50,12 @@ Change log:
 - 2026-12-27 Selected persistent production recording for CL-04. Add migration 0049 and append its corpus cohort while preserving all existing migrations and cohorts. Prototype removal follows production parity checks
 - 2026-12-27 Implemented persistent production recording in migration 0049 with guarded transaction buffers and no per-action schema DDL. Focused native and WASM checks, packed schema-48 enrollment upgrade and the appended schema-49 boundary corpus passed. Browser runtime verification remains pending because the local listener was denied. CL-04 remains open for prototype-dependent tests
 - 2026-12-27 Completed CL-04 implementation and focused verification. Removed all three prototype helpers and migrated their remaining consumers to production initialization, canonical capture and workspace recovery. Source, Node WASM, native image and restart checks, acknowledged crash boundaries and packed corpus checks passed. Fixed gate inventories remain unchanged. CL-05 through CL-09 remain open
+- 2026-12-27 Completed CL-05 implementation and focused verification. Consolidated the unreleased contracts into contract 1 with the latest lifecycle and namespace-move semantics. Removed version-suffixed public APIs and 21 implementation files. Five filesystem kinds retain explicit local recovery. Source, Node WASM, native host/HTTP, CLI, packed core/client and unchanged corpus checks passed. CL-06 through CL-09 remain open
 
 ## 1. Assumptions
 
 - The branch is unmerged and unreleased. All published npm versions (`kozane` 0.24.0, `@kozane/core` 0.2.0, `@kozane/client` 0.3.0) were published from main before the branch point.
-- No recorded action history exists anywhere. Main has no registry. In the compatibility corpus databases for schemas 40–48, the history, enrollment and baseline tables are all empty (only the default `action_context` row exists; rechecked on 2026-12-19).
+- Released main databases have no registry or recorded action history. The branch's development databases and retained test producers may contain unreleased contracts. Preserve their stored records and producer bytes without relabeling them. Recreate enrolled development workspaces when testing the reset contract. In the retained corpus databases for schemas 40–48, the history, enrollment and baseline tables were empty when checked on 2026-12-19.
 - Old clients are not supported. Browser tabs left open from before an upgrade are out of scope, and no reload prompt will be added.
 - Migration of old databases (main's schema 19 and the 0.1.0 rc series) remains supported as data compatibility.
 
@@ -81,8 +82,8 @@ The flow is "complete phases 1–5 → PR → sync". A task closes when its prod
 
 Total: 27 done, 2 open (PR-02, PR-03).
 
-Cleanup status: CL-01 through CL-04 implementation and focused checks are
-complete. CL-05 through CL-09 remain open. The legacy JSON helper, public
+Cleanup status: CL-01 through CL-05 implementation and focused checks are
+complete. CL-06 through CL-09 remain open. The legacy JSON helper, public
 `composeWrite` alias, unused image deletion wrapper and standalone repair
 runners are removed. Shared service and record transaction writers are internal.
 Read-only stacking and local attachment transaction helpers remain public.
@@ -162,6 +163,16 @@ Follow the order in section 9.
 - Keep `contract_ver` persistence and version-based registry selection for future changes.
 - Delete tests that check per-version differences, or replace them with tests for the final behavior.
 
+CL-05 is complete. One contract numbered 1 declares all current shared kinds and
+exactly five local-only filesystem kinds. Public factories and types are
+unversioned. Namespace moves use destination/name allocation paths for every
+missing partition or layer. Original contract numbers and bindings remain
+immutable. The consolidated registry refuses unsupported intent versions;
+generic catalogs retain future version selection. The
+[cleanup evidence](action-stamping-cleanup-tasks.md#consolidate-contracts-and-formats)
+and [API migration guide](core-write-boundaries.md#replace-version-suffixed-action-apis)
+record the behavior and verification. Schema admission remains 19–49 until CL-06.
+
 ### 3.2 Removing compatibility for old clients
 
 - The whole taskspace combined rename path:
@@ -174,7 +185,7 @@ Follow the order in section 9.
 - HTTP error compatibility mappings (after confirming the current client does not depend on them)
 - Note this as a breaking change for `@kozane/client` in the release notes
 
-CL-01 is complete. The first batch removes the read-only page-data fallback and the status 400 overrides for duplicate layer and partition names. The second removes the combined rename endpoint, journal and recovery branches, obsolete rename wrappers and V1 local-only lifecycle declarations. Shared lifecycle handlers remain in versions 2–8 until consolidation. Current loaders supply explicit client metadata, and current clients recognize the conflict header and status 409. Standard HTTP status fallback and resource-specific error wording remain supported. Directory movement uses `kozane doctor --fix`. The UI changes labels only. The [cleanup checklist](action-stamping-cleanup-tasks.md) records acceptance evidence and the user-confirmed full CI pass after `6aaf17f5`. Final cleanup verification remains required by CL-09.
+CL-01 is complete. The first batch removes the read-only page-data fallback and the status 400 overrides for duplicate layer and partition names. The second removes the combined rename endpoint, journal and recovery branches, obsolete rename wrappers and V1 local-only lifecycle declarations. Shared lifecycle handlers now use the consolidated contract 1. Current loaders supply explicit client metadata, and current clients recognize the conflict header and status 409. Standard HTTP status fallback and resource-specific error wording remain supported. Directory movement uses `kozane doctor --fix`. The UI changes labels only. The [cleanup checklist](action-stamping-cleanup-tasks.md) records acceptance evidence and the user-confirmed full CI pass after `6aaf17f5`. Final cleanup verification remains required by CL-09.
 
 ### 3.3 Keep migrations 0020–0048 and remove intermediate-schema support (decided not to squash)
 
@@ -189,7 +200,7 @@ Contract versions are different. Recorded history is replayed with the contract 
 
 Instead of squashing, remove code that only exists for unreleased intermediate schemas. After release, enrollment happens only at the latest schema, so no user database is enrolled at schema 47 or earlier.
 
-- Supported schema lists in the registries: `service-registry.ts` lists schemas 19–49, `registry-v2.ts` and `registry-v3.ts` list 20–49, and `registry-v4.ts` to `registry-v8.ts` list 39–49. Narrow the consolidated registry (CL-05) to the schemas where records can exist after release.
+- The consolidated `service-registry.ts` admits schemas 19–49. CL-06 narrows its supported list to the schemas where released records can exist. The version-specific registry files were removed in CL-05.
 - `packages/kozane/src/lib/server/workspace-startup.ts` (around line 102): accepts source epochs from schema 44, or 47 when enrolled. Narrow this to the released enrolled schema.
 - `packages/core/src/actions/workspace-maintenance.ts` (around line 319): handles an enrolled schema 47 as a special case (`schema.idx < 47`, `schema.idx === 47`). Remove the schema 47 case.
 - Tests for upgrading known intermediate enrolled epochs (such as "known epoch upgrades" in `workspace-startup.test.ts`) and the related notes in `docs/action-workspace-enrollment.md` and `docs/action-stamping-pr.md`.

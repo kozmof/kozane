@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { ValidationError } from "@kozane/core";
 import {
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   withActionReplayTransaction,
   runActionGroup,
   readActionHistoryRoot,
@@ -21,7 +21,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -36,7 +36,7 @@ const registry = () => {
   const recover = async () => {
     throw Error("Unexpected filesystem recovery");
   };
-  return createServiceActionRegistryV3({
+  return createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -147,7 +147,7 @@ it("publishes a bound shared identity with its local intent before capture compl
   expect(group.invocation).toEqual({
     id: group.invocation.id,
     kind: "taskspaces.create",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: { namespaceId: "n" }, body: { name: " New ", scopeId: "scope" } },
   });
   expect(group.executions).toHaveLength(1);
@@ -255,7 +255,7 @@ it.each(["allocation", "clock"] as const)(
         invocation: {
           id: "portable-create",
           kind: "taskspaces.create",
-          contractVersion: 3,
+          contractVersion: 1,
           input: { args: { namespaceId: "n" }, body: { name: "New", scopeId: "scope" } },
         },
         bindings: createActionBindings({

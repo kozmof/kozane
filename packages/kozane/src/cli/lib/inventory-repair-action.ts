@@ -20,7 +20,7 @@ export async function repairInventoriesWithActions(options: {
       invocation: {
         id,
         kind: "system.repair",
-        contractVersion: 3,
+        contractVersion: 1,
         input: { args: {}, body: { target: "inventories" } },
       },
       createContext: (actions, db) => ({ actions, db, value }),

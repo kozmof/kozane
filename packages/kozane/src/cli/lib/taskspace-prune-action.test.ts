@@ -3,15 +3,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { ValidationError } from "@kozane/core";
 import {
-  actionContractsV4,
-  actionContractsV5,
-  ACTION_CONTRACT_VERSION_V5,
+  actionContracts,
+  ACTION_CONTRACT_VERSION,
   createActionBindings,
-  createServiceActionRegistryV3,
-  createServiceActionRegistryV4,
-  createServiceActionRegistryV5,
-  composeActionsV4,
-  composeActionsV5,
+  createServiceActionRegistry,
+  composeActions,
   runActionGroup,
   withActionReplayTransaction,
   ActionScopeRequiredError,
@@ -25,15 +21,11 @@ import {
   type DatabaseHandle,
 } from "@kozane/core/database";
 import { createActionRegistryCatalog } from "../../../../core/src/actions/registry.js";
-import {
-  createServiceActionRegistryV1,
-  createServiceActionRegistryV2,
-} from "../../../../core/src/actions/service-registry.js";
 import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -157,8 +149,8 @@ async function fixture(captured = true, noNamespaces = false) {
     writer: await captureHistoryWriterState(source),
     marker: history ? await history.marker() : [],
   });
-  const registry = () => createServiceActionRegistryV5(recovery());
-  const root = (input: unknown, version = 5, schemaVersion = migrations.at(-1)!.idx) =>
+  const registry = () => createServiceActionRegistry(recovery());
+  const root = (input: unknown, version = 1, schemaVersion = migrations.at(-1)!.idx) =>
     runActionGroup({
       db,
       registry: registry(),
@@ -177,7 +169,7 @@ it("records one prune root, clears card links and preserves all other shared row
   expect(group.invocation).toEqual({
     id: group.invocation.id,
     kind: "taskspaces.prune",
-    contractVersion: 5,
+    contractVersion: 1,
     input: { args: { taskspaceId: "target" } },
   });
   expect(group.executions).toHaveLength(1);
@@ -414,35 +406,22 @@ it.each(["enter", "leave", "complete"] as const)(
     expect(await f.state()).toEqual(before);
   },
 );
-it("keeps contracts 1–4 pinned and selects version 5 from schema 39", () => {
-  const handlers = recovery();
-  const older = [
-      createServiceActionRegistryV1(handlers),
-      createServiceActionRegistryV2(handlers),
-      createServiceActionRegistryV3(handlers),
-      createServiceActionRegistryV4(handlers),
-    ],
-    current = createServiceActionRegistryV5(handlers),
-    catalog = createActionRegistryCatalog([...older, current]);
-  expect(ACTION_CONTRACT_VERSION_V5).toBe(5);
-  expect(Object.isFrozen(actionContractsV5)).toBe(true);
-  expect(actionContractsV5["taskspaces.prune"]).toBe("syncable");
-  expect("taskspaces.prune" in actionContractsV4).toBe(false);
-  for (const previous of older)
-    expect(() => previous.assertSyncable("taskspaces.prune")).toThrow("Unknown action kind");
-  for (const [kind, eligibility] of Object.entries(actionContractsV4))
-    expect(actionContractsV5[kind as keyof typeof actionContractsV5]).toBe(eligibility);
-  expect(catalog.select(4, 39)).toBe(older[3]);
-  expect(catalog.select(5, 39)).toBe(current);
-  expect(catalog.select(3, 20)).toBe(older[2]);
-  expect(() => catalog.select(5, 38)).toThrow("not supported");
+it("declares taskspaces.prune in the consolidated contract", () => {
+  const current = createServiceActionRegistry(recovery()),
+    catalog = createActionRegistryCatalog([current]);
+  expect(ACTION_CONTRACT_VERSION).toBe(1);
+  expect(Object.isFrozen(actionContracts)).toBe(true);
+  expect(actionContracts["taskspaces.prune"]).toBe("syncable");
+  expect(catalog.select(1, 39)).toBe(current);
+  for (const version of [2, 3, 4, 5, 6, 7, 8])
+    expect(() => catalog.select(version, 39)).toThrow("not supported");
 });
-it.each([20, 38, migrations.at(-1)!.idx + 1])(
-  "rejects unsupported version 5 schema %s before allocation",
+it.each([18, migrations.at(-1)!.idx + 1])(
+  "rejects unsupported contract 1 schema %s before allocation",
   async (schema) => {
     const f = await fixture(),
       before = await f.state();
-    await expect(f.root({ args: { taskspaceId: "target" } }, 5, schema)).rejects.toThrow(
+    await expect(f.root({ args: { taskspaceId: "target" } }, 1, schema)).rejects.toThrow(
       "not supported",
     );
     expect(await f.state()).toEqual(before);
@@ -487,39 +466,23 @@ it("refuses unscoped registry calls", async () => {
   ).rejects.toBeInstanceOf(ActionScopeRequiredError);
   expect(await f.state()).toEqual(before);
 });
-it("rejects version 4 roots and composition children without allocating IDs", async () => {
+it("refuses unsupported contracts before dispatch or allocation", async () => {
   const f = await fixture(),
     before = await f.state();
-  await expect(f.root({ args: { taskspaceId: "target" } }, 4)).rejects.toThrow();
-  const options = f.portable();
-  await expect(
-    composeActionsV4({
-      db: f.db,
-      id: options.id,
-      registry: createServiceActionRegistryV4(recovery()),
-      schemaVersion: migrations.at(-1)!.idx,
-      bindings: options.bindings,
-      value,
-      readers: {},
-      ...options.persistence,
-      operation: async (actions) => {
-        await actions.dispatch(
-          ["prune"],
-          "taskspaces.prune" as never,
-          { args: { taskspaceId: "target" } } as never,
-        );
-      },
-    }),
-  ).rejects.toThrow("Unknown action kind");
+  for (const version of [2, 8])
+    await expect(f.root({ args: { taskspaceId: "target" } }, version)).rejects.toMatchObject({
+      code: "action-contract-required",
+    });
   expect(await f.state()).toEqual(before);
   expect(f.allocate).not.toHaveBeenCalled();
+  expect(f.now).not.toHaveBeenCalled();
 });
 it("latches a caught later child failure and rolls back earlier pruning", async () => {
   const f = await fixture(),
     before = await f.state();
   let index = 0;
   await expect(
-    composeActionsV5({
+    composeActions({
       db: f.db,
       id: "prune-compose-root",
       registry: f.registry(),
@@ -547,10 +510,10 @@ it("latches a caught later child failure and rolls back earlier pruning", async 
   ).rejects.toThrow();
   expect(await f.state()).toEqual(before);
 });
-it("records and replays nested version 5 prune children", async () => {
+it("records and replays nested contract 1 prune children", async () => {
   const origin = await fixture();
   let index = 0;
-  const group = await composeActionsV5({
+  const group = await composeActions({
     db: origin.db,
     id: "prune-nested-root",
     registry: origin.registry(),

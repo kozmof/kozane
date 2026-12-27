@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import { sql, type SQL } from "drizzle-orm";
 import { enrollEmptyActionWorkspace } from "@kozane/core/actions";
+import { migrations } from "@kozane/core/migrations";
 import {
   createServiceContext,
   createDatabaseAdapter,
@@ -425,7 +426,9 @@ it("enrolls a previously unstamped managed destination before importing and pres
     ["destination/private"],
   ]);
   expect(await rows(f.db, sql`SELECT id FROM local_file_operation`)).toEqual([["destination-op"]]);
-  expect(await rows(f.db, sql`SELECT schema_ver FROM action_workspace_enrollment`)).toEqual([[48]]);
+  expect(await rows(f.db, sql`SELECT schema_ver FROM action_workspace_enrollment`)).toEqual([
+    [migrations.at(-1)!.idx],
+  ]);
   expect((await rootHistory(f.db)).map((row) => row[1])).toEqual(["system.compose"]);
   await expect(f.db.run(sql`UPDATE namespace SET name='Uncaptured'`)).rejects.toThrow();
 });

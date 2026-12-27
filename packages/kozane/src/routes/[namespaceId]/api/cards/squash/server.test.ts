@@ -149,7 +149,7 @@ it("records the actual HTTP split with bound identities, one clock and complete 
   expect(group.invocation).toEqual({
     id: group.invocation.id,
     kind: "cards.squash",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: { namespaceId }, body },
   });
   expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();

@@ -2,17 +2,9 @@
 import { v7 as uuidv7 } from "uuid";
 import {
   createActionBindings,
-  createServiceActionRegistryV3,
-  createServiceActionRegistryV4,
-  createServiceActionRegistryV5,
-  createServiceActionRegistryV6,
-  createServiceActionRegistryV8,
+  createServiceActionRegistry,
   type CompositionPersistence,
-  type CompositionOptionsV3,
-  type CompositionOptionsV4,
-  type CompositionOptionsV5,
-  type CompositionOptionsV6,
-  type CompositionOptionsV8,
+  type CompositionOptions,
   type CompositionReaders,
   type ActionGroupResult,
 } from "@kozane/core/actions";
@@ -22,12 +14,8 @@ import { serviceActionHost } from "../../db/service-action-host.js";
 import { completeImageUploadsInTx } from "../../db/api/image-upload.js";
 
 type CliReferenceAction = Pick<
-  CompositionOptionsV3<ServiceContext, CompositionReaders>,
+  CompositionOptions<ServiceContext, CompositionReaders>,
   "id" | "bindings" | "registry" | "value" | "schemaVersion"
->;
-type CliReferenceActionV4 = Pick<
-  CompositionOptionsV4<ServiceContext, CompositionReaders>,
-  keyof CliReferenceAction
 >;
 type CliActionBoundary = Pick<CliReferenceAction, "id">;
 const attempts = new WeakMap<
@@ -101,51 +89,10 @@ export function prepareCliReferenceAction(
   context: ServiceContext,
   completeLocal?: (tx: Tx) => Promise<void>,
 ): CliReferenceAction {
-  return prepareCliAction(context, completeLocal, () =>
-    createServiceActionRegistryV3(localRecoveryHandlers()),
-  );
-}
-
-export function prepareCliReferenceActionV4(context: ServiceContext): CliReferenceActionV4 {
-  return prepareCliAction(context, undefined, () =>
-    createServiceActionRegistryV4(localRecoveryHandlers()),
-  );
-}
-
-export function prepareCliReferenceActionV5(
-  context: ServiceContext,
-): Pick<CompositionOptionsV5<ServiceContext, CompositionReaders>, keyof CliReferenceAction> {
-  return prepareCliAction(context, undefined, () =>
-    createServiceActionRegistryV5(localRecoveryHandlers()),
-  );
-}
-
-export function prepareCliReferenceActionV6(
-  context: ServiceContext,
-  completeLocal?: (tx: Tx) => Promise<void>,
-): Pick<CompositionOptionsV6<ServiceContext, CompositionReaders>, keyof CliReferenceAction> {
-  return prepareCliAction(context, completeLocal, () =>
-    createServiceActionRegistryV6(localRecoveryHandlers()),
-  );
-}
-
-export function prepareCliReferenceActionV8(
-  context: ServiceContext,
-): Pick<CompositionOptionsV8<ServiceContext, CompositionReaders>, keyof CliReferenceAction> {
-  return prepareCliAction(context, undefined, () =>
-    createServiceActionRegistryV8(localRecoveryHandlers()),
-  );
-}
-
-function prepareCliAction<R>(
-  context: ServiceContext,
-  completeLocal: ((tx: Tx) => Promise<void>) | undefined,
-  makeRegistry: () => R,
-): Omit<CliReferenceAction, "registry"> & { readonly registry: R } {
   if (completeLocal !== undefined && typeof completeLocal !== "function")
     throw Error("Invalid local completion hook");
   const value = createServiceContext(context);
-  const registry = makeRegistry();
+  const registry = createServiceActionRegistry(localRecoveryHandlers());
   const id = uuidv7();
   const bindings = createActionBindings({
     mode: "record",

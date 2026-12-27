@@ -2,19 +2,19 @@ import { expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { migrations } from "@kozane/core/migrations";
 import {
-  composeActionsV3,
+  composeActions,
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   createActionHistoryCaptureHooks,
   runActionGroup,
   type CompositionPersistence,
   type ActionHistoryCaptureOptions,
 } from "@kozane/core/actions";
 import { createServiceContext, type DB } from "@kozane/core/database";
-import type { AssetManifest } from "@kozane/core";
+import { type AssetManifest } from "@kozane/core";
 import { defineActionRegistry } from "../../../../core/src/actions/registry.js";
 import { createActionHistoryImageCapture } from "./action-history-image-capture.js";
-import type { ActionImagePublisher } from "./captured-action-images.js";
+import { type ActionImagePublisher } from "./captured-action-images.js";
 import {
   reserveAssetManifest,
   reserveAssetManifestInTx,
@@ -55,7 +55,7 @@ async function fixture() {
   const recover = vi.fn(async () => {
     throw Error("Unexpected file recovery");
   });
-  const registry = createServiceActionRegistryV3({
+  const registry = createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -70,7 +70,7 @@ async function fixture() {
       now: () => 1700000000,
     });
   const run = async (persistence: Required<CompositionPersistence>, includeImage = true) =>
-    composeActionsV3({
+    composeActions({
       // Vitest aliases public core imports to this fixture's source types.
       db: f.db as unknown as DB,
       id: "images-root",

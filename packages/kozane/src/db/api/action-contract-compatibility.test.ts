@@ -23,8 +23,8 @@ import { createActionHistoryCaptureHooks } from "../../../../core/src/actions/hi
 import { readActionHistoryRoot } from "../../../../core/src/actions/history-reader.js";
 import { sharedRecoveryPlan } from "../../../../core/src/actions/shared-recovery.js";
 import { prepareSharedImportInput } from "../../../../core/src/actions/import-input.js";
-import type { ActionInputsV8 } from "../../../../core/src/actions/contracts-v8.js";
-import type { SharedImportCell } from "../../../../core/src/actions/import-shared.js";
+import { type ActionInputs } from "../../../../core/src/actions/contracts.js";
+import { type SharedImportCell } from "../../../../core/src/actions/import-shared.js";
 
 const schemaVersion = migrations.at(-1)!.idx;
 const versions = actionContractRegistries();
@@ -286,7 +286,7 @@ async function importInput(db: DB) {
   return prepareSharedImportInput(tables);
 }
 
-it.each(versions.filter(({ registry }) => registry.contractVersion >= 3))(
+it.each(versions)(
   "keeps distinct imported clocks by card ID through persisted version $registry.contractVersion replay",
   async ({ registry }) => {
     const f = await fixture(),
@@ -328,7 +328,7 @@ it.each(versions.filter(({ registry }) => registry.contractVersion >= 3))(
       ...selected,
       replay(kind: string, raw: unknown, execution: ActionHandlerContext<ServiceActionContext>) {
         expect(kind).toBe("system.import");
-        const owned = copy(raw) as ActionInputsV8["system.import"];
+        const owned = copy(raw) as ActionInputs["system.import"];
         const input = {
           ...owned,
           body: { tables: { ...owned.body.tables, card: [...owned.body.tables.card].reverse() } },

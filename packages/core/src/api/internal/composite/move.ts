@@ -24,8 +24,6 @@ type MoveCardsToNamespace = {
   sourceNamespaceId: string;
   targetNamespaceId: string;
   cardIds: string[];
-  /** Contract 8 keys new identities by destination and name, even for one missing name. */
-  allocationPolicy?: "by-name";
 };
 
 type RemapCardsByName = {
@@ -35,7 +33,7 @@ type RemapCardsByName = {
   targets: { id: string; name: string }[];
   create: (name: string, allocationPath: readonly string[]) => Promise<string>;
   assign: (targetId: string, cardIds: string[]) => Promise<void>;
-  allocationNamespace?: string;
+  allocationNamespace: string;
 };
 
 /**
@@ -52,29 +50,15 @@ async function remapCardsByName({
   // Group cards by the resolved target ID in one pass to avoid a second lookup.
   // Index targets once so each card needs one map lookup.
   const targetIdByName = new Map(targets.map(({ id, name }) => [name, id]));
-  const missingNames = new Set(
-    current.map(({ name }) => name).filter((name) => !targetIdByName.has(name)),
+  // Stable card order and destination/name paths preserve identities during replay.
+  const ordered = current.toSorted((left, right) =>
+    left.cardId < right.cardId ? -1 : left.cardId > right.cardId ? 1 : 0,
   );
-  // New layers append in creation order. Named bindings stabilize that order by
-  // card ID. Legacy single-name moves retain their earlier iteration order.
-  const ordered =
-    allocationNamespace !== undefined || missingNames.size > 1
-      ? current.toSorted((left, right) =>
-          left.cardId < right.cardId ? -1 : left.cardId > right.cardId ? 1 : 0,
-        )
-      : current;
   const groups = new Map<string, string[]>();
   for (const { cardId, name } of ordered) {
     let targetId = targetIdByName.get(name);
     if (targetId === undefined) {
-      // Contract 8 includes the destination even when only one name is missing.
-      // Earlier contracts retain their single-name and multiple-name paths.
-      const allocationPath =
-        allocationNamespace !== undefined
-          ? ["move", allocationNamespace, JSON.stringify(name)]
-          : missingNames.size > 1
-            ? ["move", JSON.stringify(name)]
-            : [];
+      const allocationPath = ["move", allocationNamespace, JSON.stringify(name)];
       targetId = await create(name, allocationPath);
       targetIdByName.set(name, targetId);
     }
@@ -109,11 +93,8 @@ export async function moveCardsToNamespaceInTx({
   sourceNamespaceId,
   targetNamespaceId,
   cardIds: requestedIds,
-  allocationPolicy,
 }: Omit<MoveCardsToNamespace, "db"> & { db: Tx }): Promise<MoveCardsResult> {
   return withActionService<MoveCardsResult>(tx, async () => {
-    if (allocationPolicy !== undefined && allocationPolicy !== "by-name")
-      throw new Error("Unsupported namespace move allocation policy");
     if (sourceNamespaceId === targetNamespaceId)
       throw new Error("Target namespace must differ from source");
     if (requestedIds.length === 0) return { ok: true };
@@ -137,7 +118,7 @@ export async function moveCardsToNamespaceInTx({
 
     const cardPartitions = await getCardPartitionNames({ db: tx, cardIds });
     await remapCardsByName({
-      allocationNamespace: allocationPolicy === "by-name" ? targetNamespaceId : undefined,
+      allocationNamespace: targetNamespaceId,
       current: cardPartitions.map(({ cardId, partitionName }) => ({
         cardId,
         name: partitionName,
@@ -153,7 +134,7 @@ export async function moveCardsToNamespaceInTx({
 
     const cardLayers = await getCardLayerNames({ db: tx, cardIds });
     await remapCardsByName({
-      allocationNamespace: allocationPolicy === "by-name" ? targetNamespaceId : undefined,
+      allocationNamespace: targetNamespaceId,
       current: cardLayers.map(({ cardId, layerName }) => ({ cardId, name: layerName })),
       targets: await getAllLayers({ db: tx, namespaceId: targetNamespaceId }),
       create: async (name, allocationPath) =>

@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { ValidationError } from "@kozane/core";
 import {
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   withActionReplayTransaction,
   runActionGroup,
   readActionHistoryRoot,
@@ -20,7 +20,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -51,7 +51,7 @@ function registry() {
   const recover = async () => {
     throw Error("Unexpected file recovery");
   };
-  return createServiceActionRegistryV3({
+  return createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -120,7 +120,7 @@ async function fixture(captured = true, beforeCapture?: (db: SourceDB) => Promis
       db,
       registry: registry(),
       schemaVersion: migrations.at(-1)!.idx,
-      invocation: { id: "portable-creation-root", kind: "cards.create", contractVersion: 3, input },
+      invocation: { id: "portable-creation-root", kind: "cards.create", contractVersion: 1, input },
       bindings: createActionBindings({ mode: "record", allocateId: allocate, now }),
       createContext: (actions, db) => ({ actions, db, value }),
       ...persistence("portable-creation-set"),
@@ -181,7 +181,7 @@ it("records one creation root with original input, complete reply, bound identit
   expect(group.invocation).toEqual({
     id: expect.any(String),
     kind: "cards.create",
-    contractVersion: 3,
+    contractVersion: 1,
     input,
   });
   expect(group.executions).toHaveLength(1);
@@ -341,7 +341,7 @@ it("owns all options and the local callback before execution", async () => {
   expect(group.invocation).toEqual({
     id: expect.any(String),
     kind: "cards.create",
-    contractVersion: 3,
+    contractVersion: 1,
     input,
   });
   expect(result.posX).toBe(12000);

@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import {
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   withActionReplayTransaction,
   readActionHistoryRoot,
 } from "@kozane/core/actions";
@@ -19,7 +19,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -33,7 +33,7 @@ const registry = () => {
   const recover = async () => {
     throw Error("Unexpected filesystem recovery");
   };
-  return createServiceActionRegistryV3({
+  return createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -133,7 +133,7 @@ it("publishes shared removal and the local journal together before capture compl
   expect(group.invocation).toEqual({
     id: group.invocation.id,
     kind: "taskspaces.remove",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: { namespaceId: "n", taskspaceId: "target" } },
   });
   expect(group.executions).toHaveLength(1);

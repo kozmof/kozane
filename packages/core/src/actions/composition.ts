@@ -1,8 +1,8 @@
-import type { DB, Tx } from "../database.js";
+import { type DB, type Tx } from "../database.js";
 import { ValidationError } from "../errors.js";
 import { prepareInput } from "../services/prepare-input.js";
 import { createActionBindings, type ActionBindingMap, type ActionBindings } from "./bindings.js";
-import { type ActionInputsV1, type SyncableActionKindV1 } from "./contracts.js";
+import { type ActionInputs, type SyncableActionKind } from "./contracts.js";
 import {
   freezeActionInput,
   runActionGroup,
@@ -11,13 +11,13 @@ import {
   type ActionExecutionRecord,
   type ActionInvocation,
 } from "./execution.js";
-import { prepareActionInputV1 } from "./invocation.js";
+import { prepareActionInput } from "./invocation.js";
 import {
-  createActionRegistryV1,
-  type ActionHandlersV1,
+  createActionRegistry,
+  type ActionHandlers,
   type defineActionRegistry,
 } from "./registry.js";
-import type { ActionReplaySession } from "./replay.js";
+import { type ActionReplaySession } from "./replay.js";
 import { withActionServiceFrame } from "./service-frame.js";
 
 export type CompositionReadHandle = Pick<Tx, "select" | "selectDistinct" | "query">;
@@ -39,8 +39,8 @@ export type CompositionReaders = Record<
 >;
 export interface CompositionAccess<
   R extends CompositionReaders,
-  Inputs extends object = ActionInputsV1,
-  Kind extends keyof Inputs & string = Extract<SyncableActionKindV1, keyof Inputs & string>,
+  Inputs extends object = ActionInputs,
+  Kind extends keyof Inputs & string = Extract<SyncableActionKind, keyof Inputs & string>,
 > {
   read<K extends keyof R & string>(
     kind: K,
@@ -56,13 +56,13 @@ export interface CompositionContext<C> {
 }
 
 /** Install the registered list interpreter once for the whole contract version. */
-export function createCompositionRegistryV1<C>(
+export function createCompositionRegistry<C>(
   schemaVersions: readonly number[],
-  handlers: Omit<ActionHandlersV1<CompositionContext<C>>, "system.compose">,
+  handlers: Omit<ActionHandlers<CompositionContext<C>>, "system.compose">,
 ) {
   if (Object.hasOwn(handlers, "system.compose"))
     throw new TypeError("Composition owns the system.compose handler");
-  return createActionRegistryV1<CompositionContext<C>>(schemaVersions, {
+  return createActionRegistry<CompositionContext<C>>(schemaVersions, {
     ...handlers,
     "system.compose": {
       replay: async (input, execution) => {
@@ -76,7 +76,7 @@ export function createCompositionRegistryV1<C>(
     },
   });
 }
-type Registry<C, Inputs extends object = ActionInputsV1> = ReturnType<
+type Registry<C, Inputs extends object = ActionInputs> = ReturnType<
   typeof defineActionRegistry<Inputs, CompositionContext<C>>
 >;
 export interface CompositionPersistence {
@@ -93,8 +93,8 @@ type RecordedChild = {
 export type CompositionOptions<
   C,
   R extends CompositionReaders,
-  Inputs extends object = ActionInputsV1,
-  Kind extends keyof Inputs & string = Extract<SyncableActionKindV1, keyof Inputs & string>,
+  Inputs extends object = ActionInputs,
+  Kind extends keyof Inputs & string = Extract<SyncableActionKind, keyof Inputs & string>,
 > = CompositionPersistence & {
   readonly db: DB;
   readonly id: string;
@@ -152,10 +152,8 @@ function finalizedGroup(
 export function composeActions<C, R extends CompositionReaders>(
   options: CompositionOptions<C, R>,
 ): Promise<ActionGroupResult> {
-  return composeActionsForContract<C, R, ActionInputsV1, SyncableActionKindV1>(
-    options,
-    1,
-    (input) => prepareActionInputV1("system.compose", input),
+  return composeActionsForContract<C, R, ActionInputs, SyncableActionKind>(options, 1, (input) =>
+    prepareActionInput("system.compose", input),
   );
 }
 
@@ -300,7 +298,7 @@ export async function composeActionsForContract<
 }
 
 /** Interpret the frozen list with no callback or recording-time read helper execution. */
-export async function replayComposition<C, Inputs extends object = ActionInputsV1>(
+export async function replayComposition<C, Inputs extends object = ActionInputs>(
   options: CompositionPersistence &
     (
       | { readonly db: DB; readonly session?: never }

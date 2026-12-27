@@ -38,27 +38,24 @@ import {
 } from "@kozane/core/migrations";
 import { DatabaseSync } from "node:sqlite";
 assert.equal(ValidationError, services.ValidationError);
-assert.equal(actions.ACTION_CONTRACT_VERSION_V3, 3);
-assert.equal(actions.actionContractsV3["system.import"], "syncable");
-assert.equal(actions.ACTION_CONTRACT_VERSION_V4, 4);
-assert.equal(actions.actionContractsV4["cards.createBatch"], "syncable");
-assert.equal("cards.createBatch" in actions.actionContractsV3, false);
-assert.equal(typeof actions.createServiceActionRegistryV4, "function");
-assert.equal(typeof actions.composeActionsV4, "function");
-assert.equal(actions.ACTION_CONTRACT_VERSION_V5, 5);
-assert.equal(actions.actionContractsV5["taskspaces.prune"], "syncable");
-assert.equal("taskspaces.prune" in actions.actionContractsV4, false);
-assert.equal(typeof actions.createServiceActionRegistryV5, "function");
-assert.equal(typeof actions.composeActionsV5, "function");
-assert.equal(Object.hasOwn(services.taskspaces, "pruneInTx"), false);
-assert.equal(typeof services.taskspaces.prune, "function");
-assert.equal(actions.ACTION_CONTRACT_VERSION_V6, 6);
-assert.equal(actions.actionContractsV6["taskspaces.reattach"], "syncable");
-assert.equal("taskspaces.reattach" in actions.actionContractsV5, false);
-assert.equal(typeof actions.createServiceActionRegistryV6, "function");
-assert.equal(typeof actions.composeActionsV6, "function");
-assert.equal(Object.hasOwn(services.taskspaces, "reattachInTx"), false);
-assert.equal(typeof services.taskspaces.reattach, "function");
+assert.equal(actions.ACTION_CONTRACT_VERSION, 1);
+for (const kind of [
+  "system.import",
+  "cards.createBatch",
+  "taskspaces.prune",
+  "taskspaces.reattach",
+  "taskspaces.createExact",
+])
+  assert.equal(actions.actionContracts[kind], "syncable");
+assert.equal(typeof actions.createServiceActionRegistry, "function");
+assert.equal(typeof actions.composeActions, "function");
+for (let version = 1; version <= 8; version++)
+  for (const prefix of ["createServiceActionRegistryV", "composeActionsV", "actionContractsV"])
+    assert.equal(Object.hasOwn(actions, prefix + version), false);
+for (const name of ["prune", "reattach"]) {
+  assert.equal(Object.hasOwn(services.taskspaces, name + "InTx"), false);
+  assert.equal(typeof services.taskspaces[name], "function");
+}
 assert.equal("runActionGroupAtBoundary" in actions, false);
 assert.equal("bindActionAllocations" in actions, false);
 assert.equal(recovery.LocalRecoveryError, core.LocalRecoveryError);

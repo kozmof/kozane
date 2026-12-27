@@ -226,7 +226,7 @@ pins and files for inspection and retry. Explicit CLI recording hooks continue
 to own publication when supplied.
 
 The [managed CLI tests](../packages/kozane/src/cli/enrolled-actions.e2e.test.ts)
-cover contract versions 3, 4, 5, 6 and 8, finalized compositions, image deletion,
+cover the consolidated contract, finalized compositions, image deletion,
 upload handoff, local observations, repair retries and fresh CLI processes.
 
 ## Capture JSON imports
@@ -261,14 +261,14 @@ workspace replacement and rollback after repair, publication and commit failures
 ## Capture taskspace directory claims
 
 Managed enrolled workspaces record shared taskspace creation before claiming a
-directory. Scope-free and exact-name claims use version 7 `taskspaces.createExact`.
-Claims with a validated name and scope use version 3 `taskspaces.create`. Both
+directory. Scope-free and exact-name claims use version 1 `taskspaces.createExact`.
+Claims with a validated name and scope use version 1 `taskspaces.create`. Both
 commit the shared identity, complete history, retained image protection and pending
 local claim intent together before touching the directory.
 
 Directory confirmation updates only the receiving device's attachment and journal.
 It does not add a shared action. If claiming fails, compensation records a separate
-version 3 `taskspaces.remove` root after checking that the shared identity and local
+version 1 `taskspaces.remove` root after checking that the shared identity and local
 intent still match. Existing files and the failed pending intent remain available
 for inspection. Later shared edits prevent compensation from removing that identity.
 

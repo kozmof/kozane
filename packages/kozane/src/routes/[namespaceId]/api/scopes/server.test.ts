@@ -83,7 +83,7 @@ it("records global HTTP creation even without a namespace", async () => {
   expect(group.invocation).toEqual({
     id: group.invocation.id,
     kind: "scopes.create",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: { namespaceId: "" }, body },
   });
   expect(Object.values(group.generated)).toEqual([{ type: "entity-id", value: reply.id }]);

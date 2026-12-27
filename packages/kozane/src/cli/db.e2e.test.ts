@@ -12,6 +12,7 @@ import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
+import { migrations } from "@kozane/core/migrations";
 
 const cliEntry = resolve("packages/kozane/src/cli/index.ts");
 const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
@@ -64,7 +65,7 @@ describe("database CLI flow", () => {
     try {
       expect(
         initialized.prepare("SELECT schema_ver FROM action_workspace_enrollment").get(),
-      ).toEqual(expect.objectContaining({ schema_ver: 48 }));
+      ).toEqual(expect.objectContaining({ schema_ver: migrations.at(-1)!.idx }));
       expect(initialized.prepare("SELECT state FROM action_workspace_transition").all()).toEqual([
         expect.objectContaining({ state: "completed" }),
       ]);

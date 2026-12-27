@@ -1934,7 +1934,7 @@ it("refuses unenrolled CLI namespace moves before card or destination reads", as
   expect(await state(f.db)).toEqual(before);
 });
 
-it("captures version 4 batch creation and version 8 namespace moves through the same host", async () => {
+it("captures batch creation and namespace moves through the same contract and host", async () => {
   const f = await fixture();
   await seedNamespaceWithActions({ db: f.db, name: "main" });
   const batch = await createCardBatchWithActions({ db: f.db, context, contents: ["One", "Two"] });
@@ -1950,16 +1950,16 @@ it("captures version 4 batch creation and version 8 namespace moves through the 
     cards: batch.ids,
     target: target.id,
   });
-  expect(batch.group.invocation.contractVersion).toBe(4);
-  expect(moved.group.invocation.contractVersion).toBe(8);
+  expect(batch.group.invocation.contractVersion).toBe(1);
+  expect(moved.group.invocation.contractVersion).toBe(1);
   expect(
     await rows(
       f.db,
       sql`SELECT a.kind,a.contract_ver FROM action a WHERE a.root_id=${moved.group.invocation.id} ORDER BY seq`,
     ),
   ).toEqual([
-    ["system.compose", 8],
-    ["cards.move", 8],
+    ["system.compose", 1],
+    ["cards.move", 1],
   ]);
   expect(
     await rows(
@@ -2143,7 +2143,7 @@ it("rolls back a CLI completion failure with pending uploads and retries once wi
   ).toEqual([`.kozane/assets/images/${image.filename}`]);
 });
 
-it("retains unrelated local metadata while capturing version 6 reattachment and version 5 pruning", async () => {
+it("retains unrelated local metadata while capturing reattachment and pruning", async () => {
   const f = await fixture();
   const seeded = await seedNamespaceWithActions({ db: f.db, name: "main" });
   await f.db.run(
@@ -2183,8 +2183,8 @@ it("retains unrelated local metadata while capturing version 6 reattachment and 
   );
   const pruned = await pruneTaskspaceWithActions({ db: f.db, context, taskspaceId: "attached" });
   const repeated = await pruneTaskspaceWithActions({ db: f.db, context, taskspaceId: "attached" });
-  expect(attached.invocation.contractVersion).toBe(6);
-  expect(pruned.invocation.contractVersion).toBe(5);
+  expect(attached.invocation.contractVersion).toBe(1);
+  expect(pruned.invocation.contractVersion).toBe(1);
   for (const group of [pruned, repeated]) {
     expect(group.invocation.input).toEqual({ args: { taskspaceId: "attached" } });
     expect(group.executions).toHaveLength(1);

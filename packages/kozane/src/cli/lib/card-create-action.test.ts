@@ -5,7 +5,7 @@ import {
   createActionBindings,
   runActionGroup,
   withActionReplayTransaction,
-  composeActionsV3,
+  composeActions,
   readActionHistoryRoot,
 } from "@kozane/core/actions";
 import {
@@ -21,7 +21,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -191,7 +191,7 @@ async function fixture(
     ).map((row) => Array.from({ length: 12 }, (_, index) => row[index]));
   const registry = () => prepareCliReferenceAction(value).registry;
   const portableCreate = (bindings: ReturnType<typeof createActionBindings>) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...prepareCliReferenceAction(value),
       bindings,
@@ -263,7 +263,7 @@ it.each([false, true])(
     expect(result.scopeId).toBe(selected ? scope : undefined);
     expect(result.group.invocation).toMatchObject({
       kind: "system.compose",
-      contractVersion: 3,
+      contractVersion: 1,
       input: {
         body: {
           children: [
@@ -435,13 +435,13 @@ it("replays full creation targets, identity and clock after defaults, names and 
   await f.invoke("default", {
     id: "default-root",
     kind: "namespaces.setDefault",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: { namespaceId: other } },
   });
   await f.invoke("rename", {
     id: "rename-root",
     kind: "layers.rename",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: { namespaceId: namespace, layerId: layer }, body: { name: "Changed" } },
   });
   await f.invoke(
@@ -449,7 +449,7 @@ it("replays full creation targets, identity and clock after defaults, names and 
     {
       id: "namespace-root",
       kind: "namespaces.create",
-      contractVersion: 3,
+      contractVersion: 1,
       input: { args: {}, body: { name: "Collision" } },
     },
     [collisionNamespace, "collision-p", "collision-l"],
@@ -459,7 +459,7 @@ it("replays full creation targets, identity and clock after defaults, names and 
     {
       id: "partition-root",
       kind: "partitions.create",
-      contractVersion: 3,
+      contractVersion: 1,
       input: { args: { namespaceId: namespace }, body: { name: "Collision" } },
     },
     [collisionPartition],
@@ -469,7 +469,7 @@ it("replays full creation targets, identity and clock after defaults, names and 
     {
       id: "layer-root",
       kind: "layers.create",
-      contractVersion: 3,
+      contractVersion: 1,
       input: { args: { namespaceId: namespace }, body: { name: "Review" } },
     },
     [collisionLayer],
@@ -479,7 +479,7 @@ it("replays full creation targets, identity and clock after defaults, names and 
     {
       id: "scope-root",
       kind: "scopes.create",
-      contractVersion: 3,
+      contractVersion: 1,
       input: { args: { namespaceId: "" }, body: { name: "Collision" } },
     },
     [collisionScope],

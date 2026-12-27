@@ -90,7 +90,6 @@ export function moveInTx(
   _context: ServiceContext,
   namespaceId: string,
   body: Record<string, unknown>,
-  allocationPolicy?: "by-name",
 ) {
   return withActionService(db, async () => {
     body = prepareInput(body);
@@ -103,7 +102,6 @@ export function moveInTx(
       sourceNamespaceId: namespaceId,
       targetNamespaceId,
       cardIds,
-      allocationPolicy,
     });
     if (!result.ok) rejectBatch(result.reason);
     return { ok: true as const };

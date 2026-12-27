@@ -1,4 +1,5 @@
 import type * as Input from "../services/inputs.js";
+import { type SharedImportTables } from "./import-shared.js";
 
 /** Version the invocation and binding contract independently from the SQLite schema. */
 export const ACTION_CONTRACT_VERSION = 1;
@@ -8,10 +9,12 @@ type Envelope<A, B = never> = [B] extends [never] ? { args: A } : { args: A; bod
 type EmptyArgs = Record<string, never>;
 
 /** Original caller arguments, including route IDs, before domain normalization. */
-export interface ActionInputsV1 {
-  "system.compose": Envelope<EmptyArgs, { children: readonly CompositionChildV1[] }>;
+export interface ActionInputs {
+  "system.compose": Envelope<EmptyArgs, { children: readonly CompositionChild[] }>;
   "system.repair": Envelope<EmptyArgs, { target: "inventories" }>;
+  "system.import": Envelope<EmptyArgs, { tables: SharedImportTables }>;
   "cards.create": Envelope<NamespaceArgs, Input.CardCreateInput>;
+  "cards.createBatch": Envelope<NamespaceArgs, Input.CardBatchCreateInput>;
   "cards.update": Envelope<TargetArgs<"cardId">, Input.CardUpdateInput>;
   "cards.updatePositions": Envelope<NamespaceArgs, Input.CardUpdatePositionsInput>;
   "cards.remove": Envelope<NamespaceArgs, Input.CardRemoveInput>;
@@ -51,6 +54,12 @@ export interface ActionInputsV1 {
   "namespaces.rename": Envelope<NamespaceArgs, Input.NamedInput>;
   "namespaces.remove": Envelope<NamespaceArgs>;
   "namespaces.setDefault": Envelope<NamespaceArgs>;
+  "taskspaces.create": Envelope<NamespaceArgs, { name: string; scopeId: string }>;
+  "taskspaces.createExact": Envelope<NamespaceArgs, Input.TaskspaceExactCreateInput>;
+  "taskspaces.rename": Envelope<TargetArgs<"taskspaceId">, Input.NamedInput>;
+  "taskspaces.remove": Envelope<TargetArgs<"taskspaceId">>;
+  "taskspaces.prune": Envelope<{ taskspaceId: string }>;
+  "taskspaces.reattach": Envelope<{ taskspaceId: string }, Input.TaskspaceReattachInput>;
   "taskspaces.createFile": Envelope<TargetArgs<"taskspaceId">, { path: string }>;
   "taskspaces.saveFile": Envelope<
     TargetArgs<"taskspaceId">,
@@ -64,13 +73,15 @@ export interface ActionInputsV1 {
   "taskspaces.renameEntry": Envelope<TargetArgs<"taskspaceId">, { path: string; name: string }>;
   "taskspaces.removeEntry": Envelope<TargetArgs<"taskspaceId"> & { path: string }>;
 }
-export type ActionKindV1 = keyof ActionInputsV1;
+export type ActionKind = keyof ActionInputs;
 
 /** Contract declarations only. Activation still requires registered handlers and proven capture. */
-export const actionContractsV1 = Object.freeze({
+export const actionContracts = Object.freeze({
   "system.compose": "syncable",
   "system.repair": "syncable",
+  "system.import": "syncable",
   "cards.create": "syncable",
+  "cards.createBatch": "syncable",
   "cards.update": "syncable",
   "cards.updatePositions": "syncable",
   "cards.remove": "syncable",
@@ -110,23 +121,29 @@ export const actionContractsV1 = Object.freeze({
   "namespaces.rename": "syncable",
   "namespaces.remove": "syncable",
   "namespaces.setDefault": "syncable",
+  "taskspaces.create": "syncable",
+  "taskspaces.createExact": "syncable",
+  "taskspaces.rename": "syncable",
+  "taskspaces.remove": "syncable",
+  "taskspaces.prune": "syncable",
+  "taskspaces.reattach": "syncable",
   "taskspaces.createFile": "local-only",
   "taskspaces.saveFile": "local-only",
   "taskspaces.createDirectory": "local-only",
   "taskspaces.renameEntry": "local-only",
   "taskspaces.removeEntry": "local-only",
-} as const satisfies Record<ActionKindV1, "syncable" | "local-only">);
+} as const satisfies Record<ActionKind, "syncable" | "local-only">);
 
-export type SyncableActionKindV1 = {
-  [K in ActionKindV1]: (typeof actionContractsV1)[K] extends "syncable" ? K : never;
-}[ActionKindV1];
+export type SyncableActionKind = {
+  [K in ActionKind]: (typeof actionContracts)[K] extends "syncable" ? K : never;
+}[ActionKind];
 
 /** Direct child invocations only. Named handlers own their descendants. */
-export type CompositionChildV1 = {
-  [K in SyncableActionKindV1]: {
+export type CompositionChild = {
+  [K in SyncableActionKind]: {
     readonly id: string;
     readonly path: readonly string[];
     readonly kind: K;
-    readonly input: ActionInputsV1[K];
+    readonly input: ActionInputs[K];
   };
-}[SyncableActionKindV1];
+}[SyncableActionKind];

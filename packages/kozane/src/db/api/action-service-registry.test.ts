@@ -2,7 +2,7 @@ import { migrations } from "../../../../core/src/generated/migrations.js";
 import { expect, it, vi } from "vitest";
 import { getTableName, sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
-import type { DB, Tx } from "../../../../core/src/database.js";
+import { type DB, type Tx } from "../../../../core/src/database.js";
 import * as tables from "../../../../core/src/schema.js";
 import {
   createServiceContext,
@@ -13,10 +13,10 @@ import {
   type ActionBindingMap,
 } from "../../../../core/src/actions/bindings.js";
 import {
-  actionContractsV1,
-  type ActionInputsV1,
-  type ActionKindV1,
-  type SyncableActionKindV1,
+  actionContracts,
+  type ActionInputs,
+  type ActionKind,
+  type SyncableActionKind,
 } from "../../../../core/src/actions/contracts.js";
 import {
   composeActions,
@@ -31,8 +31,8 @@ import {
 import { ActionScopeRequiredError } from "../../../../core/src/actions/allocations.js";
 import { withActionReplayTransaction } from "../../../../core/src/actions/replay.js";
 import {
-  createServiceActionRegistryV1,
-  type LocalRecoveryHandlersV1,
+  createServiceActionRegistry,
+  type LocalRecoveryHandlers,
   type ServiceActionContext,
 } from "../../../../core/src/actions/service-registry.js";
 
@@ -76,7 +76,7 @@ function recoveryHandlers() {
     "taskspaces.createDirectory": { recover },
     "taskspaces.renameEntry": { recover },
     "taskspaces.removeEntry": { recover },
-  } satisfies LocalRecoveryHandlersV1;
+  } satisfies LocalRecoveryHandlers;
   return { handlers, recover };
 }
 async function fixture() {
@@ -147,9 +147,17 @@ async function fixture() {
     { glueId: "g", cardId: "c1" },
     { glueId: "g", cardId: "c2" },
   ]);
+  await db.insert(tables.taskspaceTable).values({
+    id: "t",
+    namespaceId: "n",
+    scopeId: "s",
+    name: "Existing",
+    createdAt: stamp,
+    updatedAt: stamp,
+  });
   await db.run(sql`CREATE TABLE service_history(input TEXT,generated TEXT,executions TEXT)`);
   const recovery = recoveryHandlers();
-  const registry = createServiceActionRegistryV1(recovery.handlers);
+  const registry = createServiceActionRegistry(recovery.handlers);
   let next = 0;
   const allocate = vi.fn(() => `bound-${++next}`);
   const now = vi.fn(() => 1700000000);
@@ -209,9 +217,43 @@ async function snapshot(db: DB | Tx) {
   }
   return result;
 }
-type ServiceKind = Exclude<SyncableActionKindV1, "system.compose">;
+type ServiceKind = Exclude<SyncableActionKind, "system.compose">;
 const namespace = { namespaceId: "n" };
 const requests = {
+  "system.import": {
+    args: {},
+    body: {
+      tables: Object.fromEntries(
+        [
+          "namespace",
+          "scope",
+          "scope_area",
+          "partition",
+          "layer",
+          "warp",
+          "inventory",
+          "taskspace",
+          "card",
+          "glue",
+          "glue_rel",
+          "scope_rel",
+        ].map((name) => [name, []]),
+      ),
+    },
+  },
+  "cards.createBatch": {
+    args: namespace,
+    body: { partitionId: "p", layerId: "l", contents: ["Batch"] },
+  },
+  "taskspaces.create": { args: namespace, body: { name: "Created", scopeId: "s" } },
+  "taskspaces.createExact": { args: namespace, body: { name: " Exact ", scopeId: null } },
+  "taskspaces.rename": { args: { ...namespace, taskspaceId: "t" }, body: { name: "Renamed" } },
+  "taskspaces.remove": { args: { ...namespace, taskspaceId: "t" } },
+  "taskspaces.prune": { args: { taskspaceId: "t" } },
+  "taskspaces.reattach": {
+    args: { taskspaceId: "reattached" },
+    body: { namespaceId: null, name: "Exact" },
+  },
   "system.repair": { args: {}, body: { target: "inventories" } },
   "cards.create": {
     args: namespace,
@@ -268,11 +310,11 @@ const requests = {
   "namespaces.rename": { args: namespace, body: { name: "Renamed" } },
   "namespaces.remove": { args: namespace },
   "namespaces.setDefault": { args: { namespaceId: "other" } },
-} satisfies { [K in ServiceKind]: ActionInputsV1[K] };
+} satisfies { [K in ServiceKind]: ActionInputs[K] };
 
 it("covers every syncable version 1 kind with real service handlers or system.compose", () => {
-  const expected = Object.keys(actionContractsV1)
-    .filter((kind) => actionContractsV1[kind as ActionKindV1] === "syncable")
+  const expected = Object.keys(actionContracts)
+    .filter((kind) => actionContracts[kind as ActionKind] === "syncable")
     .sort();
   expect([...Object.keys(requests), "system.compose"].sort()).toEqual(expected);
 });
@@ -466,7 +508,7 @@ const localRequests = {
     body: { path: "file.md", name: "renamed.md" },
   },
   "taskspaces.removeEntry": { args: { ...namespace, taskspaceId: "t", path: "file.md" } },
-} satisfies { [K in Exclude<ActionKindV1, SyncableActionKindV1>]: ActionInputsV1[K] };
+} satisfies { [K in Exclude<ActionKind, SyncableActionKind>]: ActionInputs[K] };
 it.each(Object.entries(localRequests))(
   "refuses %s during recording and replay without invoking host recovery",
   async (kind, input) => {
@@ -481,27 +523,27 @@ it.each(Object.entries(localRequests))(
 );
 
 it("refuses missing, incorrectly classified and replacement local recovery registrations", () => {
-  const incomplete: Partial<LocalRecoveryHandlersV1> = recoveryHandlers().handlers;
+  const incomplete: Partial<LocalRecoveryHandlers> = recoveryHandlers().handlers;
   Reflect.deleteProperty(incomplete, "taskspaces.saveFile");
-  expect(() => createServiceActionRegistryV1(incomplete as LocalRecoveryHandlersV1)).toThrow(
+  expect(() => createServiceActionRegistry(incomplete as LocalRecoveryHandlers)).toThrow(
     "Missing action handler: taskspaces.saveFile",
   );
   const handlers = recoveryHandlers().handlers;
   expect(() =>
-    createServiceActionRegistryV1({
+    createServiceActionRegistry({
       ...handlers,
       "cards.create": { recover: vi.fn() },
-    } as LocalRecoveryHandlersV1),
+    } as LocalRecoveryHandlers),
   ).toThrow("Unexpected local recovery handler: cards.create");
   const extra = { ...handlers, unexpected: { recover: vi.fn() } };
-  expect(() => createServiceActionRegistryV1(extra)).toThrow(
+  expect(() => createServiceActionRegistry(extra)).toThrow(
     "Unexpected local recovery handler: unexpected",
   );
   const wrong = {
     ...handlers,
     "taskspaces.saveFile": { replay: vi.fn() },
-  } as unknown as LocalRecoveryHandlersV1;
-  expect(() => createServiceActionRegistryV1(wrong)).toThrow(
+  } as unknown as LocalRecoveryHandlers;
+  expect(() => createServiceActionRegistry(wrong)).toThrow(
     "Missing action handler: taskspaces.saveFile",
   );
 });

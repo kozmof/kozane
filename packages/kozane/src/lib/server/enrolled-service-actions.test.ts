@@ -430,7 +430,7 @@ it.each([false, true])(
     );
     expect([kind, version, JSON.parse(String(input))]).toEqual([
       scoped ? "taskspaces.create" : "taskspaces.createExact",
-      scoped ? 3 : 7,
+      1,
       {
         args: { namespaceId: ns.id },
         body: { name: "Exact label", scopeId: scopeId ?? null },
@@ -471,8 +471,8 @@ it("captures exact creation and compensation while retaining failed directory ev
       sql`SELECT kind,contract_ver FROM action WHERE kind LIKE 'taskspaces.%' ORDER BY seq`,
     ),
   ).toEqual([
-    ["taskspaces.createExact", 7],
-    ["taskspaces.remove", 3],
+    ["taskspaces.createExact", 1],
+    ["taskspaces.remove", 1],
   ]);
   expect(await rows(f.db, sql`SELECT 1 FROM taskspace`)).toEqual([]);
   expect(await rows(f.db, sql`SELECT 1 FROM taskspace_local`)).toEqual([]);
@@ -678,9 +678,9 @@ it("separates enrolled file and layout work from captured label and removal root
       sql`SELECT kind,contract_ver FROM action WHERE kind LIKE 'taskspaces.%' ORDER BY seq`,
     ),
   ).toEqual([
-    ["taskspaces.createExact", 7],
-    ["taskspaces.rename", 3],
-    ["taskspaces.remove", 3],
+    ["taskspaces.createExact", 1],
+    ["taskspaces.rename", 1],
+    ["taskspaces.remove", 1],
   ]);
   expect(await rows(f.db, sql`SELECT kind,state FROM local_file_operation ORDER BY rowid`)).toEqual(
     [
@@ -900,8 +900,8 @@ it("captures card placement and namespace moves through the native host", async 
     sql`SELECT id,kind,contract_ver FROM action WHERE kind IN ('cards.updatePositions','cards.setLayer','cards.setPartition','cards.setStacking','cards.move') ORDER BY seq`,
   );
   expect(roots.map((row) => row.slice(1))).toEqual([
-    ...operations.map((operation) => [operation.kind, 3]),
-    ["cards.move", 8],
+    ...operations.map((operation) => [operation.kind, 1]),
+    ["cards.move", 1],
   ]);
   for (const [index, [id]] of roots.entries()) {
     const history = await readActionHistoryRoot(f.db, String(id));
@@ -1084,14 +1084,14 @@ it("captures global scopes, membership and area services through the native host
       sql`SELECT kind,contract_ver FROM action WHERE kind LIKE 'scopes.%' ORDER BY seq`,
     ),
   ).toEqual([
-    ["scopes.create", 3],
-    ["scopes.rename", 3],
-    ["scopes.addMembers", 3],
-    ["scopes.removeMembers", 3],
-    ["scopes.createArea", 3],
-    ["scopes.updateArea", 3],
-    ["scopes.removeArea", 3],
-    ["scopes.remove", 3],
+    ["scopes.create", 1],
+    ["scopes.rename", 1],
+    ["scopes.addMembers", 1],
+    ["scopes.removeMembers", 1],
+    ["scopes.createArea", 1],
+    ["scopes.updateArea", 1],
+    ["scopes.removeArea", 1],
+    ["scopes.remove", 1],
   ]);
   expect(
     await rows(
@@ -1159,10 +1159,10 @@ it("captures glue replacement, orphan cleanup and no-effect removal through the 
       sql`SELECT kind,contract_ver FROM action WHERE kind LIKE 'glues.%' ORDER BY seq`,
     ),
   ).toEqual([
-    ["glues.create", 3],
-    ["glues.create", 3],
-    ["glues.remove", 3],
-    ["glues.remove", 3],
+    ["glues.create", 1],
+    ["glues.create", 1],
+    ["glues.remove", 1],
+    ["glues.remove", 1],
   ]);
   expect(
     await rows(
@@ -1254,11 +1254,11 @@ it("captures inventory services and card storage through the native host", async
       sql`SELECT kind,contract_ver FROM action WHERE kind LIKE 'inventories.%' ORDER BY seq`,
     ),
   ).toEqual([
-    ["inventories.create", 3],
-    ["inventories.update", 3],
-    ["inventories.stow", 3],
-    ["inventories.take", 3],
-    ["inventories.remove", 3],
+    ["inventories.create", 1],
+    ["inventories.update", 1],
+    ["inventories.stow", 1],
+    ["inventories.take", 1],
+    ["inventories.remove", 1],
   ]);
   expect(
     await rows(
@@ -1291,10 +1291,10 @@ it("captures warp services with original coordinates and configured limits throu
   expect(await removeWarp(f.db, limits, ns.id, created.id)).toEqual({ ok: true });
   expect(await rows(f.db, sql`SELECT id FROM warp`)).toEqual([]);
   expect(await rows(f.db, sql`SELECT kind,contract_ver FROM action ORDER BY seq`)).toEqual([
-    ["namespaces.create", 3],
-    ["warps.create", 3],
-    ["warps.update", 3],
-    ["warps.remove", 3],
+    ["namespaces.create", 1],
+    ["warps.create", 1],
+    ["warps.update", 1],
+    ["warps.remove", 1],
   ]);
   expect(
     await rows(
@@ -1335,11 +1335,11 @@ it("captures partition services and card reassignment through the native host", 
     [defaultPartitionId],
   ]);
   expect(await rows(f.db, sql`SELECT kind,contract_ver FROM action ORDER BY seq`)).toEqual([
-    ["namespaces.create", 3],
-    ["partitions.create", 3],
-    ["partitions.rename", 3],
-    ["cards.create", 3],
-    ["partitions.remove", 3],
+    ["namespaces.create", 1],
+    ["partitions.create", 1],
+    ["partitions.rename", 1],
+    ["cards.create", 1],
+    ["partitions.remove", 1],
   ]);
   const [[rootId]] = await rows(f.db, sql`SELECT id FROM action WHERE kind='partitions.remove'`);
   const history = await readActionHistoryRoot(f.db, String(rootId));

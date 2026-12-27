@@ -2,11 +2,11 @@
 import { asc, eq } from "drizzle-orm";
 import { ValidationError } from "@kozane/core";
 import {
-  composeActionsV3,
+  composeActions,
   defineCompositionReader,
   type ActionGroupResult,
 } from "@kozane/core/actions";
-import type { DB, ServiceContext } from "../../db/database.js";
+import { type DB, type ServiceContext } from "../../db/database.js";
 import { cardTable, partitionTable, layerTable } from "../../db/schema.js";
 import { ownCardReferences } from "./card-reference-input.js";
 import { resolveLayerRef } from "./layer-ref.js";
@@ -105,7 +105,7 @@ export async function assignCardsWithActions(options: {
     );
   }
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...persistence,

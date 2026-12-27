@@ -55,19 +55,17 @@ the caller's descriptor. Missing copied functions are refused before the root
 starts, so neither the callback nor child writes run. Replay continues to use
 the recorded children without invoking recording-time readers.
 
-For shared taskspace lifecycle children, use `composeActionsV2` from
-`actions/composition-v2.ts` with `createServiceActionRegistryV2`. This pair uses
-contract 2 and supports schemas 20–40. Creation, label changes and removal affect
-shared rows only. The five taskspace file methods remain excluded. Version 1
-continues to exclude all taskspace lifecycle and file methods. Each wrapper
-refuses the other contract's registry before running its callback.
+For shared taskspace lifecycle children, use `composeActions` from
+`actions/composition.ts` with `createServiceActionRegistry`. This pair uses
+contract 1. Creation, label changes and removal affect shared rows only.
+The five taskspace file methods remain excluded from syncable dispatch. The
+composition boundary refuses an unsupported registry contract before running its callback.
 The registry is retained once and checked inside the shared recording boundary.
 A changing caller getter cannot substitute a different registry after that check.
-See the [version 2 services](action-execution-scopes.md#replay-shared-taskspace-actions-with-version-2).
+See the [version 1 services](action-execution-scopes.md#replay-shared-taskspace-actions).
 
-Use `composeActionsV3` with `createServiceActionRegistryV3` to include
-`system.import` children. Contract 3 inherits version 2 database intents and adds
-the complete shared import envelope. Imports, edits, shared taskspace lifecycle
+Use `composeActions` with `createServiceActionRegistry` to include
+`system.import` children. Contract 1 includes the complete shared import envelope. Imports, edits, shared taskspace lifecycle
 operations and explicit repair share the same action transaction. Nested
 serialized compositions use the same contract. See
 [shared imports](action-execution-scopes.md#import-shared-rows-inside-an-action).
@@ -149,14 +147,15 @@ no recording argument and has no uncaptured execution fallback.
 
 The host supplies capture entry, leave and completion hooks. Each root uses a
 fresh UUIDv7 ID. The handler supplies entity IDs and clocks through fresh
-bindings. Shared resource actions select contract 3, exact taskspace creation
-selects contract 7 and card namespace moves select contract 8. Trusted
+bindings. Shared resource actions, exact taskspace creation and card namespace
+moves all select contract 1. Trusted
 `beforeLocal` and `completeLocal` callbacks run in the owning transaction through
 the host. Their errors and capture-hook errors retain their identity after
 adapter normalization. Handler name conflicts retain the existing domain error
 and cannot replace hook failures.
 
-The layer action suite checks preparation directly across contracts 3, 7 and 8.
+The layer action suite checks shared resource, exact taskspace creation and
+namespace-move preparation with the consolidated contract.
 It verifies refusal without a host, host installation after preparation, owned
 inputs and callbacks, ignored removed recording options, durable capture and
 rollback of shared rows, local SQL and history after completion refusal.
@@ -169,7 +168,7 @@ use the explicit `@kozane/core/actions` boundary.
 ## HTTP layer writes
 
 The layer HTTP endpoints use `services/layers.ts` and
-`db/layer-actions.ts` to prepare one version 3 root per request. Shared preparation
+`db/layer-actions.ts` to prepare one version 1 root per request. Shared preparation
 in `db/service-actions.ts` serves the HTTP resource adapters.
 Creation, rename, removal and reordering dispatch their existing `layers.*` kinds with
 the original body and full route IDs. Preparation owns database routing,
@@ -204,7 +203,7 @@ Managed enrolled workspaces use [production capture](action-stamping-production-
 ## HTTP partition writes
 
 The partition HTTP endpoints use `services/partitions.ts` and
-`db/partition-actions.ts` to prepare one version 3 `partitions.create`,
+`db/partition-actions.ts` to prepare one version 1 `partitions.create`,
 `partitions.rename` or `partitions.remove` root per request. They share the
 owned preparation and error handling used by layer actions. The original body
 and full route IDs remain in the invocation. Service results remain the HTTP
@@ -241,7 +240,7 @@ enrolled workspaces use [production capture](action-stamping-production-routing.
 ## HTTP warp writes
 
 The warp HTTP endpoints use `services/warps.ts` and `db/warp-actions.ts` to
-prepare one version 3 `warps.create`, `warps.update` or `warps.remove` root per
+prepare one version 1 `warps.create`, `warps.update` or `warps.remove` root per
 request. They share input and context preparation with layer and partition
 actions. Helpers and services require a bound action host and accept no recording
 argument. The original body and full route IDs remain in the
@@ -252,7 +251,7 @@ Creation binds one UUIDv7 warp ID to preserve creation ordering and marker
 numbering. These operations allocate no clocks. Position
 validation, configured canvas limits and whole-pixel rounding remain in the
 existing shared service. Preparation snapshots the request's service context
-before entry. Version 3 replay applies the destination's service context to the
+before entry. Version 1 replay applies the destination's service context to the
 original coordinates, so different canvas limits can produce different stored
 positions. The recorded invocation remains unchanged.
 
@@ -279,7 +278,7 @@ supply trusted capture through `@kozane/core/actions`.
 ## HTTP inventory writes
 
 The inventory HTTP endpoints use `services/inventories.ts` and
-`db/inventory-actions.ts` to prepare one version 3 root per request. They dispatch
+`db/inventory-actions.ts` to prepare one version 1 root per request. They dispatch
 the existing `inventories.create`, `inventories.update`, `inventories.remove`,
 `inventories.stow` and `inventories.take` kinds through shared service preparation.
 The original body, nested card arrays and full route IDs remain in the invocation.
@@ -291,7 +290,7 @@ Creation binds one UUIDv7 inventory ID and retains creation-based ordering.
 Names keep their existing trimming and length checks.
 Empty and duplicate inventory names remain valid. Creation and updates return
 the whole stored inventory row. Position changes keep configured canvas limits
-and whole-pixel rounding. Version 3 replay applies the destination service context
+and whole-pixel rounding. Version 1 replay applies the destination service context
 to original coordinates without rewriting the invocation.
 
 Stowing preserves caller order, explicit and automatic slot planning, displaced
@@ -327,7 +326,7 @@ remains for CL-03.
 ## HTTP glue writes
 
 The glue HTTP endpoints use `services/glues.ts` and `db/glue-actions.ts` to
-prepare one version 3 `glues.create` or `glues.remove` root per request. They
+prepare one version 1 `glues.create` or `glues.remove` root per request. They
 share input and context preparation with the other resource adapters. Helpers and
 services require a bound action host and accept no recording argument. The
 invocation retains the namespace route ID and original card array
@@ -364,14 +363,14 @@ Portable integrations supply trusted capture through `@kozane/core/actions`.
 ## HTTP scope writes
 
 The scope HTTP endpoints use `services/scopes.ts` and `db/scope-actions.ts` to
-prepare one version 3 root for creation, rename, board removal, membership
+prepare one version 1 root for creation, rename, board removal, membership
 changes or area changes. The shared service boundary owns original bodies,
 card arrays, rectangles, full route IDs and context. These helpers and services
 require a bound action host and accept no recording argument. Service results
 remain the HTTP replies.
 
 Creation remains workspace-wide and works without namespaces. Its invocation
-uses an explicit empty `namespaceId` routing argument, as the existing version 3
+uses an explicit empty `namespaceId` routing argument, as the existing version 1
 handler ignores that argument. Rename also remains global and does not require
 the routing namespace to exist. Both retain trimmed names and exact duplicate-name
 errors. Creation binds the scope ID, and area creation binds the area ID.
@@ -407,7 +406,7 @@ Portable integrations supply trusted capture through `@kozane/core/actions`.
 ## Namespace administration services
 
 The outer rename, removal and default-selection methods in
-`services/namespaces.ts` use prepared version 3 roots through
+`services/namespaces.ts` use prepared version 1 roots through
 `db/namespace-actions.ts`. Preparation owns full namespace IDs, original input
 and context. The methods require a bound action host and accept no recording
 argument. These operations allocate no entity IDs or clocks. Read methods and
@@ -433,7 +432,7 @@ workflow continues to own its separate image callbacks and post-commit cleanup.
 ## HTTP namespace creation
 
 The namespace creation endpoint uses `services/namespaces.ts` and
-`db/namespace-actions.ts` to prepare one version 3 `namespaces.create` root.
+`db/namespace-actions.ts` to prepare one version 1 `namespaces.create` root.
 Preparation owns the original body, database and context. Execution requires a
 bound action host and uses its capture hooks. The helper and service accept no
 recording argument. Its invocation uses empty routing arguments. The complete
@@ -465,7 +464,7 @@ Namespace listing and lookup remain reads.
 ## HTTP card positions, assignments and stacking
 
 The card position, layer, partition and stacking endpoints use
-`services/cards.ts` and `db/card-placement-actions.ts` to prepare version 3
+`services/cards.ts` and `db/card-placement-actions.ts` to prepare version 1
 `cards.updatePositions`, `cards.setLayer`, `cards.setPartition` and
 `cards.setStacking` roots. Each request records its full namespace ID and
 original body. The shared service boundary owns nested position rows, card
@@ -506,7 +505,7 @@ supply trusted capture through `@kozane/core/actions`.
 ## HTTP card namespace moves
 
 The card namespace move endpoint uses `services/cards.ts` and
-`db/card-placement-actions.ts` to prepare one version 8 `cards.move` root.
+`db/card-placement-actions.ts` to prepare one version 1 `cards.move` root.
 It retains the full source namespace ID, destination ID and original card array.
 The shared service boundary owns routing, input and context before execution.
 The helper and service require a bound action host and accept no recording
@@ -518,7 +517,7 @@ names. Bindings include the destination namespace and exact name for both single
 and multiple missing names. Creation follows card-ID order. Replay can reuse
 newly matching names and keep the remaining recorded identities. It recomputes
 the destination's current stack bounds. An unrecorded name or destination refuses
-allocation and rolls back the full move. Earlier contracts keep their original
+allocation and rolls back the full move. See the
 [binding paths](action-execution-scopes.md#invocations-and-allocations).
 
 Cards leave their inventories at their retained canvas positions. Selected cards
@@ -546,7 +545,7 @@ Portable integrations supply trusted capture through `@kozane/core/actions`.
 ## HTTP card creation
 
 The card creation endpoint uses `services/cards.ts` and
-`db/card-creation-actions.ts` to prepare one version 3 `cards.create` root.
+`db/card-creation-actions.ts` to prepare one version 1 `cards.create` root.
 Preparation owns the namespace ID, original body, context and local completion
 callback. The helper and service require a bound action host and accept no
 recording argument. Creation binds the card ID and one
@@ -591,7 +590,7 @@ Portable integrations supply trusted capture through `@kozane/core/actions`.
 
 ## HTTP card deletions
 
-The single-card and batch DELETE endpoints use prepared version 3
+The single-card and batch DELETE endpoints use prepared version 1
 `cards.removeOne` and `cards.remove` roots through `services/cards.ts`
 and `db/card-deletion-actions.ts`. Preparation owns the full routing IDs,
 original input, context and optional host callbacks. The helper and services
@@ -627,7 +626,7 @@ Portable integrations supply trusted capture through `@kozane/core/actions`.
 ## HTTP card updates
 
 The card update endpoint uses `services/cards.ts` and
-`db/card-update-actions.ts` to prepare one version 3 `cards.update` root.
+`db/card-update-actions.ts` to prepare one version 1 `cards.update` root.
 Preparation owns the full namespace and card IDs, original body, context and local
 completion callback. The helper and service require a bound action host and accept
 no recording argument. The complete content, stacking, inventory and placement
@@ -674,7 +673,7 @@ supply trusted capture through `@kozane/core/actions`.
 ## HTTP card splitting
 
 The card `squash` endpoint uses `services/cards.ts` and
-`db/card-squash-actions.ts` to prepare one version 3 `cards.squash` root.
+`db/card-squash-actions.ts` to prepare one version 1 `cards.squash` root.
 Preparation owns the namespace ID, original body and context. The helper and
 service require a bound action host and accept no recording argument. The
 existing inventory, piece and stacking replies remain the HTTP result.
@@ -716,7 +715,7 @@ integrations supply trusted capture through `@kozane/core/actions`.
 
 ## CLI taskspace creation with exact names
 
-CLI taskspace creation now records one version 7 `taskspaces.createExact` root
+CLI taskspace creation now records one version 1 `taskspaces.createExact` root
 through `db/taskspace-exact-creation-action.ts`. The envelope owns the selected
 full namespace ID, exact name and explicit full scope ID or null. The handler
 validates references and the existing name limit without trimming, binds one
@@ -729,20 +728,20 @@ host and accepts no recording argument. Portable integrations supply trusted
 capture through `@kozane/core/actions`.
 
 Calls to the shared `claimRecordedTaskspace` API that omit creation options also
-use this version 7 root. They record the supplied exact name, full namespace and
+use this version 1 root. They record the supplied exact name, full namespace and
 selected scope or null. The claim API has no raw shared insert or compensation
 delete path. Its failure-record writer requires the identity to be absent.
-Existing identities can be removed only through guarded version 3 compensation.
+Existing identities can be removed only through guarded version 1 compensation.
 Already-removed identities retain local failure evidence without another root.
 
 The host commits shared identity and verified pending claim intent before disk
 work, using the existing claim workflow. Successful attachment confirmation stays
-local. Failed claims use the guarded version 3 removal compensation action while
+local. Failed claims use the guarded version 1 removal compensation action while
 preserving concurrent edits, linked cards and partial files. Shared replay creates
 only shared identity with recorded bindings and installs no destination attachment
 or journal. Request bodies do not select handlers, clocks or filesystem policy.
 
-Version 7 supports schemas 39–49, inherits the earlier intents and adds public
+Version 1 supports schemas 39–49, inherits the earlier intents and adds public
 service and composition factories. Versions 1–6 retain their existing meanings and refuse
 the new kind. Nested composition uses the root's version and binding provider.
 Native and Node WASM tests cover exact scoped and scope-free names, epoch zero,
@@ -759,7 +758,7 @@ browser CI. Managed enrolled workspaces use [production capture](action-stamping
 
 ## HTTP taskspace creation and claim compensation
 
-HTTP taskspace creation uses a prepared version 3 `taskspaces.create` root
+HTTP taskspace creation uses a prepared version 1 `taskspaces.create` root
 through `db/managed-taskspace-creation-action.ts`. It records the full namespace
 ID, original name field and selected full scope ID. Creation binds one taskspace
 ID and one clock for both shared timestamps. The host owns request values before
@@ -776,7 +775,7 @@ Directory paths, claim policy and operation IDs stay outside the shared invocati
 Disk work starts only after this transaction commits. Successful directory claim
 and local attachment confirmation retain their existing receipt and marker checks.
 
-If directory claim fails, guarded compensation uses a separate version 3
+If directory claim fails, guarded compensation uses a separate version 1
 `taskspaces.remove` root. It requires the original shared identity, pending
 intent, no attachment and no linked cards before removal. Error evidence and
 shared removal commit together before capture publication. When another operation
@@ -802,7 +801,7 @@ Concurrent-edit claim checks record the intervening writes through capture while
 preserving linked cards, changed labels and deleted identities or namespaces.
 The portable suite keeps its existing path in all three adapter gates.
 CLI scope-free and exact-name creation uses its
-[version 7 boundary](#cli-taskspace-creation-with-exact-names). Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
+[version 1 boundary](#cli-taskspace-creation-with-exact-names). Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## Reviewed taskspace move recovery
 
@@ -827,7 +826,7 @@ boundaries remain supported.
 ## Reviewed taskspace removal recovery
 
 Applying reviewed recovery for a completed managed directory removal uses one
-prepared version 3 `taskspaces.remove` root. The shared invocation contains only
+prepared version 1 `taskspaces.remove` root. The shared invocation contains only
 full namespace and taskspace IDs. The journal, original snapshot, attachment and
 disk evidence remain host-local. Recovery never repeats directory deletion.
 The preparation helper requires a bound action host and accepts no recording
@@ -855,14 +854,14 @@ rollback, fresh attempts and concurrent confirmation. Existing portable managed
 removal tests cover the shared action and callback boundary on native and Node
 WASM and remain required in browser CI. Completed moves use
 [reviewed move recovery](#reviewed-taskspace-move-recovery), while layout recovery
-remains local-only. CLI creation uses its [version 7 boundary](#cli-taskspace-creation-with-exact-names).
+remains local-only. CLI creation uses its [version 1 boundary](#cli-taskspace-creation-with-exact-names).
 Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP managed taskspace deletion
 
 Managed taskspace DELETE requests retain their directory journal. The host commits
 a pending intent before removing the directory. After disk work, it uses
-`db/managed-taskspace-removal-action.ts` to prepare one version 3
+`db/managed-taskspace-removal-action.ts` to prepare one version 1
 `taskspaces.remove` root with full namespace and taskspace IDs. The journal ID,
 paths, directory identity and callbacks stay outside the shared invocation.
 Removal allocates no entity IDs or shared clocks.
@@ -893,7 +892,7 @@ and verify read-only recovery inspection.
 Existing journal, directory, recovery and layout suites cover retained host
 behavior. The portable suite is required in browser CI. Removal confirmation also supports [reviewed recovery](#reviewed-taskspace-removal-recovery).
 Label changes use the [label endpoint](#http-taskspace-labels).
-CLI creation uses its [version 7 boundary](#cli-taskspace-creation-with-exact-names).
+CLI creation uses its [version 1 boundary](#cli-taskspace-creation-with-exact-names).
 Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
 
 ## HTTP taskspace labels with retained directories
@@ -906,7 +905,7 @@ and files. CLI layout changes manage directory placement separately.
 ## HTTP taskspace removal with retained directories
 
 When the taskspace DELETE endpoint keeps a directory or finds it missing,
-`taskspace-service/mutate.ts` prepares one version 3 `taskspaces.remove`
+`taskspace-service/mutate.ts` prepares one version 1 `taskspaces.remove`
 root through `db/taskspace-removal-action.ts`. The action records full namespace
 and taskspace IDs. Its host-only expected target stays outside the invocation.
 Removal allocates no IDs or clocks and keeps the existing `kept` or `missing`
@@ -936,7 +935,7 @@ Managed enrolled workspaces use [production capture](action-stamping-production-
 ## Database-only taskspace services
 
 The outer create, rename and remove methods in `services/taskspaces.ts` use
-prepared version 3 roots through `db/taskspace-actions.ts`. Preparation owns
+prepared version 1 roots through `db/taskspace-actions.ts`. Preparation owns
 full routing IDs, original input and context. The connection's host owns capture
 and the action prepares fresh bindings. These
 methods return shared records or the existing removal reply. Local directory
@@ -967,7 +966,7 @@ confirmation, compensation and recovery keep their existing host journals and
 ## HTTP taskspace labels
 
 The taskspace `/label` endpoint uses `db/taskspace-label-action.ts` to prepare
-one version 3 `taskspaces.rename` root. It owns the database, namespace and
+one version 1 `taskspaces.rename` root. It owns the database, namespace and
 taskspace IDs, original label input, context and reply reader
 before waiting in the existing taskspace queue. File operations continue to use
 that queue, so a label change and an editor write retain their ordering.
@@ -1002,16 +1001,14 @@ and failed reply reads with captured history. Managed workspaces use
 ## CLI taskspace scan cleanup
 
 `kozane taskspace scan --apply --cleanup` uses
-`cli/lib/taskspace-prune-action.ts` to record one version 5 `taskspaces.prune`
+`cli/lib/taskspace-prune-action.ts` to record one version 1 `taskspaces.prune`
 root for each missing shared record. The host scanner makes the cleanup
 decision. The recorded envelope contains only the full taskspace ID. Replay
 uses that decision without reading paths, scanning directories or selecting a
 default namespace.
 
-Version 5 supports schema 39 and later supported schemas. Contracts 1–4 retain
-their existing meanings and reject the new kind. The public action entry exposes
-the version 5 service and composition factories and their types. The database
-schema and dump format remain unchanged.
+Contract 1 includes pruning through the unversioned public service and
+composition factories. The database schema and dump format remain unchanged.
 
 Pruning is workspace-wide, including unplaced taskspaces and workspaces with no
 namespaces. The shared service removes the selected record and clears linked
@@ -1046,7 +1043,7 @@ repair. Managed enrolled workspaces use
 ## CLI taskspace scan reattachment
 
 `kozane taskspace scan --apply --reattach` uses
-`cli/lib/taskspace-reattach-action.ts` to record one version 6
+`cli/lib/taskspace-reattach-action.ts` to record one version 1
 `taskspaces.reattach` root for each discovered orphan. The host resolves marker
 placement before entry. The closed envelope contains the full taskspace ID and
 a body with the selected `namespaceId` and exact directory-derived `name`.
@@ -1072,10 +1069,8 @@ continues with others. Successful reattachments commit separately. Marker
 namespace rewrites still occur after commit, and a failed rewrite reports a
 warning while retaining the saved record.
 
-Version 6 supports schema 39 and later supported schemas and inherits the earlier
-intents. Contracts 1–5 retain their existing meanings and reject reattachment.
-The public action entry exposes version 6 service and composition factories and
-their types.
+Contract 1 includes reattachment through the unversioned public service and
+composition factories.
 The schema and dump format remain unchanged. CLI calls record durable UUIDv7
 roots. Managed enrolled workspaces use
 [production capture](action-stamping-production-routing.md).
@@ -1095,7 +1090,7 @@ unregistered triggers, continued scanning, namespace fallback and marker rewrite
 ## Workspace namespace seeding
 
 `kozane init` and temporary-memory startup use `cli/lib/namespace-seed-action.ts`
-after migrations. One version 3 composition first checks that the namespace table
+after migrations. One version 1 composition first checks that the namespace table
 is empty, then records ordered `namespaces.create` and `namespaces.setDefault`
 children. Creation binds the namespace, default partition and default layer IDs.
 The default-selection child records the full new namespace ID. The composition
@@ -1140,19 +1135,19 @@ local completion and image upload completion. Capture errors retain their
 identity after adapter normalization.
 
 The old `runCliAction` entry point and its unbound execution fallback are removed.
-Preparation for contracts 3, 4, 5, 6 and 8 accepts no recording argument. Contracts
-3 and 6 take their optional trusted local completion callback as the second argument.
+The single preparation helper accepts no recording argument. Its second argument
+is an optional trusted local completion callback.
 Fresh prepared roots retain UUIDv7 identities, fresh providers and owned context.
 Prepared runtimes carry no capture hooks or fallback completion functions.
 The legacy application JSON replacement helper is removed. Portable integrations
 use `@kozane/core/actions` with trusted capture.
 
-The reattachment suite checks shared execution across contracts 3, 4, 5, 6 and 8
+The reattachment suite checks shared contract 1 execution
 with production enrollment, durable capture and materialization verification.
 It covers unbound refusal, late host installation, copied-runtime refusal,
 owned completion, rollback of local SQL after SQL-shaped completion errors and
 replay without local callbacks. Conversion fixtures retain their format checks
-outside managed application imports. Native checks cover mixed contract roots, upload
+outside managed application imports. Native checks cover the different service roots, upload
 completion, rollback, enrollment refusal, managed imports and fresh-process
 startup. The routing audit no longer accepts `runCliAction` as a captured boundary.
 
@@ -1197,7 +1192,7 @@ workspaces use [production capture](action-stamping-production-routing.md).
 
 `kozane namespace delete` uses `deleteNamespaceWithActions` in
 `cli/lib/namespace-action.ts`. The registered namespace reader resolves full or
-short IDs inside the write transaction. One version 3 `namespaces.remove` child
+short IDs inside the write transaction. One version 1 `namespaces.remove` child
 at `["delete"]` records the full namespace ID. Output uses the complete ID set
 read before deletion. The action allocates a child ID without entity IDs or clocks.
 
@@ -1243,7 +1238,7 @@ namespace while preserving global scopes. Managed enrolled workspaces use
 
 ## CLI layer movement
 
-`kozane layer move` now uses `cli/lib/layer-move-action.ts` to record a version 3
+`kozane layer move` now uses `cli/lib/layer-move-action.ts` to record a version 1
 composition. Its registered `layerStep` reader selects namespace defaults and
 layer names and IDs through the read handle. It preserves name, case-insensitive
 name and short-ID resolution, with position and ID ordering for ties. The callback
@@ -1455,7 +1450,7 @@ Managed enrolled workspaces use [production capture](action-stamping-production-
 
 ## CLI JSON import
 
-The live JSON importer prepares one version 3 `system.import` root before opening
+The live JSON importer prepares one version 1 `system.import` root before opening
 the destination. It validates supported dump versions, required timestamp columns,
 references and captured path permissions. The recorded envelope contains the
 complete shared table map. Local rows and unrelated dump fields stay outside that
@@ -1499,7 +1494,7 @@ adapter configuration and path.
 ## CLI inventory repair
 
 `kozane inventory repair` uses `cli/lib/inventory-repair-action.ts` to record one
-version 3 `system.repair` root. Its envelope is
+version 1 `system.repair` root. Its envelope is
 `{args: {}, body: {target: "inventories"}}`. The request remains workspace-wide
 and uses the existing repair service. It clears legacy half placements, moves
 overlapping cards and removes stored cards from glue groups while preserving
@@ -1589,11 +1584,10 @@ reads and accepts no recording argument. One `cards.createBatch` child at `["cre
 the parsed fragments, full namespace, partition, layer and optional scope IDs,
 and requested coordinates.
 
-This intent starts with contract version 4. The public `@kozane/core/actions`
-entry exposes `createServiceActionRegistryV4`, `composeActionsV4` and their input,
+This intent starts with contract version 1. The public `@kozane/core/actions`
+entry exposes `createServiceActionRegistry`, `composeActions` and their input,
 composition and recovery-handler types. Supply the same five explicit local
-file recovery handlers as version 3. Version 4 initially supports schema 39.
-Contracts 1, 2 and 3 retain their existing declarations and reject batch creation.
+file recovery handlers as the other shared actions.
 The database schema and export format do not change.
 
 The handler calls the existing batch service once. It validates and trims every
@@ -1634,7 +1628,7 @@ path in all three adapter gates. Managed workspaces use
 `kozane card delete` uses `cli/lib/card-delete-action.ts`. The helper requires a
 bound action host before reference reads or local callbacks and accepts no
 recording argument. Its registered reader resolves workspace-wide card references
-before one version 3 `cards.remove` child at `["delete"]`. The child records the
+before one version 1 `cards.remove` child at `["delete"]`. The child records the
 full namespace and card IDs in
 argument order. Existing duplicate, namespace and 2,000-card service refusals
 retain their CLI wording. Deletion removes scope memberships and cleans orphaned
@@ -1778,16 +1772,16 @@ edit history.
 requires a bound action host before card or destination reference reads and
 accepts no recording argument. Its registered reader resolves workspace-wide
 card references, the source namespace and the
-destination namespace. One version 8 `cards.move` child at `["move"]` records their full
+destination namespace. One version 1 `cards.move` child at `["move"]` records their full
 IDs. Replay bypasses CLI reference lookup, so changed defaults or ambiguous
 printed prefixes cannot redirect the selected cards or destination.
 
 The service still matches partitions and layers by their current exact names.
 Missing destinations retain historical names verbatim, including whitespace or
-empty names. Version 8 keys every new partition and layer by the destination
+empty names. Version 1 keys every new partition and layer by the destination
 namespace and JSON-encoded source name. These paths preserve distinct IDs when
 query order changes or replay skips names that now exist. Creation follows card-ID
-order. Contracts 1–7 retain their existing paths for historical replay. Unrecorded
+order. Unrecorded
 names or destinations refuse allocation and roll back the full move.
 
 Moves retain the existing destination stacking rules, release inventory storage
@@ -1800,8 +1794,7 @@ including validation errors whose wording matches a service refusal. They do
 not become CLI source-namespace errors.
 
 The portable namespace-move suite uses production enrollment, durable capture
-and materialization verification. It covers legacy bindings for contracts 1–7,
-version 8 name and destination bindings, replay under reversed reads, skipped
+and materialization verification. It covers name and destination bindings, replay under reversed reads, skipped
 allocations, unbound allocation refusals, serialized composition, ambiguous
 references, owned inputs and local evidence. Replay uses independent enrolled
 destinations and their own local baselines. Allocation refusal uses an explicit

@@ -4,18 +4,18 @@
 transaction and did not record action history. Choose the replacement according
 to the work that must commit together.
 
-| Work                                                         | Supported boundary                                                                 |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| Shared resource writes with reference resolution             | `composeActionsV8` with a service registry, registered readers and trusted capture |
-| Explicit inventory repair                                    | Dispatch `system.repair` through the captured service registry                     |
-| Sequential recorded roots with caller-owned host bookkeeping | `withActionRecordingTransaction` and `session.record`                              |
-| Device-local metadata or adapter transaction work            | `withTx`                                                                           |
-| Consistent reads                                             | `withReadTx`                                                                       |
+| Work                                                         | Supported boundary                                                               |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| Shared resource writes with reference resolution             | `composeActions` with a service registry, registered readers and trusted capture |
+| Explicit inventory repair                                    | Dispatch `system.repair` through the captured service registry                   |
+| Sequential recorded roots with caller-owned host bookkeeping | `withActionRecordingTransaction` and `session.record`                            |
+| Device-local metadata or adapter transaction work            | `withTx`                                                                         |
+| Consistent reads                                             | `withReadTx`                                                                     |
 
 ## Compose shared writes
 
-Use `composeActionsV8` from `@kozane/core/actions` with
-`createServiceActionRegistryV8`. Supply fresh bindings and the canonical capture
+Use `composeActions` from `@kozane/core/actions` with
+`createServiceActionRegistry`. Supply fresh bindings and the canonical capture
 hooks owned by your host. Registered readers resolve references through the
 composition's read facade. Dispatch named children with full targets and inputs.
 The callback does not receive a raw transaction handle.
@@ -24,7 +24,7 @@ For example, given a configured registry, reader named `partition`, fresh bindin
 provider and trusted capture hooks, record a card creation through the dispatcher.
 
 ```ts
-await composeActionsV8({
+await composeActions({
   db,
   id: rootId,
   schemaVersion,
@@ -47,6 +47,35 @@ See [action composition](action-composition.md) for reader registration, finaliz
 inputs, failure handling and replay. Managed CLI and HTTP callers use their
 existing captured host adapters. Portable integrations supply their own trusted
 capture and recovery host.
+
+## Replace version-suffixed action APIs
+
+The unreleased contracts V1–V8 are consolidated into contract 1. Use the
+unversioned exports from `@kozane/core/actions`.
+
+| Removed names                                                                                                      | Replacement                                  |
+| ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
+| `createServiceActionRegistryV3` through `createServiceActionRegistryV8`                                            | `createServiceActionRegistry`                |
+| `composeActionsV3` through `composeActionsV8`                                                                      | `composeActions`                             |
+| `ActionInputsV1` through `ActionInputsV8`, `ActionKindV1` through `ActionKindV8`                                   | `ActionInputs`, `ActionKind`                 |
+| `SyncableActionKindV3` through `SyncableActionKindV8`                                                              | `SyncableActionKind`                         |
+| `CompositionAccessV3` through `CompositionAccessV8`, `CompositionOptionsV3` through `CompositionOptionsV8`         | `CompositionAccess`, `CompositionOptions`    |
+| `LocalRecoveryHandlersV3` through `LocalRecoveryHandlersV8`                                                        | `LocalRecoveryHandlers`                      |
+| `ACTION_CONTRACT_VERSION_V3` through `ACTION_CONTRACT_VERSION_V8`, `actionContractsV3` through `actionContractsV8` | `ACTION_CONTRACT_VERSION`, `actionContracts` |
+
+Contract 1 includes shared imports, card batches, shared taskspace lifecycle,
+exact creation, pruning and reattachment. Namespace-move allocation paths include
+the destination namespace and exact source name for every newly created partition
+or layer. The five filesystem kinds still require explicit local recovery and
+cannot become ordinary roots or composition children.
+Remove the `allocationPolicy` option from namespace-move record calls. Named
+allocation is now the only behavior.
+
+Persisted `contract_ver` values and generic version-based registry selection
+remain. The consolidated registry refuses the removed development contracts.
+Do not relabel their original actions or generated bindings. Use fresh enrolled
+development workspaces when testing the reset contract. Migrations, archived
+history and retained compatibility producers remain unchanged.
 
 ## Replace transaction-bound service calls
 

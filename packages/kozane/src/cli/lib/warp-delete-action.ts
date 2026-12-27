@@ -1,11 +1,11 @@
 /** Resolve the selected namespace's warp before recording its deletion. */
 import { asc, eq } from "drizzle-orm";
 import {
-  composeActionsV3,
+  composeActions,
   defineCompositionReader,
   type ActionGroupResult,
 } from "@kozane/core/actions";
-import type { DB, ServiceContext } from "../../db/database.js";
+import { type DB, type ServiceContext } from "../../db/database.js";
 import { namespaceTable, warpTable } from "../../db/schema.js";
 import { pickNamespaceId } from "./namespace-selection.js";
 import { resolveShortId } from "./short-id.js";
@@ -58,7 +58,7 @@ export async function deleteWarpWithActions(options: {
   const runtime = prepareCliReferenceAction(context);
   let resolved: Resolution | undefined;
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...persistence,

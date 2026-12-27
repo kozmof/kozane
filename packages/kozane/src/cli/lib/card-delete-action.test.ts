@@ -5,7 +5,7 @@ import {
   createActionBindings,
   withActionReplayTransaction,
   runActionGroup,
-  composeActionsV3,
+  composeActions,
   readActionHistoryRoot,
 } from "@kozane/core/actions";
 import {
@@ -21,7 +21,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -147,7 +147,7 @@ async function fixture(captured = true, large = 0, ambiguous = false) {
   });
   const registry = () => prepareCliReferenceAction(value).registry;
   const portableRemove = (bindings: ReturnType<typeof createActionBindings>) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...prepareCliReferenceAction(value),
       bindings,
@@ -188,7 +188,7 @@ it("records one removal child with full IDs and retains caller order", async () 
   expect(result.group.invocation).toEqual({
     id: result.group.invocation.id,
     kind: "system.compose",
-    contractVersion: 3,
+    contractVersion: 1,
     input: {
       args: {},
       body: {
@@ -280,7 +280,7 @@ it("replays full deletion IDs after prefixes become ambiguous, defaults change a
     invocation: {
       id: "default-root",
       kind: "namespaces.setDefault",
-      contractVersion: 3,
+      contractVersion: 1,
       input: { args: { namespaceId: other } },
     },
     bindings: createActionBindings({

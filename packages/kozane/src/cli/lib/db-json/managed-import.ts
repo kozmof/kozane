@@ -1,7 +1,7 @@
 /** Import shared rows through enrolled capture while retaining destination-local authority. */
-import { composeActionsV3, runActionGroup } from "@kozane/core/actions";
+import { composeActions, runActionGroup } from "@kozane/core/actions";
 import { createServiceContext, type DB } from "../../../db/database.js";
-import type { InventoryRepair } from "../../../db/api/inventory.js";
+import { type InventoryRepair } from "../../../db/api/inventory.js";
 import { serviceActionHost, serviceWorkspaceFile } from "../../../db/service-action-host.js";
 import { readAssetManifest } from "../../../db/api/asset-manifest.js";
 import { completeImageUploadsInTx } from "../../../db/api/image-upload.js";
@@ -14,8 +14,8 @@ import {
   type StagedDbJsonSharedActionImport,
 } from "./action-import-staging.js";
 import { parseDump } from "./parse.js";
-import type { TableName } from "./format.js";
-import type { ImportDbJsonOptions } from "./import.js";
+import { type TableName } from "./format.js";
+import { type ImportDbJsonOptions } from "./import.js";
 
 export interface ManagedDbJsonImportResult {
   readonly counts: Readonly<Record<TableName, number>>;
@@ -62,7 +62,7 @@ export function prepareManagedDbJsonImport(input: unknown, options: ImportDbJson
       },
       execute: (persistence) => {
         if (repair === "inventories")
-          return composeActionsV3({
+          return composeActions({
             db,
             ...runtime,
             ...persistence,
@@ -82,7 +82,7 @@ export function prepareManagedDbJsonImport(input: unknown, options: ImportDbJson
           invocation: {
             id: runtime.id,
             kind: "system.import",
-            contractVersion: 3,
+            contractVersion: 1,
             input: prepared.input,
           },
           createContext: (actions, db) => ({ actions, db, value: runtime.value }),

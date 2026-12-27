@@ -6,7 +6,7 @@ import {
   capturedTables,
   createCapturedWorkspace,
 } from "../../test-utils/captured-workspace.js";
-import type { DB, Tx } from "../../../../core/src/database.js";
+import { type DB, type Tx } from "../../../../core/src/database.js";
 import * as tables from "../../../../core/src/schema.js";
 import { createServiceContext } from "../../../../core/src/services/context.js";
 import * as cards from "../../../../core/src/services/internal/cards.js";
@@ -25,10 +25,10 @@ import {
   type ActionHandlerContext,
 } from "../../../../core/src/actions/registry.js";
 import {
-  createServiceActionRegistryV1,
-  type LocalRecoveryHandlersV1,
+  createServiceActionRegistry,
+  type LocalRecoveryHandlers,
 } from "../../../../core/src/actions/service-registry.js";
-import type { ActionInputsV1 } from "../../../../core/src/actions/contracts.js";
+import { type ActionInputs } from "../../../../core/src/actions/contracts.js";
 import { ProjectionError } from "../../../../core/src/actions/projection.js";
 import { withActionReplayTransaction } from "../../../../core/src/actions/replay.js";
 
@@ -124,8 +124,8 @@ async function fixture() {
     "taskspaces.createDirectory": { recover },
     "taskspaces.renameEntry": { recover },
     "taskspaces.removeEntry": { recover },
-  } satisfies LocalRecoveryHandlersV1;
-  const registry = createServiceActionRegistryV1(host);
+  } satisfies LocalRecoveryHandlers;
+  const registry = createServiceActionRegistry(host);
   let next = 0;
   const bindings = () =>
     createActionBindings({
@@ -269,7 +269,7 @@ it("reconstructs all application tables from real service composition effects an
   expect(entries.map(({ id, executionOrd }) => ({ id, executionOrd }))).toEqual(
     group.executions.map(({ id, executionOrd }) => ({ id, executionOrd })),
   );
-  const duplicate = (group.invocation.input as ActionInputsV1["system.compose"]).body.children.find(
+  const duplicate = (group.invocation.input as ActionInputs["system.compose"]).body.children.find(
     ({ path }) => path[0] === "duplicate-member",
   )!;
   expect(entries).toHaveLength(group.executions.length);

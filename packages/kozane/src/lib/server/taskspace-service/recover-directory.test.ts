@@ -608,7 +608,7 @@ it("captures reviewed removal once and keeps preview and confirmed retries read-
   expect(runs[0].invocation).toEqual({
     id: runs[0].invocation.id,
     kind: "taskspaces.remove",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: { namespaceId, taskspaceId } },
   });
   expect(await captureApplicationRows(f.source)).toEqual(

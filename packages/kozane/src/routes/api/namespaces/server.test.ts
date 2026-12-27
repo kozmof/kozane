@@ -81,7 +81,7 @@ it.each([false, true])(
     expect(runs[0].invocation).toEqual({
       id: group.invocation.id,
       kind: "namespaces.create",
-      contractVersion: 3,
+      contractVersion: 1,
       input: { args: {}, body },
     });
     expect(Object.values(runs[0].generated)).toEqual(

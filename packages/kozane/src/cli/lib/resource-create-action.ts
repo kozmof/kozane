@@ -1,11 +1,11 @@
 /** Resolve namespaces before recording warp and inventory creation with bound entity IDs. */
 import {
-  composeActionsV3,
+  composeActions,
   defineCompositionReader,
   type ActionGroupResult,
 } from "@kozane/core/actions";
-import type { DB, ServiceContext } from "../../db/database.js";
-import type { Warp, Inventory } from "../../db/api/types.js";
+import { type DB, type ServiceContext } from "../../db/database.js";
+import { type Warp, type Inventory } from "../../db/api/types.js";
 import { namespaceTable } from "../../db/schema.js";
 import { checkedInventoryName } from "./inventory-action.js";
 import { pickNamespaceId } from "./namespace-selection.js";
@@ -57,7 +57,7 @@ export async function createWarpWithActions(options: Options): Promise<{
   const runtime = prepareCliReferenceAction(context);
   let namespaceId: string | undefined, warp: Warp | undefined;
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...persistence,
@@ -87,7 +87,7 @@ export async function createInventoryWithActions(
   const runtime = prepareCliReferenceAction(context);
   let namespaceId: string | undefined, inventory: Inventory | undefined;
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...persistence,

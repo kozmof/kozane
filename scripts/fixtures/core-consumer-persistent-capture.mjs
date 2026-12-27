@@ -60,7 +60,17 @@ function open(api, engine = new DatabaseSync(":memory:")) {
   return { db, engine, query };
 }
 const identity = { workspaceId: "upgrade-workspace", deviceId: "device", epochId: "schema-48" };
-function record(api, db, schemaVersion, epochId, label) {
+function record(
+  api,
+  db,
+  schemaVersion,
+  epochId,
+  label,
+  contract = {
+    createRegistry: actions.createServiceActionRegistry,
+    contracts: actions.actionContracts,
+  },
+) {
   const hooks = api.createActionHistoryCaptureHooks({
     id: `${label}-set`,
     source: "origin",
@@ -70,9 +80,9 @@ function record(api, db, schemaVersion, epochId, label) {
     hlc: "upgrade:0",
     schemaVersion,
   });
-  const registry = api.createServiceActionRegistryV8(
+  const registry = contract.createRegistry(
     Object.fromEntries(
-      Object.entries(api.actionContractsV8)
+      Object.entries(contract.contracts)
         .filter(([, eligibility]) => eligibility === "local-only")
         .map(([kind]) => [
           kind,
@@ -91,7 +101,7 @@ function record(api, db, schemaVersion, epochId, label) {
     invocation: {
       id: label,
       kind: "namespaces.create",
-      contractVersion: 8,
+      contractVersion: registry.contractVersion,
       input: { args: {}, body: { name: label } },
     },
     bindings: api.createActionBindings({
@@ -111,7 +121,10 @@ try {
   const source = open(old.database);
   await old.migrations.applyMigrations(source.db);
   await old.actions.enrollEmptyActionWorkspace(source.db, identity);
-  await record(old.actions, source.db, 48, identity.epochId, "old-root");
+  await record(old.actions, source.db, 48, identity.epochId, "old-root", {
+    createRegistry: old.actions.createServiceActionRegistryV8,
+    contracts: old.actions.actionContractsV8,
+  });
   const history = source.query("SELECT * FROM action ORDER BY seq");
   const shared = source.query("SELECT * FROM namespace");
   const candidate = open(database, source.engine);
@@ -135,6 +148,7 @@ try {
   await record(actions, candidate.db, 49, "schema-49", "new-root");
   assert.deepEqual(candidate.query("SELECT * FROM action WHERE id='old-root'"), history);
   assert.deepEqual(candidate.query("SELECT schema_ver FROM action ORDER BY seq"), [[48], [49]]);
+  assert.deepEqual(candidate.query("SELECT contract_ver FROM action ORDER BY seq"), [[8], [1]]);
   assert.deepEqual(candidate.query("SELECT * FROM kozane_action_capture_context"), []);
   assert.deepEqual(candidate.query("SELECT * FROM kozane_action_capture_effect"), []);
   assert.equal((await migrations.validateDatabaseSchema(candidate.db)).matches, true);

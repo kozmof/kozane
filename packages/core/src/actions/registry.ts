@@ -1,12 +1,12 @@
 import { prepareInput } from "../services/prepare-input.js";
-import type { ActionBindings } from "./bindings.js";
+import { type ActionBindings } from "./bindings.js";
 import {
   ACTION_CONTRACT_VERSION,
-  actionContractsV1,
-  type ActionInputsV1,
-  type ActionKindV1,
+  actionContracts,
+  type ActionInputs,
+  type ActionKind,
 } from "./contracts.js";
-import { prepareActionInputV1 } from "./invocation.js";
+import { prepareActionInput } from "./invocation.js";
 import { isActionIdentity } from "./identity.js";
 
 export class ActionContractRequiredError extends Error {
@@ -40,10 +40,10 @@ export type ActionDefinition<I, C> = {
 export type ActionDefinitions<Inputs extends object, C> = {
   readonly [K in keyof Inputs]: ActionDefinition<Inputs[K], C>;
 };
-export type ActionHandlersV1<C> = {
-  readonly [K in ActionKindV1]: (typeof actionContractsV1)[K] extends "syncable"
-    ? { readonly replay: ActionHandler<ActionInputsV1[K], C> }
-    : { readonly recover: ActionHandler<ActionInputsV1[K], C> };
+export type ActionHandlers<C> = {
+  readonly [K in ActionKind]: (typeof actionContracts)[K] extends "syncable"
+    ? { readonly replay: ActionHandler<ActionInputs[K], C> }
+    : { readonly recover: ActionHandler<ActionInputs[K], C> };
 };
 
 /** Select once per root group and retain this registry for all descendants. */
@@ -133,28 +133,28 @@ export function defineActionRegistry<Inputs extends object, C>(options: {
 }
 
 /** Require a handler of the declared kind for every version 1 envelope. */
-export function createActionRegistryV1<C>(
+export function createActionRegistry<C>(
   schemaVersions: readonly number[],
-  handlers: ActionHandlersV1<C>,
+  handlers: ActionHandlers<C>,
 ) {
-  const entries = Object.entries(actionContractsV1).map(([kind, eligibility]) => {
+  const entries = Object.entries(actionContracts).map(([kind, eligibility]) => {
     if (!Object.hasOwn(handlers, kind)) throw new TypeError(`Missing action handler: ${kind}`);
-    const handler = handlers[kind as ActionKindV1];
+    const handler = handlers[kind as ActionKind];
     return [
       kind,
       {
         ...handler,
         eligibility,
-        prepare: (input: unknown) => prepareActionInputV1(kind as ActionKindV1, input),
+        prepare: (input: unknown) => prepareActionInput(kind as ActionKind, input),
       },
     ];
   });
-  if (Object.keys(handlers).some((kind) => !Object.hasOwn(actionContractsV1, kind)))
+  if (Object.keys(handlers).some((kind) => !Object.hasOwn(actionContracts, kind)))
     throw new TypeError("Unknown version 1 action handler");
-  return defineActionRegistry<ActionInputsV1, C>({
+  return defineActionRegistry<ActionInputs, C>({
     contractVersion: ACTION_CONTRACT_VERSION,
     schemaVersions,
-    definitions: Object.fromEntries(entries) as ActionDefinitions<ActionInputsV1, C>,
+    definitions: Object.fromEntries(entries) as ActionDefinitions<ActionInputs, C>,
   });
 }
 

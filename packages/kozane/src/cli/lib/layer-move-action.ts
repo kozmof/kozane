@@ -2,11 +2,11 @@
 import { asc, eq } from "drizzle-orm";
 import { ValidationError } from "@kozane/core";
 import {
-  composeActionsV3,
+  composeActions,
   defineCompositionReader,
   type ActionGroupResult,
 } from "@kozane/core/actions";
-import type { DB, ServiceContext } from "../../db/database.js";
+import { type DB, type ServiceContext } from "../../db/database.js";
 import { layerTable, namespaceTable } from "../../db/schema.js";
 import { pickNamespaceId } from "./namespace-selection.js";
 import { resolveLayerRef } from "./layer-ref.js";
@@ -71,7 +71,7 @@ export async function moveLayerWithActions(options: {
   const runtime = prepareCliReferenceAction(context);
   let resolved: Resolution | undefined;
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV3({
+    composeActions({
       db,
       ...runtime,
       ...persistence,

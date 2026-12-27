@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { NAME_MAX, ValidationError } from "@kozane/core";
 import {
   createActionBindings,
-  createServiceActionRegistryV3,
+  createServiceActionRegistry,
   withActionReplayTransaction,
   readActionHistoryRoot,
 } from "@kozane/core/actions";
@@ -19,7 +19,7 @@ import { createTestDB } from "../../test-utils/db.js";
 import { captureApplicationRows } from "../../test-utils/action-tables.js";
 import { captureHistoryWriterState } from "../../test-utils/action-history-writer.js";
 import { bindCapturedServiceFixture } from "../../test-utils/service-action-capture.js";
-import type { DB as SourceDB } from "../../../../core/src/database.js";
+import { type DB as SourceDB } from "../../../../core/src/database.js";
 import {
   localTableNames,
   recoveryDestinationTableNames,
@@ -34,7 +34,7 @@ const registry = () => {
   const recover = async () => {
     throw Error("Unexpected filesystem recovery");
   };
-  return createServiceActionRegistryV3({
+  return createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -135,7 +135,7 @@ it.each(cases)(
     expect(group.invocation).toEqual({
       id: group.invocation.id,
       kind: test.kind,
-      contractVersion: 3,
+      contractVersion: 1,
       input: test.input,
     });
     expect(group.executions).toHaveLength(1);

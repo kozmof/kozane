@@ -127,7 +127,7 @@ describe("additional card lifecycle commands", () => {
       expect(actions).toHaveLength(1);
       const move = actions[0],
         input = JSON.parse(String(move.input));
-      expect(move.contract_ver).toBe(8);
+      expect(move.contract_ver).toBe(1);
       expect(input.args.namespaceId).toBe(
         tables.namespace.find((row: { name: string }) => row.name === "Source").id,
       );

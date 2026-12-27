@@ -7,11 +7,11 @@ import {
   createActionBindings,
   runActionGroup,
   readActionWorkspaceEnrollment,
-  composeActionsV8,
-  createServiceActionRegistryV8,
+  composeActions,
+  createServiceActionRegistry,
   type ActionGroupResult,
   type CompositionPersistence,
-  type CompositionOptionsV8,
+  type CompositionOptions,
   type CompositionReaders,
 } from "@kozane/core/actions";
 import {
@@ -22,7 +22,7 @@ import {
 } from "@kozane/core/recovery";
 import { migrations } from "@kozane/core/migrations";
 import { defineActionRegistry } from "../../../core/src/actions/registry.js";
-import type { DB, Tx, ServiceContext } from "../db/database.js";
+import { type DB, type Tx, type ServiceContext } from "../db/database.js";
 import { bindServiceActionHost } from "../db/service-action-host.js";
 // Parity configurations resolve this fixture path to the native, WASM or browser adapter.
 import { createTestDB } from "../test-utils/db.js";
@@ -126,18 +126,18 @@ export function bindCapturedServiceFixture(
     compose: async <R extends CompositionReaders>(
       value: ServiceContext,
       readers: R,
-      operation: CompositionOptionsV8<ServiceContext, R>["operation"],
+      operation: CompositionOptions<ServiceContext, R>["operation"],
     ) => {
       await initialize();
       const id = `fixture-composition-${++changes}`;
       const recover = async () => {
         throw Error("Portable composition fixtures do not perform filesystem recovery");
       };
-      const group = await composeActionsV8({
+      const group = await composeActions({
         db,
         id,
         schemaVersion: migrations.at(-1)!.idx,
-        registry: createServiceActionRegistryV8({
+        registry: createServiceActionRegistry({
           "taskspaces.createFile": { recover },
           "taskspaces.saveFile": { recover },
           "taskspaces.createDirectory": { recover },

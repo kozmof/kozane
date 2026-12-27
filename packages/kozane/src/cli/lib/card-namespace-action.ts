@@ -1,17 +1,17 @@
 /** Resolve workspace references before recording a card namespace move. */
 import { BATCH_MAX, ValidationError } from "@kozane/core";
 import {
-  composeActionsV8,
+  composeActions,
   defineCompositionReader,
   type ActionGroupResult,
   type CompositionPersistence,
 } from "@kozane/core/actions";
-import type { DB, ServiceContext } from "../../db/database.js";
+import { type DB, type ServiceContext } from "../../db/database.js";
 import { namespaceTable } from "../../db/schema.js";
 import { resolveCardGroup } from "./card-refs.js";
 import { ownCardReferences } from "./card-reference-input.js";
 import { resolveShortId } from "./short-id.js";
-import { runHostedCliAction, prepareCliReferenceActionV8 } from "./reference-action.js";
+import { runHostedCliAction, prepareCliReferenceAction } from "./reference-action.js";
 
 type Request = { cards: string[]; target: string };
 type Resolution = {
@@ -49,7 +49,7 @@ export async function moveCardsWithActions(options: {
 }): Promise<Resolution & { readonly group: ActionGroupResult }> {
   const { db, context } = options;
   const request = ownRequest(options),
-    runtime = prepareCliReferenceActionV8(context);
+    runtime = prepareCliReferenceAction(context);
   let resolved: Resolution | undefined;
   let dispatchedError: ValidationError | undefined;
   let captureFailed = false;
@@ -72,7 +72,7 @@ export async function moveCardsWithActions(options: {
     complete: protect(persistence.complete),
   });
   const group = await runHostedCliAction(db, runtime, (persistence) =>
-    composeActionsV8({
+    composeActions({
       db,
       ...runtime,
       ...capture(persistence),

@@ -8,9 +8,9 @@ import { DEFAULT_PARTITION_NAME } from "@kozane/core";
 import { layers, partitions, scopes, createServiceContext } from "@kozane/core/services";
 import {
   createActionBindings,
-  createServiceActionRegistryV8,
+  createServiceActionRegistry,
   withActionRecordingTransaction,
-  type ActionInputsV8,
+  type ActionInputs,
   type ActionRecordingSession,
 } from "@kozane/core/actions";
 import { migrations } from "@kozane/core/migrations";
@@ -46,7 +46,7 @@ async function recording(db: DB) {
   const recover = async () => {
     throw Error("Service boundary checks do not recover files");
   };
-  const registry = createServiceActionRegistryV8({
+  const registry = createServiceActionRegistry({
     "taskspaces.createFile": { recover },
     "taskspaces.saveFile": { recover },
     "taskspaces.createDirectory": { recover },
@@ -55,11 +55,11 @@ async function recording(db: DB) {
   });
   return {
     history,
-    record: <K extends keyof ActionInputsV8>(
+    record: <K extends keyof ActionInputs>(
       session: ActionRecordingSession,
       id: string,
       kind: K,
-      input: ActionInputsV8[K],
+      input: ActionInputs[K],
     ) =>
       session.record({
         registry,
@@ -69,7 +69,7 @@ async function recording(db: DB) {
           allocateId: uuidv7,
           now: () => 1700000000,
         }),
-        invocation: { id, kind, contractVersion: 8, input },
+        invocation: { id, kind, contractVersion: 1, input },
         createContext: (actions, db) => ({ actions, db, value: createServiceContext() }),
         ...history.persistence(id),
       }),

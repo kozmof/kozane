@@ -50,7 +50,7 @@ it("records the actual HTTP creation request through the bound host", async () =
   expect(group.invocation).toEqual({
     id: group.invocation.id,
     kind: "warps.create",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: { namespaceId }, body },
   });
   expect(Object.values(group.generated)).toEqual([{ type: "entity-id", value: reply.id }]);
