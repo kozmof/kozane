@@ -255,6 +255,7 @@ it("rolls back and retries taskspace lifecycle and card batches in a caller-owne
   const namespaceId = await createNamespace({ db, name: "main" });
   const [partition] = await getAllPartitions({ db, namespaceId });
   const [layer] = await getAllLayers({ db, namespaceId });
+  const scope = await scopes.create(db, createServiceContext(), { name: "Batch scope" });
   const f = await recording(db);
   const before = await f.history.verify();
   let writers = 0;
@@ -276,9 +277,40 @@ it("rolls back and retries taskspace lifecycle and card batches in a caller-owne
       });
       const taskspace = created.result as { id: string; name: string };
       expect(taskspace.name).toBe(" Exact ");
-      await f.record(session, "create-batch", "cards.createBatch", {
+      const batch = await f.record(session, "create-batch", "cards.createBatch", {
         args: { namespaceId },
-        body: { partitionId: partition.id, layerId: layer.id, contents: ["One", "Two"] },
+        body: {
+          partitionId: partition.id,
+          layerId: layer.id,
+          scopeId: scope.id,
+          contents: ["One", "Two"],
+        },
+      });
+      const ids = (batch.result as { ids: string[] }).ids;
+      expect(
+        (await session.db.values(sql`SELECT card_id FROM scope_rel ORDER BY card_id`)).map(
+          (row) => row[0],
+        ),
+      ).toEqual([...ids].sort());
+      await f.record(session, "remove-members", "scopes.removeMembers", {
+        args: { namespaceId, scopeId: scope.id },
+        body: { cardIds: [ids[0]] },
+      });
+      expect(
+        (await session.db.values(sql`SELECT card_id FROM scope_rel`)).map((row) => row[0]),
+      ).toEqual([ids[1]]);
+      await expect(
+        f.record(session, "invalid-members", "scopes.addMembers", {
+          args: { namespaceId, scopeId: scope.id },
+          body: { cardIds: [ids[0], ...ids] },
+        }),
+      ).rejects.toThrow("cardIds must be unique");
+      expect(
+        (await session.db.values(sql`SELECT card_id FROM scope_rel`)).map((row) => row[0]),
+      ).toEqual([ids[1]]);
+      await f.record(session, "add-members", "scopes.addMembers", {
+        args: { namespaceId, scopeId: scope.id },
+        body: { cardIds: ids },
       });
       await session.db.run(
         sql`INSERT INTO taskspace_local VALUES(${taskspace.id},'Local attachment','workspace_relative',9007199254740993)`,
@@ -301,6 +333,7 @@ it("rolls back and retries taskspace lifecycle and card batches in a caller-owne
   expect(await db.values(sql`SELECT taskspace_id FROM taskspace_local`)).toEqual([]);
   expect(await db.values(sql`SELECT id FROM card`)).toEqual([]);
   expect(await db.values(sql`SELECT id FROM inventory`)).toEqual([]);
+  expect(await db.values(sql`SELECT card_id FROM scope_rel`)).toEqual([]);
 
   const id = await run(false);
   expect(writers).toBe(2);
@@ -309,13 +342,23 @@ it("rolls back and retries taskspace lifecycle and card batches in a caller-owne
     (await db.values(sql`SELECT content FROM card ORDER BY content`)).map((row) => row[0]),
   ).toEqual(["One", "Two"]);
   expect(
+    (await db.values(sql`SELECT scope_id,card_id FROM scope_rel ORDER BY card_id`)).map((row) => [
+      row[0],
+      row[1],
+    ]),
+  ).toEqual(
+    (await db.values(sql`SELECT id FROM card ORDER BY id`)).map((row) => [scope.id, row[0]]),
+  );
+  expect(
     (
       await db.values(sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`)
     ).map((row) => [row[0], row[1], row[2]]),
   ).toEqual([[id, "Local attachment", "9007199254740993"]]);
   expect((await db.values(sql`SELECT id FROM action ORDER BY id`)).map((row) => row[0])).toEqual([
+    "add-members",
     "create-batch",
     "create-exact",
+    "remove-members",
     "remove-taskspace",
     "rename-taskspace",
   ]);
@@ -332,6 +375,7 @@ it("commits card creation, editing, placement, deletion and local bookkeeping af
     await db.run(
       sql`INSERT INTO card(id,partition_id,layer_id,content,pos_x,pos_y,created_at,updated_at) VALUES(${id},${partition.id},${layer.id},${id},0,0,1600000000,1600000001)`,
     );
+  const scope = await scopes.create(db, createServiceContext(), { name: "Card scope" });
   const f = await recording(db);
   const before = await f.history.verify();
   const failure = Error("Refuse outer card commit");
@@ -343,7 +387,7 @@ it("commits card creation, editing, placement, deletion and local bookkeeping af
       });
       const created = await f.record(session, "create-card", "cards.create", {
         args: { namespaceId },
-        body: { partitionId: partition.id, content: "Created" },
+        body: { partitionId: partition.id, content: "Created", scopeId: scope.id },
       });
       const id = (created.result as { id: string }).id;
       await f.record(session, "update-card", "cards.update", {
@@ -373,7 +417,11 @@ it("commits card creation, editing, placement, deletion and local bookkeeping af
     ["kept", 0, 0],
     ["removed", 0, 0],
   ]);
+  expect(await db.values(sql`SELECT card_id FROM scope_rel`)).toEqual([]);
   const id = await run(false);
+  expect(
+    (await db.values(sql`SELECT scope_id,card_id FROM scope_rel`)).map((row) => [row[0], row[1]]),
+  ).toEqual([[scope.id, id]]);
   expect(
     (
       await db.values(

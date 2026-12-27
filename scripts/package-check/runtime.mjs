@@ -45,6 +45,10 @@ for (const name of ["inventory", "inventoryRepair"]) {
 assert.deepEqual(Object.keys(database.records.inventoryRepair), ["findInventoryConflicts"]);
 assert.equal(database.records.inventory.findInventoryConflicts, database.records.inventoryRepair.findInventoryConflicts);
 await assert.rejects(import("@kozane/core/dist/packages/core/src/api/internal/inventory-repair.js"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
+for (const name of ["addScopeRelInTx", "addScopeRelsInTx", "addScopeMembersInTx", "removeScopeMembersFromNamespaceInTx"])
+  assert.equal(Object.hasOwn(database.records.scopeRel, name), false, name);
+assert.deepEqual(Object.keys(database.records.scopeRel).sort(), ["getAllCardsByScope", "getCardsByScopeWithPartitionName", "getScopeRelsByCards", "getScopeRelsByNamespace", "addScopeRel", "removeScopeRel", "addScopeRels", "addScopeMembers", "removeScopeMembers", "removeScopeMembersFromNamespace"].sort());
+await assert.rejects(import("@kozane/core/dist/packages/core/src/api/internal/scope-rel.js"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
 for (const [name, service] of Object.entries(services))
   if (service && typeof service === "object")
     assert.deepEqual(Object.keys(service).filter(key => key.endsWith("InTx")), [], name);

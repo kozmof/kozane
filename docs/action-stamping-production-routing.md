@@ -65,8 +65,11 @@ test-only and refuse managed connections, enrollment, canonical history and
 recovery authority. The record-level inventory repair writers are also removed
 from both public record namespaces and their application aliases. The registered
 `system.repair` action calls the unchanged private kernel. Conflict readers and
-repair result types remain public. Other record transaction exports remain under
-CL-03. See the
+repair result types remain public. Four scope membership record transaction
+exports are also removed. Scope and card actions use private membership handlers.
+DB-level methods, readers and result types remain public. Caller-owned sessions
+retain membership rollback and retry. Other record transaction exports remain
+under CL-03. See the
 [export migration list](core-write-boundaries.md#replace-transaction-bound-service-calls).
 
 The legacy application JSON replacement helper was removed in CL-02. Conversion

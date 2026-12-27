@@ -1102,7 +1102,8 @@ open until that final CI evidence is recorded.
       transaction exports are removed. Card creation and editing transaction
       exports are also removed, completing published service `*InTx` cleanup.
       Record-level inventory repair writers are removed from both public
-      namespaces. Other record-level transaction exports stay open.
+      namespaces. Four scope membership transaction exports are also removed.
+      Other record-level transaction exports stay open.
       Extend the release guidance as more APIs are removed.
 
   The first batch removes `composeWrite` from the public core database entry.
@@ -1464,6 +1465,47 @@ open until that final CI evidence is recorded.
   versions, corpus cohorts and fixed gate inventories are unchanged. CL-03 stays
   open for other record-level transaction exports. Browser runtime checks and
   full CI remain required by CL-09 after cleanup implementation.
+
+  The eleventh batch removes `addScopeRelInTx`, `addScopeRelsInTx`,
+  `addScopeMembersInTx` and `removeScopeMembersFromNamespaceInTx` from
+  `records.scopeRel` and their application aliases. All ten membership write
+  functions share one private module. The six DB-level methods remain publicly
+  re-exported. The four readers and `CardWithPartitionName` and
+  `ScopeMemberResult` types remain public. Function comparison confirms all
+  fourteen signatures and bodies are unchanged. Single card, batch card and
+  scope registry handlers import the private transaction functions directly.
+
+  Caller-owned session checks include scoped card and batch creation and
+  membership removal and addition with existing members and duplicate-ID
+  refusal. They verify an outer
+  rollback and fresh retry with exact local bookkeeping. Packed consumers
+  require all four transaction exports to be absent, preserve DB-level methods
+  and reader and result types, and refuse the private package path. Node
+  integration checks verify the matching application aliases. The
+  [release note](../.changeset/remove-scope-membership-transactions.md) and
+  [migration guide](core-write-boundaries.md#replace-transaction-bound-record-calls)
+  give the recorded replacements and preserve caller-owned commit guidance.
+
+  Focused validation covered 476 source checks across eight suites and 472
+  Node WASM checks across seven suites. The new session assertion initially
+  supplied duplicate card IDs to a recorded request. It now verifies that
+  refusal before a valid retry with an existing member. All six session checks
+  then passed separately on both adapters. Five native checks across two suites
+  passed global scope membership, CLI scope changes and scoped single and batch
+  card creation, leaving 123 unrelated cases outside that selection. The first
+  native selection stopped with a test-runner IPC `EPIPE` after the four CLI
+  cases passed. The unchanged selection passed on retry.
+
+  Packed runtime, declarations, native and WASM consumers and browser exports
+  passed. The unchanged compatibility corpus passed both same-ID view outcomes
+  and all 336 earlier-ID envelope outcomes. Type checking, lint, CLI compilation
+  and Node/core integration passed. Function and type comparison confirmed all
+  fourteen functions and eight type aliases are unchanged. Formatting passed
+  for all 1,891 files and all 353 local documentation links and anchors passed.
+  Migrations, registry
+  versions, corpus cohorts and fixed gate inventories are unchanged. CL-03 stays
+  open for other record transaction exports. Browser runtime checks and full CI
+  remain required by CL-09 after cleanup implementation.
 
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
       remove `test-utils/action-capture.ts`, `action-epochs.ts` and

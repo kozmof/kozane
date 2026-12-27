@@ -120,6 +120,39 @@ boundary. The raw card fixture is test-only and refuses managed connections,
 enrollment, canonical history and recovery authority. Transaction-bound record
 exports remain open under CL-03.
 
+## Replace transaction-bound record calls
+
+The following exports are removed from `records.scopeRel` in
+`@kozane/core/database` and their application aliases. The membership writers
+share one private module with the retained DB-level methods. Private source paths
+are not supported package subpaths.
+
+| Removed export                        | Recorded action kinds                                                                         |
+| ------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `addScopeRelInTx`, `addScopeRelsInTx` | `scopes.addMembers`, or `cards.create` and `cards.createBatch` with `scopeId` during creation |
+| `addScopeMembersInTx`                 | `scopes.addMembers`                                                                           |
+| `removeScopeMembersFromNamespaceInTx` | `scopes.removeMembers`                                                                        |
+
+Dispatch membership changes through the captured registry with complete targets.
+
+```ts
+await actions.dispatch(["members"], "scopes.addMembers", {
+  args: { namespaceId, scopeId },
+  body: { cardIds },
+});
+```
+
+Use the same envelope for `scopes.removeMembers`. For membership during card
+creation, include `scopeId` in the card or batch creation body. Membership and
+card writes then share the owning action. Duplicate memberships still produce no
+extra insert or capture. Duplicate IDs in a recorded request remain invalid.
+Namespace validation and batch rollback are unchanged.
+
+The six DB-level membership methods, four readers, `CardWithPartitionName`
+and `ScopeMemberResult` remain public. DB-level methods do not record history.
+Use `session.record` for membership roots and local bookkeeping under a
+caller-owned commit as shown below.
+
 ## Request inventory repair through an action
 
 `inventories.repair` and `inventories.repairInTx` are removed from

@@ -74,9 +74,19 @@ void records.inventory.repairInventoriesInTx;
 void records.inventoryRepair.repairInventories;
 // @ts-expect-error The repair namespace keeps readers and result types only.
 void records.inventoryRepair.repairInventoriesInTx;
+// @ts-expect-error Scope membership transaction handlers are private. Record a scope or card action.
+void records.scopeRel.addScopeRelInTx;
+// @ts-expect-error Scope membership transaction handlers are private. Record a scope or card action.
+void records.scopeRel.addScopeRelsInTx;
+// @ts-expect-error Scope membership transaction handlers are private. Record a scope or card action.
+void records.scopeRel.addScopeMembersInTx;
+// @ts-expect-error Scope membership transaction handlers are private. Record a scope or card action.
+void records.scopeRel.removeScopeMembersFromNamespaceInTx;
 /* oxlint-enable import/namespace */
 // @ts-expect-error Private repair kernel has no published package subpath.
 import { repairInventoriesInTx as privateRepairKernel } from "@kozane/core/dist/packages/core/src/api/internal/inventory-repair.js";
+// @ts-expect-error Private membership handlers have no published package subpath.
+import { addScopeRelsInTx as privateMembershipKernel } from "@kozane/core/dist/packages/core/src/api/internal/scope-rel.js";
 // @ts-expect-error Internal handlers have no published package subpath.
 import { createInTx as privateLayerHandler } from "@kozane/core/services/internal/layers";
 import {
@@ -393,6 +403,7 @@ void partitions.renameInTx;
 void partitions.removeInTx;
 void privateLayerHandler;
 void privateRepairKernel;
+void privateMembershipKernel;
 // @ts-expect-error Taskspace transaction handlers are private. Record taskspaces.create.
 void taskspaces.createInTx;
 // @ts-expect-error Taskspace transaction handlers are private. Record taskspaces.rename.
@@ -619,6 +630,42 @@ void withTx(db, async (tx) => {
   const repaired: records.inventoryRepair.InventoryRepair = { moved: [], unglued: [], cleared: [] };
   const sameRepair: records.inventory.InventoryRepair = repaired;
   void [conflicts, otherConflicts, sameRepair];
+  const members: records.scopeRel.CardWithPartitionName[] =
+    await records.scopeRel.getCardsByScopeWithPartitionName({ db: tx, scopeId: "scope" });
+  const added: records.scopeRel.ScopeMemberResult = await records.scopeRel.addScopeMembers({
+    db,
+    scopeId: "scope",
+    namespaceId: "namespace",
+    cardIds: [],
+  });
+  const removed: records.scopeRel.ScopeMemberResult =
+    await records.scopeRel.removeScopeMembersFromNamespace({
+      db,
+      scopeId: "scope",
+      namespaceId: "namespace",
+      cardIds: [],
+    });
+  const addOne: Promise<void> = records.scopeRel.addScopeRel({
+    db,
+    scopeId: "scope",
+    cardId: "card",
+  });
+  const addMany: Promise<void> = records.scopeRel.addScopeRels({
+    db,
+    scopeId: "scope",
+    cardIds: [],
+  });
+  const removeOne: Promise<void> = records.scopeRel.removeScopeRel({
+    db: tx,
+    scopeId: "scope",
+    cardId: "card",
+  });
+  const removeMany: Promise<void> = records.scopeRel.removeScopeMembers({
+    db: tx,
+    scopeId: "scope",
+    cardIds: [],
+  });
+  void [members, added, removed, addOne, addMany, removeOne, removeMany];
 });
 void withReadTx(db, async (tx) => {
   // @ts-expect-error Read transactions do not expose mutation builders.

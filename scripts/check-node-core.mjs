@@ -140,6 +140,16 @@ if (!process.execArgv.includes(flag)) {
       }
       assert.equal(typeof aliases.findInventoryConflicts, "function");
     }
+    if (name === "scopeRel")
+      for (const removed of [
+        "addScopeRelInTx",
+        "addScopeRelsInTx",
+        "addScopeMembersInTx",
+        "removeScopeMembersFromNamespaceInTx",
+      ]) {
+        assert.equal(Object.hasOwn(aliases, removed), false, name + "." + removed);
+        assert.equal(Object.hasOwn(entries, removed), false, name + "." + removed);
+      }
     for (const [key, value] of Object.entries(aliases))
       assert.equal(value, entries[key], `Node table helper must use public core: ${name}.${key}`);
   }

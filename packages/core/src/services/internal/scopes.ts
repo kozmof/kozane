@@ -10,7 +10,10 @@ import {
   updateScopeName,
   deleteScopeFromNamespaceInTx,
 } from "../../api/scope.js";
-import { addScopeMembersInTx, removeScopeMembersFromNamespaceInTx } from "../../api/scope-rel.js";
+import {
+  addScopeMembersInTx,
+  removeScopeMembersFromNamespaceInTx,
+} from "../../api/internal/scope-rel.js";
 import { addScopeArea, moveScopeArea, deleteScopeArea } from "../../api/scope-area.js";
 import { isUniqueConstraintError } from "../../api/utils.js";
 import { requireBoundedName, requireStringArray, optionalNumber } from "../validation.js";

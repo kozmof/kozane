@@ -40,6 +40,8 @@ Change log:
 
 - 2026-12-27 Removed the record-level inventory repair writers from both public record namespaces and application aliases. Requested repair uses the unchanged private kernel. Conflict readers and result types remain public. Other record transaction exports remain open
 
+- 2026-12-27 Removed four scope membership record transaction exports and their application aliases. Scope and card actions use private handlers. DB-level methods, readers and result types remain public. Caller-owned sessions retain membership rollback and retry. Other record transaction exports remain open
+
 ## 1. Assumptions
 
 - The branch is unmerged and unreleased. All published npm versions (`kozane` 0.24.0, `@kozane/core` 0.2.0, `@kozane/client` 0.3.0) were published from main before the branch point.
@@ -87,7 +89,9 @@ retains types. Eight card operation transaction exports are also removed.
 Card creation and editing transaction exports are also removed, completing the
 published service `*InTx` removals. Record-level inventory repair writers are also
 removed from both public inventory namespaces. Their conflict readers and result
-types remain. CL-03 still tracks other record transaction exports.
+types remain. Four scope membership record transaction exports are also removed.
+Their DB-level methods, readers and result types remain public. CL-03 still
+tracks other record transaction exports.
 
 - Guards became mandatory in P5-05.
 - Completed 12/12–12/13:

@@ -30,7 +30,7 @@ import { ValidationError, NotFoundError } from "../errors.js";
 import { getPartition } from "../../api/partition.js";
 import { getDefaultLayer, getLayer } from "../../api/layer.js";
 import { getScope } from "../../api/scope.js";
-import { addScopeRelInTx } from "../../api/scope-rel.js";
+import { addScopeRelInTx } from "../../api/internal/scope-rel.js";
 import { rejectBatch } from "../rejection.js";
 import type { CardWithGlue } from "../../types.js";
 import type { Tx } from "../../database.js";

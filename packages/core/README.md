@@ -320,9 +320,14 @@ implementation. Transaction-bound record variants are available through
 
 Scope membership helpers now separate database and transaction handles.
 `records.scopeRel.addScopeRel` and `addScopeRels` accept a `DB` and open one
-write transaction. Migrate callers that pass a `Tx` to `addScopeRelInTx` or
-`addScopeRelsInTx`. These helpers check for existing memberships before inserting,
-so duplicate requests do not run insert triggers.
+write transaction. The public `addScopeRelInTx`, `addScopeRelsInTx`,
+`addScopeMembersInTx` and `removeScopeMembersFromNamespaceInTx` exports are
+removed. Record `scopes.addMembers` or `scopes.removeMembers`. Pass `scopeId`
+to `cards.create` or `cards.createBatch` for membership during creation.
+Use a recording session for a caller-owned commit. Existing memberships still
+produce no extra insert or capture. Duplicate IDs in a recorded request remain
+invalid. All six DB-level methods, four readers and both result types remain public. See the
+[record migration guidance](../../docs/core-write-boundaries.md#replace-transaction-bound-record-calls).
 
 Input preparation accepts up to 64 nested object or array containers, counting the
 root. Deeper inputs fail with `ValidationError` before dispatch. JSON input preparation

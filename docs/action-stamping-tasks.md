@@ -103,6 +103,11 @@ The tenth CL-03 batch removes `repairInventories` and `repairInventoriesInTx`
 from both inventory record namespaces and application aliases. The registered
 `system.repair` action uses the unchanged private kernel. Conflict readers and
 repair result types remain public. Other record transaction exports remain open.
+The eleventh CL-03 batch removes four `records.scopeRel` transaction exports
+and application aliases. Scope and card actions use private membership handlers.
+DB-level methods, readers and result types remain public. Caller-owned recording
+sessions verify memberships through rollback and fresh retry. Other record
+transaction exports remain open.
 Other CL-03 work remains open.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.

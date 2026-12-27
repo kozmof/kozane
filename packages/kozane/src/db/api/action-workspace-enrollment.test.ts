@@ -356,15 +356,11 @@ const otherRecordFamilies = {
   ],
   scopeRel: [
     "addScopeRel",
-    "addScopeRelInTx",
     "removeScopeRel",
     "addScopeRels",
-    "addScopeRelsInTx",
     "addScopeMembers",
-    "addScopeMembersInTx",
     "removeScopeMembers",
     "removeScopeMembersFromNamespace",
-    "removeScopeMembersFromNamespaceInTx",
   ],
   cardCreate: ["addCard", "addCardInTx", "addCards", "addCardsInTx"],
   cardUpdate: [

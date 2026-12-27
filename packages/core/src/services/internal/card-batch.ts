@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import type { Tx } from "../../database.js";
 import { partitionTable, cardTable } from "../../schema.js";
 import { addCardsInTx, onCanvas } from "../../api/card.js";
-import { addScopeRelsInTx } from "../../api/scope-rel.js";
+import { addScopeRelsInTx } from "../../api/internal/scope-rel.js";
 import { getPartition } from "../../api/partition.js";
 import { getLayer } from "../../api/layer.js";
 import { getScope } from "../../api/scope.js";
