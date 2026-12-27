@@ -29,6 +29,10 @@ and glue handlers live in its `internal` directory and are not public service ex
 Taskspace and card batch handlers also live there. Import and
 composition handlers refer to `packages/core/src/actions`.
 
+Card placement, movement, deletion and squash handlers also live in
+`services/internal/cards.ts`. Card creation and editing remain in
+`services/cards.ts` while their transaction exports are tracked under CL-03.
+
 | Kind                         | First version | Routing keys                   | Body                           | Eligibility | Replay or recovery handler                              |
 | ---------------------------- | ------------- | ------------------------------ | ------------------------------ | ----------- | ------------------------------------------------------- |
 | `system.compose`             | 1             |                                | `{children}`                   | syncable    | Versioned composition dispatcher                        |

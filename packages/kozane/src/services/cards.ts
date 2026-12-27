@@ -30,11 +30,6 @@ export async function create(
     })()
   ).result;
 }
-export const updatePositionsInTx: typeof service.updatePositionsInTx = service.updatePositionsInTx;
-export const removeInTx: typeof service.removeInTx = service.removeInTx;
-export const moveInTx: typeof service.moveInTx = service.moveInTx;
-export const setLayerInTx: typeof service.setLayerInTx = service.setLayerInTx;
-export const setPartitionInTx: typeof service.setPartitionInTx = service.setPartitionInTx;
 export async function setStacking(
   db: DB,
   context: ServiceContext,
@@ -191,7 +186,3 @@ export type CardSetLayerInput = service.CardSetLayerInput;
 export type CardSetPartitionInput = service.CardSetPartitionInput;
 export type CardSetStackingInput = service.CardSetStackingInput;
 export type CardSquashInput = service.CardSquashInput;
-
-export const removeOneInTx = service.removeOneInTx;
-export const setStackingInTx = service.setStackingInTx;
-export const squashInTx = service.squashInTx;

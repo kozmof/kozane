@@ -56,8 +56,10 @@ exports and application aliases are removed. Their registry handlers are interna
 Managed writes still use the captured host. Portable hosts use registered
 compositions or recording sessions to preserve caller-owned commits. Card-batch
 creation also uses its internal registered handler. The public `cardBatch`
-namespace exposes types. Card service and record transaction exports remain
-under CL-03. See the
+namespace exposes types. Eight card placement, move, deletion and squash
+transaction exports are also removed. The managed host retains image capture,
+local queue publication and cleanup after commit. Card creation and editing
+transaction exports and record transaction exports remain under CL-03. See the
 [export migration list](core-write-boundaries.md#replace-transaction-bound-service-calls).
 
 The legacy application JSON replacement helper was removed in CL-02. Conversion

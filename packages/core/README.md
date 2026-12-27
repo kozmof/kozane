@@ -307,9 +307,12 @@ methods, namespace readers and input types remain available. See the
 [removed export list](../../docs/core-write-boundaries.md#replace-transaction-bound-service-calls)
 for each method and its replacement.
 
-Card stacking and squash expose `setStackingInTx` and `squashInTx`.
-Card transaction-bound service exports and record exports remain tracked under
-CL-03. These variants reuse the caller's transaction.
+Card placement, move, stacking, deletion and squash `*InTx` service exports are
+also removed. Dispatch their registered actions with trusted capture. The
+`cards.createInTx` and `cards.updateInTx` exports and transaction-bound record
+exports remain tracked under CL-03. Application creation and editing keep upload
+completion in the owning transaction while their remaining fixture callers are
+migrated.
 Ordinary service entry points open one adapter transaction and call the same
 implementation. Transaction-bound record variants are available through
 `records.card`, `records.composite`, `records.scope` and `records.namespace`.

@@ -89,6 +89,11 @@ The seventh CL-03 batch removes six taskspace `*InTx` service exports and
 DB-level taskspace methods remain. Captured recording sessions retain taskspace
 lifecycle, batch creation and local bookkeeping under one outer commit. Card
 service and record transaction exports remain open.
+The eighth CL-03 batch removes eight card placement, move, deletion and squash
+transaction exports and their application aliases. Their handlers are internal.
+Captured sessions preserve card writes and local bookkeeping through rollback
+and retry. Image fault fixtures call the internal deletion handler. Card creation
+and editing transaction exports and record transaction exports remain open.
 Other CL-03 work remains open.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.

@@ -322,3 +322,64 @@ it("rolls back and retries taskspace lifecycle and card batches in a caller-owne
   await f.history.verify();
   expect(await f.history.marker()).toEqual([]);
 });
+
+it("commits card placement, deletion and local bookkeeping after an outer rollback and fresh retry", async () => {
+  const db = await createTestDB();
+  const namespaceId = await createNamespace({ db, name: "main" });
+  const [partition] = await getAllPartitions({ db, namespaceId });
+  const [layer] = await getAllLayers({ db, namespaceId });
+  for (const id of ["kept", "removed"])
+    await db.run(
+      sql`INSERT INTO card(id,partition_id,layer_id,content,pos_x,pos_y,created_at,updated_at) VALUES(${id},${partition.id},${layer.id},${id},0,0,1600000000,1600000001)`,
+    );
+  const f = await recording(db);
+  const before = await f.history.verify();
+  const failure = Error("Refuse outer card commit");
+  const run = (refuse: boolean) =>
+    withActionRecordingTransaction(db, async (session) => {
+      await f.record(session, "position-card", "cards.updatePositions", {
+        args: { namespaceId },
+        body: { positions: [{ cardId: "kept", posX: 100, posY: 200 }] },
+      });
+      await f.record(session, "delete-card", "cards.removeOne", {
+        args: { namespaceId, cardId: "removed" },
+      });
+      await session.db.run(
+        sql`INSERT INTO taskspace_local VALUES('host-local','Retained','workspace_relative',9007199254740993)`,
+      );
+      if (refuse) throw failure;
+    });
+  await expect(run(true)).rejects.toBe(failure);
+  expect(await f.history.verify()).toEqual(before);
+  expect(await db.values(sql`SELECT id FROM action`)).toEqual([]);
+  expect(await db.values(sql`SELECT taskspace_id FROM taskspace_local`)).toEqual([]);
+  expect(
+    (await db.values(sql`SELECT id,pos_x,pos_y FROM card ORDER BY id`)).map((row) => [
+      row[0],
+      row[1],
+      row[2],
+    ]),
+  ).toEqual([
+    ["kept", 0, 0],
+    ["removed", 0, 0],
+  ]);
+  await run(false);
+  expect(
+    (
+      await db.values(
+        sql`SELECT id,pos_x,pos_y,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card`,
+      )
+    ).map((row) => [row[0], row[1], row[2], row[3], row[4]]),
+  ).toEqual([["kept", 100, 200, "1600000000", "1600000001"]]);
+  expect((await db.values(sql`SELECT id FROM action ORDER BY id`)).map((row) => row[0])).toEqual([
+    "delete-card",
+    "position-card",
+  ]);
+  expect(
+    (await db.values(sql`SELECT path,CAST(last_seen_at AS TEXT) FROM taskspace_local`)).map(
+      (row) => [row[0], row[1]],
+    ),
+  ).toEqual([["Retained", "9007199254740993"]]);
+  await f.history.verify();
+  expect(await f.history.marker()).toEqual([]);
+});

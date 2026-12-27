@@ -9,7 +9,8 @@ import { createDatabaseAdapter, withTx, type DB, type Tx } from "../../../../cor
 import { createNamespace } from "../../../../core/src/api/namespace.js";
 import { squashNamespaceCard } from "../../../../core/src/api/composite.js";
 import * as tables from "../../../../core/src/schema.js";
-import { cards, createServiceContext } from "../../../../core/src/services.js";
+import { createServiceContext } from "../../../../core/src/services.js";
+import * as cards from "../../../../core/src/services/internal/cards.js";
 import {
   createActionBindings,
   ActionBindingError,

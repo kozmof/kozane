@@ -65,6 +65,19 @@ application aliases. Their handlers are internal to the registry.
 | `taskspaces`      | `createInTx`, `renameInTx`, `removeInTx`, `pruneInTx`, `reattachInTx`, `createExactInTx`                                                                     | `taskspaces.create`, `taskspaces.rename`, `taskspaces.remove`, `taskspaces.prune`, `taskspaces.reattach`, `taskspaces.createExact`                                                      |
 | `cardBatch`       | `createInTx`                                                                                                                                                 | `cards.createBatch`                                                                                                                                                                     |
 
+Card placement, movement, deletion and splitting also use internal handlers.
+
+| Removed `cards` export | Recorded action kind    |
+| ---------------------- | ----------------------- |
+| `updatePositionsInTx`  | `cards.updatePositions` |
+| `moveInTx`             | `cards.move`            |
+| `setLayerInTx`         | `cards.setLayer`        |
+| `setPartitionInTx`     | `cards.setPartition`    |
+| `setStackingInTx`      | `cards.setStacking`     |
+| `removeInTx`           | `cards.remove`          |
+| `removeOneInTx`        | `cards.removeOne`       |
+| `squashInTx`           | `cards.squash`          |
+
 Dispatch these kinds through a registered composition with trusted capture. Use
 their complete envelopes from the [contract inventory](action-contract-inventory.md).
 Layer and partition removal keep card reassignment inside the owning action.
@@ -75,6 +88,10 @@ Scope placement removal remains separate from workspace-wide scope deletion.
 Warp positions and scope areas use the service context's configured limits.
 Inventory transfers retain placement repair and glue cleanup in the action.
 Glue changes retain their complete cleared-card results and no-op history.
+
+Card operations retain configured geometry, target validation, card reassignment
+and split results. The managed host still captures image references and publishes
+deletion work inside the owning transaction, with physical cleanup after commit.
 
 Taskspace actions preserve shared identity, namespace visibility and label rules.
 Pruning and shared removal retain local attachments. Exact creation and
@@ -94,8 +111,9 @@ The handlers and their source paths are not published API.
 DB-level service methods, namespace readers and input types are unchanged. The
 DB-level methods open their own adapter transaction and do not supply action
 capture. They cannot replace the recorded composition or recording session.
-Card service transaction exports and transaction-bound record exports remain
-under CL-03.
+`cards.createInTx` and `cards.updateInTx` remain under CL-03 while their fixture
+callers and local upload completion are migrated. Transaction-bound record
+exports also remain open.
 
 ## Request inventory repair through an action
 

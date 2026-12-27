@@ -40,7 +40,8 @@ import {
   type AssetManifestOwner,
 } from "../../db/api/asset-manifest.js";
 import { createServiceContext } from "../../services/context.js";
-import { updateInTx, removeInTx } from "../../services/cards.js";
+import { updateInTx } from "../../services/cards.js";
+import { removeInTx } from "../../../../core/src/services/internal/cards.js";
 import { retainImageManifestInTx } from "./image-manifest-retention.js";
 import {
   imageDirectory,
@@ -132,7 +133,9 @@ async function fixture(uploads = false, beforeEffectPublication?: () => Promise<
           for (const content of input.sequence)
             await updateInTx(context.db, createServiceContext(), "n", "c", { content });
           if (input.remove)
-            await removeInTx(context.db, createServiceContext(), "n", { cardIds: ["c"] });
+            await removeInTx(context.db as unknown as CoreTx, createServiceContext(), "n", {
+              cardIds: ["c"],
+            });
         },
       },
     },

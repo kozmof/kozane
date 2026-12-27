@@ -52,6 +52,7 @@ import { createCompositionRegistryV6 } from "./composition-v6.js";
 import * as cardBatch from "../services/internal/card-batch.js";
 import { importSharedRowsInTx } from "./import-shared.js";
 import * as cards from "../services/cards.js";
+import * as cardHandlers from "../services/internal/cards.js";
 import * as glues from "../services/internal/glues.js";
 import * as layers from "../services/internal/layers.js";
 import * as partitions from "../services/internal/partitions.js";
@@ -99,35 +100,41 @@ function databaseHandlers<C extends ServiceContext>(
     },
     "cards.updatePositions": {
       replay: ({ args, body }, { context }) =>
-        cards.updatePositionsInTx(context.db, context.value, args.namespaceId, body),
+        cardHandlers.updatePositionsInTx(context.db, context.value, args.namespaceId, body),
     },
     "cards.remove": {
       replay: ({ args, body }, { context }) =>
-        cards.removeInTx(context.db, context.value, args.namespaceId, body),
+        cardHandlers.removeInTx(context.db, context.value, args.namespaceId, body),
     },
     "cards.removeOne": {
       replay: ({ args }, { context }) =>
-        cards.removeOneInTx(context.db, context.value, args.namespaceId, args.cardId),
+        cardHandlers.removeOneInTx(context.db, context.value, args.namespaceId, args.cardId),
     },
     "cards.move": {
       replay: ({ args, body }, { context }) =>
-        cards.moveInTx(context.db, context.value, args.namespaceId, body, namespaceMoveBindings),
+        cardHandlers.moveInTx(
+          context.db,
+          context.value,
+          args.namespaceId,
+          body,
+          namespaceMoveBindings,
+        ),
     },
     "cards.setLayer": {
       replay: ({ args, body }, { context }) =>
-        cards.setLayerInTx(context.db, context.value, args.namespaceId, body),
+        cardHandlers.setLayerInTx(context.db, context.value, args.namespaceId, body),
     },
     "cards.setPartition": {
       replay: ({ args, body }, { context }) =>
-        cards.setPartitionInTx(context.db, context.value, args.namespaceId, body),
+        cardHandlers.setPartitionInTx(context.db, context.value, args.namespaceId, body),
     },
     "cards.setStacking": {
       replay: ({ args, body }, { context }) =>
-        cards.setStackingInTx(context.db, context.value, args.namespaceId, body),
+        cardHandlers.setStackingInTx(context.db, context.value, args.namespaceId, body),
     },
     "cards.squash": {
       replay: ({ args, body }, { context }) =>
-        cards.squashInTx(context.db, context.value, args.namespaceId, body),
+        cardHandlers.squashInTx(context.db, context.value, args.namespaceId, body),
     },
     "glues.create": {
       replay: ({ args, body }, { context }) =>

@@ -27,7 +27,8 @@ import { buildAssetManifest } from "../../../core/src/actions/asset-manifest.js"
 import { defineActionRegistry } from "../../../core/src/actions/registry.js";
 import { runActionGroup } from "../../../core/src/actions/execution.js";
 import { createActionBindings } from "../../../core/src/actions/bindings.js";
-import { updateInTx, removeInTx } from "../../../core/src/services/cards.js";
+import { updateInTx } from "../../../core/src/services/cards.js";
+import { removeInTx } from "../../../core/src/services/internal/cards.js";
 import {
   installCapturePrototype,
   openCapturePrototype,

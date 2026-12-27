@@ -1098,8 +1098,9 @@ open until that final CI evidence is recorded.
       batch above. The CL-03 batches below remove `composeWrite` and the legacy
       image deletion wrapper. The standalone Node inventory repair runner is also
       removed. Namespace, layer, partition, scope, warp, inventory, glue, taskspace
-      and card batch transaction handlers are internal. Card service and record
-      transaction exports stay open.
+      and card batch transaction handlers are internal. Eight card operation
+      transaction exports are removed. Card creation and editing transaction
+      exports and record transaction exports stay open.
       Extend the release guidance as more APIs are removed.
 
   The first batch removes `composeWrite` from the public core database entry.
@@ -1336,6 +1337,44 @@ open until that final CI evidence is recorded.
   versions, corpus cohorts and fixed gate inventories are unchanged. CL-03 stays
   open for card service and record transaction exports. Browser runtime checks
   and full CI remain required by CL-09 after cleanup implementation.
+
+  The eighth batch removes eight card placement, move, deletion and squash
+  `*InTx` service exports and their application aliases. Registered handlers move
+  to [an internal module](../packages/core/src/services/internal/cards.ts).
+  All eight handler bodies and the thirteen functions retained in the original
+  module are unchanged. The ten DB-level card methods and ten card input types
+  remain public. `cards.createInTx` and `cards.updateInTx` stay open for the
+  remaining fixture and upload-completion migration.
+
+  Low-level frame and capture checks call the internal handlers. Image asset,
+  retention and process-interruption fixtures call internal deletion explicitly.
+  Managed deletion keeps captured references, local queue publication, retained
+  manifests and cleanup after commit. Creation and editing keep their upload
+  completion. The
+  [caller-owned boundary suite](../packages/kozane/src/db/api/service-boundaries.test.ts)
+  now rolls back and retries placement, deletion and exact local bookkeeping in
+  one outer recording session. The
+  [release note](../.changeset/remove-card-operation-transactions.md) and
+  [migration guide](core-write-boundaries.md#replace-transaction-bound-service-calls)
+  list each removed export and its recorded replacement. Runtime and declaration
+  checks require the removals, retained methods and types, and blocked internal
+  package subpaths.
+
+  Validation passed with 467 source checks across eleven suites and 412 Node
+  WASM checks across eight suites. All 25 contract-inventory checks passed
+  separately. Ten native checks across two suites passed five captured-image
+  interruption boundaries, two atomic card handoff boundaries and three managed
+  card flows, leaving 106 unrelated cases outside that selection. Function
+  comparison confirmed unchanged declarations and bodies for all eight moved
+  handlers and thirteen retained functions. Packed runtime, declarations, native
+  and WASM consumers, browser exports and the unchanged compatibility corpus
+  passed. Both same-ID view outcomes and all 336 earlier-ID envelope outcomes
+  passed. Type checking, lint, CLI compilation and Node/core integration checks
+  passed. Formatting and all 356 local documentation links and anchors passed.
+  Migrations, registry versions, corpus cohorts and fixed gate inventories are
+  unchanged. CL-03 stays open for card creation and editing transaction exports
+  and transaction-bound record exports. Browser runtime checks and full CI remain
+  required by CL-09 after cleanup implementation.
 
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
       remove `test-utils/action-capture.ts`, `action-epochs.ts` and

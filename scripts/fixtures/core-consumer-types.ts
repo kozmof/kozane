@@ -394,6 +394,35 @@ void taskspaces.reattachInTx;
 void taskspaces.createExactInTx;
 // @ts-expect-error The batch namespace exposes types. Record cards.createBatch.
 void cardBatch.createInTx;
+// @ts-expect-error Placement handlers are private. Record cards.updatePositions.
+void cards.updatePositionsInTx;
+// @ts-expect-error Deletion handlers are private. Record cards.remove.
+void cards.removeInTx;
+// @ts-expect-error Move handlers are private. Record cards.move.
+void cards.moveInTx;
+// @ts-expect-error Placement handlers are private. Record cards.setLayer.
+void cards.setLayerInTx;
+// @ts-expect-error Placement handlers are private. Record cards.setPartition.
+void cards.setPartitionInTx;
+// @ts-expect-error Stacking handlers are private. Record cards.setStacking.
+void cards.setStackingInTx;
+// @ts-expect-error Deletion handlers are private. Record cards.removeOne.
+void cards.removeOneInTx;
+// @ts-expect-error Splitting handlers are private. Record cards.squash.
+void cards.squashInTx;
+declare const retainedCardInputs: [
+  cards.CardCreateInput,
+  cards.CardUpdateFields,
+  cards.CardUpdateInput,
+  cards.CardUpdatePositionsInput,
+  cards.CardRemoveInput,
+  cards.CardMoveInput,
+  cards.CardSetLayerInput,
+  cards.CardSetPartitionInput,
+  cards.CardSetStackingInput,
+  cards.CardSquashInput,
+];
+void retainedCardInputs;
 const retainedTaskspaceInputs: [
   taskspaces.TaskspaceCreateInput,
   taskspaces.TaskspaceRenameInput,

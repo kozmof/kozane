@@ -1,3 +1,4 @@
+import type { Tx as SourceTx } from "../../../../core/src/database.js";
 import { withUnrecordedImageDeletionFixture } from "../../test-utils/image-deletion-fixture.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
@@ -18,7 +19,7 @@ import {
   inspectAssetManifest,
   type AssetManifestOwner,
 } from "../../db/api/asset-manifest.js";
-import { removeInTx } from "../../services/cards.js";
+import { removeInTx } from "../../../../core/src/services/internal/cards.js";
 import { seedCard } from "../../test-utils/card-fixture.js";
 import { createServiceContext } from "../../services/context.js";
 import {
@@ -88,7 +89,9 @@ async function uploaded(card = true) {
 async function removeCard(id: string) {
   await withUnrecordedImageDeletionFixture(root, db, async (tx, capture) => {
     await capture({ namespaceId, cardIds: [id] });
-    return removeInTx(tx, createServiceContext(), namespaceId, { cardIds: [id] });
+    return removeInTx(tx as unknown as SourceTx, createServiceContext(), namespaceId, {
+      cardIds: [id],
+    });
   });
 }
 async function queue(filename: string) {

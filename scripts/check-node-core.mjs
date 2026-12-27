@@ -233,6 +233,16 @@ if (!process.execArgv.includes(flag)) {
           "createExactInTx",
         ],
         cardBatch: ["createInTx"],
+        cards: [
+          "updatePositionsInTx",
+          "removeInTx",
+          "moveInTx",
+          "setLayerInTx",
+          "setPartitionInTx",
+          "setStackingInTx",
+          "removeOneInTx",
+          "squashInTx",
+        ],
       }[name] ?? [];
     for (const key of removedHandlers) {
       assert.equal(Object.hasOwn(aliases, key), false, `${name}.${key} application alias`);

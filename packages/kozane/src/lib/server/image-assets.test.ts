@@ -1,9 +1,10 @@
+import type { Tx as SourceTx } from "../../../../core/src/database.js";
 import { withUnrecordedImageDeletionFixture } from "../../test-utils/image-deletion-fixture.js";
 import { randomUUID } from "node:crypto";
 import { deleteNamespaceInTx } from "../../db/api/namespace.js";
 import { createNamespace } from "../../db/api/namespace.js";
 import { getDefaultPartition } from "../../db/api/partition.js";
-import { removeInTx } from "../../services/cards.js";
+import { removeInTx } from "../../../../core/src/services/internal/cards.js";
 import { withTx } from "../../db/database.js";
 import { seedCard } from "../../test-utils/card-fixture.js";
 import { createServiceContext } from "../../services/context.js";
@@ -62,7 +63,9 @@ describe("image assets", () => {
       await collectUnusedImages(root, db);
       expect(await readdir(imageDirectory(root))).toHaveLength(1);
       await withTx(db, (tx) =>
-        removeInTx(tx, createServiceContext(), namespaceId, { cardIds: [card.id] }),
+        removeInTx(tx as unknown as SourceTx, createServiceContext(), namespaceId, {
+          cardIds: [card.id],
+        }),
       );
       await collectUnusedImages(root, db);
       expect(await readdir(imageDirectory(root))).toEqual([".retained"]);
@@ -176,12 +179,12 @@ it("deletes an image only when its last card is deleted, including archived imag
     expect(Array.from(await readImage(root, url.split("/").pop()!))).toEqual(Array.from(svg));
     await withUnrecordedImageDeletionFixture(root, db, async (tx, capture) => {
       await capture({ namespaceId, cardIds: [first.id] });
-      return removeInTx(tx, context, namespaceId, { cardIds: [first.id] });
+      return removeInTx(tx as unknown as SourceTx, context, namespaceId, { cardIds: [first.id] });
     });
     expect(Array.from(await readImage(root, url.split("/").pop()!))).toEqual(Array.from(svg));
     await withUnrecordedImageDeletionFixture(root, db, async (tx, capture) => {
       await capture({ namespaceId, cardIds: [second.id] });
-      return removeInTx(tx, context, namespaceId, { cardIds: [second.id] });
+      return removeInTx(tx as unknown as SourceTx, context, namespaceId, { cardIds: [second.id] });
     });
     await expect(readImage(root, url.split("/").pop()!)).rejects.toThrow();
     const archivedUrl = await storeImage(root, db, "archived.svg", svg);
@@ -197,7 +200,9 @@ it("deletes an image only when its last card is deleted, including archived imag
     });
     await withUnrecordedImageDeletionFixture(root, db, async (tx, capture) => {
       await capture({ namespaceId, cardIds: [archivedCard.id] });
-      return removeInTx(tx, context, namespaceId, { cardIds: [archivedCard.id] });
+      return removeInTx(tx as unknown as SourceTx, context, namespaceId, {
+        cardIds: [archivedCard.id],
+      });
     });
     await expect(readImage(root, archivedUrl.split("/").pop()!)).rejects.toThrow();
   } finally {
