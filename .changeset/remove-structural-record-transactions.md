@@ -18,5 +18,4 @@ See `docs/core-write-boundaries.md` for migration guidance.
 
 Keep DB-level structural helpers, readers, `ReorderResult`, `ReorderRejection`
 and `PartitionCardCount` public. The same guarded private handlers preserve
-reassignment, stacking, timestamps and reorder rejection behavior. Other record
-transaction exports remain open under CL-03.
+reassignment, stacking, timestamps and reorder rejection behavior.

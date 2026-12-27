@@ -1,6 +1,4 @@
 import { records } from "@kozane/core/database";
-export const updateNamespaceCardPositionsInTx: typeof records.card.updateNamespaceCardPositionsInTx =
-  records.card.updateNamespaceCardPositionsInTx;
 export const inventoryColumns: typeof records.card.inventoryColumns = records.card.inventoryColumns;
 export const cardInventory: typeof records.card.cardInventory = records.card.cardInventory;
 export const withCardInventory: typeof records.card.withCardInventory =
@@ -35,33 +33,21 @@ export const caseUpdateBatches: typeof records.card.caseUpdateBatches =
   records.card.caseUpdateBatches;
 export const newCardStamps: typeof records.card.newCardStamps = records.card.newCardStamps;
 export const addCard: typeof records.card.addCard = records.card.addCard;
-export const addCardInTx: typeof records.card.addCardInTx = records.card.addCardInTx;
 export const addCards: typeof records.card.addCards = records.card.addCards;
-export const addCardsInTx: typeof records.card.addCardsInTx = records.card.addCardsInTx;
 export type AddedCard = records.card.AddedCard;
-export const reassignPartitionCards: typeof records.card.reassignPartitionCards =
-  records.card.reassignPartitionCards;
 export const updateCard: typeof records.card.updateCard = records.card.updateCard;
-export const updateCardInTx: typeof records.card.updateCardInTx = records.card.updateCardInTx;
 export const updateNamespaceCardPositions: typeof records.card.updateNamespaceCardPositions =
   records.card.updateNamespaceCardPositions;
-export const writeCardPositionsInTx: typeof records.card.writeCardPositionsInTx =
-  records.card.writeCardPositionsInTx;
 export const reassignCardsToPartition: typeof records.card.reassignCardsToPartition =
   records.card.reassignCardsToPartition;
-export const reassignCardsToPartitionInTx: typeof records.card.reassignCardsToPartitionInTx =
-  records.card.reassignCardsToPartitionInTx;
 export type CardPositionUpdate = records.card.CardPositionUpdate;
 export type ReassignPartitionResult = records.card.ReassignPartitionResult;
 export const nextLayerZIndexInTx: typeof records.card.nextLayerZIndexInTx =
   records.card.nextLayerZIndexInTx;
 export const reassignCardsToLayer: typeof records.card.reassignCardsToLayer =
   records.card.reassignCardsToLayer;
-export const reassignCardsToLayerInTx: typeof records.card.reassignCardsToLayerInTx =
-  records.card.reassignCardsToLayerInTx;
 export const reassignCardsStackOrder: typeof records.card.reassignCardsStackOrder =
   records.card.reassignCardsStackOrder;
-export const reassignCardsStackOrderInTx = records.card.reassignCardsStackOrderInTx;
 export type CardStacking = records.card.CardStacking;
 export type ReassignLayerResult = records.card.ReassignLayerResult;
 export type ReassignStackOrderResult = records.card.ReassignStackOrderResult;

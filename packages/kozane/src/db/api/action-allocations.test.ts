@@ -15,7 +15,11 @@ import { addNamespace } from "../../../../core/src/api/namespace.js";
 import { addLayer } from "../../../../core/src/api/layer.js";
 import { addPartition } from "../../../../core/src/api/partition.js";
 import { addWarp } from "../../../../core/src/api/warp.js";
-import { addCardInTx, addCardsInTx, updateCardInTx } from "../../../../core/src/api/card.js";
+import {
+  addCardInTx,
+  addCardsInTx,
+  updateCardInTx,
+} from "../../../../core/src/api/internal/card.js";
 import {
   ActionBindingError,
   actionBindingPath,

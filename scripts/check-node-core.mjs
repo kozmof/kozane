@@ -159,6 +159,72 @@ if (!process.execArgv.includes(flag)) {
       assert.equal(Object.hasOwn(aliases, removed), false, name + "." + removed);
       assert.equal(Object.hasOwn(entries, removed), false, name + "." + removed);
     }
+    for (const removed of {
+      card: [
+        "addCardInTx",
+        "addCardsInTx",
+        "reassignPartitionCards",
+        "updateCardInTx",
+        "updateNamespaceCardPositionsInTx",
+        "writeCardPositionsInTx",
+        "reassignCardsToPartitionInTx",
+        "reassignCardsToLayerInTx",
+        "reassignCardsStackOrderInTx",
+      ],
+      composite: [
+        "deleteNamespaceCardsInTx",
+        "moveCardsToNamespaceInTx",
+        "squashNamespaceCardInTx",
+      ],
+      inventory: [
+        "addSquashInventoryInTx",
+        "deleteInventoryInTx",
+        "releaseCardsInTx",
+        "refitStoredCardInTx",
+        "stowCardsInTx",
+        "takeCardsInTx",
+      ],
+      taskspace: ["addTaskspaceInTx", "updateTaskspaceNameInTx", "deleteTaskspaceInTx"],
+      glue: [
+        "dissolveOrphanGlueGroupsInTx",
+        "unglueCardsInTx",
+        "glueNamespaceCardsInTx",
+        "unglueNamespaceCardsInTx",
+      ],
+      scope: ["deleteScopeFromNamespaceInTx"],
+      namespace: ["createNamespaceInTx", "setDefaultNamespaceInTx", "deleteNamespaceInTx"],
+      cardCreate: ["addCardInTx", "addCardsInTx"],
+      cardStacking: ["reassignCardsToLayerInTx", "reassignCardsStackOrderInTx"],
+      cardUpdate: [
+        "reassignPartitionCards",
+        "updateCardInTx",
+        "updateNamespaceCardPositionsInTx",
+        "writeCardPositionsInTx",
+        "reassignCardsToPartitionInTx",
+      ],
+      compositeCards: ["deleteNamespaceCardsInTx"],
+      compositeMove: ["moveCardsToNamespaceInTx"],
+      compositeSquash: ["squashNamespaceCardInTx"],
+      inventoryRows: ["addSquashInventoryInTx", "deleteInventoryInTx"],
+      inventorySlots: ["writePlacements", "releaseCardsInTx"],
+      inventoryStow: ["refitStoredCardInTx", "stowCardsInTx", "takeCardsInTx"],
+    }[name] ?? []) {
+      assert.equal(Object.hasOwn(aliases, removed), false, name + "." + removed);
+      assert.equal(Object.hasOwn(entries, removed), false, name + "." + removed);
+    }
+    const retainedTransactions =
+      name === "taskspace"
+        ? ["updateTaskspaceLocationInTx"]
+        : ["card", "cardStacking"].includes(name)
+          ? ["nextLayerZIndexInTx"]
+          : [];
+    assert.deepEqual(
+      Object.keys(entries)
+        .filter((n) => n.endsWith("InTx"))
+        .sort(),
+      retainedTransactions,
+      name,
+    );
     for (const [key, value] of Object.entries(aliases))
       assert.equal(value, entries[key], `Node table helper must use public core: ${name}.${key}`);
   }

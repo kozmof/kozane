@@ -3,7 +3,7 @@ import { withActionService } from "../../actions/service-frame.js";
 import { prepareInput } from "../prepare-input.js";
 import type { Tx } from "../../database.js";
 import type { ServiceContext } from "../context.js";
-import { glueNamespaceCardsInTx, unglueNamespaceCardsInTx } from "../../api/glue.js";
+import { glueNamespaceCardsInTx, unglueNamespaceCardsInTx } from "../../api/internal/glue.js";
 import { requireStringArray } from "../validation.js";
 import { rejectBatch } from "../rejection.js";
 

@@ -27,5 +27,3 @@ Keep the ten DB-level card methods and ten card input types public. The
 registered handlers retain validation, placement, namespace moves, deletion and
 split results. Managed deletion retains image capture, queue publication and
 cleanup after commit. Creation and editing retain local upload completion.
-Their `createInTx` and `updateInTx` exports remain for later cleanup alongside
-transaction-bound record exports.

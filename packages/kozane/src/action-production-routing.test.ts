@@ -128,22 +128,25 @@ it("admits every exported record writer before SQL, validation and no-effect ret
   const unguarded: string[] = [];
   for (const item of functions.values()) {
     if (!item.exported || !item.writes || item.guarded) continue;
-    if (item.path === join(api, "taskspace.ts") && taskspaceDelegates.has(item.node.name!.text))
+    if (
+      item.path === join(api, "internal/taskspace.ts") &&
+      taskspaceDelegates.has(item.node.name!.text)
+    )
       continue;
     unguarded.push(`${relative(repository, item.path)}:${item.node.name!.text}`);
   }
   expect(unguarded).toEqual([]);
   // Keep the audit connected to the actual indirect writers, including empty batch paths.
   for (const [file, method] of [
-    ["card/create.ts", "addCards"],
-    ["glue.ts", "unglueCards"],
+    ["internal/card/create.ts", "addCards"],
+    ["internal/glue.ts", "unglueCards"],
     ["internal/inventory-repair.ts", "repairInventoriesInTx"],
     ["internal/scope-rel.ts", "addScopeRelsInTx"],
     ["internal/scope-rel.ts", "addScopeMembersInTx"],
     ["internal/layer.ts", "reorderLayersInTx"],
     ["internal/reassign.ts", "deleteLayerWithReassignInTx"],
     ["internal/reassign.ts", "deletePartitionWithReassignInTx"],
-    ["composite/move.ts", "moveCardsToNamespace"],
+    ["internal/composite/move.ts", "moveCardsToNamespace"],
   ]) {
     expect(functions.get(`${join(api, file)}:${method}`)?.writes).toBe(true);
   }

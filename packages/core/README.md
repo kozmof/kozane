@@ -312,11 +312,9 @@ for each method and its replacement.
 Application card creation and editing keep upload completion in the owning
 transaction. Portable hosts supply trusted local completion through their
 captured boundary. The test-only raw card fixture refuses managed connections,
-enrollment, canonical history and recovery authority. Transaction-bound record
-exports remain tracked under CL-03.
+enrollment, canonical history and recovery authority. Shared record transaction writers are internal.
 Ordinary service entry points open one adapter transaction and call the same
-implementation. Transaction-bound record variants are available through
-`records.card`, `records.composite`, `records.scope` and `records.namespace`.
+implementation. Use captured actions or recording sessions for shared writes.
 
 Scope membership helpers now separate database and transaction handles.
 `records.scopeRel.addScopeRel` and `addScopeRels` accept a `DB` and open one
@@ -338,6 +336,15 @@ card deletion in the same composition when cards should be deleted. DB-level
 helpers, readers and reorder and count types remain public. Use the
 [record migration guidance](../../docs/core-write-boundaries.md#replace-transaction-bound-record-calls)
 for the affected exports and caller-owned commits.
+
+The remaining shared record transaction exports are also removed, including
+namespace, scope, taskspace, glue, card, inventory and composite writers.
+`reassignPartitionCards` and `writePlacements` are private transaction kernels.
+DB-level helpers, readers and types remain public. `nextLayerZIndexInTx` only
+reads stacking bounds. `updateTaskspaceLocationInTx` only changes local
+attachments. Recovery metadata and image journals retain their own explicit
+transaction APIs. See the
+[complete migration list](../../docs/core-write-boundaries.md#replace-transaction-bound-record-calls).
 
 Input preparation accepts up to 64 nested object or array containers, counting the
 root. Deeper inputs fail with `ValidationError` before dispatch. JSON input preparation

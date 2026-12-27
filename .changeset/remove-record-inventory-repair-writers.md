@@ -14,4 +14,4 @@ bookkeeping need a caller-owned commit. See `docs/core-write-boundaries.md`.
 Keep `findInventoryConflicts`, `InventoryConflicts` and `InventoryRepair`
 public through both record namespaces. The registered action uses the same
 private repair kernel with unchanged batching and results. The unused DB-level
-repair wrapper is removed. Remaining record transaction exports stay open under CL-03.
+repair wrapper is removed.

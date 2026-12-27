@@ -96,6 +96,102 @@ void records.composite.deleteLayerWithReassignInTx;
 void records.compositeReassign.deletePartitionWithReassignInTx;
 // @ts-expect-error Structural transaction handlers are private. Record layer or partition actions.
 void records.compositeReassign.deleteLayerWithReassignInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.card.addCardInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.card.addCardsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.card.reassignPartitionCards;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.card.updateCardInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.card.updateNamespaceCardPositionsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.card.writeCardPositionsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.card.reassignCardsToPartitionInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.card.reassignCardsToLayerInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.card.reassignCardsStackOrderInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.composite.deleteNamespaceCardsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.composite.moveCardsToNamespaceInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.composite.squashNamespaceCardInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.inventory.addSquashInventoryInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.inventory.deleteInventoryInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.inventory.releaseCardsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.inventory.refitStoredCardInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.inventory.stowCardsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.inventory.takeCardsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.taskspace.addTaskspaceInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.taskspace.updateTaskspaceNameInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.taskspace.deleteTaskspaceInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.glue.dissolveOrphanGlueGroupsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.glue.unglueCardsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.glue.glueNamespaceCardsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.glue.unglueNamespaceCardsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.scope.deleteScopeFromNamespaceInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.namespace.createNamespaceInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.namespace.setDefaultNamespaceInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.namespace.deleteNamespaceInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.cardCreate.addCardInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.cardCreate.addCardsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.cardStacking.reassignCardsToLayerInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.cardStacking.reassignCardsStackOrderInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.cardUpdate.reassignPartitionCards;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.cardUpdate.updateCardInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.cardUpdate.updateNamespaceCardPositionsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.cardUpdate.writeCardPositionsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.cardUpdate.reassignCardsToPartitionInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.compositeCards.deleteNamespaceCardsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.compositeMove.moveCardsToNamespaceInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.compositeSquash.squashNamespaceCardInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.inventoryRows.addSquashInventoryInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.inventoryRows.deleteInventoryInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.inventorySlots.writePlacements;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.inventorySlots.releaseCardsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.inventoryStow.refitStoredCardInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.inventoryStow.stowCardsInTx;
+// @ts-expect-error Shared record transaction writers are private. Use recorded actions.
+void records.inventoryStow.takeCardsInTx;
 /* oxlint-enable import/namespace */
 // @ts-expect-error Private repair kernel has no published package subpath.
 import { repairInventoriesInTx as privateRepairKernel } from "@kozane/core/dist/packages/core/src/api/internal/inventory-repair.js";
@@ -742,33 +838,18 @@ void withTx(db, async (tx) => {
     body: { name: "Shared", scopeId: "s" },
   };
   void envelope;
-  const taskspaceId: string = await records.taskspace.addTaskspaceInTx({
-    db: tx,
-    namespaceId: "n",
-    name: "Label",
-  });
-  await records.taskspace.updateTaskspaceNameInTx({ db: tx, taskspaceId, name: "Renamed" });
+  const taskspaceId = "local-fixture";
   await records.taskspace.updateTaskspaceLocationInTx({
     db: tx,
     taskspaceId,
     path: "local",
     lastSeenAt: new Date(),
   });
-  // @ts-expect-error Shared database creation cannot attach a local path.
-  await records.taskspace.addTaskspaceInTx({ db: tx, path: "local" });
-  await records.taskspace.updateTaskspaceNameInTx({
-    db: tx,
-    taskspaceId,
-    name: "Label",
-    // @ts-expect-error A label change cannot also move the local directory.
-    path: "local",
-  });
   // @ts-expect-error Local observations cannot rename the shared label.
   await records.taskspace.updateTaskspaceLocationInTx({ db: tx, taskspaceId, name: "Label" });
-  await records.taskspace.deleteTaskspaceInTx({ db: tx, taskspaceId });
+  const next: number = await records.card.nextLayerZIndexInTx({ db: tx, layerId: "layer" });
+  void next;
 });
-// @ts-expect-error Caller-owned taskspace transaction methods require a Tx handle.
-void records.taskspace.addTaskspaceInTx({ db, name: "Requires transaction" });
 void withReadTx(db, async (tx) => {
   // @ts-expect-error Read handles cannot enter a write service.
   await cards.create(tx, context, "n", input);

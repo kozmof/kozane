@@ -6,7 +6,7 @@ import {
 } from "../../test-utils/action-capture.js";
 import type { DB, Tx } from "../../../../core/src/database.js";
 import * as schema from "../../../../core/src/schema.js";
-import * as taskspaces from "../../../../core/src/api/taskspace.js";
+import * as taskspaces from "../../../../core/src/api/internal/taskspace.js";
 import { runActionGroup, type ActionFrameAccess } from "../../../../core/src/actions/execution.js";
 import { defineActionRegistry, type ActionHandler } from "../../../../core/src/actions/registry.js";
 import {

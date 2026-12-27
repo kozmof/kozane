@@ -117,8 +117,8 @@ All published service `*InTx` exports are removed. Managed card creation and
 editing complete uploads in the same transaction as shared writes and history.
 Portable hosts supply trusted local completion with their captured action
 boundary. The raw card fixture is test-only and refuses managed connections,
-enrollment, canonical history and recovery authority. Transaction-bound record
-exports remain open under CL-03.
+enrollment, canonical history and recovery authority. Shared record transaction
+writers are also internal, as listed below.
 
 ## Replace transaction-bound record calls
 
@@ -173,6 +173,47 @@ DB-level structural helpers and readers remain public, including
 the internal handlers and do not supply history capture. Record structural roots
 through `session.record` when their writes and local bookkeeping need a
 caller-owned commit.
+
+The remaining shared record transaction writers are also removed.
+
+| Record namespaces                              | Removed exports                                                                                                                          | Recorded replacement                                                                    |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `records.namespace`                            | `createNamespaceInTx`, `setDefaultNamespaceInTx`, `deleteNamespaceInTx`                                                                  | `namespaces.create`, `namespaces.setDefault`, `namespaces.remove`                       |
+| `records.scope`                                | `deleteScopeFromNamespaceInTx`                                                                                                           | `scopes.remove`                                                                         |
+| `records.taskspace`                            | `addTaskspaceInTx`, `updateTaskspaceNameInTx`, `deleteTaskspaceInTx`                                                                     | `taskspaces.create`, `taskspaces.createExact`, `taskspaces.rename`, `taskspaces.remove` |
+| `records.glue`                                 | `dissolveOrphanGlueGroupsInTx`, `unglueCardsInTx`, `glueNamespaceCardsInTx`, `unglueNamespaceCardsInTx`                                  | `glues.create`, `glues.remove`, or the owning card or namespace deletion action         |
+| `records.cardCreate`, `records.card`           | `addCardInTx`, `addCardsInTx`                                                                                                            | `cards.create`, `cards.createBatch`                                                     |
+| `records.cardUpdate`, `records.card`           | `reassignPartitionCards`, `updateCardInTx`, `updateNamespaceCardPositionsInTx`, `writeCardPositionsInTx`, `reassignCardsToPartitionInTx` | `cards.update`, `cards.updatePositions`, `cards.setPartition`                           |
+| `records.cardStacking`, `records.card`         | `reassignCardsToLayerInTx`, `reassignCardsStackOrderInTx`                                                                                | `cards.setLayer`, `cards.setStacking`                                                   |
+| `records.inventoryRows`, `records.inventory`   | `addSquashInventoryInTx`, `deleteInventoryInTx`                                                                                          | `cards.createBatch`, `cards.squash`, `inventories.remove`                               |
+| `records.inventorySlots`                       | `writePlacements`, `releaseCardsInTx`                                                                                                    | The recorded card or inventory action that owns the placement plan                      |
+| `records.inventoryStow`, `records.inventory`   | `refitStoredCardInTx`, `stowCardsInTx`, `takeCardsInTx`                                                                                  | `cards.update`, `inventories.stow`, `inventories.take`                                  |
+| `records.compositeCards`, `records.composite`  | `deleteNamespaceCardsInTx`                                                                                                               | `cards.remove`                                                                          |
+| `records.compositeMove`, `records.composite`   | `moveCardsToNamespaceInTx`                                                                                                               | `cards.move`                                                                            |
+| `records.compositeSquash`, `records.composite` | `squashNamespaceCardInTx`                                                                                                                | `cards.squash`                                                                          |
+
+The `records.inventory` aggregate also loses `releaseCardsInTx`. Storage
+slot plans stay inside the recorded operation that owns their card and inventory
+changes. Partition-wide reassignment uses `cards.setPartition` with explicit
+card IDs. Card deletion retains glue cleanup, image publication and the owning
+host's commit boundary. Squash and namespace moves keep their complete results
+and timestamp rules. Taskspace shared actions preserve local attachments.
+`taskspaces.create` requires an existing scope. For a host-selected exact name
+and an optional scope, record `taskspaces.createExact` with `scopeId: null`
+when unscoped. Use its matching contract and full envelope from the contract
+inventory.
+
+All shared transaction writers are now internal. The retained
+`records.card.nextLayerZIndexInTx` and `records.cardStacking.nextLayerZIndexInTx`
+only read stacking bounds. `records.taskspace.updateTaskspaceLocationInTx`
+only changes local attachment metadata. It does not accept a shared label change.
+Use those helpers inside an appropriate adapter transaction. Recovery metadata,
+image journals and adapter APIs keep their explicit transaction boundaries.
+
+DB-level record helpers, read helpers and types remain public. They do not
+supply history capture. The complete core export removal is a breaking change.
+Prototype capture migration, historical contract consolidation and full CI remain
+separate cleanup tasks.
 
 ## Request inventory repair through an action
 
@@ -249,5 +290,6 @@ The unused server `withImageDeletion` wrapper is also removed. Managed deletion
 continues through captured card and namespace actions. Keep reference capture
 and local completion in the owning transaction, then run cleanup after commit.
 
-Remaining transaction-bound record and service exports are tracked under
+These export removals and boundary checks complete
 [CL-03](action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths).
+Prototype migration and final full CI remain in later cleanup tasks.

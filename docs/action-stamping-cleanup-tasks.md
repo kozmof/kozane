@@ -3,7 +3,7 @@
 Complete CL-01 through CL-09 before opening the stamping and restoration PR
 (PR-02 in the [completion checklist](action-stamping-tasks.md)). The
 [merge plan](action-stamping-merge-plan.en.md) defines the scope and rationale.
-CL-01 and CL-02 implementation and focused checks are complete. CL-03 through
+CL-01 through CL-03 implementation and focused checks are complete. CL-04 through
 CL-09 remain open. Earlier phase 1–5 evidence
 does not establish completion of the remaining cleanup.
 
@@ -1086,7 +1086,7 @@ open until that final CI evidence is recorded.
   checks passed. Full CI remains required by CL-09 and will be run by the user
   after cleanup implementation is complete.
 
-- [ ] CL-03 Clean up write entry points and duplicate implementations. Replace
+- [x] CL-03 Clean up write entry points and duplicate implementations. Replace
       production `composeWrite` usage and remove exported `*InTx` bypasses while
       preserving transaction ownership and atomic host bookkeeping. Remove the legacy
       local JSON replacement helper. Merge standalone inventory repair into captured
@@ -1104,8 +1104,10 @@ open until that final CI evidence is recorded.
       Record-level inventory repair writers are removed from both public
       namespaces. Four scope membership transaction exports are also removed.
       Structural cascade, reordering and composite reassignment transaction
-      exports are also removed. Other record-level transaction exports stay open.
-      Extend the release guidance as more APIs are removed.
+      exports are also removed. All remaining shared record transaction writers
+      are internal. Read-only stacking and local attachment transaction helpers
+      remain public. Breaking release notes and migration guidance cover all
+      removed APIs. Final full CI remains under CL-09.
 
   The first batch removes `composeWrite` from the public core database entry.
   Image collection and deletion retries use explicit local `withTx` boundaries
@@ -1545,6 +1547,56 @@ open until that final CI evidence is recorded.
   are unchanged. CL-03 stays open for other record transaction exports. Browser
   runtime checks and full CI remain required by CL-09 after cleanup implementation.
 
+  The final batch removes thirty remaining shared transaction writers across
+  namespace, scope, taskspace, glue, card, inventory and composite records. Their
+  public aggregate aliases bring this batch to 48 qualified removals. The
+  `reassignPartitionCards` and `writePlacements` kernels are transaction-only
+  writers despite lacking an `InTx` suffix and are also private. Each module has
+  an explicit retained export list. Comparison confirms unchanged signatures and
+  bodies for all 114 moved functions and 58 type aliases. Registered handlers and
+  private cross-table writers use private imports. There is one implementation
+  of each helper. Public DB-level methods, readers and types remain.
+
+  `nextLayerZIndexInTx` remains a read helper through both card namespaces.
+  `updateTaskspaceLocationInTx` remains a local attachment helper. Packed and
+  compiled application checks allow exactly these remaining record transaction
+  exports and require every shared transaction writer to be absent. They verify
+  every retained leaf export and block the private package paths. The
+  [release note](../.changeset/finish-shared-record-transactions.md) and
+  [migration guide](core-write-boundaries.md#replace-transaction-bound-record-calls)
+  list all affected namespaces and replacements.
+
+  Packed native and WASM consumers now record taskspace creation, rename and
+  deletion through caller-owned sessions while preserving local attachment
+  updates and outer rollback. Raw algorithm checks use a
+  [test-only nominal handle bridge](../packages/kozane/src/test-utils/record-kernel-fixture.ts)
+  with unchanged private admission. Enrollment checks retain private no-effect
+  refusal, rollback and retry coverage. Prototype orchestration remains a CL-04
+  concern. No prototype runner or fallback was added to shipping code.
+
+  Validation covered 597 source checks across 28 suites and 582 Node WASM
+  checks across 26 suites. This includes 131 action and replay cases per
+  adapter, with 582 unrelated cases outside each action selection. Three
+  fixture calls initially referenced removed exports. Their private-kernel
+  admission checks passed after migration. All 132 enrollment checks and
+  fifteen low-level taskspace checks passed on both adapters. All 128 native
+  enrolled-service and CLI checks passed across two complete suites. Fifteen
+  interruption checks across two additional suites passed repair, staged import,
+  captured image ownership and managed upload/card handoff, leaving 52 unrelated
+  cases outside that selection.
+
+  Packed runtime, declarations, native and WASM adapters, browser exports and
+  the unchanged compatibility corpus passed. Both same-ID view outcomes and
+  all 336 earlier-ID envelope outcomes passed. The migrated packed taskspace
+  fixture now supplies the version 3 contract's required scope through a
+  recorded scope creation root. Type checking, lint, CLI compilation and
+  Node/core integration passed. Formatting passed for all 1,913 files and all
+  360 local documentation links and anchors passed. Shipping CLI output excludes
+  raw record and image fixtures. Migrations, registry versions, corpus cohorts and fixed gate
+  inventories are unchanged. This completes CL-03 implementation and focused
+  verification. CL-04 through CL-09 remain open. Browser runtime verification
+  and full CI remain required by CL-09 after the other cleanup tasks.
+
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
       remove `test-utils/action-capture.ts`, `action-epochs.ts` and
       `action-initialization.ts`. The plan currently identifies 108 affected test
@@ -1669,7 +1721,7 @@ open until that final CI evidence is recorded.
   including both Node configurations and the native, Node WASM, browser and package
   gates. The earlier worker failure did not recur in this passing run. Its
   original cause remains unclassified. This validates the current checkpoint.
-  CL-09 stays open for verification after CL-03 through CL-08 are complete.
+  CL-09 stays open for verification after CL-04 through CL-08 are complete.
 
 Done when CL-01 through CL-09 have acceptance evidence and the PR materials
 describe the final implementation. Then continue with PR-02 and PR-03.

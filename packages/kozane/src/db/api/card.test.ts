@@ -1,3 +1,4 @@
+import { reassignPartitionCards } from "../../test-utils/record-kernel-fixture.js";
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDB, seedCards } from "../../test-utils/db.js";
@@ -25,7 +26,6 @@ import {
   reassignCardsToPartition,
   reassignCardsToLayer,
   cardsInNamespace,
-  reassignPartitionCards,
 } from "./card.js";
 import { withTx } from "../tx.js";
 import { addNamespace } from "./namespace.js";

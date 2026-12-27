@@ -185,7 +185,7 @@ for (const driver of ["libsql", "wasm"]) {
         now: () => 12345,
       });
     const createContext = (actions, db) => ({ actions, db, value: context });
-    const recordCard = (session, id, kind, input) =>
+    const recordRoot = (session, id, kind, input) =>
       session.record({
         registry,
         schemaVersion,
@@ -208,7 +208,7 @@ for (const driver of ["libsql", "wasm"]) {
       });
       assert.equal(partition.id, partitionId);
       return (
-        await recordCard(session, "packed-card-create", "cards.create", {
+        await recordRoot(session, "packed-card-create", "cards.create", {
           args: { namespaceId: ns.id },
           body: { partitionId: partition.id, content: "Public driver 日本語" },
         })
@@ -219,7 +219,7 @@ for (const driver of ["libsql", "wasm"]) {
     const failure = new Error("intentional rollback");
     await assert.rejects(
       withActionRecordingTransaction(db, async (session) => {
-        await recordCard(session, "packed-card-rollback", "cards.create", {
+        await recordRoot(session, "packed-card-rollback", "cards.create", {
           args: { namespaceId: ns.id },
           body: { partitionId, content: "Must roll back" },
         });
@@ -244,11 +244,27 @@ for (const driver of ["libsql", "wasm"]) {
     await cards.removeOne(db, context, ns.id, recovered.id);
     await cards.removeOne(db, context, ns.id, card.id);
     assert.equal((await snapshot.get(db, context, ns.id)).snapshot.cards.length, 0);
-    const taskspaceId = await withTx(db, (tx) =>
-      records.taskspace.addTaskspaceInTx({ db: tx, namespaceId: ns.id, name: "Label" }),
-    );
-    await withTx(db, (tx) =>
-      records.taskspace.updateTaskspaceNameInTx({ db: tx, taskspaceId, name: "Renamed" }),
+    const taskspaceScopeId = (
+      await withActionRecordingTransaction(db, (session) =>
+        recordRoot(session, "packed-taskspace-scope", "scopes.create", {
+          args: { namespaceId: ns.id },
+          body: { name: "Packed taskspace scope" },
+        }),
+      )
+    ).result.id;
+    const taskspaceId = (
+      await withActionRecordingTransaction(db, (session) =>
+        recordRoot(session, "packed-taskspace-create", "taskspaces.create", {
+          args: { namespaceId: ns.id },
+          body: { name: "Label", scopeId: taskspaceScopeId },
+        }),
+      )
+    ).result.id;
+    await withActionRecordingTransaction(db, (session) =>
+      recordRoot(session, "packed-taskspace-rename", "taskspaces.rename", {
+        args: { namespaceId: ns.id, taskspaceId },
+        body: { name: "Renamed" },
+      }),
     );
     const taskspace = await records.taskspace.getTaskspace({ db, taskspaceId });
     assert.equal(taskspace.name, "Renamed");
@@ -267,14 +283,20 @@ for (const driver of ["libsql", "wasm"]) {
     assert.equal(attached.createdAt.getTime(), taskspace.createdAt.getTime());
     assert.equal(attached.updatedAt.getTime(), taskspace.updatedAt.getTime());
     await assert.rejects(
-      withTx(db, async (tx) => {
-        await records.taskspace.deleteTaskspaceInTx({ db: tx, taskspaceId });
+      withActionRecordingTransaction(db, async (session) => {
+        await recordRoot(session, "packed-taskspace-refused-delete", "taskspaces.remove", {
+          args: { namespaceId: ns.id, taskspaceId },
+        });
         throw failure;
       }),
       (error) => error === failure,
     );
     assert.deepEqual(await records.taskspace.getTaskspace({ db, taskspaceId }), attached);
-    await withTx(db, (tx) => records.taskspace.deleteTaskspaceInTx({ db: tx, taskspaceId }));
+    await withActionRecordingTransaction(db, (session) =>
+      recordRoot(session, "packed-taskspace-delete", "taskspaces.remove", {
+        args: { namespaceId: ns.id, taskspaceId },
+      }),
+    );
     assert.equal(await records.taskspace.getTaskspace({ db, taskspaceId }), undefined);
     const scopeId = await withTx(db, (tx) =>
       records.scope.addScope({ db: tx, name: "Shared lifecycle scope" }),

@@ -3,7 +3,7 @@ import { withActionService } from "../../actions/service-frame.js";
 import { deletePartitionCascadingInTx } from "./partition.js";
 import { deleteLayerCascadingInTx } from "./layer.js";
 import { withTx, type DB, type Tx } from "../../database.js";
-import { reassignPartitionCards, reassignCardsToLayerInTx, type CardStacking } from "../card.js";
+import { reassignPartitionCards, reassignCardsToLayerInTx, type CardStacking } from "./card.js";
 import { getPartition, getDefaultPartition } from "../partition.js";
 import { getLayer, getDefaultLayer } from "../layer.js";
 import { NotFoundError, DefaultPartitionError, DefaultLayerError } from "../utils.js";

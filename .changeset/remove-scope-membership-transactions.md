@@ -16,5 +16,4 @@ composition. For creation, pass `scopeId` to `cards.create` or
 
 Keep all six DB-level membership methods, four readers and both result types
 public. The private handlers keep batching, duplicate suppression, namespace
-validation and existing guards. Other record transaction exports remain open
-under CL-03.
+validation and existing guards.

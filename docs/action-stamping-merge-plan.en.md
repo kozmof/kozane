@@ -44,6 +44,8 @@ Change log:
 
 - 2026-12-27 Removed layer and partition cascade transaction exports, layer transaction reordering and both composite reassignment transaction exports. Recorded structural actions use private handlers. DB-level helpers, readers and result types remain public. Other record transaction exports remain open
 
+- 2026-12-27 Completed CL-03 implementation and focused verification. Removed the final thirty shared record transaction writers and 48 qualified aliases. Kept read-only stacking and local attachment helpers. Source, WASM, native capture, interruption, packed API and unchanged corpus checks passed. CL-04 through CL-09 remain open
+
 ## 1. Assumptions
 
 - The branch is unmerged and unreleased. All published npm versions (`kozane` 0.24.0, `@kozane/core` 0.2.0, `@kozane/client` 0.3.0) were published from main before the branch point.
@@ -74,28 +76,21 @@ The flow is "complete phases 1–5 → PR → sync". A task closes when its prod
 
 Total: 27 done, 2 open (PR-02, PR-03).
 
-Cleanup status: CL-01 and CL-02 implementation and focused checks are complete.
-CL-03 through CL-09 remain open. CL-03's legacy JSON helper and public
-`composeWrite` alias removals are complete. The legacy image deletion wrapper is
-also removed. The standalone Node repair runner is removed. Continue with the remaining transaction-bound exports in the
-[cleanup checklist](action-stamping-cleanup-tasks.md). All CI checks passed after
-`6aaf17f5` in 35m 48s, as confirmed by the user. CL-09 remains open for final
-verification after the remaining cleanup.
+Cleanup status: CL-01 through CL-03 implementation and focused checks are
+complete. CL-04 through CL-09 remain open. The legacy JSON helper, public
+`composeWrite` alias, unused image deletion wrapper and standalone repair
+runners are removed. Shared service and record transaction writers are internal.
+Read-only stacking and local attachment transaction helpers remain public.
+DB-level helpers, readers and types remain available. The
+[migration guide](core-write-boundaries.md) and breaking release notes list the
+removed APIs and captured composition or caller-owned recording replacements.
 
-Inventory repair service wrappers are removed. Portable integrations dispatch
-`system.repair` through the captured registry. The managed CLI owns the production
-Node repair entry. Portable hosts retain caller-owned recording sessions through
-the public action API. Nine service families now use internal transaction
-handlers and their public `*InTx` exports are removed. The `cardBatch` namespace
-retains types. Eight card operation transaction exports are also removed.
-Card creation and editing transaction exports are also removed, completing the
-published service `*InTx` removals. Record-level inventory repair writers are also
-removed from both public inventory namespaces. Their conflict readers and result
-types remain. Four scope membership record transaction exports are also removed.
-Their DB-level methods, readers and result types remain public. CL-03 still
-tracks other record transaction exports. Structural cascade, reordering and
-composite reassignment transaction handlers are also internal. Their DB-level
-helpers, readers and result types remain public.
+CL-03 verification covers source and Node WASM algorithms, action recording and
+replay, complete native enrolled-service and CLI suites, repair/import/image
+interruption boundaries, packed public APIs and the unchanged compatibility
+corpus. This is focused local evidence. The latest user-confirmed full CI pass
+remains `6aaf17f5` in 35m 48s. Rerun full CI after the remaining cleanup and
+record that result under CL-09.
 
 - Guards became mandatory in P5-05.
 - Completed 12/12–12/13:
@@ -237,7 +232,7 @@ Done in P5-05 (`d667b06b`). All tasks and verification for phases 1–5 have pas
 Guards are now mandatory, so remove these before opening the PR, following the plan in section 9.
 
 - Opt-in branches: optional arguments such as `recording?` in the HTTP and CLI wrappers, and paths that do not record. Keep the explicit `@kozane/core/actions` boundary published for portable embeddings that supply their own capture and recovery host (`docs/action-execution-scopes.md`)
-- Write entry points that bypass actions. CL-03 removes `composeWrite`, replaces image maintenance uses with explicit local transactions and removes the unused image deletion wrapper. All published service `*InTx` exports are removed. Record-level transaction exports still require cleanup
+- Write entry points that bypass actions. CL-03 removes `composeWrite`, replaces image maintenance uses with explicit local transactions and removes the unused image deletion wrapper. All shared service and record transaction writers are internal. Read-only stacking and local attachment transaction helpers remain public
 - Record removal of published exports as an `@kozane/core` breaking change in release notes. Existing exports include `records.cardUpdate.updateCardInTx` through `@kozane/core/database`. List each removed export and document how callers migrate to the supported action boundary while preserving caller-owned transaction needs.
 - Test-only prototypes: `test-utils/action-capture.ts`, `action-epochs.ts` and `action-initialization.ts` (after moving the 108 test files that use them to the production implementation)
 - Merge duplicate implementations:

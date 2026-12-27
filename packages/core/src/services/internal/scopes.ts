@@ -9,7 +9,7 @@ import {
   getScope,
   updateScopeName,
   deleteScopeFromNamespaceInTx,
-} from "../../api/scope.js";
+} from "../../api/internal/scope.js";
 import {
   addScopeMembersInTx,
   removeScopeMembersFromNamespaceInTx,

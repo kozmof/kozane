@@ -17,5 +17,3 @@ creation and editing retain upload completion in the same transaction as shared
 writes and history. Portable hosts supply trusted local completion through their
 captured boundary. Raw card setup is test-only and refuses managed bindings,
 enrollment, canonical history and recovery authority.
-
-Record-level transaction exports remain for later CL-03 cleanup.

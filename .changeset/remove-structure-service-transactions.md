@@ -19,5 +19,4 @@ outer commit. The migration guide is `docs/core-write-boundaries.md`.
 
 Keep namespace defaults, deletion reassignment, layer order, validation and
 failure latching unchanged. The handlers are internal to the registry. DB-level
-methods, namespace readers and input types retain their existing API. Other
-service families and transaction-bound record exports remain for later cleanup.
+methods, namespace readers and input types retain their existing API.

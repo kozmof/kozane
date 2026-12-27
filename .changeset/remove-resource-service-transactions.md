@@ -21,4 +21,3 @@ outer commit. The migration guide is `docs/core-write-boundaries.md`.
 The handlers are internal to the registry. DB-level service methods and input
 types retain their existing API. Preserve configured geometry, scope lifecycle
 and membership, inventory placement and glue cleanup inside the recorded action.
-Card, card batch, taskspace and record transaction exports remain for later cleanup.

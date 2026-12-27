@@ -1,7 +1,8 @@
+import { deleteNamespaceInTx } from "../../test-utils/record-kernel-fixture.js";
 import type { Tx as SourceTx } from "../../../../core/src/database.js";
 import { withUnrecordedImageDeletionFixture } from "../../test-utils/image-deletion-fixture.js";
 import { randomUUID } from "node:crypto";
-import { deleteNamespaceInTx } from "../../db/api/namespace.js";
+
 import { createNamespace } from "../../db/api/namespace.js";
 import { getDefaultPartition } from "../../db/api/partition.js";
 import { removeInTx } from "../../../../core/src/services/internal/cards.js";

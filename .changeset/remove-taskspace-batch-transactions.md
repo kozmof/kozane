@@ -23,5 +23,4 @@ bookkeeping share a caller-owned outer commit. The migration guide is
 `docs/core-write-boundaries.md`.
 
 Preserve exact names, namespace visibility, shared lifecycle, batch placement
-and local attachment evidence. Filesystem work belongs to the host. Card service
-and record transaction exports remain for later cleanup.
+and local attachment evidence. Filesystem work belongs to the host.

@@ -4,9 +4,9 @@ import { cardTable, glueRelTable, inventoryTable } from "../../schema.js";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { cardSpan, planRepair, type Footprint, type InventoryPlacement } from "../../inventory.js";
 import { halfPlaced, inventoryColumns, isStored } from "../card.js";
-import { unglueCardsInTx } from "../glue.js";
+import { unglueCardsInTx } from "./glue.js";
 import { type Tx } from "../../database.js";
-import { SPAN_TEXT, writePlacements } from "../inventory/slots.js";
+import { SPAN_TEXT, writePlacements } from "./inventory/slots.js";
 import type { InventoryRepair } from "../inventory/repair.js";
 
 /** Keep a whole inventory together while limiting ordinary reads to 2,000 cards. */

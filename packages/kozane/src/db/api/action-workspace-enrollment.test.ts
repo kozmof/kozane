@@ -1,3 +1,5 @@
+import { createNamespaceInTx } from "../../../../core/src/api/internal/namespace.js";
+import { deleteScopeFromNamespaceInTx } from "../../../../core/src/api/internal/scope.js";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
@@ -217,27 +219,18 @@ const structuralWrites = [
     { name: "New" },
     "database",
   ),
-  recordCase("namespace.createNamespaceInTx", records.namespace.createNamespaceInTx, {
-    name: "New",
-  }),
   recordCase(
     "namespace.setDefaultNamespace",
     records.namespace.setDefaultNamespace,
     { namespaceId: "n" },
     "database",
   ),
-  recordCase("namespace.setDefaultNamespaceInTx", records.namespace.setDefaultNamespaceInTx, {
-    namespaceId: "n",
-  }),
   recordCase(
     "namespace.deleteNamespace",
     records.namespace.deleteNamespace,
     { namespaceId: "n" },
     "database",
   ),
-  recordCase("namespace.deleteNamespaceInTx", records.namespace.deleteNamespaceInTx, {
-    namespaceId: "n",
-  }),
   recordCase("namespace.updateNamespaceName", records.namespace.updateNamespaceName, {
     namespaceId: "n",
     name: "New",
@@ -272,10 +265,6 @@ const structuralWrites = [
     { namespaceId: "n", scopeId: "s" },
     "database",
   ),
-  recordCase("scope.deleteScopeFromNamespaceInTx", records.scope.deleteScopeFromNamespaceInTx, {
-    namespaceId: "n",
-    scopeId: "s",
-  }),
   recordCase("scopeArea.addScopeArea", records.scopeArea.addScopeArea, {
     namespaceId: "n",
     scopeId: "s",
@@ -331,16 +320,7 @@ const recordModules = {
   taskspace: records.taskspace,
 };
 const otherRecordFamilies = {
-  glue: [
-    "dissolveOrphanGlueGroupsInTx",
-    "glueCards",
-    "unglueCards",
-    "unglueCardsInTx",
-    "glueNamespaceCards",
-    "glueNamespaceCardsInTx",
-    "unglueNamespaceCards",
-    "unglueNamespaceCardsInTx",
-  ],
+  glue: ["glueCards", "unglueCards", "glueNamespaceCards", "unglueNamespaceCards"],
   scopeRel: [
     "addScopeRel",
     "removeScopeRel",
@@ -349,52 +329,18 @@ const otherRecordFamilies = {
     "removeScopeMembers",
     "removeScopeMembersFromNamespace",
   ],
-  cardCreate: ["addCard", "addCardInTx", "addCards", "addCardsInTx"],
-  cardUpdate: [
-    "reassignPartitionCards",
-    "updateCard",
-    "updateCardInTx",
-    "updateNamespaceCardPositions",
-    "updateNamespaceCardPositionsInTx",
-    "writeCardPositionsInTx",
-    "reassignCardsToPartition",
-    "reassignCardsToPartitionInTx",
-  ],
-  cardStacking: [
-    "reassignCardsToLayer",
-    "reassignCardsToLayerInTx",
-    "reassignCardsStackOrder",
-    "reassignCardsStackOrderInTx",
-  ],
-  inventoryRows: [
-    "addInventory",
-    "addSquashInventoryInTx",
-    "updateInventory",
-    "deleteInventory",
-    "deleteInventoryInTx",
-  ],
-  inventorySlots: ["writePlacements", "releaseCardsInTx"],
-  inventoryStow: [
-    "refitStoredCardInTx",
-    "stowCards",
-    "stowCardsInTx",
-    "takeCards",
-    "takeCardsInTx",
-  ],
+  cardCreate: ["addCard", "addCards"],
+  cardUpdate: ["updateCard", "updateNamespaceCardPositions", "reassignCardsToPartition"],
+  cardStacking: ["reassignCardsToLayer", "reassignCardsStackOrder"],
+  inventoryRows: ["addInventory", "updateInventory", "deleteInventory"],
+  inventorySlots: [],
+  inventoryStow: ["stowCards", "takeCards"],
   inventoryRepair: [],
-  compositeCards: ["deleteNamespaceCards", "deleteNamespaceCardsInTx"],
-  compositeMove: ["moveCardsToNamespace", "moveCardsToNamespaceInTx"],
+  compositeCards: ["deleteNamespaceCards"],
+  compositeMove: ["moveCardsToNamespace"],
   compositeReassign: ["deletePartitionWithReassign", "deleteLayerWithReassign"],
-  compositeSquash: ["squashNamespaceCard", "squashNamespaceCardInTx"],
-  taskspace: [
-    "addTaskspace",
-    "addTaskspaceInTx",
-    "updateTaskspace",
-    "updateTaskspaceName",
-    "updateTaskspaceNameInTx",
-    "deleteTaskspace",
-    "deleteTaskspaceInTx",
-  ],
+  compositeSquash: ["squashNamespaceCard"],
+  taskspace: ["addTaskspace", "updateTaskspace", "updateTaskspaceName", "deleteTaskspace"],
 } as const;
 const otherWrites = Object.entries(otherRecordFamilies).flatMap(([key, methods]) => {
   const family = key as keyof typeof otherRecordFamilies;
@@ -403,40 +349,33 @@ const otherWrites = Object.entries(otherRecordFamilies).flatMap(([key, methods])
     if (typeof write !== "function") throw Error(`Missing record writer ${family}.${method}`);
     return {
       name: `${family}.${method}`,
-      boundary:
-        method.endsWith("InTx") ||
-        method === "reassignPartitionCards" ||
-        method === "writePlacements"
-          ? "transaction"
-          : "database",
+      boundary: "database" as const,
       run: (db: DB | Tx): Promise<unknown> =>
-        method === "writePlacements"
-          ? records.inventorySlots.writePlacements(db as Tx, "inventory", [])
-          : write({
-              db,
-              namespaceId: "n",
-              sourceNamespaceId: "n",
-              targetNamespaceId: "other",
-              partitionId: "p",
-              layerId: "l",
-              taskspaceId: "t",
-              scopeId: "s",
-              inventoryId: "i",
-              cardId: "c",
-              fromPartitionId: "p",
-              toPartitionId: "other",
-              name: "New",
-              content: "New",
-              posX: 0,
-              posY: 0,
-              canvasWidth: 100,
-              canvasHeight: 100,
-              direction: "front",
-              cardIds: [],
-              cards: [],
-              positions: [],
-              glueIds: [],
-            }),
+        write({
+          db,
+          namespaceId: "n",
+          sourceNamespaceId: "n",
+          targetNamespaceId: "other",
+          partitionId: "p",
+          layerId: "l",
+          taskspaceId: "t",
+          scopeId: "s",
+          inventoryId: "i",
+          cardId: "c",
+          fromPartitionId: "p",
+          toPartitionId: "other",
+          name: "New",
+          content: "New",
+          posX: 0,
+          posY: 0,
+          canvasWidth: 100,
+          canvasHeight: 100,
+          direction: "front",
+          cardIds: [],
+          cards: [],
+          positions: [],
+          glueIds: [],
+        }),
     };
   });
 });
@@ -517,7 +456,7 @@ it("refuses caught no-effect record calls inside an uncaptured group", async () 
   const options = f.options("uncaptured-record", {
     work: async (db) => {
       await expect(
-        records.scope.deleteScopeFromNamespaceInTx({ db, namespaceId: "n", scopeId: "missing" }),
+        deleteScopeFromNamespaceInTx({ db, namespaceId: "n", scopeId: "missing" }),
       ).rejects.toMatchObject({ code: "action-scope-required" });
     },
   });
@@ -546,7 +485,7 @@ it("rolls back earlier record writes when validation failure is caught in a capt
   expect(await state(f.db)).toEqual(before);
   await markers(f.db);
   const result = await f.run("retry-record", {
-    work: (db) => records.namespace.createNamespaceInTx({ db, name: "Retry" }),
+    work: (db) => createNamespaceInTx({ db, name: "Retry" }),
   });
   expect(
     (await f.db.values(sql`SELECT name FROM namespace WHERE id=${String(result.result)}`)).map(
@@ -558,7 +497,7 @@ it("rolls back earlier record writes when validation failure is caught in a capt
 it("admits no-effect record calls in captured handlers and ordinary unenrolled transactions", async () => {
   const f = await fixture();
   const run = (db: Tx) =>
-    records.scope.deleteScopeFromNamespaceInTx({ db, namespaceId: "n", scopeId: "missing" });
+    deleteScopeFromNamespaceInTx({ db, namespaceId: "n", scopeId: "missing" });
   expect(await withTx(f.db, run)).toBe(false);
   await enrollEmptyActionWorkspace(f.db, identity);
   expect((await f.run("empty-record", { work: run })).result).toBe(false);

@@ -9,7 +9,7 @@ import {
   addTaskspaceInTx,
   updateTaskspaceNameInTx,
   deleteTaskspaceInTx,
-} from "../../api/taskspace.js";
+} from "../../api/internal/taskspace.js";
 import { withActionService } from "../../actions/service-frame.js";
 import { boundTaskspaceTimestamp } from "../../actions/allocations.js";
 import type { ServiceContext } from "../context.js";

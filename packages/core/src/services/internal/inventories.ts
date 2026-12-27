@@ -11,7 +11,7 @@ import {
   deleteInventoryInTx,
   stowCardsInTx,
   takeCardsInTx,
-} from "../../api/inventory.js";
+} from "../../api/internal/inventory.js";
 import {
   optionalBoundedName,
   optionalNumber,

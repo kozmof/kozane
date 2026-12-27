@@ -1,3 +1,4 @@
+import { refitStoredCardInTx, updateCardInTx } from "../../test-utils/record-kernel-fixture.js";
 import { describe, it, expect } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { createTestDB, dropCardGuards } from "../../test-utils/db.js";
@@ -8,7 +9,6 @@ import {
   findInventoryConflicts,
   getAllInventories,
   getInventoryCards,
-  refitStoredCardInTx,
   stowCards,
   takeCards,
   updateInventory,
@@ -19,7 +19,7 @@ import { addPartition } from "./partition.js";
 import { addLayer } from "./layer.js";
 import { getGlueRelsByNamespace, glueNamespaceCards } from "./glue.js";
 import { moveCardsToNamespace } from "./composite.js";
-import { updateCardInTx } from "./card.js";
+
 import { cardSpan } from "../../lib/inventory.js";
 import { NotFoundError } from "./utils.js";
 import { INVENTORY_COLUMNS, INVENTORY_SLOT_MAX } from "../../lib/constants.js";

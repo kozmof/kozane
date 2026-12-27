@@ -8,7 +8,7 @@ import {
   withCardInventory,
   reassignCardsStackOrderInTx,
   updateNamespaceCardPositionsInTx,
-} from "../../api/card.js";
+} from "../../api/internal/card.js";
 import type { CardStacking } from "../../api/card.js";
 import { prepareInput } from "../prepare-input.js";
 import {
@@ -22,7 +22,7 @@ import {
   requireUniqueStrings,
   requireStringArray,
 } from "../validation.js";
-import { refitStoredCardInTx, stowCardsInTx } from "../../api/inventory.js";
+import { refitStoredCardInTx, stowCardsInTx } from "../../api/internal/inventory.js";
 import type { Refit } from "../../api/inventory.js";
 import { CARD_WIDTH_RANGE, checkCardContent, clamp, BATCH_MAX } from "../../constants/index.js";
 import { requireCardInNamespace } from "../guards.js";
@@ -39,7 +39,7 @@ import {
   deleteNamespaceCardsInTx,
   moveCardsToNamespaceInTx,
   squashNamespaceCardInTx,
-} from "../../api/composite.js";
+} from "../../api/internal/composite.js";
 import type { SquashCardResult } from "../../api/composite.js";
 
 export function updatePositionsInTx(

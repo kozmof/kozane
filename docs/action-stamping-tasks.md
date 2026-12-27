@@ -9,7 +9,7 @@ and maps every original open requirement to a task below.
 | Stage      | Status                      | Completion gate           |
 | ---------- | --------------------------- | ------------------------- |
 | Phases 1–5 | CI pass confirmed by user   | Passed after `d4e3dcff`   |
-| Cleanup    | CL-01 and CL-02 done        | Complete before PR-02     |
+| Cleanup    | CL-01 through CL-03 done    | Complete before PR-02     |
 | PR         | Brief prepared locally      | Open PR, review and merge |
 | Phases 6–9 | Deferred until after the PR | Separate sync checklist   |
 
@@ -18,7 +18,8 @@ The [current cleanup plan](action-stamping-merge-plan.en.md) keeps migrations
 support code. CL-07 keeps JSON formats 7–9 and 26 and removes readers for 10–25.
 After `6aaf17f5`, the user confirmed that all CI checks passed in 35m 48s. This
 validates the current CL-01 and CL-02 checkpoint, including the CI fixes and
-performance changes. CL-03 through CL-08 remain open. Keep CL-09 open for final
+performance changes. CL-03 implementation and focused checks are now complete.
+CL-04 through CL-08 remain open. Keep CL-09 open for final
 verification after the remaining cleanup is implemented.
 The selected [CI time improvements](action-stamping-cleanup-tasks.md#ci-time-proposals)
 CI-02 and CI-03 are implemented. The 15-minute target remains unmet, and the other
@@ -113,7 +114,12 @@ layer transaction reordering and both composite reassignment transaction exports
 The same private handlers preserve structural removal and reordering. DB-level
 helpers, readers and result types remain. Caller-owned sessions verify ordering,
 card reassignment and local bookkeeping through rollback and fresh retry.
-Other CL-03 work remains open.
+The final CL-03 batch removes thirty remaining shared record transaction writers
+and their aggregate aliases, covering 48 qualified exports. Public DB-level
+helpers, readers and types remain. The stacking read helper and local attachment
+transaction helper remain public. Source, WASM, native capture, interruption,
+packed API and unchanged corpus checks passed. CL-03 implementation and focused
+verification are complete. Continue with CL-04. Full CI remains under CL-09.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.
 CLI card layer and partition assignment now require a host and accept no recording

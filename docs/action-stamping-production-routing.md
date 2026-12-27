@@ -71,14 +71,17 @@ DB-level methods, readers and result types remain public. Caller-owned sessions
 retain membership rollback and retry. Layer and partition cascade writers,
 layer transaction reordering and composite reassignment transaction exports are
 also internal. Recorded removal retains card reassignment and stacking. Public
-DB-level methods, readers and result types remain. Other record transaction
-exports remain under CL-03. See the
+DB-level methods, readers and result types remain. The remaining shared record
+transaction writers are also internal. Only the stacking read helper and local
+attachment helper retain public record `InTx` exports. This completes CL-03
+implementation and focused checks. See the
 [export migration list](core-write-boundaries.md#replace-transaction-bound-service-calls).
 
 The legacy application JSON replacement helper was removed in CL-02. Conversion
 fixtures use test-only setup that refuses managed connections and enrolled
-databases. Remaining write-entry cleanup is tracked under
+databases. Write-entry cleanup and its focused evidence are recorded under
 [CL-03](action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths).
+Prototype migration and final full CI remain in later cleanup tasks.
 
 Image uploads, cleanup, manifests, local journals and recovery catalogs also write
 SQL. Those writes maintain local evidence rather than shared application rows.

@@ -9,7 +9,7 @@ import {
   deleteNamespaceInTx,
   setDefaultNamespaceInTx,
   updateNamespaceName,
-} from "../../api/namespace.js";
+} from "../../api/internal/namespace.js";
 
 export function createInTx(db: Tx, _context: ServiceContext, input: Record<string, unknown>) {
   return withActionService(db, async () => {
