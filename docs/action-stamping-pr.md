@@ -81,6 +81,17 @@ before callbacks run. Current recovery, restoration, restart and packed-package
 checks pass. Migrations and retained corpus bytes remain unchanged. See the
 [released-schema upgrade suite](../packages/kozane/src/cli/lib/released-schema-upgrade.test.ts)
 and [release note](../.changeset/drop-intermediate-action-epochs.md).
+CI after `ab6c79d2` exposed stale CLI schema and contract expectations, missing
+schema-49 checkpoint vectors and a portable test importing a Node host at runtime.
+The follow-up updates those expectations, adds independently hashed vectors and
+removes the runtime host import. Fresh-process recovery checks preserve refusal
+and unchanged rows regardless of which applicable SQL guard reports first.
+Production guards, migrations and retained cohorts are unchanged. Focused checks
+passed 216 Node WASM tests and 29 native/source tests, including all seven
+capture-crash cases with V8 coverage and a clean worker exit. The original worker
+exit was not reproduced and remains unclassified without its signal or resource
+details. The portable browser import graph passes. Browser runtime and the complete
+CI rerun remain pending.
 CL-01 through CL-06 implementation and focused verification are complete.
 CL-07 and CL-08 remain open, and CL-09 requires final verification after that
 cleanup. The 15-minute CI target remains unmet. Per-job and queue timings from

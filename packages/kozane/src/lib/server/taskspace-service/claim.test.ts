@@ -727,7 +727,7 @@ it.each([false, true])(
     ).rejects.toMatchObject({ phase: "claim" });
     expect(await db.values(sql`SELECT id FROM taskspace`)).toEqual([]);
     expect((await operation()).error).toContain("Simulated exact claim failure");
-    expect(capture.groups.map(({ invocation }) => invocation.contractVersion)).toEqual([7, 3]);
+    expect(capture.groups.map(({ invocation }) => invocation.contractVersion)).toEqual([1, 1]);
     expect(capture.groups[1].generated).toEqual({});
     await capture.verify();
   },

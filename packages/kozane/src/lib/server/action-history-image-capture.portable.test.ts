@@ -14,7 +14,7 @@ import { createServiceContext, type DB } from "@kozane/core/database";
 import { type AssetManifest } from "@kozane/core";
 import { defineActionRegistry } from "../../../../core/src/actions/registry.js";
 import { createActionHistoryImageCapture } from "./action-history-image-capture.js";
-import { type ActionImagePublisher } from "./captured-action-images.js";
+import type { ActionImagePublisher } from "./captured-action-images.js";
 import {
   reserveAssetManifest,
   reserveAssetManifestInTx,

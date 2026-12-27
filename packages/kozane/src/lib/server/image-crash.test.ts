@@ -229,7 +229,7 @@ it.each([
       complete: 1n,
     });
     expect(finished.tables.action.find((row) => row.id === "repair-crash-root")).toMatchObject({
-      contract_ver: 3n,
+      contract_ver: 1n,
       generated: "{}",
     });
     expect(finished.tables.action_execution).toHaveLength(1);

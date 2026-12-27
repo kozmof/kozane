@@ -192,8 +192,13 @@ it("blocks staged recovery writes across fresh processes and retains receiving o
         await assert.rejects(db.execute('UPDATE recovery_materialization SET position=1'),/append-only/);
         await assert.rejects(db.execute('INSERT INTO recovery_materialization SELECT 1,root_id,effect_set_id FROM recovery_materialization'),/publication ownership/);
       }
-      await assert.rejects(db.execute("UPDATE card SET content='Blocked' WHERE id='retained'"),/Recovery writes are blocked/);
-      await assert.rejects(db.execute("UPDATE action_context SET mode='restore'"),/Recovery writes are blocked/);
+      const card = (await db.execute("SELECT content FROM card WHERE id='retained'")).rows;
+      const mode = (await db.execute('SELECT mode FROM action_context')).rows;
+      const blocked = {code:'SQLITE_CONSTRAINT',message:/Recovery writes are blocked|Enrolled workspace requires stamped capture or its owning maintenance boundary/};
+      await assert.rejects(db.execute("UPDATE card SET content='Blocked' WHERE id='retained'"),blocked);
+      await assert.rejects(db.execute("UPDATE action_context SET mode='restore'"),blocked);
+      assert.deepEqual((await db.execute("SELECT content FROM card WHERE id='retained'")).rows,card);
+      assert.deepEqual((await db.execute('SELECT mode FROM action_context')).rows,mode);
       await db.execute("INSERT OR REPLACE INTO taskspace_local VALUES('receiving-observation','local/later','workspace_relative',9007199254740995)");
       assert.equal((await db.execute("SELECT CAST(last_seen_at AS TEXT) AS observation FROM taskspace_local WHERE taskspace_id='receiving-observation'")).rows[0].observation,'9007199254740995');
     } finally {db.close();}

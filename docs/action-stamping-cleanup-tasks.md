@@ -1807,6 +1807,32 @@ open until that final CI evidence is recorded.
   Browser runtime and full CI remain under CL-09. The latest user-confirmed full
   CI pass remains `be6988f8`.
 
+  CI after `ab6c79d2` exposed three remaining CLI catalog checks that still
+  admitted schema 39, stale repair and compensation contract expectations, and
+  missing schema-49 checkpoint vectors. The follow-up admits the current bundled
+  schema in those CLI checks and tests refusal at schema 48 before allocation.
+  Repair and compensation expectations use contract 1. The new checkpoint vectors
+  use independently constructed fixed payloads and Node SHA-256. The same
+  calculation reproduces the retained schema-48 vectors before adding schema 49.
+
+  The portable image capture suite now uses an explicit type-only import for its
+  Node host publication type. Its browser import graph excludes the filesystem
+  host. Fresh-process recovery checks accept either of the two applicable SQL
+  guard messages and verify that card content and context mode remain unchanged.
+  Production guards, migrations, retained cohorts and retention policy stay
+  unchanged. Browser runtime could not start locally because the listener at
+  `::1:63315` was denied. Full CI remains required by CL-09.
+
+  Focused follow-up verification passed 216 Node WASM checks and 29 native/source
+  checks. The latter include all six repair interruption boundaries and the entire
+  seven-case capture-crash suite under the CI worker pool with V8 coverage.
+  Diagnostics recorded a clean worker exit with code 0, no unfinished suites and no
+  unhandled errors. The original worker exit was not reproduced. The supplied CI
+  excerpt omits its signal and resource details, so its cause remains unclassified.
+  The four affected portable suites passed a browser import-graph build. Type
+  checking, lint, formatting and local documentation links passed. These local
+  results do not replace the complete CI rerun required by CL-09.
+
 - [ ] CL-07 Remove readers for unreleased JSON formats 10–25. Keep
       `EXPORT_VERSION = 26` and accept formats 7–9 and 26. Simplify version gating in
       `TABLE_ORDER` and `COLUMNS_SINCE` while preserving the pre-10 taskspace path and

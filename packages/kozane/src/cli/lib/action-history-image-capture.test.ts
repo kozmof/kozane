@@ -299,7 +299,7 @@ describe.each(["supplied", "discovered"] as const)("%s image catalog", (mode) =>
     });
     expect((await db.values(sql`SELECT kind,contract_ver FROM action`))[0]).toMatchObject({
       0: "system.repair",
-      1: 3,
+      1: 1,
     });
     expect(
       (await db.values(sql`SELECT count(*) FROM sqlite_schema WHERE name GLOB 'capture_*'`))[0][0],

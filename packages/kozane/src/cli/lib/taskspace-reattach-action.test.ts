@@ -567,11 +567,11 @@ it("declares taskspaces.reattach in the consolidated contract", () => {
   expect(ACTION_CONTRACT_VERSION).toBe(1);
   expect(Object.isFrozen(actionContracts)).toBe(true);
   expect(actionContracts["taskspaces.reattach"]).toBe("syncable");
-  expect(catalog.select(1, 39)).toBe(current);
+  expect(catalog.select(1, migrations.at(-1)!.idx)).toBe(current);
   for (const version of [2, 3, 4, 5, 6, 7, 8])
-    expect(() => catalog.select(version, 39)).toThrow("not supported");
+    expect(() => catalog.select(version, migrations.at(-1)!.idx)).toThrow("not supported");
 });
-it.each([18, migrations.at(-1)!.idx + 1])(
+it.each([48, migrations.at(-1)!.idx + 1])(
   "rejects unsupported schema %s before clocks",
   async (schema) => {
     const f = await fixture(),
