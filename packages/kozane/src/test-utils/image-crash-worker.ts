@@ -165,14 +165,16 @@ try {
         partitionId: partition.id,
         content: "kozane-image:/api/images/" + upload.filename,
       });
-    else
+    else {
+      const { createFixtureCardInTx } = await import("./card-fixture.js");
       await withTx(db, async (tx) => {
-        await cards.createInTx(tx, createServiceContext(), namespace.id, {
+        await createFixtureCardInTx(db, tx, createServiceContext(), namespace.id, {
           partitionId: partition.id,
           content: "kozane-image:/api/images/" + upload.filename,
         });
         await boundary("card-before-commit");
       });
+    }
     await boundary("card-committed");
   } else if (operation === "remove" && managed) {
     const [namespace] = await db.select().from(schema.namespaceTable);

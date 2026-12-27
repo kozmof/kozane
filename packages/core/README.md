@@ -299,20 +299,18 @@ Inventory repair uses the registered `system.repair` action with
 through the captured registry, including when an import and repair must share a
 transaction. See the [repair migration guidance](../../docs/core-write-boundaries.md#request-inventory-repair-through-an-action).
 
-Namespace, layer, partition, scope, warp, inventory, glue and taskspace `*InTx` service
-exports are removed. Dispatch their registered action kinds through a captured
+All published service `*InTx` exports are removed. Dispatch registered action kinds through a captured
 composition or caller-owned recording session. Internal registry handlers retain
 domain validation, configured limits and cleanup in the owning action. DB-level
 methods, namespace readers and input types remain available. See the
 [removed export list](../../docs/core-write-boundaries.md#replace-transaction-bound-service-calls)
 for each method and its replacement.
 
-Card placement, move, stacking, deletion and squash `*InTx` service exports are
-also removed. Dispatch their registered actions with trusted capture. The
-`cards.createInTx` and `cards.updateInTx` exports and transaction-bound record
-exports remain tracked under CL-03. Application creation and editing keep upload
-completion in the owning transaction while their remaining fixture callers are
-migrated.
+Application card creation and editing keep upload completion in the owning
+transaction. Portable hosts supply trusted local completion through their
+captured boundary. The test-only raw card fixture refuses managed connections,
+enrollment, canonical history and recovery authority. Transaction-bound record
+exports remain tracked under CL-03.
 Ordinary service entry points open one adapter transaction and call the same
 implementation. Transaction-bound record variants are available through
 `records.card`, `records.composite`, `records.scope` and `records.namespace`.

@@ -323,7 +323,7 @@ it("rolls back and retries taskspace lifecycle and card batches in a caller-owne
   expect(await f.history.marker()).toEqual([]);
 });
 
-it("commits card placement, deletion and local bookkeeping after an outer rollback and fresh retry", async () => {
+it("commits card creation, editing, placement, deletion and local bookkeeping after an outer rollback and fresh retry", async () => {
   const db = await createTestDB();
   const namespaceId = await createNamespace({ db, name: "main" });
   const [partition] = await getAllPartitions({ db, namespaceId });
@@ -341,6 +341,15 @@ it("commits card placement, deletion and local bookkeeping after an outer rollba
         args: { namespaceId },
         body: { positions: [{ cardId: "kept", posX: 100, posY: 200 }] },
       });
+      const created = await f.record(session, "create-card", "cards.create", {
+        args: { namespaceId },
+        body: { partitionId: partition.id, content: "Created" },
+      });
+      const id = (created.result as { id: string }).id;
+      await f.record(session, "update-card", "cards.update", {
+        args: { namespaceId, cardId: id },
+        body: { content: "Edited" },
+      });
       await f.record(session, "delete-card", "cards.removeOne", {
         args: { namespaceId, cardId: "removed" },
       });
@@ -348,6 +357,7 @@ it("commits card placement, deletion and local bookkeeping after an outer rollba
         sql`INSERT INTO taskspace_local VALUES('host-local','Retained','workspace_relative',9007199254740993)`,
       );
       if (refuse) throw failure;
+      return id;
     });
   await expect(run(true)).rejects.toBe(failure);
   expect(await f.history.verify()).toEqual(before);
@@ -363,17 +373,26 @@ it("commits card placement, deletion and local bookkeeping after an outer rollba
     ["kept", 0, 0],
     ["removed", 0, 0],
   ]);
-  await run(false);
+  const id = await run(false);
   expect(
     (
       await db.values(
-        sql`SELECT id,pos_x,pos_y,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card`,
+        sql`SELECT id,pos_x,pos_y,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card WHERE id='kept'`,
       )
     ).map((row) => [row[0], row[1], row[2], row[3], row[4]]),
   ).toEqual([["kept", 100, 200, "1600000000", "1600000001"]]);
+  expect(
+    (
+      await db.values(
+        sql`SELECT id,content,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card WHERE id=${id}`,
+      )
+    ).map((row) => [row[0], row[1], row[2], row[3]]),
+  ).toEqual([[id, "Edited", "1700000000", "1700000000"]]);
   expect((await db.values(sql`SELECT id FROM action ORDER BY id`)).map((row) => row[0])).toEqual([
+    "create-card",
     "delete-card",
     "position-card",
+    "update-card",
   ]);
   expect(
     (await db.values(sql`SELECT path,CAST(last_seen_at AS TEXT) FROM taskspace_local`)).map(

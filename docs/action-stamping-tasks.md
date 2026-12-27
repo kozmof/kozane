@@ -94,6 +94,11 @@ transaction exports and their application aliases. Their handlers are internal.
 Captured sessions preserve card writes and local bookkeeping through rollback
 and retry. Image fault fixtures call the internal deletion handler. Card creation
 and editing transaction exports and record transaction exports remain open.
+The ninth CL-03 batch removes `cards.createInTx` and `cards.updateInTx` and their
+application wrappers. Every published service transaction export is now removed.
+Managed creation and editing keep captured upload completion. Raw card fixtures
+are test-only and reject managed connections and canonical recording or recovery
+authority. Record-level transaction exports remain open.
 Other CL-03 work remains open.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.

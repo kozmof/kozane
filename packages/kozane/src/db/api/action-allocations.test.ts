@@ -1,3 +1,4 @@
+import * as cardHandlers from "../../../../core/src/services/internal/cards.js";
 import * as gluesActions from "../../../../core/src/services/internal/glues.js";
 import * as inventoriesActions from "../../../../core/src/services/internal/inventories.js";
 import * as warpsActions from "../../../../core/src/services/internal/warps.js";
@@ -84,7 +85,7 @@ async function fixture(root: ActionHandler<Input, Context>) {
         eligibility: "syncable",
         prepare: (input) => input as Input,
         replay: (input, { context: execution }) =>
-          cards.createInTx(execution.db, context, "n", {
+          cardHandlers.createInTx(execution.db, context, "n", {
             partitionId: "p",
             content: input.content,
           }),
@@ -360,7 +361,10 @@ it("keeps recorded service IDs and clocks tied to the initial sources across awa
     Reflect.set(options, "mode", "replay");
     options.allocateId = replacementId;
     options.now = replacementTime;
-    return cards.createInTx(execution.db, context, "n", { partitionId: "p", content: "Created" });
+    return cardHandlers.createInTx(execution.db, context, "n", {
+      partitionId: "p",
+      content: "Created",
+    });
   });
   const result = await f.run({}, undefined, provider);
   expect(result.result).toMatchObject({ id: "original-id" });
@@ -493,7 +497,7 @@ it("reuses glue IDs through the real service and preserves membership", async ()
 
 it("binds one card ID and one shared creation timestamp before inserting", async () => {
   const f = await fixture((_input, { context: execution }) =>
-    cards.createInTx(execution.db, context, "n", { partitionId: "p", content: "Created" }),
+    cardHandlers.createInTx(execution.db, context, "n", { partitionId: "p", content: "Created" }),
   );
   const origin = await f.run();
   const read = () =>
@@ -606,7 +610,7 @@ it("recomputes layer position during replay while preserving the bound entity ID
 
 it("binds the edit clock even when original text is unchanged, then reuses it on a changed replay branch", async () => {
   const f = await fixture((_input, { context: execution }) =>
-    cards.updateInTx(execution.db, context, "n", "first", { content: "first" }),
+    cardHandlers.updateInTx(execution.db, context, "n", "first", { content: "first" }),
   );
   const origin = await f.run();
   expect((await cardRows(f.db)).find(({ id }) => id === "first")?.updatedAt).toEqual(initialDate);
@@ -626,7 +630,7 @@ it("binds the edit clock even when original text is unchanged, then reuses it on
 
 it("preserves timestamps without binding a clock for geometry-only card changes", async () => {
   const f = await fixture((_input, { context: execution }) =>
-    cards.updateInTx(execution.db, context, "n", "first", { posX: 42, posY: 7 }),
+    cardHandlers.updateInTx(execution.db, context, "n", "first", { posX: 42, posY: 7 }),
   );
   const origin = await f.run();
   await f.run({}, origin.generated);

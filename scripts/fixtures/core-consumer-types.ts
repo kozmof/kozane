@@ -410,6 +410,10 @@ void cards.setStackingInTx;
 void cards.removeOneInTx;
 // @ts-expect-error Splitting handlers are private. Record cards.squash.
 void cards.squashInTx;
+// @ts-expect-error Creation handlers are private. Record cards.create.
+void cards.createInTx;
+// @ts-expect-error Editing handlers are private. Record cards.update.
+void cards.updateInTx;
 declare const retainedCardInputs: [
   cards.CardCreateInput,
   cards.CardUpdateFields,
@@ -614,7 +618,6 @@ void batch;
 void invalidBatch;
 void cards.create(db, context, "n", input);
 void namespaces.list(db, context).then((rows: Namespace[]) => rows);
-void withTx(db, (tx) => cards.createInTx(tx, context, "n", input));
 void taskspaces
   .create(db, context, "n", {
     name: "Shared label",
@@ -661,7 +664,7 @@ void withTx(db, async (tx) => {
 void records.taskspace.addTaskspaceInTx({ db, name: "Requires transaction" });
 void withReadTx(db, async (tx) => {
   // @ts-expect-error Read handles cannot enter a write service.
-  await cards.createInTx(tx, context, "n", input);
+  await cards.create(tx, context, "n", input);
 });
 // @ts-expect-error Domain input types reject non-string content.
 const invalid: CardCreateInput = { partitionId: "p", content: 7 };

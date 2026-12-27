@@ -59,7 +59,10 @@ creation also uses its internal registered handler. The public `cardBatch`
 namespace exposes types. Eight card placement, move, deletion and squash
 transaction exports are also removed. The managed host retains image capture,
 local queue publication and cleanup after commit. Card creation and editing
-transaction exports and record transaction exports remain under CL-03. See the
+transaction exports are also removed. Managed creation and editing retain upload
+completion in their captured transaction. Raw filesystem card fixtures are
+test-only and refuse managed connections, enrollment, canonical history and
+recovery authority. Record transaction exports remain under CL-03. See the
 [export migration list](core-write-boundaries.md#replace-transaction-bound-service-calls).
 
 The legacy application JSON replacement helper was removed in CL-02. Conversion

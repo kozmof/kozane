@@ -167,6 +167,32 @@ for (const driver of ["libsql", "wasm"]) {
     await validateDatabaseMigrationHistory(db, "complete");
     assert.equal((await validateDatabaseSchema(db)).matches, true);
     const context = createServiceContext();
+    const recover = async () => {
+      throw Error("File recovery is unavailable in this fixture");
+    };
+    const registry = createServiceActionRegistryV3({
+      "taskspaces.createFile": { recover },
+      "taskspaces.saveFile": { recover },
+      "taskspaces.createDirectory": { recover },
+      "taskspaces.renameEntry": { recover },
+      "taskspaces.removeEntry": { recover },
+    });
+    let allocated = 0;
+    const bindings = () =>
+      createActionBindings({
+        mode: "record",
+        allocateId: () => `public-child-${++allocated}`,
+        now: () => 12345,
+      });
+    const createContext = (actions, db) => ({ actions, db, value: context });
+    const recordCard = (session, id, kind, input) =>
+      session.record({
+        registry,
+        schemaVersion,
+        bindings: bindings(),
+        createContext,
+        invocation: { id, kind, contractVersion: 3, input },
+      });
     const ns = await namespaces.create(db, context, { name: `Packed ${driver}` });
     const initial = await snapshot.get(db, context, ns.id);
     const partitionId = initial.snapshot.partitions[0].id;
@@ -175,20 +201,28 @@ for (const driver of ["libsql", "wasm"]) {
         (row) => row.id === ns.id,
       ),
     );
-    const card = await withTx(db, async (tx) => {
-      const partition = await records.partition.getDefaultPartition({ db: tx, namespaceId: ns.id });
-      assert.equal(partition.id, partitionId);
-      return cards.createInTx(tx, context, ns.id, {
-        partitionId: partition.id,
-        content: "Public driver 日本語",
+    const card = await withActionRecordingTransaction(db, async (session) => {
+      const partition = await records.partition.getDefaultPartition({
+        db: session.db,
+        namespaceId: ns.id,
       });
+      assert.equal(partition.id, partitionId);
+      return (
+        await recordCard(session, "packed-card-create", "cards.create", {
+          args: { namespaceId: ns.id },
+          body: { partitionId: partition.id, content: "Public driver 日本語" },
+        })
+      ).result;
     });
     await cards.update(db, context, ns.id, card.id, { width: 240 });
     await cards.update(db, context, ns.id, card.id, { width: null });
     const failure = new Error("intentional rollback");
     await assert.rejects(
-      withTx(db, async (tx) => {
-        await cards.createInTx(tx, context, ns.id, { partitionId, content: "Must roll back" });
+      withActionRecordingTransaction(db, async (session) => {
+        await recordCard(session, "packed-card-rollback", "cards.create", {
+          args: { namespaceId: ns.id },
+          body: { partitionId, content: "Must roll back" },
+        });
         throw failure;
       }),
       (error) => error === failure,
@@ -308,23 +342,6 @@ for (const driver of ["libsql", "wasm"]) {
       updated_at: 0,
     });
     const input = prepareSharedImportInput(tables);
-    const recover = async () => {
-      throw Error("File recovery is unavailable in this fixture");
-    };
-    const registry = createServiceActionRegistryV3({
-      "taskspaces.createFile": { recover },
-      "taskspaces.saveFile": { recover },
-      "taskspaces.createDirectory": { recover },
-      "taskspaces.renameEntry": { recover },
-      "taskspaces.removeEntry": { recover },
-    });
-    let allocated = 0;
-    const bindings = () =>
-      createActionBindings({
-        mode: "record",
-        allocateId: () => `public-child-${++allocated}`,
-        now: () => 12345,
-      });
     const group = await composeActionsV3({
       db,
       id: "public-import-composition",
@@ -349,7 +366,6 @@ for (const driver of ["libsql", "wasm"]) {
     assert.equal(imported.content, "Public action import");
     assert.equal(imported.createdAt.getTime(), 12345000);
     assert.equal(imported.updatedAt.getTime(), imported.createdAt.getTime());
-    const createContext = (actions, db) => ({ actions, db, value: context });
     const invalid = structuredClone(input);
     invalid.body.tables.card[0].partition_id = "missing-partition";
     invalid.body.tables.card[0].created_at = 12345;

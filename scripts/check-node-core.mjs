@@ -234,6 +234,8 @@ if (!process.execArgv.includes(flag)) {
         ],
         cardBatch: ["createInTx"],
         cards: [
+          "createInTx",
+          "updateInTx",
           "updatePositionsInTx",
           "removeInTx",
           "moveInTx",
@@ -249,10 +251,7 @@ if (!process.execArgv.includes(flag)) {
       assert.equal(Object.hasOwn(services[name], key), false, `${name}.${key} core export`);
     }
     for (const [key, value] of Object.entries(aliases)) {
-      if (
-        name === "cards" &&
-        ["create", "createInTx", "update", "updateInTx", "remove", "removeOne"].includes(key)
-      ) {
+      if (name === "cards" && ["create", "update", "remove", "removeOne"].includes(key)) {
         // Node card adapters own action boundaries and host-local completion.
         assert.equal(typeof value, "function");
         assert.notEqual(value, services[name][key]);
@@ -344,48 +343,45 @@ if (!process.execArgv.includes(flag)) {
   }
   for (const state of ["historical", "unenrolled", "enrolled"]) {
     const { db: cardProbeDb, reads } = createCardProbe(state);
-    for (const method of ["create", "createInTx", "update", "updateInTx"]) {
+    for (const method of ["create", "update"]) {
       reads.length = 0;
       const invalid = { partitionId: "partition", content: 7 };
-      if (["create", "update"].includes(method))
-        // Prepared card writes reject accessors before opening an action boundary.
-        Object.defineProperty(invalid, "content", {
-          enumerable: true,
-          get() {
-            throw Error("Card input getter must not execute");
-          },
-        });
+      Object.defineProperty(invalid, "content", {
+        enumerable: true,
+        get() {
+          throw Error("Card input getter must not execute");
+        },
+      });
       const args = [
         database.createServiceContext(),
         "namespace",
-        ...(method.startsWith("update") ? ["card"] : []),
-        invalid,
+        ...(method === "update" ? ["card"] : []),
       ];
-      const expectedError =
-        method.endsWith("InTx") && state === "enrolled"
-          ? actions.ActionScopeRequiredError
-          : core.ValidationError;
+      await assert.rejects(
+        () => nodeCards[method](cardProbeDb, ...args, invalid),
+        (error) => error instanceof core.ValidationError,
+        `Node card adapter must preserve public core error identity: ${method} (${state})`,
+      );
+      assert.deepEqual(reads, [], "Prepared application inputs fail before SQL");
       await assert.rejects(
         () =>
-          method.endsWith("InTx")
-            ? database.withTx(cardProbeDb, (tx) => nodeCards[method](tx, ...args))
-            : nodeCards[method](cardProbeDb, ...args),
-        (error) => error instanceof expectedError,
-        `Node card adapter must preserve public core error identity: ${method} (${state})`,
+          services.cards[method](cardProbeDb, ...args, { partitionId: "partition", content: 7 }),
+        (error) =>
+          error instanceof
+          (state === "enrolled" ? actions.ActionScopeRequiredError : core.ValidationError),
+        `Public core card service must preserve admission before validation: ${method} (${state})`,
       );
       assert.deepEqual(
         [...new Set(reads)],
-        method.endsWith("InTx")
-          ? state === "historical"
-            ? [enrollmentSchemaRead]
-            : state === "enrolled"
-              ? [enrollmentSchemaRead, maintenanceSchemaRead, enrollmentRead]
-              : [enrollmentSchemaRead, maintenanceSchemaRead, enrollmentRead, recoverySchemaRead]
-          : [],
-        `Node card adapter must inspect only enrollment before refusing input: ${method} (${state})`,
+        state === "historical"
+          ? [enrollmentSchemaRead]
+          : state === "enrolled"
+            ? [enrollmentSchemaRead, maintenanceSchemaRead, enrollmentRead]
+            : [enrollmentSchemaRead, maintenanceSchemaRead, enrollmentRead, recoverySchemaRead],
       );
     }
   }
+
   const { db: cardProbeDb, reads: hostProbeReads } = createCardProbe("unenrolled");
   for (const [family, methods] of [
     ["Layer", ["create", "rename", "remove", "reorder"]],

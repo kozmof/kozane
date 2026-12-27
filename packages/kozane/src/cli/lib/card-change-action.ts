@@ -9,7 +9,7 @@ import {
   type CompositionPersistence,
 } from "@kozane/core/actions";
 import type { DB, Tx, ServiceContext } from "../../db/database.js";
-import type { updateInTx } from "../../services/cards.js";
+import type { update } from "../../services/cards.js";
 import { cardTable, partitionTable } from "../../db/schema.js";
 import { clamp } from "../../lib/constants.js";
 import { movedCoordinate } from "./card-refs.js";
@@ -23,7 +23,7 @@ type Options = {
   readonly context: ServiceContext;
   readonly card: string;
 };
-type Updated = Awaited<ReturnType<typeof updateInTx>>;
+type Updated = Awaited<ReturnType<typeof update>>;
 
 function protectCapture(persistence: CompositionPersistence, onFailure: () => void) {
   function protect<Args extends unknown[]>(hook: ((...args: Args) => Promise<void>) | undefined) {

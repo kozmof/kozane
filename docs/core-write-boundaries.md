@@ -65,10 +65,12 @@ application aliases. Their handlers are internal to the registry.
 | `taskspaces`      | `createInTx`, `renameInTx`, `removeInTx`, `pruneInTx`, `reattachInTx`, `createExactInTx`                                                                     | `taskspaces.create`, `taskspaces.rename`, `taskspaces.remove`, `taskspaces.prune`, `taskspaces.reattach`, `taskspaces.createExact`                                                      |
 | `cardBatch`       | `createInTx`                                                                                                                                                 | `cards.createBatch`                                                                                                                                                                     |
 
-Card placement, movement, deletion and splitting also use internal handlers.
+All registered card handlers also live in the internal module.
 
 | Removed `cards` export | Recorded action kind    |
 | ---------------------- | ----------------------- |
+| `createInTx`           | `cards.create`          |
+| `updateInTx`           | `cards.update`          |
 | `updatePositionsInTx`  | `cards.updatePositions` |
 | `moveInTx`             | `cards.move`            |
 | `setLayerInTx`         | `cards.setLayer`        |
@@ -111,9 +113,12 @@ The handlers and their source paths are not published API.
 DB-level service methods, namespace readers and input types are unchanged. The
 DB-level methods open their own adapter transaction and do not supply action
 capture. They cannot replace the recorded composition or recording session.
-`cards.createInTx` and `cards.updateInTx` remain under CL-03 while their fixture
-callers and local upload completion are migrated. Transaction-bound record
-exports also remain open.
+All published service `*InTx` exports are removed. Managed card creation and
+editing complete uploads in the same transaction as shared writes and history.
+Portable hosts supply trusted local completion with their captured action
+boundary. The raw card fixture is test-only and refuses managed connections,
+enrollment, canonical history and recovery authority. Transaction-bound record
+exports remain open under CL-03.
 
 ## Request inventory repair through an action
 

@@ -36,6 +36,8 @@ Change log:
 
 - 2026-12-26 Removed eight card placement, move, deletion and squash transaction exports and their application aliases. Registered handlers are internal. Captured sessions retain shared and local rollback. Card creation and editing transaction exports and record transaction exports remain open
 
+- 2026-12-27 Removed the final two card transaction service exports and their application wrappers. All service transaction handlers are internal. Managed card writes retain upload completion. Raw card fixtures refuse managed, enrolled, recorded and recovery databases. Record-level transaction exports remain open
+
 ## 1. Assumptions
 
 - The branch is unmerged and unreleased. All published npm versions (`kozane` 0.24.0, `@kozane/core` 0.2.0, `@kozane/client` 0.3.0) were published from main before the branch point.
@@ -80,8 +82,8 @@ Node repair entry. Portable hosts retain caller-owned recording sessions through
 the public action API. Nine service families now use internal transaction
 handlers and their public `*InTx` exports are removed. The `cardBatch` namespace
 retains types. Eight card operation transaction exports are also removed.
-CL-03 still tracks card creation and editing transaction exports and record
-transaction exports.
+Card creation and editing transaction exports are also removed, completing the
+published service `*InTx` removals. CL-03 still tracks record transaction exports.
 
 - Guards became mandatory in P5-05.
 - Completed 12/12–12/13:
@@ -223,7 +225,7 @@ Done in P5-05 (`d667b06b`). All tasks and verification for phases 1–5 have pas
 Guards are now mandatory, so remove these before opening the PR, following the plan in section 9.
 
 - Opt-in branches: optional arguments such as `recording?` in the HTTP and CLI wrappers, and paths that do not record. Keep the explicit `@kozane/core/actions` boundary published for portable embeddings that supply their own capture and recovery host (`docs/action-execution-scopes.md`)
-- Write entry points that bypass actions. CL-03 removes `composeWrite`, replaces image maintenance uses with explicit local transactions and removes the unused image deletion wrapper. Namespace, layer, partition, scope, warp, inventory, glue, taskspace and card batch `*InTx` service exports are removed. Eight card operation transaction exports are also removed. Card creation and editing transaction exports and record transaction exports still require cleanup
+- Write entry points that bypass actions. CL-03 removes `composeWrite`, replaces image maintenance uses with explicit local transactions and removes the unused image deletion wrapper. All published service `*InTx` exports are removed. Record-level transaction exports still require cleanup
 - Record removal of published exports as an `@kozane/core` breaking change in release notes. Existing exports include `records.cardUpdate.updateCardInTx` through `@kozane/core/database`. List each removed export and document how callers migrate to the supported action boundary while preserving caller-owned transaction needs.
 - Test-only prototypes: `test-utils/action-capture.ts`, `action-epochs.ts` and `action-initialization.ts` (after moving the 108 test files that use them to the production implementation)
 - Merge duplicate implementations:

@@ -9,11 +9,7 @@ import { prepareCardSquashAction } from "../db/card-squash-actions.js";
 import { prepareCardCreationAction } from "../db/card-creation-actions.js";
 import { prepareCardUpdateAction } from "../db/card-update-actions.js";
 import { completeImageUploadsInTx } from "../db/api/image-upload.js";
-export const createInTx: typeof service.createInTx = async (tx, ...args) => {
-  const result = await service.createInTx(tx, ...args);
-  await completeImageUploadsInTx(tx);
-  return result;
-};
+
 export async function create(
   db: DB,
   context: ServiceContext,
@@ -30,6 +26,7 @@ export async function create(
     })()
   ).result;
 }
+
 export async function setStacking(
   db: DB,
   context: ServiceContext,
@@ -45,11 +42,7 @@ export async function setStacking(
     })()
   ).result;
 }
-export const updateInTx: typeof service.updateInTx = async (tx, ...args) => {
-  const result = await service.updateInTx(tx, ...args);
-  await completeImageUploadsInTx(tx);
-  return result;
-};
+
 export async function update(
   db: DB,
   context: ServiceContext,
@@ -67,6 +60,7 @@ export async function update(
     })()
   ).result;
 }
+
 export async function removeOne(
   db: DB,
   context: ServiceContext,
@@ -84,6 +78,7 @@ export async function removeOne(
     })()
   ).result;
 }
+
 export async function squash(
   db: DB,
   context: ServiceContext,
@@ -99,6 +94,7 @@ export async function squash(
     })()
   ).result;
 }
+
 export async function updatePositions(
   db: DB,
   context: ServiceContext,
@@ -114,6 +110,7 @@ export async function updatePositions(
     })()
   ).result;
 }
+
 export async function setLayer(
   db: DB,
   context: ServiceContext,
@@ -129,6 +126,7 @@ export async function setLayer(
     })()
   ).result;
 }
+
 export async function remove(
   db: DB,
   context: ServiceContext,
@@ -146,6 +144,7 @@ export async function remove(
     })()
   ).result;
 }
+
 export async function move(
   db: DB,
   context: ServiceContext,
@@ -161,6 +160,7 @@ export async function move(
     })()
   ).result;
 }
+
 export async function setPartition(
   db: DB,
   context: ServiceContext,
@@ -176,6 +176,7 @@ export async function setPartition(
     })()
   ).result;
 }
+
 export type CardCreateInput = service.CardCreateInput;
 export type CardUpdateFields = service.CardUpdateFields;
 export type CardUpdateInput = service.CardUpdateInput;

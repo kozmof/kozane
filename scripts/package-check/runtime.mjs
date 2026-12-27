@@ -33,8 +33,12 @@ export async function checkCoreRuntime({
       "--eval",
       `import assert from "node:assert/strict";
 import * as database from "@kozane/core/database";
+import * as services from "@kozane/core/services";
 import { inventories, namespaces, layers, partitions, scopes, warps, glues, taskspaces, cardBatch, cards } from "@kozane/core/services";
 assert.equal(Object.hasOwn(database, "composeWrite"), false);
+for (const [name, service] of Object.entries(services))
+  if (service && typeof service === "object")
+    assert.deepEqual(Object.keys(service).filter(key => key.endsWith("InTx")), [], name);
 for (const name of ["repair", "repairInTx"]) assert.equal(Object.hasOwn(inventories, name), false);
 for (const [name, service, retained] of [
   ["namespaces", namespaces, ["create", "rename", "remove", "setDefault", "list", "get"]],
@@ -46,7 +50,7 @@ for (const [name, service, retained] of [
   ["glues", glues, ["create", "remove"]],
   ["taskspaces", taskspaces, ["create", "rename", "remove", "prune", "reattach", "createExact"]],
   ["card-batch", cardBatch, []],
-  ["cards", cards, ["create", "createInTx", "update", "updateInTx", "updatePositions", "remove", "move", "setLayer", "setPartition", "setStacking", "removeOne", "squash"]],
+  ["cards", cards, ["create", "update", "updatePositions", "remove", "move", "setLayer", "setPartition", "setStacking", "removeOne", "squash"]],
 ]) {
   assert.deepEqual(Object.keys(service).sort(), retained.sort(), name);
   await assert.rejects(import("@kozane/core/services/internal/" + name), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });

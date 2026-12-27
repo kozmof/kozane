@@ -1100,7 +1100,8 @@ open until that final CI evidence is recorded.
       removed. Namespace, layer, partition, scope, warp, inventory, glue, taskspace
       and card batch transaction handlers are internal. Eight card operation
       transaction exports are removed. Card creation and editing transaction
-      exports and record transaction exports stay open.
+      exports are also removed, completing published service `*InTx` cleanup.
+      Record-level transaction exports stay open.
       Extend the release guidance as more APIs are removed.
 
   The first batch removes `composeWrite` from the public core database entry.
@@ -1375,6 +1376,55 @@ open until that final CI evidence is recorded.
   unchanged. CL-03 stays open for card creation and editing transaction exports
   and transaction-bound record exports. Browser runtime checks and full CI remain
   required by CL-09 after cleanup implementation.
+
+  The ninth batch removes `cards.createInTx` and `cards.updateInTx` and their
+  application wrappers. Creation, editing and the prepared-input helper move to
+  the internal card module. All thirteen affected function signatures and bodies
+  are unchanged. The prepared-input helper is exported only inside that module
+  so the public DB-level creation method retains input copying before dispatch.
+  The ten card DB-level methods and ten card input types remain public. Every
+  published service `*InTx` export is now removed.
+
+  Managed creation and editing keep upload completion in their captured owning
+  transaction. The [raw card fixture](../packages/kozane/src/test-utils/card-fixture.ts)
+  now uses internal handlers and explicit upload completion. It shares
+  [admission checks](../packages/kozane/src/test-utils/unrecorded-fixture.ts)
+  with the isolated deletion fixture. It refuses managed bindings, enrollment,
+  canonical history and recovery authority before mutation and rechecks authority
+  before and after completion. The
+  [fixture admission suite](../packages/kozane/src/lib/server/card-fixture-admission.test.ts)
+  checks early refusal and rollback after a host appears during a handler or
+  upload completion. Captured prototype image checks call completion explicitly
+  in the owning transaction. Native raw card interruption uses the checked
+  fixture within its caller-owned transaction.
+
+  The [caller-owned session suite](../packages/kozane/src/db/api/service-boundaries.test.ts)
+  now includes creation and editing beside placement, deletion and exact local
+  bookkeeping through rollback and retry. Packed consumers replace removed card
+  transaction calls with public recording-session roots. Node integration checks
+  preserve public DB-level admission before validation on historical, unenrolled
+  and enrolled adapters. The
+  [release note](../.changeset/remove-card-creation-editing-transactions.md) and
+  [migration guide](core-write-boundaries.md#replace-transaction-bound-service-calls)
+  list the removed methods and supported replacements. Package checks require no
+  published service namespace to expose `*InTx` functions.
+
+  Validation passed with 574 source checks across sixteen suites and 437 Node
+  WASM checks across ten suites. Both fixture admission suites are included in
+  the local Node WASM selection. All 25 contract-inventory checks passed
+  separately. Twenty-two native checks across three suites passed raw and
+  managed image handoff, captured image ownership, durable deletion recovery and
+  managed card writes, leaving 100 unrelated cases outside that selection.
+  Function comparison confirmed unchanged card signatures and bodies, with the
+  prepared-input helper exported only inside the private module. Packed runtime,
+  declarations, native and WASM consumers, browser exports and the unchanged
+  compatibility corpus passed. Both same-ID view outcomes and all 336 earlier-ID
+  envelope outcomes passed. Type checking, lint, CLI compilation and Node/core
+  integration checks passed. CLI output excludes raw card, admission and deletion
+  fixtures. Formatting and all 362 local documentation links and anchors passed.
+  Migrations, registry versions, corpus cohorts and fixed gate inventories are
+  unchanged. CL-03 stays open for record-level transaction exports. Browser
+  runtime checks and full CI remain required by CL-09 after cleanup implementation.
 
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
       remove `test-utils/action-capture.ts`, `action-epochs.ts` and

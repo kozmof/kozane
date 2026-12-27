@@ -51,7 +51,6 @@ import type { ActionHandlersV6 } from "./registry-v6.js";
 import { createCompositionRegistryV6 } from "./composition-v6.js";
 import * as cardBatch from "../services/internal/card-batch.js";
 import { importSharedRowsInTx } from "./import-shared.js";
-import * as cards from "../services/cards.js";
 import * as cardHandlers from "../services/internal/cards.js";
 import * as glues from "../services/internal/glues.js";
 import * as layers from "../services/internal/layers.js";
@@ -92,11 +91,11 @@ function databaseHandlers<C extends ServiceContext>(
     },
     "cards.create": {
       replay: ({ args, body }, { context }) =>
-        cards.createInTx(context.db, context.value, args.namespaceId, body),
+        cardHandlers.createInTx(context.db, context.value, args.namespaceId, body),
     },
     "cards.update": {
       replay: ({ args, body }, { context }) =>
-        cards.updateInTx(context.db, context.value, args.namespaceId, args.cardId, body),
+        cardHandlers.updateInTx(context.db, context.value, args.namespaceId, args.cardId, body),
     },
     "cards.updatePositions": {
       replay: ({ args, body }, { context }) =>
