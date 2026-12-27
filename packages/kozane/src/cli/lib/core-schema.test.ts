@@ -54,18 +54,29 @@ it.each([
   ["required index", "DROP INDEX scope_rel_card"],
   ["required trigger", "DROP TRIGGER card_stamp_missing_timestamps"],
   ["unexpected column", "ALTER TABLE card ADD COLUMN unrecognized text"],
-  ["missing column", "ALTER TABLE card DROP COLUMN content"],
+  // Shared columns belong to capture triggers. Isolate this defect in local metadata.
+  ["missing column", "ALTER TABLE taskspace_local DROP COLUMN last_seen_at"],
   ["missing table", "DROP TABLE inventory"],
   ["unexpected table", "CREATE TABLE unexpected_table(a text)"],
   ["unexpected view", "CREATE VIEW unexpected_view AS SELECT id FROM card"],
-])("rejects changed %s with intact history and performs no repairs", async (_name, change) => {
+])("rejects changed %s with intact history and performs no repairs", async (name, change) => {
   const db = await fresh();
   await db.run(sql.raw(change));
   expect((await validateDatabaseMigrationHistory(db, "complete")).complete).toBe(true);
   const before = await db.values(sql`SELECT * FROM sqlite_schema ORDER BY name`);
   const history = await db.values(sql`SELECT * FROM __drizzle_migrations ORDER BY created_at`);
   const writes = await db.values(sql`SELECT total_changes()`);
-  await expect(validateDatabaseSchema(db)).rejects.toBeInstanceOf(SchemaMismatchError);
+  const validation = validateDatabaseSchema(db);
+  await expect(validation).rejects.toBeInstanceOf(SchemaMismatchError);
+  if (name === "missing column")
+    await expect(validation).rejects.toMatchObject({
+      comparison: {
+        matches: false,
+        missing: [],
+        unexpected: [],
+        altered: ["table:taskspace_local"],
+      },
+    });
   expect(await db.values(sql`SELECT * FROM sqlite_schema ORDER BY name`)).toEqual(before);
   expect(await db.values(sql`SELECT * FROM __drizzle_migrations ORDER BY created_at`)).toEqual(
     history,

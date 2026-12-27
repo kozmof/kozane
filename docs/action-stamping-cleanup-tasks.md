@@ -1833,6 +1833,14 @@ open until that final CI evidence is recorded.
   checking, lint, formatting and local documentation links passed. These local
   results do not replace the complete CI rerun required by CL-09.
 
+  Further CI after `2f6afb82` found a schema-defect fixture that failed before
+  validation. Persistent capture triggers prevent dropping `card.content`. The
+  fixture now removes `taskspace_local.last_seen_at` and requires exactly one
+  altered-table diagnostic, while preserving all capture guards and the original
+  history and schema observations through validation. All 24 schema checks pass
+  under the CI worker pool with V8 coverage. Production schema validation,
+  migrations, generated manifests and retained cohorts are unchanged.
+
 - [ ] CL-07 Remove readers for unreleased JSON formats 10–25. Keep
       `EXPORT_VERSION = 26` and accept formats 7–9 and 26. Simplify version gating in
       `TABLE_ORDER` and `COLUMNS_SINCE` while preserving the pre-10 taskspace path and
