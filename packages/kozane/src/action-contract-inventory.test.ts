@@ -14,7 +14,7 @@ import {
 } from "./test-utils/action-contracts.js";
 
 const versions = actionContractRegistries();
-const firstSchemas = [19];
+const firstSchemas = [49];
 const rows = readFileSync(resolve("docs/action-contract-inventory.md"), "utf8")
   .split("\n")
   .filter((line) => /^\| `[a-z]+\./.test(line))
@@ -60,7 +60,7 @@ describe.each(versions)("contract version $registry.contractVersion", ({ contrac
   });
 
   it("admits complete original envelopes and preserves historical handler eligibility", () => {
-    expect(registry.supportsSchema(45)).toBe(true);
+    expect(registry.supportsSchema(migrations.at(-1)!.idx)).toBe(true);
     for (const [kind, input] of Object.entries(samples) as [
       ActionKind,
       ActionInputs[ActionKind],

@@ -3,7 +3,7 @@
 Complete CL-01 through CL-09 before opening the stamping and restoration PR
 (PR-02 in the [completion checklist](action-stamping-tasks.md)). The
 [merge plan](action-stamping-merge-plan.en.md) defines the scope and rationale.
-CL-01 through CL-05 implementation and focused checks are complete. CL-06 through
+CL-01 through CL-06 implementation and focused checks are complete. CL-07 through
 CL-09 remain open. Earlier phase 1–5 evidence
 does not establish completion of the remaining cleanup.
 
@@ -1752,18 +1752,61 @@ open until that final CI evidence is recorded.
   CL-06. Browser runtime and full CI remain under CL-09. The latest user-confirmed
   full CI pass remains `be6988f8`.
 
-- [ ] CL-06 Remove support code for unreleased intermediate schemas. Keep
+- [x] CL-06 Remove support code for unreleased intermediate schemas. Keep
       migrations 0020–0048, their metadata and handwritten DDL unchanged. Narrow the
       consolidated registry's supported schema list to schemas where released records
       can exist. Remove schema 44/47 epoch handling from managed startup and workspace
       maintenance, along with tests and notes for those unreleased source epochs.
       Preserve trusted migrate mode, resumable transitions and future upgrades from
       released enrolled schemas. Verify populated main schema 19 and supported 0.1.0
-      rc databases upgrade to the current schema (currently 48) without data loss.
+      rc databases upgrade to the current schema (currently 49) without data loss.
       Verify current enrollment, restoration, transition interruption and refusal of
       unsupported epochs. Use migration and upgrade tests for this evidence, since
       the corpus does not apply upgrades. Document that development databases enrolled
       at removed intermediate epochs may need to be recreated.
+
+  The [shared action schema policy](../packages/core/src/actions/schema-policy.ts)
+  starts at schema 49 and derives later supported indices from bundled migrations.
+  The service registry, startup and maintenance use this policy. Maintenance
+  rechecks the source before resuming a pending transition. The old schema 44/47
+  admission branches, schema-47 empty-baseline exception and missing persistent
+  capture-table fallback are removed. Trusted migrate mode and durable epoch
+  progress remain available for future released-schema upgrades. A simulated next
+  migration verifies that schema 49 stays admitted when schema 50 is bundled.
+
+  [Startup checks](../packages/kozane/src/lib/server/workspace-startup.test.ts)
+  verify populated main schema 19 and unenrolled schema 48 upgrades, stable current
+  enrollment and capture across fresh connections. The new
+  [released-schema upgrade suite](../packages/kozane/src/cli/lib/released-schema-upgrade.test.ts)
+  migrates copies of all 12 databases from the four 0.1.0 release-candidate cohorts.
+  It compares every original table's stored values, including relocated taskspace
+  attachments, preserves the original migration history, checks schema and SQLite
+  integrity, and verifies an idempotent retry. Retained database bytes stay unchanged.
+  These migration tests are separate from the corpus compatibility gate.
+
+  [Native recovery integration](../packages/kozane/src/action-workspace-recovery.integration.test.ts)
+  refuses recovered schemas 44, 47 and 48 without changing their rows or authority.
+  Pending unsupported sources refuse before migration or validation callbacks run.
+  Restoring valid source authority permits the current epoch transition to finish.
+  Complete and shared-only recovery, selected restoration, native restart and
+  portable interruption checks pass. An actual retained schema-48 producer also
+  verifies refusal without changing its old contract-8 ledger or enrollment.
+  Development databases enrolled at removed intermediate epochs may need recreation.
+  The [enrollment guide](action-workspace-enrollment.md#normal-application-startup)
+  and [release note](../.changeset/drop-intermediate-action-epochs.md) record this boundary.
+
+  Focused verification passed 629 distinct Node WASM checks across 16 suites and
+  145 native/source checks across 11 suites, including targeted retries after
+  correcting stale schema expectations. Core and CLI builds, Node/core integration,
+  type checking, lint, all seven fixed-gate checks and the 55-method client contract
+  check passed. Packed core/client checks passed runtime, declarations, adapters,
+  SSR and browser compilation. The unchanged corpus gate passed two same-ID view
+  outcomes and 338 earlier-ID envelope outcomes. Migrations 0020–0049, generated
+  SQL and schema manifests, all cohort bytes and retention policy are unchanged.
+  This completes CL-06 implementation and focused verification. Continue with CL-07.
+  Browser runtime and full CI remain under CL-09. The latest user-confirmed full
+  CI pass remains `be6988f8`.
+
 - [ ] CL-07 Remove readers for unreleased JSON formats 10–25. Keep
       `EXPORT_VERSION = 26` and accept formats 7–9 and 26. Simplify version gating in
       `TABLE_ORDER` and `COLUMNS_SINCE` while preserving the pre-10 taskspace path and

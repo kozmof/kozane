@@ -381,7 +381,7 @@ it("reconstructs real captured cascades without changing source rows, local path
     runActionGroup({
       db: source,
       registry,
-      schemaVersion: 19,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: { id, kind, contractVersion: 1, input },
       bindings: createActionBindings({
         mode: "record",

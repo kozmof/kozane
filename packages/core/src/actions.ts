@@ -1,4 +1,5 @@
 /** Service actions with trusted host capture and explicit filesystem recovery. */
+export { actionSchemaVersions } from "./actions/schema-policy.js";
 export {
   ACTION_CONTRACT_VERSION,
   actionContracts,

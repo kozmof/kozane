@@ -45,7 +45,7 @@ function runNamed(
 ) {
   const registry = defineActionRegistry<{ named: unknown }, ServiceActionContext>({
     contractVersion: 1,
-    schemaVersions: [19],
+    schemaVersions: [migrations.at(-1)!.idx],
     definitions: {
       named: {
         eligibility: "syncable",
@@ -57,7 +57,7 @@ function runNamed(
   return runActionGroup({
     db: f.db,
     registry,
-    schemaVersion: 19,
+    schemaVersion: migrations.at(-1)!.idx,
     invocation: { id: "named", kind: "named", contractVersion: 1, input: {} },
     bindings: createActionBindings({ mode: "record", allocateId: f.allocate, now: f.now }),
     createContext: (actions, db) => ({ actions, db, value }),
@@ -171,7 +171,7 @@ async function fixture() {
     input: unknown,
     generated?: ActionBindingMap,
     limits: ServiceContext = value,
-    schemaVersion = 19,
+    schemaVersion = migrations.at(-1)!.idx,
   ) =>
     runActionGroup({
       db,
@@ -550,31 +550,17 @@ it("refuses missing, incorrectly classified and replacement local recovery regis
 
 it("limits compatibility to the audited schema and rejects complete routing errors without writes", async () => {
   const f = await fixture();
-  expect(f.registry.supportsSchema(19)).toBe(true);
-  expect(f.registry.supportsSchema(20)).toBe(true);
-  expect(f.registry.supportsSchema(21)).toBe(true);
-  expect(f.registry.supportsSchema(22)).toBe(true);
-  expect(f.registry.supportsSchema(23)).toBe(true);
-  expect(f.registry.supportsSchema(24)).toBe(true);
-  expect(f.registry.supportsSchema(25)).toBe(true);
-  expect(f.registry.supportsSchema(27)).toBe(true);
-  expect(f.registry.supportsSchema(28)).toBe(true);
-  expect(f.registry.supportsSchema(29)).toBe(true);
-  expect(f.registry.supportsSchema(31)).toBe(true);
-  expect(f.registry.supportsSchema(32)).toBe(true);
-  expect(f.registry.supportsSchema(33)).toBe(true);
-  expect(f.registry.supportsSchema(34)).toBe(true);
-  expect(f.registry.supportsSchema(35)).toBe(true);
-  expect(f.registry.supportsSchema(36)).toBe(true);
-  expect(f.registry.supportsSchema(39)).toBe(true);
-  expect(f.registry.supportsSchema(40)).toBe(true);
-  for (let schemaVersion = 41; schemaVersion <= migrations.at(-1)!.idx; schemaVersion++)
-    expect(f.registry.supportsSchema(schemaVersion)).toBe(true);
+  for (let schema = 0; schema < 49; schema++) expect(f.registry.supportsSchema(schema)).toBe(false);
+  for (let schema = 49; schema <= migrations.at(-1)!.idx; schema++)
+    expect(f.registry.supportsSchema(schema)).toBe(true);
   expect(f.registry.supportsSchema(migrations.at(-1)!.idx + 1)).toBe(false);
   const before = await snapshot(f.db);
-  await expect(
-    f.run("cards.create", requests["cards.create"], undefined, value, migrations.at(-1)!.idx + 1),
-  ).rejects.toMatchObject({ code: "action-contract-required" });
+  for (const schema of [19, 44, 47, 48, migrations.at(-1)!.idx + 1])
+    await expect(
+      f.run("cards.create", requests["cards.create"], undefined, value, schema),
+    ).rejects.toMatchObject({ code: "action-contract-required" });
+  expect(f.allocate).not.toHaveBeenCalled();
+  expect(f.now).not.toHaveBeenCalled();
   await expect(
     f.run("cards.update", { args: namespace, body: { content: "Changed" } }),
   ).rejects.toThrow("routing arguments");
@@ -626,7 +612,7 @@ it("records real service compositions once and replays them inside a root savepo
   const recorded = await composeActions({
     db: origin.db,
     id: "composition",
-    schemaVersion: 19,
+    schemaVersion: migrations.at(-1)!.idx,
     registry: origin.registry,
     value,
     readers: {},
@@ -642,7 +628,7 @@ it("records real service compositions once and replays them inside a root savepo
   await withActionReplayTransaction(target.db, async (session) => {
     const replay = await replayComposition({
       session,
-      schemaVersion: 19,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: target.registry,
       value,
       invocation: recorded.invocation,
@@ -668,7 +654,7 @@ it("rolls back earlier composition service writes and history after a later vali
     composeActions({
       db: f.db,
       id: "composition",
-      schemaVersion: 19,
+      schemaVersion: migrations.at(-1)!.idx,
       registry: f.registry,
       value,
       readers: {},

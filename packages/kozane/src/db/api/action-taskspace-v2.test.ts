@@ -98,7 +98,7 @@ async function fixture() {
     runActionGroup({
       db,
       registry,
-      schemaVersion: 20,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: {
         id: nextRun === 0 ? "root" : `root-${nextRun + 1}`,
         kind,
@@ -119,9 +119,9 @@ const createInput = {
 it("declares shared taskspace lifecycle in contract 1 with exactly five filesystem recovery kinds", async () => {
   const f = await fixture(),
     catalog = createActionRegistryCatalog([f.registry]);
-  for (let schema = 19; schema <= migrations.at(-1)!.idx; schema++)
+  for (let schema = 49; schema <= migrations.at(-1)!.idx; schema++)
     expect(catalog.select(1, schema)).toBe(f.registry);
-  expect(() => catalog.select(1, 18)).toThrow();
+  expect(() => catalog.select(1, 48)).toThrow();
   expect(() => catalog.select(1, migrations.at(-1)!.idx + 1)).toThrow();
   for (const version of [2, 3, 4, 5, 6, 7, 8]) expect(() => catalog.select(version, 20)).toThrow();
   for (const kind of ["taskspaces.create", "taskspaces.rename", "taskspaces.remove"] as const)
@@ -232,7 +232,7 @@ it("records and replays contract 1 composition children without rerunning the ca
   const origin = await composeActions({
     db: f.db,
     id: "composition",
-    schemaVersion: 20,
+    schemaVersion: migrations.at(-1)!.idx,
     registry: f.registry,
     value,
     bindings: f.bindings(),
@@ -256,7 +256,7 @@ it("records and replays contract 1 composition children without rerunning the ca
   const destination = await fixture();
   await replayComposition({
     db: destination.db,
-    schemaVersion: 20,
+    schemaVersion: migrations.at(-1)!.idx,
     registry: f.registry,
     invocation: origin.invocation,
     generated: origin.generated,
@@ -352,7 +352,7 @@ it("rolls back earlier shared writes when a named handler catches taskspace vali
   const f = await fixture();
   const registry = defineActionRegistry<{ named: unknown }, ServiceActionContext>({
     contractVersion: 1,
-    schemaVersions: [20],
+    schemaVersions: [migrations.at(-1)!.idx],
     definitions: {
       named: {
         eligibility: "syncable",
@@ -372,7 +372,7 @@ it("rolls back earlier shared writes when a named handler catches taskspace vali
     runActionGroup({
       db: f.db,
       registry,
-      schemaVersion: 20,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: { id: "named", kind: "named", contractVersion: 1, input: {} },
       bindings: f.bindings(),
       createContext: (actions, db) => ({ actions, db, value }),
@@ -404,7 +404,7 @@ it("refuses local file children and unreleased contract versions", async () => {
     runActionGroup({
       db: f.db,
       registry: f.registry,
-      schemaVersion: 20,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: {
         id: "unsupported",
         kind: "taskspaces.create",
@@ -469,7 +469,7 @@ it("refuses the wrong composition contract before invoking its callback", async 
     composeActions({
       db: f.db,
       id: "wrong",
-      schemaVersion: 20,
+      schemaVersion: migrations.at(-1)!.idx,
       value,
       bindings: f.bindings(),
       readers: {},
@@ -487,7 +487,7 @@ it("owns the composition registry once before callback dispatch", async () => {
   const options = {
     db: f.db,
     id: "owned",
-    schemaVersion: 20,
+    schemaVersion: migrations.at(-1)!.idx,
     value,
     bindings: f.bindings(),
     readers: {},

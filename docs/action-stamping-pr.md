@@ -73,8 +73,16 @@ Namespace moves always bind new IDs by destination and exact name. Packed
 core/client checks preserve old stored history and retained producers while
 verifying new contract 1 recording. The [API migration guide](core-write-boundaries.md#replace-version-suffixed-action-apis)
 and release note describe the breaking change.
-CL-01 through CL-05 implementation and focused verification are complete.
-CL-06 through CL-08 remain open, and CL-09 requires final verification after that
+CL-06 starts action schema support at 49. Main schema 19 and all 12 copied
+release-candidate databases upgrade without losing their stored values or original
+migration history. Unreleased enrolled and recovered epochs refuse admission
+without changing their ledger or authority. Pending transitions recheck the source
+before callbacks run. Current recovery, restoration, restart and packed-package
+checks pass. Migrations and retained corpus bytes remain unchanged. See the
+[released-schema upgrade suite](../packages/kozane/src/cli/lib/released-schema-upgrade.test.ts)
+and [release note](../.changeset/drop-intermediate-action-epochs.md).
+CL-01 through CL-06 implementation and focused verification are complete.
+CL-07 and CL-08 remain open, and CL-09 requires final verification after that
 cleanup. The 15-minute CI target remains unmet. Per-job and queue timings from
 several complete runs are still needed for further performance work.
 

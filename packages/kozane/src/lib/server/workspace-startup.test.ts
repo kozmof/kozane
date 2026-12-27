@@ -93,62 +93,65 @@ it("enrolls populated workspaces before opening, keeps stable identity and stamp
   ]);
 });
 
-it("upgrades schema 48 without changing shared rows and records across fresh connections", async () => {
-  const f = await fixture(true, false);
-  await withMigration(f.db, async (handle) => {
-    await handle.run(sql.raw(migrationHistoryTableSql));
-    return migrations
-      .filter((migration) => migration.idx <= 48)
-      .flatMap((migration) => [
-        ...migration.statements.map((statement) => ({ sql: statement, args: [] })),
-        {
-          sql: "INSERT INTO __drizzle_migrations(hash,created_at) VALUES(?,?)",
-          args: [migration.hash, migration.when],
-        },
-      ]);
-  });
-  await f.db.run(sql`INSERT INTO namespace VALUES('old','Schema 48',0)`);
-  await f.db.run(
-    sql`INSERT INTO partition(id,namespace_id,name,is_default) VALUES('p','old','Inbox',1)`,
-  );
-  await f.db.run(
-    sql`INSERT INTO layer(id,namespace_id,name,is_default) VALUES('l','old','Base',1)`,
-  );
-  await f.db.run(
-    sql`INSERT INTO card(id,partition_id,layer_id,content,created_at,updated_at) VALUES('old-card','p','l','Unchanged',9007199254740993,-9223372036854775808)`,
-  );
-  const before = await rows(
-    f.db,
-    sql`SELECT id,content,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card`,
-  );
-  await migrateNodeDatabase(f.db, { migrationsFolder: resolve("drizzle") });
-  expect(
-    await rows(
+it.each([19, 48])(
+  "upgrades unenrolled schema %i without changing shared rows and records across fresh connections",
+  async (version) => {
+    const f = await fixture(true, false);
+    await withMigration(f.db, async (handle) => {
+      await handle.run(sql.raw(migrationHistoryTableSql));
+      return migrations
+        .filter((migration) => migration.idx <= version)
+        .flatMap((migration) => [
+          ...migration.statements.map((statement) => ({ sql: statement, args: [] })),
+          {
+            sql: "INSERT INTO __drizzle_migrations(hash,created_at) VALUES(?,?)",
+            args: [migration.hash, migration.when],
+          },
+        ]);
+    });
+    await f.db.run(sql`INSERT INTO namespace VALUES('old','Existing workspace',0)`);
+    await f.db.run(
+      sql`INSERT INTO partition(id,namespace_id,name,is_default) VALUES('p','old','Inbox',1)`,
+    );
+    await f.db.run(
+      sql`INSERT INTO layer(id,namespace_id,name,is_default) VALUES('l','old','Base',1)`,
+    );
+    await f.db.run(
+      sql`INSERT INTO card(id,partition_id,layer_id,content,created_at,updated_at) VALUES('old-card','p','l','Unchanged',9007199254740993,-9223372036854775808)`,
+    );
+    const before = await rows(
       f.db,
       sql`SELECT id,content,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card`,
-    ),
-  ).toEqual(before);
-  const schema = await rows(f.db, sql`SELECT name,sql FROM sqlite_schema ORDER BY name`);
-  const first = await connect(f.url);
-  await createNamespace(first.db, context, { name: "First connection" });
-  first.close();
-  connections.delete(first);
-  const second = await connect(f.url);
-  await createNamespace(second.db, context, { name: "Reopened connection" });
-  expect(await rows(second.db, sql`SELECT schema_ver FROM action ORDER BY seq`)).toEqual([
-    [49],
-    [49],
-  ]);
-  expect(
-    await rows(second.db, sql`SELECT count(*) FROM action_effect_set WHERE complete=1`),
-  ).toEqual([[2]]);
-  expect(await rows(second.db, sql`SELECT * FROM kozane_action_capture_context`)).toEqual([]);
-  expect(await rows(second.db, sql`SELECT * FROM kozane_action_capture_effect`)).toEqual([]);
-  expect(await rows(second.db, sql`SELECT name,sql FROM sqlite_schema ORDER BY name`)).toEqual(
-    schema,
-  );
-  expect(await rows(second.db, sql`SELECT name FROM sqlite_temp_schema`)).toEqual([]);
-});
+    );
+    await migrateNodeDatabase(f.db, { migrationsFolder: resolve("drizzle") });
+    expect(
+      await rows(
+        f.db,
+        sql`SELECT id,content,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card`,
+      ),
+    ).toEqual(before);
+    const schema = await rows(f.db, sql`SELECT name,sql FROM sqlite_schema ORDER BY name`);
+    const first = await connect(f.url);
+    await createNamespace(first.db, context, { name: "First connection" });
+    first.close();
+    connections.delete(first);
+    const second = await connect(f.url);
+    await createNamespace(second.db, context, { name: "Reopened connection" });
+    expect(await rows(second.db, sql`SELECT schema_ver FROM action ORDER BY seq`)).toEqual([
+      [49],
+      [49],
+    ]);
+    expect(
+      await rows(second.db, sql`SELECT count(*) FROM action_effect_set WHERE complete=1`),
+    ).toEqual([[2]]);
+    expect(await rows(second.db, sql`SELECT * FROM kozane_action_capture_context`)).toEqual([]);
+    expect(await rows(second.db, sql`SELECT * FROM kozane_action_capture_effect`)).toEqual([]);
+    expect(await rows(second.db, sql`SELECT name,sql FROM sqlite_schema ORDER BY name`)).toEqual(
+      schema,
+    );
+    expect(await rows(second.db, sql`SELECT name FROM sqlite_temp_schema`)).toEqual([]);
+  },
+);
 
 it("keeps baseline image protection after the last live reference disappears", async () => {
   const f = await fixture();
@@ -272,7 +275,7 @@ it("explicitly resumes custom database initialization against its original works
   expect(await rows(f.db, sql`SELECT kind FROM action`)).toEqual([["namespaces.create"]]);
 });
 
-it("changes a known old enrolled epoch only on explicit migration and preserves its original ledger", async () => {
+it("refuses an unreleased enrolled epoch on opening and explicit migration while preserving its ledger", async () => {
   const f = await fixture();
   const legacy = migrations.find((migration) => migration.idx === 47)!;
   await withMigration(f.db, async () => [
@@ -314,29 +317,17 @@ it("changes a known old enrolled epoch only on explicit migration and preserves 
   });
   const before = await rows(f.db, sql`SELECT * FROM action ORDER BY seq`);
   await migrateNodeDatabase(f.db, { migrationsFolder: resolve("drizzle") });
-  await expect(connect(f.url)).rejects.toThrow("epoch requires migration");
-  await ensureManagedWorkspaceEnrollment(f.db, true);
-  const enrollment = await readActionWorkspaceEnrollment(f.db);
-  expect(enrollment).toMatchObject({
-    workspaceId: identity.workspaceId,
-    deviceId: identity.deviceId,
-    schemaId: migrations.at(-1)!.id,
-  });
-  expect(enrollment!.epochId).not.toBe(identity.epochId);
-  expect(await rows(f.db, sql`SELECT * FROM action ORDER BY seq`)).toEqual(before);
-  const opened = await connect(f.url);
-  await createNamespace(opened.db, context, { name: "New epoch" });
-  expect(
-    await rows(opened.db, sql`SELECT schema_ver FROM action WHERE kind='namespaces.create'`),
-  ).toEqual([[migrations.at(-1)!.idx]]);
-  const complete = await rows(
-    f.db,
-    sql`SELECT request,source,candidate FROM action_workspace_transition`,
+  const authority = await rows(f.db, sql`SELECT * FROM action_workspace_enrollment`);
+  await expect(connect(f.url)).rejects.toThrow("Unsupported workspace source epoch schema");
+  await expect(ensureManagedWorkspaceEnrollment(f.db, true)).rejects.toThrow(
+    "Unsupported workspace source epoch schema",
   );
-  await ensureManagedWorkspaceEnrollment(f.db, true);
-  expect(
-    await rows(f.db, sql`SELECT request,source,candidate FROM action_workspace_transition`),
-  ).toEqual(complete);
+  expect(await rows(f.db, sql`SELECT * FROM action ORDER BY seq`)).toEqual(before);
+  expect(await rows(f.db, sql`SELECT * FROM action_workspace_enrollment`)).toEqual(authority);
+  expect(await rows(f.db, sql`SELECT * FROM action_workspace_transition`)).toEqual([]);
+  expect(await rows(f.db, sql`SELECT name FROM namespace WHERE id='legacy'`)).toEqual([
+    ["Legacy workspace"],
+  ]);
 });
 
 it("captures an explicit memory session while keeping persistent rows and image files intact", async () => {

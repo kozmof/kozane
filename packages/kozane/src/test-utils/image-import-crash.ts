@@ -1,3 +1,4 @@
+import { migrations } from "../../../core/src/generated/migrations.js";
 import { nativeValidationDatabase } from "./native-validation-database.js";
 /** Run staged JSON import boundaries in a native process killed by its parent. */
 import { strict as assert } from "node:assert";
@@ -196,7 +197,7 @@ export async function runImageImportCrash(
   await runStagedDbJsonSharedActionImport({
     db: observed,
     staged,
-    schemaVersion: 39,
+    schemaVersion: migrations.at(-1)!.idx,
     effectSetId: effectOwner.id,
     repair: "inventories",
     bindings: createActionBindings({

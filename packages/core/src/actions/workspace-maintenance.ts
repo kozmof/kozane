@@ -1,4 +1,5 @@
 /** Restartable populated enrollment and epoch maintenance over canonical production history. */
+import { actionSchemaVersions } from "./schema-policy.js";
 import { sql } from "drizzle-orm";
 import { withReadTx, withTx, type DB, type Tx, type ReadTx } from "../database.js";
 import { migrations } from "../generated/migrations.js";
@@ -103,12 +104,6 @@ function own(input: unknown): ActionWorkspaceTransition {
   });
 }
 async function rawRows(tx: Tx | ReadTx, table: string, where: ReturnType<typeof sql> = sql``) {
-  if (
-    ["kozane_action_capture_context", "kozane_action_capture_effect"].includes(table) &&
-    !(await tx.values(sql`SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name=${table}`))
-      .length
-  )
-    return [];
   const definition = canonicalSchemaManifest.find(
     (entry) => entry.type === "table" && entry.name === table,
   )!;
@@ -158,6 +153,17 @@ export async function workspaceLedgerReceipt(tx: Tx | ReadTx) {
   return JSON.stringify({ history, sequence: sequence.map((row) => [row[0], row[1], row[2]]) });
 }
 async function sourceReceipt(tx: Tx | ReadTx) {
+  // Pending transitions must enforce the same source policy when they resume.
+  const epochs = await tx.values(sql`
+    SELECT descriptor,schema_ver,'enrolled' FROM action_workspace_enrollment
+    UNION ALL SELECT descriptor,schema_ver,'recovered' FROM recovery_epoch_activation`);
+  for (const row of epochs) {
+    const value = JSON.parse(String(row[0]));
+    const schemaId = row[2] === "enrolled" ? value.schemaId : value.destinationIdentity?.schemaId;
+    const schema = migrations.find((migration) => migration.id === schemaId);
+    if (!schema || !actionSchemaVersions.includes(schema.idx) || row[1] !== schema.idx)
+      throw Error("Unsupported workspace source epoch schema");
+  }
   const other: Record<string, readonly string[]> = {};
   for (const table of recoveryDestinationTableNames.filter(
     (name) => !["action_workspace_transition", "action_workspace_boundary"].includes(name),
@@ -322,14 +328,11 @@ async function stage(
       if (
         enrolled.length !== 1 ||
         !schema ||
-        schema.idx < 47 ||
+        !actionSchemaVersions.includes(schema.idx) ||
         enrolled[0][1] !== "integer" ||
         enrolled[0][2] !== String(schema.idx) ||
         previous.version !== 1 ||
-        previous.rowEncodingVersion !== ROW_ENCODING_VERSION ||
-        (schema.idx === 47 &&
-          previous.baselineSha256 !==
-            "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945")
+        previous.rowEncodingVersion !== ROW_ENCODING_VERSION
       )
         throw Error("Unsupported workspace source enrollment schema or encoding");
       if (
@@ -362,7 +365,7 @@ async function stage(
         schema = migrations.find((migration) => migration.id === source?.schemaId);
       if (
         !schema ||
-        schema.idx < 44 ||
+        !actionSchemaVersions.includes(schema.idx) ||
         rows[0][1] !== "integer" ||
         rows[0][2] !== String(schema.idx) ||
         previous.version !== 1 ||

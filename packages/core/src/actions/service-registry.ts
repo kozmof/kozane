@@ -1,3 +1,4 @@
+import { actionSchemaVersions } from "./schema-policy.js";
 import {
   actionContracts,
   type ActionInputs,
@@ -255,10 +256,10 @@ export function createServiceActionRegistry<C extends ServiceContext = ServiceCo
       actionContracts[kind as ActionKind] !== "local-only"
     )
       throw new TypeError("Unexpected local recovery handler: " + kind);
-  const registry = createCompositionRegistry<C>(
-    Array.from({ length: 31 }, (_, index) => index + 19),
-    { ...recoveryHandlers, ...databaseHandlers<C>() },
-  );
+  const registry = createCompositionRegistry<C>(actionSchemaVersions, {
+    ...recoveryHandlers,
+    ...databaseHandlers<C>(),
+  });
   return scopedServiceRegistry<C, ActionInputs>(registry);
 }
 function scopedServiceRegistry<C extends ServiceContext, Inputs extends object>(

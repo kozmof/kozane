@@ -52,6 +52,8 @@ Change log:
 - 2026-12-27 Completed CL-04 implementation and focused verification. Removed all three prototype helpers and migrated their remaining consumers to production initialization, canonical capture and workspace recovery. Source, Node WASM, native image and restart checks, acknowledged crash boundaries and packed corpus checks passed. Fixed gate inventories remain unchanged. CL-05 through CL-09 remain open
 - 2026-12-27 Completed CL-05 implementation and focused verification. Consolidated the unreleased contracts into contract 1 with the latest lifecycle and namespace-move semantics. Removed version-suffixed public APIs and 21 implementation files. Five filesystem kinds retain explicit local recovery. Source, Node WASM, native host/HTTP, CLI, packed core/client and unchanged corpus checks passed. CL-06 through CL-09 remain open
 
+- 2026-12-27 Completed CL-06 implementation and focused verification. Action schema support starts at 49. Main schema 19 and all 12 copied release-candidate databases upgrade without losing stored rows. Removed intermediate enrollment and recovery epochs refuse without changing their history or authority. Current restoration, interruption, native restart, package and unchanged corpus checks passed. CL-07 through CL-09 remain open
+
 ## 1. Assumptions
 
 - The branch is unmerged and unreleased. All published npm versions (`kozane` 0.24.0, `@kozane/core` 0.2.0, `@kozane/client` 0.3.0) were published from main before the branch point.
@@ -82,8 +84,8 @@ The flow is "complete phases 1–5 → PR → sync". A task closes when its prod
 
 Total: 27 done, 2 open (PR-02, PR-03).
 
-Cleanup status: CL-01 through CL-05 implementation and focused checks are
-complete. CL-06 through CL-09 remain open. The legacy JSON helper, public
+Cleanup status: CL-01 through CL-06 implementation and focused checks are
+complete. CL-07 through CL-09 remain open. The legacy JSON helper, public
 `composeWrite` alias, unused image deletion wrapper and standalone repair
 runners are removed. Shared service and record transaction writers are internal.
 Read-only stacking and local attachment transaction helpers remain public.
@@ -171,7 +173,7 @@ immutable. The consolidated registry refuses unsupported intent versions;
 generic catalogs retain future version selection. The
 [cleanup evidence](action-stamping-cleanup-tasks.md#consolidate-contracts-and-formats)
 and [API migration guide](core-write-boundaries.md#replace-version-suffixed-action-apis)
-record the behavior and verification. Schema admission remains 19–49 until CL-06.
+record the behavior and verification. CL-06 narrows schema admission to schema 49 and future bundled action schemas.
 
 ### 3.2 Removing compatibility for old clients
 
@@ -194,18 +196,18 @@ Migrations 0020–0048 stay as they are. Squashing was dropped for these reasons
 - Rebuilding 29 migrations by hand risks losing data migrations and handwritten DDL (deferred foreign keys, checks, partial unique indexes and more). That was the biggest risk in the cleanup.
 - Retained migration files preserve the schema against which phase 1–5 checks ran. Rerun affected checks after code cleanup and record final CI evidence under CL-09.
 - No corpus replacement, retention checker exception or branch history rewrite is needed.
-- The cost of keeping them is small. Released migrations are immutable files, and a new database runs 49 migrations in order.
+- The cost of keeping them is small. Released migrations are immutable files, and a new database runs bundled migrations in order.
 
 Contract versions are different. Recorded history is replayed with the contract version it was recorded with, so released contract versions must be maintained forever. Registry consolidation (CL-05) therefore stays.
 
-Instead of squashing, remove code that only exists for unreleased intermediate schemas. After release, enrollment happens only at the latest schema, so no user database is enrolled at schema 47 or earlier.
+Action enrollment starts at schema 49. Unenrolled databases from main schema 19 and the supported 0.1.0 release candidates still upgrade through the bundled migrations.
 
-- The consolidated `service-registry.ts` admits schemas 19–49. CL-06 narrows its supported list to the schemas where released records can exist. The version-specific registry files were removed in CL-05.
-- `packages/kozane/src/lib/server/workspace-startup.ts` (around line 102): accepts source epochs from schema 44, or 47 when enrolled. Narrow this to the released enrolled schema.
-- `packages/core/src/actions/workspace-maintenance.ts` (around line 319): handles an enrolled schema 47 as a special case (`schema.idx < 47`, `schema.idx === 47`). Remove the schema 47 case.
-- Tests for upgrading known intermediate enrolled epochs (such as "known epoch upgrades" in `workspace-startup.test.ts`) and the related notes in `docs/action-workspace-enrollment.md` and `docs/action-stamping-pr.md`.
-- Keep the epoch transition mechanism itself (trusted migrate mode, resumable transitions). Future migrations after release need it.
-- The combined rename removed in CL-01 may leave traces in the schema from 0023 (directory operation intents). Code refuses obsolete intents, so no migration is added for it.
+- The consolidated `service-registry.ts` admits schema 49. Its `actionSchemaVersions` policy derives supported indices from bundled migrations starting at 49, so future releases retain support for released enrolled schemas.
+- Managed startup and workspace maintenance use that same policy for normal enrollment and activated recovery. Pending maintenance rechecks its source epoch before resuming. Development epochs before schema 49 are refused without replacing their stored history or authority.
+- Recreate development databases enrolled at removed intermediate epochs. The [enrollment guide](action-workspace-enrollment.md#normal-application-startup) describes this boundary.
+- Keep trusted migrate mode, durable transition progress, isolated preparation, activation and selected restoration. Future schema upgrades need this protocol.
+- [Startup checks](../packages/kozane/src/lib/server/workspace-startup.test.ts) cover populated main schema 19 upgrades and current enrollment. [Released-schema upgrade checks](../packages/kozane/src/cli/lib/released-schema-upgrade.test.ts) migrate copies of all 12 databases across the four supported 0.1.0 release-candidate cohorts. These are separate from the unchanged corpus compatibility gate.
+- The combined rename removed in CL-01 may leave traces in migration 0023. Code refuses obsolete intents, so no migration is added for it.
 
 ### 3.4 JSON export format: stop reading unreleased versions
 

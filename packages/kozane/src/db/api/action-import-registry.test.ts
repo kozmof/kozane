@@ -152,7 +152,7 @@ async function fixture(
   ) => ({
     db,
     registry,
-    schemaVersion: 39,
+    schemaVersion: migrations.at(-1)!.idx,
     invocation: { id: "root", kind, contractVersion: 1, input: request },
     bindings: bindings(generated),
     createContext: (actions: ActionFrameAccess, db: Tx) => ({ value, db, actions }),
@@ -161,7 +161,7 @@ async function fixture(
   const composition = () => ({
     db,
     registry,
-    schemaVersion: 39,
+    schemaVersion: migrations.at(-1)!.idx,
     id: "composition",
     value,
     readers: {},
@@ -381,9 +381,9 @@ it("declares shared imports in contract 1 and refuses other versions before allo
   expectTypeOf<
     Extract<SyncableActionKind, "system.import" | "taskspaces.createFile">
   >().toEqualTypeOf<"system.import">();
-  for (let schema = 19; schema <= migrations.at(-1)!.idx; schema++)
+  for (let schema = 49; schema <= migrations.at(-1)!.idx; schema++)
     expect(catalog.select(1, schema)).toBe(f.registry);
-  expect(() => catalog.select(1, 18)).toThrow();
+  expect(() => catalog.select(1, 48)).toThrow();
   expect(() => catalog.select(1, migrations.at(-1)!.idx + 1)).toThrow();
   for (const version of [2, 3, 4, 5, 6, 7, 8])
     await expect(
@@ -499,7 +499,7 @@ it("records import, edits and explicit repair as contract 1 composition children
     await replayComposition({
       session,
       registry: f.registry,
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: recorded.invocation,
       generated: recorded.generated,
       value,
@@ -534,7 +534,7 @@ it("interprets nested contract 1 compositions containing imports", async () => {
   await replayComposition({
     db: destination.db,
     registry: f.registry,
-    schemaVersion: 39,
+    schemaVersion: migrations.at(-1)!.idx,
     invocation: recorded.invocation,
     generated: recorded.generated,
     value,
@@ -766,7 +766,7 @@ it("executes a prepared import through the public actions entry with the same co
   const result = await publicActions.runActionGroup({
     db: f.db,
     registry: f.registry,
-    schemaVersion: 39,
+    schemaVersion: migrations.at(-1)!.idx,
     invocation: {
       id: "public-root",
       kind: "system.import",
@@ -790,7 +790,7 @@ it("records and replays public contract 1 compositions through the same persiste
   const options: publicActions.CompositionOptions<typeof value, {}> = {
     db: f.db,
     registry: f.registry,
-    schemaVersion: 39,
+    schemaVersion: migrations.at(-1)!.idx,
     id: "public-composition",
     value,
     readers: {},
@@ -815,7 +815,7 @@ it("records and replays public contract 1 compositions through the same persiste
   await publicActions.withActionReplayTransaction(destination.db, async (session) => {
     await session.replay({
       registry: f.registry,
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: recorded.invocation,
       bindings: publicActions.createActionBindings({
         mode: "replay",
@@ -841,7 +841,7 @@ it("rolls back public action publication failures and accepts a fresh provider o
     return publicActions.runActionGroup({
       db: f.db,
       registry: f.registry,
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: {
         id: "public-root",
         kind: "system.import",

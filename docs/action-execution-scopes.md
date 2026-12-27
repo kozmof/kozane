@@ -170,7 +170,9 @@ classification. Network reconciliation remains in the
 It installs handlers for every declared syncable database service kind and
 the built-in `system.compose` interpreter. Each database handler forwards its
 complete routing arguments and body to the corresponding `InTx` service.
-The registry supports schemas 19–49.
+The registry supports schema 49. `actionSchemaVersions` from `@kozane/core/actions`
+lists the supported action schemas. Future bundled migrations extend that list
+from schema 49. Earlier schemas remain migration sources for unenrolled databases.
 
 Supply a complete `LocalRecoveryHandlers` map when constructing the registry.
 Missing handlers, wrong handler roles, unknown kinds and attempts to replace a

@@ -1,3 +1,4 @@
+import { migrations } from "../../../core/src/generated/migrations.js";
 /** Portable populated restoration fixtures shared by the required adapter suites. */
 import { vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
@@ -90,7 +91,7 @@ export async function fixture(image = false) {
     runActionGroup({
       db,
       registry,
-      schemaVersion: 19,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: { id: `${id}-root`, kind, contractVersion: 1, input },
       bindings: createActionBindings({ mode: "record", allocateId, now }),
       createContext: (actions, db) => ({ actions, db, value: createServiceContext() }),

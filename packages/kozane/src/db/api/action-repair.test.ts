@@ -1,3 +1,4 @@
+import { migrations } from "../../../../core/src/generated/migrations.js";
 import { expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
@@ -109,7 +110,7 @@ async function fixture(completionFailure?: Error) {
   };
   const options = (input: unknown = request, generated?: ActionBindingMap) => ({
     registry,
-    schemaVersion: 19,
+    schemaVersion: migrations.at(-1)!.idx,
     invocation: { id: "repair-root", kind: "system.repair", contractVersion: 1, input },
     bindings:
       generated === undefined
@@ -292,7 +293,7 @@ it("latches repair validation failures caught by a named handler", async () => {
   const before = await snapshot(f.db);
   const registry = defineActionRegistry<{ root: unknown }, { db: Tx }>({
     contractVersion: 1,
-    schemaVersions: [19],
+    schemaVersions: [migrations.at(-1)!.idx],
     definitions: {
       root: {
         eligibility: "syncable",
@@ -315,7 +316,7 @@ it("latches repair validation failures caught by a named handler", async () => {
     runActionGroup({
       db: f.db,
       registry,
-      schemaVersion: 19,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: { id: "root", kind: "root", contractVersion: 1, input: {} },
       bindings: createActionBindings({ mode: "record", allocateId: f.allocate, now: f.now }),
       createContext: (_actions, db) => ({ db }),
@@ -353,7 +354,7 @@ it("records a repair composition once and replays only the serialized child", as
   const recorded = await composeActions({
     db: origin.db,
     registry: origin.registry,
-    schemaVersion: 19,
+    schemaVersion: migrations.at(-1)!.idx,
     id: "composition",
     value,
     readers: {},
@@ -369,7 +370,7 @@ it("records a repair composition once and replays only the serialized child", as
   const replay = await replayComposition({
     db: target.db,
     registry: target.registry,
-    schemaVersion: 19,
+    schemaVersion: migrations.at(-1)!.idx,
     invocation: recorded.invocation,
     generated: recorded.generated,
     value,

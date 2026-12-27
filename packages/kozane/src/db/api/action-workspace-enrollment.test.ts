@@ -1869,7 +1869,7 @@ it.each([
   },
 );
 
-it("upgrades an enrolled schema 47 workspace through a blocked new epoch while retaining its old ledger", async () => {
+it("refuses an unreleased enrolled schema without changing its original ledger or authority", async () => {
   const f = await fixture(),
     legacy = migrations.find((migration) => migration.idx === 47)!;
   await withMigration(f.db, async () => [
@@ -1919,25 +1919,18 @@ it("upgrades an enrolled schema 47 workspace through a blocked new epoch while r
   await applyMigrations(f.db);
   await expect(readActionWorkspaceEnrollment(f.db)).rejects.toThrow("schema or storage mismatch");
   await refused(f.db.run(sql`UPDATE namespace SET name='Unstamped'`), "stamped capture");
-  const staged = await beginActionWorkspaceEpochTransition(f.db, {
-    id: "upgrade48",
-    source: identity,
-    epochId: "epoch48",
-    batches: [],
-  });
-  await prepareActionWorkspaceBaseline(
-    f.db,
-    staged.request,
-    async () => createTestDB() as unknown as DB,
-  );
-  await activateActionWorkspaceBaseline(f.db, staged.request);
+  const authority = await f.db.values(sql`SELECT * FROM action_workspace_enrollment`);
+  await expect(
+    beginActionWorkspaceEpochTransition(f.db, {
+      id: "unsupported-upgrade",
+      source: identity,
+      epochId: "new-epoch",
+      batches: [],
+    }),
+  ).rejects.toThrow("Unsupported workspace source enrollment schema");
   expect(await legacyRows()).toEqual(before);
-  await f.run("new-schema", { metadata: { epochId: "epoch48" } });
-  expect(
-    (
-      await readActionWorkspaceMaterialization(f.db, { ...identity, epochId: "epoch48" })
-    ).effectSets.map((set) => set.id),
-  ).toEqual(["set-new-schema"]);
+  expect(await f.db.values(sql`SELECT * FROM action_workspace_enrollment`)).toEqual(authority);
+  expect(await f.db.values(sql`SELECT * FROM action_workspace_transition`)).toEqual([]);
 });
 
 it("runs requested populated inventory repair once without stamping it or normalizing historical timestamps", async () => {

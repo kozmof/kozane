@@ -1592,7 +1592,7 @@ const actionBindings = () =>
   createActionBindings({ mode: "record", allocateId: () => "allocated", now: () => 123 });
 const actionOptions = {
   db,
-  schemaVersion: 39,
+  schemaVersion: 49,
   registry: actionRegistry,
   invocation: { id: "root", kind: "system.import", contractVersion: 1, input: importInput },
   bindings: actionBindings(),
@@ -1612,7 +1612,7 @@ const historyCapture = createActionHistoryCaptureHooks(
     deviceId: "device",
     epochId: "epoch",
     hlc: "1:0",
-    schemaVersion: 40,
+    schemaVersion: 49,
   },
   async (tx, receipt: ActionHistoryCaptureReceipt) => {
     void tx.values;
@@ -1630,7 +1630,7 @@ void runActionGroup({ ...actionOptions, ...historyCapture });
 const actionComposition: CompositionOptions<typeof context, {}> = {
   db,
   id: "composition",
-  schemaVersion: 39,
+  schemaVersion: 49,
   registry: actionRegistry,
   bindings: actionBindings(),
   value: context,

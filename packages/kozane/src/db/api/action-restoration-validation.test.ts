@@ -1,3 +1,4 @@
+import { migrations } from "../../../../core/src/generated/migrations.js";
 import { expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
@@ -223,7 +224,7 @@ it("validates final cascade states after unconstrained reconstruction and preser
     runActionGroup({
       db: f.db,
       registry,
-      schemaVersion: 19,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: { id, kind, contractVersion: 1, input },
       bindings: createActionBindings({
         mode: "record",

@@ -1,3 +1,4 @@
+import { migrations } from "../../../../../core/src/generated/migrations.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { createHash, webcrypto } from "node:crypto";
@@ -384,7 +385,7 @@ it.each([false, true])(
     const operation = runActionGroup({
       db,
       registry,
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: { id: staged.id, kind: staged.kind, contractVersion: 1, input: staged.input },
       bindings: createActionBindings({
         mode: "record",
@@ -497,7 +498,7 @@ async function executionFixture(withBeforeImage = false, discover = false, sourc
     runStagedDbJsonSharedActionImport({
       db,
       staged,
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       effectSetId: "executed-import",
       recoveryHandlers,
       bindings: bindings(),

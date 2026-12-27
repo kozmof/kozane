@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { parseAssetManifest, type AssetManifest } from "@kozane/core";
-import { readActionWorkspaceEnrollment } from "@kozane/core/actions";
+import { actionSchemaVersions, readActionWorkspaceEnrollment } from "@kozane/core/actions";
 import { migrations } from "@kozane/core/migrations";
 import {
   stageActionWorkspaceInitializationWithAssets,
@@ -71,6 +71,11 @@ async function initialize(db: DB, resume: boolean) {
     source = JSON.parse(String(state.activation[0][0])).destinationIdentity;
     if (source?.schemaId === migrations.at(-1)!.id) return;
   }
+  if (source) {
+    const known = migrations.find((migration) => migration.id === source.schemaId);
+    if (!known || !actionSchemaVersions.includes(known.idx))
+      throw Error("Unsupported workspace source epoch schema. Recreate this development database.");
+  }
   if (source && !resume)
     throw Error("Workspace epoch requires migration. Run 'kozane db migrate'.");
   let initialization: ActionWorkspaceInitialization | undefined;
@@ -98,9 +103,6 @@ async function initialize(db: DB, resume: boolean) {
       return discovered;
     };
     if (source) {
-      const known = migrations.find((migration) => migration.id === source.schemaId);
-      if (!known || known.idx < (state.enrollment.length ? 47 : 44))
-        throw Error("Unsupported workspace source epoch schema");
       request = (
         await beginActionWorkspaceEpochTransitionWithAssets(
           db,

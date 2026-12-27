@@ -1,3 +1,5 @@
+import { migrations } from "@kozane/core/migrations";
+import { ensureManagedWorkspaceEnrollment } from "./lib/server/workspace-startup.js";
 import { afterEach, expect, it } from "vitest";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -141,6 +143,65 @@ it.each(["complete", "shared-only"] as const)(
     await installRecoveryMaterialization(target.db, request);
     await blockRecoveryWrites(target.db, request);
     await activateRecoveryEpoch(target.db, request);
+    const authorityTables = [
+      "recovery_write_block",
+      "recovery_materialization_installation",
+      "recovery_epoch_activation",
+    ];
+    const triggers = (
+      await rows(
+        target.db,
+        sql`SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name IN ('recovery_write_block','recovery_materialization_installation','recovery_epoch_activation')`,
+      )
+    ).map(([name, definition]) => ({ name: String(name), sql: String(definition) }));
+    const original = String(
+      (await rows(target.db, sql`SELECT descriptor FROM recovery_epoch_activation`))[0][0],
+    );
+    const setEpoch = async (descriptor: string, version: number) =>
+      withTx(target.db, async (tx) => {
+        for (const trigger of triggers)
+          await tx.run(sql.raw('DROP TRIGGER "' + trigger.name + '"'));
+        for (const table of authorityTables)
+          await tx.run(sql`UPDATE ${sql.identifier(table)} SET descriptor=${descriptor}`);
+        await tx.run(sql`UPDATE recovery_epoch_activation SET schema_ver=${version}`);
+        for (const trigger of triggers) await tx.run(sql.raw(trigger.sql!));
+      });
+    for (const version of [44, 47, 48]) {
+      const previous = JSON.parse(original);
+      previous.destinationIdentity.schemaId = migrations.find(({ idx }) => idx === version)!.id;
+      await setEpoch(JSON.stringify(previous), version);
+      const before = await state(target.db);
+      const authority = await Promise.all(
+        authorityTables.map((table) =>
+          rows(target.db, sql`SELECT * FROM ${sql.identifier(table)}`),
+        ),
+      );
+      await expect(ensureManagedWorkspaceEnrollment(target.db, true)).rejects.toThrow(
+        "Unsupported workspace source epoch schema",
+      );
+      await expect(
+        beginActionWorkspaceEpochTransition(target.db, {
+          id: "unsupported-" + version,
+          source: {
+            workspaceId: destinationExpected.workspaceId,
+            deviceId: destinationExpected.deviceId,
+            epochId: destinationExpected.epochId,
+          },
+          epochId: "refused-epoch",
+          batches: [],
+        }),
+      ).rejects.toThrow("Recovered epoch source identity or schema mismatch");
+      expect(await state(target.db)).toEqual(before);
+      expect(
+        await Promise.all(
+          authorityTables.map((table) =>
+            rows(target.db, sql`SELECT * FROM ${sql.identifier(table)}`),
+          ),
+        ),
+      ).toEqual(authority);
+      expect(await rows(target.db, sql`SELECT * FROM action_workspace_transition`)).toEqual([]);
+      await setEpoch(original, migrations.at(-1)!.idx);
+    }
     await createNamespace(target.db, context, { name: "Captured after recovery" });
     expect(await rows(target.db, sql`SELECT device_id FROM action ORDER BY seq`)).toEqual([
       [identity.deviceId],
@@ -171,6 +232,27 @@ it.each(["complete", "shared-only"] as const)(
       epochId: "adopted-epoch",
       batches: ["maintenance"],
     });
+    const unsupported = JSON.parse(original);
+    unsupported.destinationIdentity.schemaId = migrations.find(({ idx }) => idx === 48)!.id;
+    await setEpoch(JSON.stringify(unsupported), 48);
+    const pendingState = await state(target.db);
+    const pending = await rows(target.db, sql`SELECT * FROM action_workspace_transition`);
+    let invoked = false;
+    await expect(
+      runActionWorkspaceMigrationBatch(target.db, adopted.request, 0, async () => {
+        invoked = true;
+      }),
+    ).rejects.toThrow("Unsupported workspace source epoch schema");
+    await expect(
+      prepareActionWorkspaceBaseline(target.db, adopted.request, async () => {
+        invoked = true;
+        throw Error("Unexpected validation");
+      }),
+    ).rejects.toThrow("Unsupported workspace source epoch schema");
+    expect(invoked).toBe(false);
+    expect(await state(target.db)).toEqual(pendingState);
+    expect(await rows(target.db, sql`SELECT * FROM action_workspace_transition`)).toEqual(pending);
+    await setEpoch(original, migrations.at(-1)!.idx);
     await runActionWorkspaceMigrationBatch(target.db, adopted.request, 0, async (tx) => {
       await tx.run(sql`UPDATE namespace SET name=name||' migrated'`);
     });

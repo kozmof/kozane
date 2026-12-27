@@ -452,12 +452,8 @@ it.each([{ taskspaceId: "n" }, { namespaceId: "n", path: "local" }])(
     const f = await fixture(),
       before = await f.state(),
       r = registry();
-    expect(r.supportsSchema(39)).toBe(true);
-    expect(r.supportsSchema(18)).toBe(false);
-    expect(r.supportsSchema(38)).toBe(true);
-    expect(r.supportsSchema(40)).toBe(true);
-    for (let schemaVersion = 41; schemaVersion <= 47; schemaVersion++)
-      expect(r.supportsSchema(schemaVersion)).toBe(true);
+    for (let schemaVersion = 0; schemaVersion < 49; schemaVersion++)
+      expect(r.supportsSchema(schemaVersion)).toBe(false);
     expect(r.supportsSchema(migrations.at(-1)!.idx)).toBe(true);
     expect(r.supportsSchema(migrations.at(-1)!.idx + 1)).toBe(false);
     await expect(

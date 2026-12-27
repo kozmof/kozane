@@ -159,11 +159,12 @@ same functions used for initialization. Earlier baselines and canonical history
 stay retained. The new epoch starts with an empty materialization selection.
 Source-epoch actions cannot be selected against its baseline.
 
-An enrolled schema 47 or 48 workspace remains blocked after upgrading to schema 49
-until a new epoch baseline is validated and activated. Supply its independently
-trusted source identity to the transition. Unsupported source schemas and row
-encodings refuse admission. Schema labels do not authorize arbitrary layouts or
-historical loads.
+Action epochs start at schema 49. Future upgrades from supported enrolled schemas
+remain blocked until a new epoch baseline is validated and activated. Supply the
+independently trusted source identity to the transition. Development epochs before
+49 and unsupported row encodings refuse admission, including when resuming pending
+maintenance. Recreate development databases enrolled at those intermediate epochs.
+Schema labels do not authorize arbitrary layouts or historical loads.
 
 ## Capture and publish a complete bundle
 
@@ -221,7 +222,7 @@ services and stamped imports then preserve that archived authority.
 The [portable enrollment and recovery checks](../packages/kozane/src/db/api/action-workspace-enrollment.test.ts)
 run in the fixed native, Node WASM and browser inventories. They cover populated
 initialization, explicit repair, historical timestamps, exact ordered replacement,
-parent rollback, epoch changes, schema 47 upgrades, complete branch archives and
+parent rollback, epoch changes, refusal of intermediate epochs, complete branch archives and
 damaged metadata.
 
 The [managed host checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts)

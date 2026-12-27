@@ -1,3 +1,4 @@
+import { migrations } from "../../../../core/src/generated/migrations.js";
 import { expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
@@ -137,7 +138,7 @@ async function fixture() {
     runActionGroup({
       db,
       registry,
-      schemaVersion: 19,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: { id: `${runId}-root`, kind, contractVersion: 1, input },
       bindings: bindings(),
       createContext: (actions, db) => ({ actions, db, value }),
@@ -151,7 +152,7 @@ async function fixture() {
   ) => {
     const registry = defineActionRegistry<{ named: unknown; child: unknown }, Context>({
       contractVersion: 1,
-      schemaVersions: [19],
+      schemaVersions: [migrations.at(-1)!.idx],
       definitions: {
         named: {
           eligibility: "syncable",
@@ -167,7 +168,7 @@ async function fixture() {
     });
     return {
       registry,
-      schemaVersion: 19,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: { id: `${runId}-root`, kind: "named", contractVersion: 1, input: {} },
       bindings:
         generated === undefined
@@ -204,7 +205,7 @@ it("reconstructs all application tables from real service composition effects an
   const group = await composeActions({
     db: f.db,
     registry: f.registry,
-    schemaVersion: 19,
+    schemaVersion: migrations.at(-1)!.idx,
     id: "composition",
     value,
     readers: { defaults },
@@ -531,7 +532,7 @@ it("isolates a failed replay before recording an independent root with a fresh c
     ).rejects.toThrow("replay failed");
     await session.replay({
       registry: f.registry,
-      schemaVersion: 19,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: {
         id: "accepted-root",
         kind: "namespaces.rename",

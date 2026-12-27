@@ -1,3 +1,4 @@
+import { migrations } from "../../../../core/src/generated/migrations.js";
 import { afterEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { createHash, webcrypto } from "node:crypto";
@@ -98,7 +99,7 @@ async function fixture(emptyImport = false) {
     runActionGroup({
       db: database,
       registry,
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       invocation: {
         id: staged.id,
         kind: staged.kind,

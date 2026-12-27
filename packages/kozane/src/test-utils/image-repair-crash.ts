@@ -1,3 +1,4 @@
+import { migrations } from "../../../core/src/generated/migrations.js";
 import { nativeValidationDatabase } from "./native-validation-database.js";
 /** Exercise public requested repair in a native process killed by its parent. */
 import { strict as assert } from "node:assert";
@@ -127,7 +128,7 @@ export async function runImageRepairCrash(
       root,
       effectSetId: effectOwner.id,
       action: {
-        schemaVersion: 39,
+        schemaVersion: migrations.at(-1)!.idx,
         bindings: createActionBindings({
           mode: "record",
           allocateId: () => {

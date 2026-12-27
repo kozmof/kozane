@@ -1,3 +1,4 @@
+import { migrations } from "../../../../core/src/generated/migrations.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { createHash, webcrypto } from "node:crypto";
@@ -168,7 +169,7 @@ async function fixture() {
     const options = {
       id: "repair-request",
       effectSetId: effectId,
-      schemaVersion: 39,
+      schemaVersion: migrations.at(-1)!.idx,
       bindings: bindings(),
       capture: captureFor(),
       ...overrides,

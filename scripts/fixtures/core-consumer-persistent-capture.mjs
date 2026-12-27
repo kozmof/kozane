@@ -133,29 +133,27 @@ try {
   assert.deepEqual(candidate.query("SELECT * FROM action ORDER BY seq"), history);
   await assert.rejects(record(actions, candidate.db, 49, identity.epochId, "blocked-root"));
   assert.deepEqual(candidate.query("SELECT * FROM action ORDER BY seq"), history);
-  const transition = await recovery.beginActionWorkspaceEpochTransition(candidate.db, {
-    id: "migrate-49",
-    source: identity,
-    epochId: "schema-49",
-    batches: [],
-  });
-  await recovery.prepareActionWorkspaceBaseline(candidate.db, transition.request, async () => {
-    const fresh = open(database);
-    await migrations.applyMigrations(fresh.db);
-    return fresh.db;
-  });
-  await recovery.activateActionWorkspaceBaseline(candidate.db, transition.request);
-  await record(actions, candidate.db, 49, "schema-49", "new-root");
-  assert.deepEqual(candidate.query("SELECT * FROM action WHERE id='old-root'"), history);
-  assert.deepEqual(candidate.query("SELECT schema_ver FROM action ORDER BY seq"), [[48], [49]]);
-  assert.deepEqual(candidate.query("SELECT contract_ver FROM action ORDER BY seq"), [[8], [1]]);
+  const authority = candidate.query("SELECT * FROM action_workspace_enrollment");
+  await assert.rejects(
+    recovery.beginActionWorkspaceEpochTransition(candidate.db, {
+      id: "unsupported-48",
+      source: identity,
+      epochId: "schema-49",
+      batches: [],
+    }),
+    /Unsupported workspace source enrollment schema/,
+  );
+  assert.deepEqual(candidate.query("SELECT * FROM action_workspace_enrollment"), authority);
+  assert.deepEqual(candidate.query("SELECT * FROM action_workspace_transition"), []);
+  assert.deepEqual(candidate.query("SELECT * FROM action ORDER BY seq"), history);
+  assert.deepEqual(candidate.query("SELECT * FROM namespace"), shared);
   assert.deepEqual(candidate.query("SELECT * FROM kozane_action_capture_context"), []);
   assert.deepEqual(candidate.query("SELECT * FROM kozane_action_capture_effect"), []);
   assert.equal((await migrations.validateDatabaseSchema(candidate.db)).matches, true);
   assert.deepEqual(candidate.query("PRAGMA integrity_check"), [["ok"]]);
   assert.deepEqual(candidate.query("PRAGMA foreign_key_check"), []);
   console.log(
-    "Packed enrolled schema-48 upgrade preserves history and resumes persistent schema-49 capture.",
+    "Packed schema-48 development epoch is refused without changing its history or authority.",
   );
 } finally {
   for (const engine of engines) engine.close();

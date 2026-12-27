@@ -2,8 +2,8 @@
 
 Normal CLI and server startup enroll migrated local workspaces before shared
 writes. Enrollment binds a workspace, device and epoch to a validated shared
-baseline. Schema 47 introduced the guards. Schema 48 adds stored baselines,
-maintenance authority and ordered selections.
+baseline. Action enrollment starts at schema 49. Earlier migrations remain
+bundled so existing unenrolled databases can upgrade.
 
 ## Normal application startup
 
@@ -29,12 +29,20 @@ Failed initialization preserves its committed transition and image reservations.
 Reopening does not resume it automatically. Shared writes remain blocked. Inspect
 the failure and image evidence, then run `kozane db migrate` to resume the exact
 reservation. This also applies when the bundled SQL migrations are already current.
-Changed bytes cannot replace the recorded hashes. Known older enrolled epochs
-require explicit migration and retain their original ledger.
+Changed bytes cannot replace the recorded hashes. Future upgrades from supported
+enrolled epochs require explicit migration and retain their original ledger.
+Enrollment and activated recovery from development schemas before 49 are refused
+without changing their rows or authority. Recreate development databases enrolled
+at those removed intermediate epochs. Unenrolled main schema 19 and supported
+0.1.0 release-candidate databases still migrate to schema 49.
 
 The [startup checks](../packages/kozane/src/lib/server/workspace-startup.test.ts)
 cover populated initialization, stable identities, baseline images, interruption,
-custom files, cached server connections, memory sessions and known epoch upgrades.
+custom files, cached server connections, memory sessions and refusal of unsupported
+epochs. Separate [released-schema upgrade checks](../packages/kozane/src/cli/lib/released-schema-upgrade.test.ts)
+migrate copies of the four 0.1.0 release-candidate cohorts and compare their stored
+rows and original migration history. These checks leave retained files and the
+corpus compatibility gate unchanged.
 The [CLI checks](../packages/kozane/src/cli/db.e2e.test.ts) verify captured seeding
 and mandatory guards through the real entry point.
 
