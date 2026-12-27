@@ -82,11 +82,27 @@ void records.scopeRel.addScopeRelsInTx;
 void records.scopeRel.addScopeMembersInTx;
 // @ts-expect-error Scope membership transaction handlers are private. Record a scope or card action.
 void records.scopeRel.removeScopeMembersFromNamespaceInTx;
+// @ts-expect-error Structural transaction handlers are private. Record layer or partition actions.
+void records.layer.deleteLayerCascadingInTx;
+// @ts-expect-error Structural transaction handlers are private. Record layer or partition actions.
+void records.layer.reorderLayersInTx;
+// @ts-expect-error Structural transaction handlers are private. Record layer or partition actions.
+void records.partition.deletePartitionCascadingInTx;
+// @ts-expect-error Structural transaction handlers are private. Record layer or partition actions.
+void records.composite.deletePartitionWithReassignInTx;
+// @ts-expect-error Structural transaction handlers are private. Record layer or partition actions.
+void records.composite.deleteLayerWithReassignInTx;
+// @ts-expect-error Structural transaction handlers are private. Record layer or partition actions.
+void records.compositeReassign.deletePartitionWithReassignInTx;
+// @ts-expect-error Structural transaction handlers are private. Record layer or partition actions.
+void records.compositeReassign.deleteLayerWithReassignInTx;
 /* oxlint-enable import/namespace */
 // @ts-expect-error Private repair kernel has no published package subpath.
 import { repairInventoriesInTx as privateRepairKernel } from "@kozane/core/dist/packages/core/src/api/internal/inventory-repair.js";
 // @ts-expect-error Private membership handlers have no published package subpath.
 import { addScopeRelsInTx as privateMembershipKernel } from "@kozane/core/dist/packages/core/src/api/internal/scope-rel.js";
+// @ts-expect-error Structural transaction handlers have no published package subpath.
+import { reorderLayersInTx as privateLayerReorder } from "@kozane/core/dist/packages/core/src/api/internal/layer.js";
 // @ts-expect-error Internal handlers have no published package subpath.
 import { createInTx as privateLayerHandler } from "@kozane/core/services/internal/layers";
 import {
@@ -404,6 +420,7 @@ void partitions.removeInTx;
 void privateLayerHandler;
 void privateRepairKernel;
 void privateMembershipKernel;
+void privateLayerReorder;
 // @ts-expect-error Taskspace transaction handlers are private. Record taskspaces.create.
 void taskspaces.createInTx;
 // @ts-expect-error Taskspace transaction handlers are private. Record taskspaces.rename.
@@ -630,6 +647,27 @@ void withTx(db, async (tx) => {
   const repaired: records.inventoryRepair.InventoryRepair = { moved: [], unglued: [], cleared: [] };
   const sameRepair: records.inventory.InventoryRepair = repaired;
   void [conflicts, otherConflicts, sameRepair];
+  const counts: records.partition.PartitionCardCount[] =
+    await records.partition.getPartitionCardCounts({ db: tx });
+  const reordered: records.layer.ReorderResult = await records.layer.reorderLayers({
+    db,
+    namespaceId: "namespace",
+    layerIds: [],
+  });
+  const reason: records.layer.ReorderRejection = "stale";
+  const partitionRemoval: { defaultPartitionId: string } =
+    await records.compositeReassign.deletePartitionWithReassign({
+      db,
+      namespaceId: "namespace",
+      partitionId: "partition",
+    });
+  const layerRemoval: { defaultLayerId: string; stacking: { cardId: string; zIndex: number }[] } =
+    await records.composite.deleteLayerWithReassign({
+      db,
+      namespaceId: "namespace",
+      layerId: "layer",
+    });
+  void [counts, reordered, reason, partitionRemoval, layerRemoval];
   const members: records.scopeRel.CardWithPartitionName[] =
     await records.scopeRel.getCardsByScopeWithPartitionName({ db: tx, scopeId: "scope" });
   const added: records.scopeRel.ScopeMemberResult = await records.scopeRel.addScopeMembers({

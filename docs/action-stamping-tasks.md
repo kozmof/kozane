@@ -108,6 +108,11 @@ and application aliases. Scope and card actions use private membership handlers.
 DB-level methods, readers and result types remain public. Caller-owned recording
 sessions verify memberships through rollback and fresh retry. Other record
 transaction exports remain open.
+The twelfth CL-03 batch removes layer and partition cascade transaction exports,
+layer transaction reordering and both composite reassignment transaction exports.
+The same private handlers preserve structural removal and reordering. DB-level
+helpers, readers and result types remain. Caller-owned sessions verify ordering,
+card reassignment and local bookkeeping through rollback and fresh retry.
 Other CL-03 work remains open.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.

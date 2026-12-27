@@ -201,10 +201,25 @@ it("rolls back an area removal when the caller's transaction fails", async () =>
   expect(await db.values(sql`SELECT id FROM action`)).toEqual([]);
 });
 
-it("commits captured roots and local bookkeeping through one caller-owned writer", async () => {
+it("rolls back and retries recorded layer ordering, structural removal and local bookkeeping through one caller-owned writer", async () => {
   const db = await createTestDB();
   const namespaceId = await createNamespace({ db, name: "main" });
+  const [baseLayer] = await getAllLayers({ db, namespaceId });
+  const [basePartition] = await getAllPartitions({ db, namespaceId });
+  const context = createServiceContext();
+  const draftLayer = await layers.create(db, context, namespaceId, { name: "Remove layer" });
+  const draftPartition = await partitions.create(db, context, namespaceId, {
+    name: "Remove partition",
+  });
+  for (const [id, partitionId, layerId, zIndex] of [
+    ["kept", basePartition.id, baseLayer.id, 10],
+    ["moved", draftPartition.id, draftLayer.id, 2],
+  ] as const)
+    await db.run(
+      sql`INSERT INTO card(id,partition_id,layer_id,content,z_index,created_at,updated_at) VALUES(${id},${partitionId},${layerId},${id},${zIndex},1600000000,1600000001)`,
+    );
   const f = await recording(db);
+  const before = await f.history.verify();
   let writers = 0;
   const owning = createDatabaseAdapter(new Proxy(db, {}), {
     write: (work) => {
@@ -215,20 +230,39 @@ it("commits captured roots and local bookkeeping through one caller-owned writer
       throw Error("Recording uses the owning writer");
     },
   });
-  await withActionRecordingTransaction(owning, async (session) => {
-    await f.record(session, "create-layer", "layers.create", {
-      args: { namespaceId },
-      body: { name: "Recorded layer" },
+  const failure = Error("Refuse outer structural commit");
+  const run = (refuse: boolean) =>
+    withActionRecordingTransaction(owning, async (session) => {
+      const created = await f.record(session, "create-layer", "layers.create", {
+        args: { namespaceId },
+        body: { name: "Recorded layer" },
+      });
+      await f.record(session, "create-partition", "partitions.create", {
+        args: { namespaceId },
+        body: { name: "Recorded partition" },
+      });
+      await f.record(session, "reorder-layers", "layers.reorder", {
+        args: { namespaceId },
+        body: { layerIds: [(created.result as { id: string }).id, draftLayer.id, baseLayer.id] },
+      });
+      await f.record(session, "remove-layer", "layers.remove", {
+        args: { namespaceId, layerId: draftLayer.id },
+      });
+      await f.record(session, "remove-partition", "partitions.remove", {
+        args: { namespaceId, partitionId: draftPartition.id },
+      });
+      await session.db.run(
+        sql`INSERT INTO taskspace_local VALUES('retained-local','Local only','workspace_relative',9007199254740993)`,
+      );
+      if (refuse) throw failure;
     });
-    await f.record(session, "create-partition", "partitions.create", {
-      args: { namespaceId },
-      body: { name: "Recorded partition" },
-    });
-    await session.db.run(
-      sql`INSERT INTO taskspace_local VALUES('retained-local','Local only','workspace_relative',9007199254740993)`,
-    );
-  });
+  await expect(run(true)).rejects.toBe(failure);
   expect(writers).toBe(1);
+  expect(await f.history.verify()).toEqual(before);
+  expect(await db.values(sql`SELECT id FROM action`)).toEqual([]);
+  expect(await db.values(sql`SELECT taskspace_id FROM taskspace_local`)).toEqual([]);
+  await run(false);
+  expect(writers).toBe(2);
   expect((await getAllLayers({ db, namespaceId })).map(({ name }) => name)).toContain(
     "Recorded layer",
   );
@@ -238,6 +272,9 @@ it("commits captured roots and local bookkeeping through one caller-owned writer
   expect((await db.values(sql`SELECT id FROM action ORDER BY id`)).map((row) => row[0])).toEqual([
     "create-layer",
     "create-partition",
+    "remove-layer",
+    "remove-partition",
+    "reorder-layers",
   ]);
   expect(
     (
@@ -246,6 +283,23 @@ it("commits captured roots and local bookkeeping through one caller-owned writer
       )
     ).map((row) => [row[0], row[1]]),
   ).toEqual([["Local only", "9007199254740993"]]);
+  expect((await getAllLayers({ db, namespaceId })).map(({ name }) => name)).toEqual([
+    "Recorded layer",
+    "Base",
+  ]);
+  expect((await getAllPartitions({ db, namespaceId })).map(({ name }) => name)).not.toContain(
+    "Remove partition",
+  );
+  expect(
+    (
+      await db.values(
+        sql`SELECT id,partition_id,layer_id,z_index,CAST(created_at AS TEXT),CAST(updated_at AS TEXT) FROM card ORDER BY id`,
+      )
+    ).map((row) => Array.from(row)),
+  ).toEqual([
+    ["kept", basePartition.id, baseLayer.id, 10, "1600000000", "1600000001"],
+    ["moved", basePartition.id, baseLayer.id, 11, "1600000000", "1600000001"],
+  ]);
   await f.history.verify();
   expect(await f.history.marker()).toEqual([]);
 });

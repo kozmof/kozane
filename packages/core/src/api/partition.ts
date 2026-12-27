@@ -5,7 +5,6 @@ import { and, asc, count, eq } from "drizzle-orm";
 import type {
   NeedsReader,
   ReadsNamespace,
-  NeedsTx,
   NeedsNamespace,
   NeedsNamespacePartition,
   Partition,
@@ -56,6 +55,7 @@ export async function getPartitionCardCounts({ db }: NeedsReader): Promise<Parti
 }
 
 type GetPartition = NeedsNamespacePartition;
+
 export async function getPartition({
   db,
   namespaceId,
@@ -74,6 +74,7 @@ type AddPartition = NeedsNamespace & {
   isDefault?: boolean;
   allocationPath?: readonly string[];
 };
+
 export async function addPartition({
   db,
   namespaceId,
@@ -108,29 +109,8 @@ export async function getDefaultPartition({
     .get();
 }
 
-type DeletePartitionCascading = NeedsTx & { namespaceId: string; partitionId: string };
-
-/**
- * Delete a partition and, through the foreign-key cascade, every card still in it. Move the
- * cards off first in the same transaction, as `deletePartitionWithReassign` in `composite.ts`
- * does. The name and the transaction requirement keep this from being called as a plain
- * delete.
- */
-export async function deletePartitionCascadingInTx({
-  db,
-  namespaceId,
-  partitionId,
-}: DeletePartitionCascading): Promise<void> {
-  return withActionService<void>(db, async () => {
-    const deleted = await db
-      .delete(partitionTable)
-      .where(and(eq(partitionTable.namespaceId, namespaceId), eq(partitionTable.id, partitionId)))
-      .returning({ id: partitionTable.id });
-    assertFound(deleted, `Partition namespaceId=${namespaceId} partitionId=${partitionId}`);
-  });
-}
-
 type UpdatePartitionName = NeedsNamespacePartition & { name: string };
+
 export async function updatePartitionName({
   db,
   namespaceId,

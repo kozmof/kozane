@@ -68,8 +68,11 @@ from both public record namespaces and their application aliases. The registered
 repair result types remain public. Four scope membership record transaction
 exports are also removed. Scope and card actions use private membership handlers.
 DB-level methods, readers and result types remain public. Caller-owned sessions
-retain membership rollback and retry. Other record transaction exports remain
-under CL-03. See the
+retain membership rollback and retry. Layer and partition cascade writers,
+layer transaction reordering and composite reassignment transaction exports are
+also internal. Recorded removal retains card reassignment and stacking. Public
+DB-level methods, readers and result types remain. Other record transaction
+exports remain under CL-03. See the
 [export migration list](core-write-boundaries.md#replace-transaction-bound-service-calls).
 
 The legacy application JSON replacement helper was removed in CL-02. Conversion

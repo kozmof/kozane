@@ -329,6 +329,16 @@ produce no extra insert or capture. Duplicate IDs in a recorded request remain
 invalid. All six DB-level methods, four readers and both result types remain public. See the
 [record migration guidance](../../docs/core-write-boundaries.md#replace-transaction-bound-record-calls).
 
+Layer and partition cascade transaction exports and layer transaction reordering
+are removed. The two reassignment transaction exports are removed from both
+`records.composite` and `records.compositeReassign`. Record `layers.remove`,
+`partitions.remove` and `layers.reorder`. Recorded removal moves cards to
+namespace defaults and protects default layers and partitions. Record explicit
+card deletion in the same composition when cards should be deleted. DB-level
+helpers, readers and reorder and count types remain public. Use the
+[record migration guidance](../../docs/core-write-boundaries.md#replace-transaction-bound-record-calls)
+for the affected exports and caller-owned commits.
+
 Input preparation accepts up to 64 nested object or array containers, counting the
 root. Deeper inputs fail with `ValidationError` before dispatch. JSON input preparation
 uses stricter prototype checks than the root `isPlainObject` helper, which accepts

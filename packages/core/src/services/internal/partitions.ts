@@ -7,7 +7,7 @@ import { requireBoundedName } from "../validation.js";
 import { ConflictError } from "../errors.js";
 import { isUniqueConstraintError } from "../../api/utils.js";
 import { addPartition, updatePartitionName } from "../../api/partition.js";
-import { deletePartitionWithReassignInTx } from "../../api/composite.js";
+import { deletePartitionWithReassignInTx } from "../../api/internal/reassign.js";
 
 export function createInTx(
   db: Tx,

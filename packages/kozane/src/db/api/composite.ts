@@ -16,5 +16,3 @@ export const deletePartitionWithReassign: typeof records.composite.deletePartiti
   records.composite.deletePartitionWithReassign;
 export const deleteLayerWithReassign: typeof records.composite.deleteLayerWithReassign =
   records.composite.deleteLayerWithReassign;
-export const deletePartitionWithReassignInTx = records.composite.deletePartitionWithReassignInTx;
-export const deleteLayerWithReassignInTx = records.composite.deleteLayerWithReassignInTx;

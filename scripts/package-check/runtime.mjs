@@ -49,6 +49,17 @@ for (const name of ["addScopeRelInTx", "addScopeRelsInTx", "addScopeMembersInTx"
   assert.equal(Object.hasOwn(database.records.scopeRel, name), false, name);
 assert.deepEqual(Object.keys(database.records.scopeRel).sort(), ["getAllCardsByScope", "getCardsByScopeWithPartitionName", "getScopeRelsByCards", "getScopeRelsByNamespace", "addScopeRel", "removeScopeRel", "addScopeRels", "addScopeMembers", "removeScopeMembers", "removeScopeMembersFromNamespace"].sort());
 await assert.rejects(import("@kozane/core/dist/packages/core/src/api/internal/scope-rel.js"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
+for (const [name, methods] of Object.entries({"layer":["deleteLayerCascadingInTx","reorderLayersInTx"],"partition":["deletePartitionCascadingInTx"],"composite":["deletePartitionWithReassignInTx","deleteLayerWithReassignInTx"],"compositeReassign":["deletePartitionWithReassignInTx","deleteLayerWithReassignInTx"]}))
+  for (const method of methods) assert.equal(Object.hasOwn(database.records[name], method), false, name + "." + method);
+for (const [name, retained] of [
+  ["layer", ["getAllLayers", "getLayer", "getDefaultLayer", "addLayer", "reorderLayers", "updateLayerName"]],
+  ["partition", ["getAllPartitions", "getPartitionCardCounts", "getPartition", "getDefaultPartition", "addPartition", "updatePartitionName"]],
+  ["compositeReassign", ["deletePartitionWithReassign", "deleteLayerWithReassign"]],
+]) assert.deepEqual(Object.keys(database.records[name]).sort(), retained.sort(), name);
+for (const name of ["layer", "partition", "reassign"])
+  await assert.rejects(import("@kozane/core/dist/packages/core/src/api/internal/" + name + ".js"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
+for (const name of ["deletePartitionWithReassign", "deleteLayerWithReassign"])
+  assert.equal(database.records.composite[name], database.records.compositeReassign[name]);
 for (const [name, service] of Object.entries(services))
   if (service && typeof service === "object")
     assert.deepEqual(Object.keys(service).filter(key => key.endsWith("InTx")), [], name);

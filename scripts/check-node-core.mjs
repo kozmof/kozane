@@ -150,6 +150,15 @@ if (!process.execArgv.includes(flag)) {
         assert.equal(Object.hasOwn(aliases, removed), false, name + "." + removed);
         assert.equal(Object.hasOwn(entries, removed), false, name + "." + removed);
       }
+    for (const removed of {
+      layer: ["deleteLayerCascadingInTx", "reorderLayersInTx"],
+      partition: ["deletePartitionCascadingInTx"],
+      composite: ["deletePartitionWithReassignInTx", "deleteLayerWithReassignInTx"],
+      compositeReassign: ["deletePartitionWithReassignInTx", "deleteLayerWithReassignInTx"],
+    }[name] ?? []) {
+      assert.equal(Object.hasOwn(aliases, removed), false, name + "." + removed);
+      assert.equal(Object.hasOwn(entries, removed), false, name + "." + removed);
+    }
     for (const [key, value] of Object.entries(aliases))
       assert.equal(value, entries[key], `Node table helper must use public core: ${name}.${key}`);
   }

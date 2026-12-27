@@ -6,13 +6,9 @@ import { prepareInput } from "../prepare-input.js";
 import { requireBoundedName, requireStringArray } from "../validation.js";
 import { ConflictError, ValidationError } from "../errors.js";
 import { isUniqueConstraintError } from "../../api/utils.js";
-import {
-  addLayer,
-  updateLayerName,
-  reorderLayersInTx,
-  type ReorderRejection,
-} from "../../api/layer.js";
-import { deleteLayerWithReassignInTx } from "../../api/composite.js";
+import { addLayer, updateLayerName, type ReorderRejection } from "../../api/layer.js";
+import { deleteLayerWithReassignInTx } from "../../api/internal/reassign.js";
+import { reorderLayersInTx } from "../../api/internal/layer.js";
 
 export function createInTx(
   db: Tx,

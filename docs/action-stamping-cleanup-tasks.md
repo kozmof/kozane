@@ -1103,7 +1103,8 @@ open until that final CI evidence is recorded.
       exports are also removed, completing published service `*InTx` cleanup.
       Record-level inventory repair writers are removed from both public
       namespaces. Four scope membership transaction exports are also removed.
-      Other record-level transaction exports stay open.
+      Structural cascade, reordering and composite reassignment transaction
+      exports are also removed. Other record-level transaction exports stay open.
       Extend the release guidance as more APIs are removed.
 
   The first batch removes `composeWrite` from the public core database entry.
@@ -1506,6 +1507,43 @@ open until that final CI evidence is recorded.
   versions, corpus cohorts and fixed gate inventories are unchanged. CL-03 stays
   open for other record transaction exports. Browser runtime checks and full CI
   remain required by CL-09 after cleanup implementation.
+
+  The twelfth batch removes `records.layer.deleteLayerCascadingInTx`,
+  `records.layer.reorderLayersInTx` and
+  `records.partition.deletePartitionCascadingInTx`. It also removes
+  `deleteLayerWithReassignInTx` and `deletePartitionWithReassignInTx` from
+  both `records.composite` and `records.compositeReassign` and their application
+  aliases. Nine write functions move to private layer, partition and
+  reassignment modules. All nineteen affected functions and fourteen type
+  aliases have unchanged signatures and bodies. Public DB-level helpers,
+  readers, `ReorderResult`, `ReorderRejection` and `PartitionCardCount`
+  remain available.
+
+  Registered layer and partition actions call the private handlers. Raw cascade
+  algorithm checks use the private kernel in an explicit fixture transaction.
+  Caller-owned session checks now reorder layers and remove a populated layer
+  and partition through rollback and retry. They verify preserved card rows,
+  exact timestamps, destination stacking and local bookkeeping. Packed consumers
+  require all seven qualified removals, retain DB-level helpers and result types,
+  and refuse all three private package paths. Node integration checks verify
+  the matching application aliases. The
+  [release note](../.changeset/remove-structural-record-transactions.md) and
+  [migration guide](core-write-boundaries.md#replace-transaction-bound-record-calls)
+  distinguish recorded removal with reassignment from explicit card deletion.
+
+  Validation passed with 474 source checks across ten suites and 470 Node WASM
+  checks across nine suites. Three native checks across two suites passed
+  structural removal, card reassignment and CLI layer movement, leaving 125
+  unrelated cases outside that selection. Packed runtime, declarations, native
+  and WASM consumers and browser exports passed. The first package attempt hit
+  a local process-spawning limit with `EAGAIN` while adapter suites were running.
+  It passed on an isolated retry. The unchanged compatibility corpus passed
+  both same-ID view outcomes and all 336 earlier-ID envelope outcomes. Type
+  checking, lint, CLI compilation and Node/core integration passed. Formatting
+  passed for all 1,895 files and all 356 local documentation links and anchors
+  passed. Migrations, registry versions, corpus cohorts and fixed gate inventories
+  are unchanged. CL-03 stays open for other record transaction exports. Browser
+  runtime checks and full CI remain required by CL-09 after cleanup implementation.
 
 - [ ] CL-04 Move prototype-dependent tests to production implementations, then
       remove `test-utils/action-capture.ts`, `action-epochs.ts` and

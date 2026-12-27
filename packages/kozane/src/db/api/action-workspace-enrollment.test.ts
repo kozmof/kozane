@@ -246,31 +246,18 @@ const structuralWrites = [
     namespaceId: "n",
     name: "New",
   }),
-  recordCase(
-    "partition.deletePartitionCascadingInTx",
-    records.partition.deletePartitionCascadingInTx,
-    { namespaceId: "n", partitionId: "p" },
-  ),
   recordCase("partition.updatePartitionName", records.partition.updatePartitionName, {
     namespaceId: "n",
     partitionId: "p",
     name: "New",
   }),
   recordCase("layer.addLayer", records.layer.addLayer, { namespaceId: "n", name: "New" }),
-  recordCase("layer.deleteLayerCascadingInTx", records.layer.deleteLayerCascadingInTx, {
-    namespaceId: "n",
-    layerId: "l",
-  }),
   recordCase(
     "layer.reorderLayers",
     records.layer.reorderLayers,
     { namespaceId: "n", layerIds: [] },
     "database",
   ),
-  recordCase("layer.reorderLayersInTx", records.layer.reorderLayersInTx, {
-    namespaceId: "n",
-    layerIds: [],
-  }),
   recordCase("layer.updateLayerName", records.layer.updateLayerName, {
     namespaceId: "n",
     layerId: "l",
@@ -397,12 +384,7 @@ const otherRecordFamilies = {
   inventoryRepair: [],
   compositeCards: ["deleteNamespaceCards", "deleteNamespaceCardsInTx"],
   compositeMove: ["moveCardsToNamespace", "moveCardsToNamespaceInTx"],
-  compositeReassign: [
-    "deletePartitionWithReassign",
-    "deletePartitionWithReassignInTx",
-    "deleteLayerWithReassign",
-    "deleteLayerWithReassignInTx",
-  ],
+  compositeReassign: ["deletePartitionWithReassign", "deleteLayerWithReassign"],
   compositeSquash: ["squashNamespaceCard", "squashNamespaceCardInTx"],
   taskspace: [
     "addTaskspace",

@@ -153,6 +153,27 @@ and `ScopeMemberResult` remain public. DB-level methods do not record history.
 Use `session.record` for membership roots and local bookkeeping under a
 caller-owned commit as shown below.
 
+The following structural record exports are also removed from
+`@kozane/core/database` and their application aliases.
+
+| Record namespace                                 | Removed exports                                                  | Recorded action kinds                |
+| ------------------------------------------------ | ---------------------------------------------------------------- | ------------------------------------ |
+| `records.layer`                                  | `deleteLayerCascadingInTx`, `reorderLayersInTx`                  | `layers.remove`, `layers.reorder`    |
+| `records.partition`                              | `deletePartitionCascadingInTx`                                   | `partitions.remove`                  |
+| `records.composite`, `records.compositeReassign` | `deleteLayerWithReassignInTx`, `deletePartitionWithReassignInTx` | `layers.remove`, `partitions.remove` |
+
+Recorded removal moves cards to namespace defaults, retains their timestamps and
+protects default layers and partitions. Layer removal keeps relative card order
+above the destination layer's existing cards. Record explicit card deletion in
+the same composition when cards should be deleted. Reordering requires the full
+namespace layer list and retains duplicate, stale and foreign-target rejection.
+
+DB-level structural helpers and readers remain public, including
+`ReorderResult`, `ReorderRejection` and `PartitionCardCount`. They share
+the internal handlers and do not supply history capture. Record structural roots
+through `session.record` when their writes and local bookkeeping need a
+caller-owned commit.
+
 ## Request inventory repair through an action
 
 `inventories.repair` and `inventories.repairInTx` are removed from

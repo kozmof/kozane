@@ -140,6 +140,9 @@ it("admits every exported record writer before SQL, validation and no-effect ret
     ["internal/inventory-repair.ts", "repairInventoriesInTx"],
     ["internal/scope-rel.ts", "addScopeRelsInTx"],
     ["internal/scope-rel.ts", "addScopeMembersInTx"],
+    ["internal/layer.ts", "reorderLayersInTx"],
+    ["internal/reassign.ts", "deleteLayerWithReassignInTx"],
+    ["internal/reassign.ts", "deletePartitionWithReassignInTx"],
     ["composite/move.ts", "moveCardsToNamespace"],
   ]) {
     expect(functions.get(`${join(api, file)}:${method}`)?.writes).toBe(true);
