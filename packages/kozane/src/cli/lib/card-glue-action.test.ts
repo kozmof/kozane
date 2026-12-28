@@ -756,6 +756,8 @@ it.each([2, 3])(
   },
 );
 
+// The WASM capture gate runs four workers. This full-limit case includes enrollment,
+// refusal, 6,003 recorded effects and materialization verification under that load.
 it("batches aligned writes at the service limit and atomically refuses larger additive expansion", async () => {
   const ids = Array.from({ length: 2000 }, (_, index) => `large-${String(index).padStart(4, "0")}`);
   const f = await fixture(true, false, async (db) => {
@@ -791,9 +793,16 @@ it("batches aligned writes at the service limit and atomically refuses larger ad
   if (!("result" in result)) throw Error("Expected glue output");
   expect(await f.members(result.result.glueId)).toHaveLength(2000);
   expect(result.group.executions).toHaveLength(3);
+  expect(
+    (
+      await f.db.values(
+        sql`SELECT count(*) FROM action_effect WHERE root_id=${result.group.invocation.id}`,
+      )
+    )[0][0],
+  ).toBe(6003);
   const unchanged = await f.db.values(
     sql`SELECT count(*) FROM card WHERE id LIKE 'large-%' AND pos_x=96 AND CAST(created_at AS TEXT)='9007199254740993' AND CAST(updated_at AS TEXT)='9223372036854775807'`,
   );
   expect(unchanged[0][0]).toBe(2000);
   await f.history!.verify();
-}, 60_000);
+}, 120_000);

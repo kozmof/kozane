@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import {
   actionCapturePlan,
@@ -10,6 +11,76 @@ import {
   verifyCaptureResults,
   browserCaptureShardCount,
 } from "./check-action-capture.mjs";
+
+test("retained capture reports preserve runner failures and remove stale output", () => {
+  const directory = mkdtempSync(join(tmpdir(), "kozane-capture-report-"));
+  const env = { KOZANE_CAPTURE_REPORT_DIRECTORY: directory };
+  const failure = Object.assign(new Error("WASM runner failed"), { status: 7 });
+  const file = join(directory, "wasm.json");
+  try {
+    assert.throws(
+      () =>
+        checkActionCapture(["wasm"], {
+          env,
+          run(_command, args) {
+            assert.ok(args.includes("--outputFile=" + file));
+            writeFileSync(file, JSON.stringify({ success: false, numFailedTests: 1 }));
+            throw failure;
+          },
+        }),
+      (error) => error === failure,
+    );
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), {
+      success: false,
+      numFailedTests: 1,
+    });
+    assert.throws(
+      () =>
+        checkActionCapture(["wasm"], {
+          env,
+          run() {
+            throw failure;
+          },
+        }),
+      (error) => error === failure,
+    );
+    assert.equal(existsSync(file), false);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("retained reports still require a complete passing inventory after a zero exit", () => {
+  const directory = mkdtempSync(join(tmpdir(), "kozane-capture-report-"));
+  const env = { KOZANE_CAPTURE_REPORT_DIRECTORY: directory };
+  const files = actionCapturePlan("wasm", {}).args.filter((arg) => arg.endsWith(".test.ts"));
+  const report = {
+    success: true,
+    numFailedTests: 0,
+    numPassedTests: files.length,
+    numPendingTests: 0,
+    numTodoTests: 0,
+    testResults: files.map((name) => ({
+      name: resolve(name),
+      status: "passed",
+      assertionResults: [{ status: "passed" }],
+    })),
+  };
+  const run = (_command, args) => {
+    writeFileSync(
+      args.find((arg) => arg.startsWith("--outputFile=")).slice(13),
+      JSON.stringify(report),
+    );
+  };
+  try {
+    checkActionCapture(["wasm"], { env, run });
+    assert.deepEqual(JSON.parse(readFileSync(join(directory, "wasm.json"), "utf8")), report);
+    report.testResults.pop();
+    assert.throws(() => checkActionCapture(["wasm"], { env, run }), /Capture gate/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test("all adapters retain the complete capture, restoration, asset and epoch gate", () => {
   assert.ok(Object.isFrozen(captureSuites));

@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { balanceSourceSuites } from "./source-test-sequencer.mjs";
 
@@ -181,7 +181,13 @@ export function checkActionCapture(args, { run = execFileSync, env = process.env
   const { args: parameters, ...options } = actionCapturePlan(args[0], env, shard);
   const temporary = mkdtempSync(join(tmpdir(), "kozane-capture-gate-"));
   try {
-    const report = join(temporary, "results.json");
+    const directory = env.KOZANE_CAPTURE_REPORT_DIRECTORY;
+    if (directory) mkdirSync(resolve(directory), { recursive: true });
+    const report = directory
+      ? resolve(directory, `${args[0]}${shard === undefined ? "" : "-" + shard}.json`)
+      : join(temporary, "results.json");
+    // A process that fails before producing JSON must not leave an earlier report.
+    rmSync(report, { force: true });
     run(
       process.execPath,
       [...parameters, "--reporter=default", "--reporter=json", "--outputFile=" + report],

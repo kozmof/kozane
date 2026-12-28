@@ -58,6 +58,11 @@ assignments consistent within each run. The planning job resolves each Node
 version once. Its shards and merge job use that exact version. The first run
 estimates costs from test file sizes. Merged results and timings remain available
 as CI artifacts.
+The WASM gate also retains its full JSON report for three days as
+`capture-wasm-24` or `capture-wasm-node`, including on runner failure. An invocation
+removes its previous report before starting. Report retention does not change
+the gate's exit status or complete-inventory checks. For local retention, set
+`KOZANE_CAPTURE_REPORT_DIRECTORY` when running `pnpm test:capture:wasm`.
 The target is at most 15 minutes from workflow start through all required checks.
 Confirm it with complete passing runs and include queue, setup and coverage merge
 time. Failed runs can stop tests early and do not establish the full runtime.
@@ -76,6 +81,8 @@ validation, destination and file evidence.
 The [schema inspection report](schema-inspection-performance.md) measures immutable
 SQL token reuse on native libsql and SQLite WASM, plus the archive-image timeout
 follow-up. Every schema inspection retains its five live database reads.
+The [glue limit follow-up](glue-limit-ci-followup.md) records the four-worker stress
+check and its case-specific budget. This budget change is not a CI speedup claim.
 The [production operation report](production-operations-performance.md) adds
 receipt, restoration, inventory-repair and image-publication measurements.
 The [inventory repair report](inventory-repair-performance.md) measures grouped

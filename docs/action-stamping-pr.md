@@ -117,6 +117,15 @@ coverage and 195 SQLite WASM cases. The
 [schema inspection report](schema-inspection-performance.md) records the broader
 production-code measurements and verification limits. The user-reported 44-minute
 CI run failed, so it does not establish the duration of a complete passing run.
+The subsequent 2,000-card glue failure exceeded its 60-second budget in the
+four-worker WASM gate. The case now has a 120-second budget and an explicit
+6,003-effect assertion. Its workload and rollback checks are retained. All 156
+targeted cases passed on both native with coverage and SQLite WASM. CI now retains
+WASM JSON reports even on failure. Gate checks still require the complete passing
+inventory and remove stale reports. See the
+[glue limit follow-up](glue-limit-ci-followup.md) for measurements and the remaining
+runtime gap. This change does not establish an improvement to the reported
+40-minute workflow.
 CL-01 through CL-06 implementation and focused verification are complete.
 CL-07 and CL-08 remain open, and CL-09 requires final verification after that
 cleanup. The 15-minute CI target remains unmet. Per-job and queue timings from

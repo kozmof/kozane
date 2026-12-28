@@ -1985,6 +1985,18 @@ The [schema inspection report](schema-inspection-performance.md) records the
 native and WASM measurements and the local temporary-volume failures that were
 excluded from passing verification. The complete CI runtime remains unverified.
 
+The next reported failure was the 2,000-card glue limit case in a roughly
+40-minute CI run. The complete case passed locally in 19.05 s, and four concurrent
+copies passed in about 30.4–30.6 s each. The case now has a 120-second budget and
+explicitly requires all 6,003 effects. Its data and atomicity checks are retained.
+This is test-budget headroom rather than a claimed runtime improvement. All 156
+targeted cases passed on native with coverage and on SQLite WASM. Thirteen gate
+and verification checks passed. WASM reports are now retained as CI artifacts
+even after a runner failure, with stale-report removal and unchanged admission
+requirements. The [glue CI follow-up](glue-limit-ci-followup.md) records the phase
+profile and the reported source-job tail of 30m 56s. The workflow target remains
+unmet.
+
 - [ ] CI-01 Collect baseline per-suite and per-job durations, queue times and
       memory observations from several CI runs. Identify the measured critical path
       before choosing an optimization.

@@ -110,6 +110,15 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:capture:wasm
+        env:
+          KOZANE_CAPTURE_REPORT_DIRECTORY: tmp/capture-gates
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() }}
+        with:
+          name: capture-wasm-${{ matrix.node }}
+          path: tmp/capture-gates
+          if-no-files-found: warn
+          retention-days: 3
 
   source-timings:
     if: ${{ !cancelled() && needs.source-plan.result == 'success' }}
