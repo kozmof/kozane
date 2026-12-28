@@ -1,19 +1,9 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { BaseSequencer } from "vitest/node";
 
-export function readSourceTimings(file) {
-  if (!existsSync(file)) return {};
-  const timings = JSON.parse(readFileSync(file, "utf8"));
-  if (
-    !timings ||
-    Array.isArray(timings) ||
-    typeof timings !== "object" ||
-    Object.values(timings).some((value) => !Number.isFinite(value) || value < 0)
-  )
-    throw new Error("Invalid source test timings");
-  return timings;
-}
+import { readSourceTimings } from "./source-test-timings.mjs";
+export { readSourceTimings } from "./source-test-timings.mjs";
 
 function weightedSuites(files, timings, size) {
   const measured = files.filter((file) => timings[file] > 0);

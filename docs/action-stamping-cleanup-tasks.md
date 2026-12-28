@@ -1924,6 +1924,38 @@ The remaining proposals from [section 10 of the merge plan](action-stamping-merg
 remain unselected. Keep both Node versions, merged coverage thresholds and the
 complete capture inventories.
 
+The later checkpoint-retention timeout was investigated against `0d99e33c`.
+Migration 0049 grew the schema from 47,092 to 127,908 SQL tokens. That size has
+remained unchanged since `65036617`, so it does not by itself establish the cause
+of the user's reported change from under 30 minutes to roughly 60 minutes.
+Local native read transactions took a median 6.23 ms at schema 48 and 12.52 ms at
+schema 49. Child-process profiling found 25 complete validation-database migration
+batches in each of the two retention resume processes.
+
+Four subprocess helpers now copy independent validation databases from one pristine
+migrated template per process. Every attempt still runs production validation with
+its own database and connection flags. Source and destination data, file evidence,
+crash acknowledgements and retry assertions remain separate. In a controlled local
+before/after run with the same coverage command, the reservation-before-commit
+case fell from 19.62 s to 15.61 s. Its 30-second budget is unchanged. All five
+retention death points also passed with two coverage workers alongside the reported
+recovery-bundle case. The two validation factories passed isolation, connection-flag
+and timestamp-admission checks.
+
+Timing estimates previously refreshed only after the final successful coverage
+merge. Failed runs could not teach the scheduler about completed heavy suites.
+The new `source-timings` job records completed passing suites from non-cancelled
+runs, using both the JSON report and worker completion events. It preserves earlier
+estimates for failed or interrupted suites. Both Node versions, shard inventories,
+required verification results and merged coverage thresholds remain unchanged.
+Focused verification passed the full 45-case checkpoint-image suite and all four
+validation-factory cases under two V8 coverage workers. Six prepared-checkpoint
+checks and both final activation death-point checks passed. CI tooling passed all
+31 checks, including actual shard coverage merging, threshold refusal and worker
+crash diagnostics. Type checking and lint passed.
+The next complete CI run must establish the overall timing improvement. This local
+measurement does not establish the 15-minute target or a return to 30 minutes.
+
 - [ ] CI-01 Collect baseline per-suite and per-job durations, queue times and
       memory observations from several CI runs. Identify the measured critical path
       before choosing an optimization.

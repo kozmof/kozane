@@ -14,7 +14,7 @@ import {
   type DB,
   type DatabaseHandle,
 } from "@kozane/core/database";
-import { applyMigrations } from "@kozane/core/migrations";
+import { createNativeValidationDatabaseFactory } from "./native-validation-factory.js";
 import { captureActiveRecoveryCheckpoint } from "@kozane/core/recovery";
 import { brandDb } from "../db/tx.js";
 import * as schema from "../db/schema.js";
@@ -22,6 +22,9 @@ import * as schema from "../db/schema.js";
 const [root, operation, stop = ""] = process.argv.slice(2);
 const request = JSON.parse(await readFile(join(root, "activation-request.json"), "utf8"));
 const clients: ReturnType<typeof createClient>[] = [];
+const validations: Awaited<ReturnType<ReturnType<typeof createNativeValidationDatabaseFactory>>>[] =
+  [];
+const openValidation = createNativeValidationDatabaseFactory(root);
 let reached = false;
 function open(url: string) {
   const client = createClient({ url });
@@ -105,11 +108,9 @@ async function activate(destination: DB) {
     db: observed,
     root,
     createValidationDatabase: async () => {
-      const validation = open(
-        `file:${join(root, `activation-validation-${process.pid}-${clients.length}.sqlite`)}`,
-      );
-      await applyMigrations(validation);
-      return validation;
+      const opened = await openValidation();
+      validations.push(opened);
+      return opened.db;
     },
   });
   assert.equal(result.historyChanged, !before[0]);
@@ -166,6 +167,7 @@ try {
   }
   if (stop && !reached) throw Error(`Activation work never reached ${stop}`);
 } finally {
+  for (const opened of validations) opened.close();
   for (const client of clients) client.close();
 }
 process.send!({ complete: true });

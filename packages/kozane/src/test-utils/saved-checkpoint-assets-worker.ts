@@ -11,7 +11,7 @@ import {
 import { join } from "node:path";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
-import { applyMigrations } from "@kozane/core/migrations";
+import { createNativeValidationDatabaseFactory } from "./native-validation-factory.js";
 import { brandDb } from "../db/tx.js";
 import * as schema from "../db/schema.js";
 const [requestFile, stop = ""] = process.argv.slice(2);
@@ -79,6 +79,9 @@ const {
   retainActionHistoryCheckpointAssets,
 } = await import("../lib/server/action-history-checkpoint-assets.js");
 const clients: ReturnType<typeof createClient>[] = [];
+const validations: Awaited<ReturnType<ReturnType<typeof createNativeValidationDatabaseFactory>>>[] =
+  [];
+const openValidation = createNativeValidationDatabaseFactory(request.root);
 function open(url: string) {
   const client = createClient({ url });
   clients.push(client);
@@ -111,11 +114,9 @@ try {
     expected: request.expected,
     limits: request.limits,
     createValidationDatabase: async () => {
-      const db = open(
-        `file:${join(request.root, `asset-validation-${process.pid}-${clients.length}.sqlite`)}`,
-      );
-      await applyMigrations(db);
-      return db;
+      const opened = await openValidation();
+      validations.push(opened);
+      return opened.db;
     },
   };
   const assets = await describeRegisteredActionHistoryCheckpointAssets(options, request.catalog);
@@ -157,5 +158,6 @@ try {
     console.log("Derived assets from saved checkpoint without captured arrays or image reads");
   if (stop) throw Error(`Asset workflow never reached ${stop}`);
 } finally {
+  for (const opened of validations) opened.close();
   for (const client of clients) client.close();
 }

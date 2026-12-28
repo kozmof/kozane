@@ -92,6 +92,14 @@ capture-crash cases with V8 coverage and a clean worker exit. The original worke
 exit was not reproduced and remains unclassified without its signal or resource
 details. The portable browser import graph passes. Browser runtime and the complete
 CI rerun remain pending.
+The later checkpoint-retention timeout prompted a measured setup change. Four
+subprocess helpers now create independent validation copies from one pristine
+migrated template. The covered reservation-before-commit case improved locally
+from 19.62 s to 15.61 s without changing its 30-second budget. A separate CI job
+refreshes scheduling estimates from completed passing suites when other suites
+fail. Production guards and coverage admission remain unchanged. Overall CI
+runtime still needs a complete run. See the
+[CI timing evidence](action-stamping-cleanup-tasks.md#ci-time-proposals).
 CL-01 through CL-06 implementation and focused verification are complete.
 CL-07 and CL-08 remain open, and CL-09 requires final verification after that
 cleanup. The 15-minute CI target remains unmet. Per-job and queue timings from

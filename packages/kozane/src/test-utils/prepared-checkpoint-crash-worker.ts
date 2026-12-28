@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { sql } from "drizzle-orm";
-import { applyMigrations } from "@kozane/core/migrations";
+import { createNativeValidationDatabaseFactory } from "./native-validation-factory.js";
 import {
   createDatabaseAdapter,
   withReadTx,
@@ -69,6 +69,9 @@ const {
   registerPreparedActionHistoryCheckpointPayloads,
 } = await import("../lib/server/action-history-checkpoint-payloads.js");
 const clients: ReturnType<typeof createClient>[] = [];
+const validations: Awaited<ReturnType<ReturnType<typeof createNativeValidationDatabaseFactory>>>[] =
+  [];
+const openValidation = createNativeValidationDatabaseFactory(request.root);
 function open(url: string) {
   const client = createClient({ url });
   clients.push(client);
@@ -102,16 +105,15 @@ try {
     limits: request.limits,
     checkpoints: request.checkpoints,
     createValidationDatabase: async () => {
-      const validation = open(
-        `file:${join(request.root, `crash-validation-${clients.length}.sqlite`)}`,
-      );
-      await applyMigrations(validation);
-      return validation;
+      const opened = await openValidation();
+      validations.push(opened);
+      return opened.db;
     },
   };
   if (registering) await registerPreparedActionHistoryCheckpointPayloads(options);
   else await saveUnregisteredActionHistoryCheckpointPayloads({ ...options, input: request.input });
   throw Error(`Checkpoint work never reached ${stop}`);
 } finally {
+  for (const opened of validations) opened.close();
   for (const client of clients) client.close();
 }

@@ -49,8 +49,12 @@ original global thresholds. It also requires every source test file exactly once
 and checks the fixed native capture inventory for skipped or missing tests.
 
 Shards balance sixteen execution lanes across eight two-worker jobs, then run the
-longest estimated suites first. They use suite durations from the last successful
-cached run. A shared timing snapshot keeps their assignments consistent. The planning job resolves each Node
+longest estimated suites first. A separate `source-timings` job updates scheduling
+estimates from completed, passing suites even when another suite fails. It checks
+both the JSON report and the worker completion event. Failed, interrupted and
+entirely skipped suites retain their earlier estimates. Timing updates never
+authorize coverage or verification success. A shared timing snapshot keeps shard
+assignments consistent within each run. The planning job resolves each Node
 version once. Its shards and merge job use that exact version. The first run
 estimates costs from test file sizes. Merged results and timings remain available
 as CI artifacts.

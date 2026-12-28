@@ -1,10 +1,9 @@
 /** Reopen prepared payloads in a process with trusted descriptors and no captured arrays. */
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
-import { applyMigrations } from "@kozane/core/migrations";
+import { createNativeValidationDatabaseFactory } from "./native-validation-factory.js";
 import { brandDb } from "../db/tx.js";
 import * as schema from "../db/schema.js";
 import {
@@ -14,6 +13,9 @@ import {
 
 const request = JSON.parse(await readFile(process.argv[2], "utf8"));
 const clients: ReturnType<typeof createClient>[] = [];
+const validations: Awaited<ReturnType<ReturnType<typeof createNativeValidationDatabaseFactory>>>[] =
+  [];
+const openValidation = createNativeValidationDatabaseFactory(request.root);
 function open(url: string) {
   const client = createClient({ url });
   clients.push(client);
@@ -27,11 +29,9 @@ try {
     expected: request.expected,
     limits: request.limits,
     createValidationDatabase: async () => {
-      const validation = open(
-        `file:${join(request.root, `resume-validation-${process.pid}-${clients.length}.sqlite`)}`,
-      );
-      await applyMigrations(validation);
-      return validation;
+      const opened = await openValidation();
+      validations.push(opened);
+      return opened.db;
     },
   };
   const prepared = await registerPreparedActionHistoryCheckpointPayloads({
@@ -44,5 +44,6 @@ try {
   assert.deepEqual(result.checkpoints, request.checkpoints);
   console.log("Prepared checkpoint resumed without captured arrays");
 } finally {
+  for (const opened of validations) opened.close();
   for (const client of clients) client.close();
 }
