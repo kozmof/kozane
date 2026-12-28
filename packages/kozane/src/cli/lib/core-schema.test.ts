@@ -204,6 +204,53 @@ it("keeps normalized SQL independent of caller mutations and changed literal con
   expect(normalizeSchemaSql(statement)).toEqual(expected);
 });
 
+it("compares fresh column metadata even when every SQL definition is unchanged", async () => {
+  const db = await fresh();
+  const inspect = (change: boolean) =>
+    withReadTx(db, (tx) =>
+      readSchemaManifest(async (query) => {
+        const rows = (await tx.values<unknown[]>(sql.raw(query))).map((values) =>
+          Array.from(values),
+        );
+        if (change && query.includes("p.cid,p.name,p.type")) {
+          const column = rows.find((row) => row[0] === "card" && row[2] === "content")!;
+          column[3] = "INTEGER";
+        }
+        return rows;
+      }),
+    );
+  const original = await inspect(false);
+  expect(compareSchemaManifests(original).matches).toBe(true);
+  const changed = await inspect(true);
+  expect(changed.map((object) => object.sql)).toEqual(original.map((object) => object.sql));
+  expect(compareSchemaManifests(changed)).toMatchObject({
+    matches: false,
+    altered: ["table:card"],
+  });
+  expect(compareSchemaManifests(await inspect(false)).matches).toBe(true);
+  expect(compareSchemaManifests(original).matches).toBe(true);
+});
+
+it("compares caller-owned token changes after a shallow freeze and changed expectations", () => {
+  const actual = structuredClone(canonicalSchemaManifest);
+  const table = actual.find((object) => object.name === "card")!;
+  Object.freeze(table);
+  expect(compareSchemaManifests(actual).matches).toBe(true);
+  (table.sql as string[])[0] = "CHANGED";
+  expect(compareSchemaManifests(actual)).toMatchObject({
+    matches: false,
+    altered: ["table:card"],
+  });
+  const expected = structuredClone(canonicalSchemaManifest);
+  expect(compareSchemaManifests(canonicalSchemaManifest, expected).matches).toBe(true);
+  const required = expected.find((object) => object.name === "card")!;
+  (required.sql as string[])[0] = "CHANGED";
+  expect(compareSchemaManifests(canonicalSchemaManifest, expected)).toMatchObject({
+    matches: false,
+    altered: ["table:card"],
+  });
+});
+
 it("propagates read failures without labeling them as schema defects", async () => {
   const failure = new Error("connection lost");
   const db = createDatabaseAdapter(

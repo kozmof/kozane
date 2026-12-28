@@ -1973,6 +1973,18 @@ and repeatable schema probe. The reported activation worker exit remains
 unclassified without its exit and resource evidence. A complete CI rerun is
 still required.
 
+The subsequent user-reported 44-minute CI run timed out in the first
+archive-image case. That suite still migrated a database for every validation
+callback. Independent validation copies reduced the covered local case from
+38.70 s to 27.29 s. Reusing immutable SQL token values in production schema
+inspection reduced it further to 24.60 s. The three archive cases also passed
+alongside block-commit activation recovery with two coverage workers, taking
+about 29–31 s each against unchanged 60-second limits. Native correctness checks
+passed all 74 cases with coverage, and SQLite WASM checks passed all 195 cases.
+The [schema inspection report](schema-inspection-performance.md) records the
+native and WASM measurements and the local temporary-volume failures that were
+excluded from passing verification. The complete CI runtime remains unverified.
+
 - [ ] CI-01 Collect baseline per-suite and per-job durations, queue times and
       memory observations from several CI runs. Identify the measured critical path
       before choosing an optimization.

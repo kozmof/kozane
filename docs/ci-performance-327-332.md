@@ -93,6 +93,13 @@ retries and capture recovery after process death. Type checking and lint passed.
 The Node 27 crash remains unclassified because this environment runs a different
 Node version and has no original crash signal or resource record.
 
+## Subsequent archive-image failure
+
+The subsequent user-reported 44-minute CI run timed out in the archive-image suite.
+The [schema inspection follow-up](schema-inspection-performance.md) records the
+validation-copy and production schema changes made after that failure. The earlier
+measurements above remain tied to their stated revisions.
+
 ## Repeat the checks
 
 Build each revision's core package before the schema probe. Supply the two checkout

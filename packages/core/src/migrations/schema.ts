@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { withReadTx, type DB } from "../database.js";
 import { SchemaMismatchError } from "./errors.js";
 import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
-import { freezeSchema, readSchemaManifest } from "./schema-reader.js";
+import { freezeSchema, readSchemaManifest, observedSchemaObjectParts } from "./schema-reader.js";
 import type { SchemaComparison, SchemaManifest } from "../schema-types.js";
 
 // The generated manifest is deeply frozen. Serialize its objects once; live
@@ -11,6 +11,15 @@ const canonicalObjects = new Map(
   canonicalSchemaManifest.map((object) => [
     `${object.type}:${object.name}`,
     JSON.stringify(object),
+  ]),
+);
+const canonicalParts = new Map(
+  canonicalSchemaManifest.map((object) => [
+    `${object.type}:${object.name}`,
+    {
+      sql: JSON.stringify(object.sql),
+      metadata: JSON.stringify({ ...object, sql: null }),
+    },
   ]),
 );
 
@@ -25,14 +34,21 @@ export function compareSchemaManifests(
   const missing = [...required.keys()].filter((key) => !candidate.has(key)).sort();
   const unexpected = [...candidate.keys()].filter((key) => !required.has(key)).sort();
   const altered = [...required.keys()]
-    .filter(
-      (key) =>
-        candidate.has(key) &&
-        JSON.stringify(candidate.get(key)) !==
-          (expected === canonicalSchemaManifest
-            ? canonicalObjects.get(key)
-            : JSON.stringify(required.get(key))),
-    )
+    .filter((key) => {
+      if (!candidate.has(key)) return false;
+      const object = candidate.get(key)!;
+      if (expected === canonicalSchemaManifest) {
+        const actualParts = observedSchemaObjectParts(object);
+        if (actualParts) {
+          const expectedParts = canonicalParts.get(key)!;
+          return (
+            actualParts.sql !== expectedParts.sql || actualParts.metadata !== expectedParts.metadata
+          );
+        }
+        return JSON.stringify(object) !== canonicalObjects.get(key);
+      }
+      return JSON.stringify(object) !== JSON.stringify(required.get(key));
+    })
     .sort();
   return freezeSchema({
     matches: missing.length + unexpected.length + altered.length === 0,

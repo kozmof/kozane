@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, expect, it, vi, onTestFinished } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -20,6 +20,7 @@ import {
   rememberRunArchiveAssetCheckpoint,
 } from "@kozane/core/recovery";
 import { createTestDB } from "../../test-utils/db.js";
+import { createRecoveryValidationFactory } from "../../test-utils/recovery-validation-database.js";
 import {
   actionHistoryArchiveImageFixture,
   archiveImageNames,
@@ -53,6 +54,12 @@ import {
 import { collectUnusedImages } from "./image-assets.js";
 
 let root: string;
+const openValidationDatabase = createRecoveryValidationFactory();
+const createValidationDatabase = async () => {
+  const opened = await openValidationDatabase();
+  onTestFinished(opened.close);
+  return opened.db;
+};
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
   root = await fs.mkdtemp(join(tmpdir(), "kozane-canonical-archive-images-"));
@@ -92,7 +99,7 @@ async function fixture() {
     root,
     db,
     expected: source.sources.checkpoints.local.identity,
-    createValidationDatabase: () => createTestDB(),
+    createValidationDatabase,
   };
   await saveRegisteredActionHistoryCheckpointPayloads({
     ...common,

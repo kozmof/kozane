@@ -108,6 +108,15 @@ remains 30 seconds. The activation worker exit has not been reproduced locally
 and remains unclassified. Both reported suites passed all 41 cases with coverage.
 Five covered checks across the other four staging suites also passed, including
 source-copy isolation and CLI and crash recovery.
+The subsequent archive-image timeout exposed another fixture that migrated every
+validation database. Validation copies and immutable SQL token reuse reduced its
+covered local case from 38.70 s to 24.60 s. All three archive assertions passed
+alongside block-commit activation recovery with two coverage workers and unchanged
+60-second case limits. Schema and recovery checks passed 74 native cases with
+coverage and 195 SQLite WASM cases. The
+[schema inspection report](schema-inspection-performance.md) records the broader
+production-code measurements and verification limits. The user-reported 44-minute
+CI run failed, so it does not establish the duration of a complete passing run.
 CL-01 through CL-06 implementation and focused verification are complete.
 CL-07 and CL-08 remain open, and CL-09 requires final verification after that
 cleanup. The 15-minute CI target remains unmet. Per-job and queue timings from

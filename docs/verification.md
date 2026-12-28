@@ -73,6 +73,9 @@ The [run 327 and 332 comparison](ci-performance-327-332.md) records the later CI
 regression and local recovery-source preparation measurements. Staging cases use
 independent copies of a source published once per suite. They retain their own
 validation, destination and file evidence.
+The [schema inspection report](schema-inspection-performance.md) measures immutable
+SQL token reuse on native libsql and SQLite WASM, plus the archive-image timeout
+follow-up. Every schema inspection retains its five live database reads.
 The [production operation report](production-operations-performance.md) adds
 receipt, restoration, inventory-repair and image-publication measurements.
 The [inventory repair report](inventory-repair-performance.md) measures grouped

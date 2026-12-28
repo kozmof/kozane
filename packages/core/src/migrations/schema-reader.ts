@@ -6,9 +6,10 @@ import type {
   SchemaValue,
 } from "../schema-types.js";
 
+const immutableSqlTokens = new WeakSet<object>();
 /** Freeze the generated manifest and comparison results recursively. */
 export function freezeSchema<T>(value: T): T {
-  if (value !== null && typeof value === "object") {
+  if (value !== null && typeof value === "object" && !immutableSqlTokens.has(value)) {
     for (const child of Object.values(value)) freezeSchema(child);
     Object.freeze(value);
   }
@@ -30,10 +31,9 @@ const normalizedSql = new Map<string, readonly string[]>();
 let normalizedSqlSize = 0;
 const normalizedSqlLimit = 1_000_000;
 
-/** Ignore whitespace/comments outside quoted tokens. Preserve identifier and literal spelling. */
-export function normalizeSchemaSql(sql: string): string[] {
+function normalizedSchemaTokens(sql: string): readonly string[] {
   const cached = normalizedSql.get(sql);
-  if (cached) return [...cached];
+  if (cached) return cached;
   const tokens: string[] = [];
   let rest = sql;
   while (rest.length) {
@@ -52,17 +52,48 @@ export function normalizeSchemaSql(sql: string): string[] {
   }
   while (tokens.at(-1) === ";") tokens.pop();
   // Cache only pure tokenization, never a database observation or validation result.
-  // Return independent arrays so callers cannot alter later comparisons.
+  // These arrays contain only tokens produced above, so a shallow freeze owns
+  // the complete value. Avoid traversing every token again for each manifest.
+  const owned = Object.freeze(tokens);
+  immutableSqlTokens.add(owned);
   if (sql.length <= normalizedSqlLimit / 8) {
     while (normalizedSql.size >= 512 || normalizedSqlSize + sql.length > normalizedSqlLimit) {
       const oldest = normalizedSql.keys().next().value!;
       normalizedSql.delete(oldest);
       normalizedSqlSize -= oldest.length;
     }
-    normalizedSql.set(sql, Object.freeze([...tokens]));
+    normalizedSql.set(sql, owned);
     normalizedSqlSize += sql.length;
   }
-  return tokens;
+  return owned;
+}
+
+/** Ignore whitespace/comments outside quoted tokens. Preserve identifier and literal spelling. */
+export function normalizeSchemaSql(sql: string): string[] {
+  // Public callers still receive mutable, independent token arrays.
+  return [...normalizedSchemaTokens(sql)];
+}
+
+const observedObjects = new WeakSet<SchemaObject>();
+const tokenStrings = new WeakMap<readonly string[], string>();
+const comparisonParts = new WeakMap<SchemaObject, Readonly<{ sql: string; metadata: string }>>();
+
+/** Reuse pure serialization only for immutable records created by this reader. */
+export function observedSchemaObjectParts(object: SchemaObject) {
+  if (!observedObjects.has(object)) return undefined;
+  const existing = comparisonParts.get(object);
+  if (existing) return existing;
+  let serialized = "null";
+  if (object.sql !== null) {
+    serialized = tokenStrings.get(object.sql) ?? JSON.stringify(object.sql);
+    tokenStrings.set(object.sql, serialized);
+  }
+  const parts = Object.freeze({
+    sql: serialized,
+    metadata: JSON.stringify({ ...object, sql: null }),
+  });
+  comparisonParts.set(object, parts);
+  return parts;
 }
 
 /** Read all application schema objects, excluding SQLite-owned objects and statistics. */
@@ -117,13 +148,13 @@ export async function readSchemaManifest(query: SchemaQuery): Promise<SchemaMani
       type,
       name,
       table,
-      sql: definition === null ? null : normalizeSchemaSql(String(definition)),
+      sql: definition === null ? null : normalizedSchemaTokens(definition),
     };
     if (type === "table") {
       entry.columns = (columns.get(name) ?? []).map((values) =>
         values.map((value, index) =>
           (index === 2 || index === 4) && typeof value === "string"
-            ? normalizeSchemaSql(value)
+            ? normalizedSchemaTokens(value)
             : value,
         ),
       );
@@ -146,5 +177,7 @@ export async function readSchemaManifest(query: SchemaQuery): Promise<SchemaMani
     }
     manifest.push(entry);
   }
-  return freezeSchema(manifest);
+  freezeSchema(manifest);
+  for (const object of manifest) observedObjects.add(object);
+  return manifest;
 }
