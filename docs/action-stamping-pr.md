@@ -100,6 +100,14 @@ refreshes scheduling estimates from completed passing suites when other suites
 fail. Production guards and coverage admission remain unchanged. Overall CI
 runtime still needs a complete run. See the
 [CI timing evidence](action-stamping-cleanup-tasks.md#ci-time-proposals).
+The later [run 327 and 332 comparison](ci-performance-327-332.md) confirms a local
+recovery fixture regression at the exact supplied revisions. Reusing the prepared
+source with independent per-case database and file copies reduced the two covered
+validation-factory refusal cases from 39.72 s to 20.24 s. Their default test budget
+remains 30 seconds. The activation worker exit has not been reproduced locally
+and remains unclassified. Both reported suites passed all 41 cases with coverage.
+Five covered checks across the other four staging suites also passed, including
+source-copy isolation and CLI and crash recovery.
 CL-01 through CL-06 implementation and focused verification are complete.
 CL-07 and CL-08 remain open, and CL-09 requires final verification after that
 cleanup. The 15-minute CI target remains unmet. Per-job and queue timings from

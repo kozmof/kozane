@@ -69,6 +69,10 @@ more total CI minutes.
 The [action history performance report](action-history-performance.md) records
 local production-code measurements and a repeatable benchmark. Those operation
 timings do not establish the complete CI runtime.
+The [run 327 and 332 comparison](ci-performance-327-332.md) records the later CI
+regression and local recovery-source preparation measurements. Staging cases use
+independent copies of a source published once per suite. They retain their own
+validation, destination and file evidence.
 The [production operation report](production-operations-performance.md) adds
 receipt, restoration, inventory-repair and image-publication measurements.
 The [inventory repair report](inventory-repair-performance.md) measures grouped

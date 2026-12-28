@@ -22,6 +22,33 @@ import * as artifacts from "./staged-recovery-bundle.js";
 import { stageRegisteredActionHistoryRecoveryBundle as stage } from "./action-history-recovery-staging.js";
 import { collectUnusedImages } from "./image-assets.js";
 
+it("isolates prepared source catalogs, published files and payloads between fixture copies", async () => {
+  const first = await fixture();
+  await first.db.run(
+    sql`INSERT INTO taskspace_local VALUES('private-observation','local/private','workspace_relative',1)`,
+  );
+  await fs.writeFile(first.sourceLocal, "Changed first source");
+  await fs.writeFile(join(first.sourceRoot, first.catalog.entries[0].name), "Changed first image");
+  Reflect.set(first.options.expected, "deviceId", "private-device");
+  first.bytes[0].fill(0);
+
+  const second = await fixture("complete", true, join(root, "second"));
+  expect(await count(second.db, "taskspace_local")).toBe(0);
+  expect(second.options.expected.deviceId).toBe("device");
+  expect(JSON.parse(await fs.readFile(second.sourceLocal, "utf8"))).toEqual(
+    second.source.contents.localSnapshot,
+  );
+  expect(await fs.readFile(join(second.sourceRoot, second.catalog.entries[0].name))).toEqual(
+    second.bytes[0],
+  );
+  expect(await fs.readFile(first.sourceLocal, "utf8")).toBe("Changed first source");
+  expect(await count(second.destination, "card")).toBe(0);
+
+  const unpublished = await fixture("complete", false, join(root, "unpublished"));
+  expect(existsSync(unpublished.sourceLocal)).toBe(false);
+  expect(await count(unpublished.db, "local_recovery_checkpoint")).toBe(1);
+});
+
 it.each(["complete", "shared-only"] as const)(
   "stages canonical %s rows, all required images and nine artifacts",
   async (mode) => {

@@ -1956,6 +1956,23 @@ crash diagnostics. Type checking and lint passed.
 The next complete CI run must establish the overall timing improvement. This local
 measurement does not establish the 15-minute target or a return to 30 minutes.
 
+The user identified the later comparison as run 327 at `be6988f8` and run 332 at
+`b30ba366`. Completed source job groups grew about 54–55%, and the unsharded WASM
+jobs grew 35–65%. The same two validation-factory refusal cases took 20.50 s and
+39.72 s at those revisions locally. Preparing the common published source once
+per staging suite reduced the latter measurement to 20.24 s. Each case receives
+independent database, payload and image copies and still performs its own
+production validation and staging. The default 30-second test budget remains.
+The one-time publication has a separate 120-second setup budget.
+The full validation and activation suites passed all 41 cases with V8 coverage
+and two workers. Five covered consumer checks passed across the other four staging
+suites, including source-copy isolation, CLI retries and process-death recovery.
+Type checking and lint passed.
+The [run comparison](ci-performance-327-332.md) records the measurements, limits
+and repeatable schema probe. The reported activation worker exit remains
+unclassified without its exit and resource evidence. A complete CI rerun is
+still required.
+
 - [ ] CI-01 Collect baseline per-suite and per-job durations, queue times and
       memory observations from several CI runs. Identify the measured critical path
       before choosing an optimization.

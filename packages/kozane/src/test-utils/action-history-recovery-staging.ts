@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, expect, vi } from "vitest";
+import { beforeEach, afterEach, afterAll, onTestFinished, expect, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -18,6 +18,8 @@ import {
 } from "@kozane/core/recovery";
 import { migrations } from "@kozane/core/migrations";
 import { createTestDB } from "./db.js";
+import { openDb } from "../db/client.js";
+import { fileDbUrl } from "../lib/db-url.js";
 import {
   createRecoveryValidationFactory,
   recoveryTestTimeouts,
@@ -46,17 +48,24 @@ export async function validationDatabase() {
   validationDatabases.push(opened);
   return opened.db;
 }
+let templateRoot: string | undefined;
+let sourceTemplate: ReturnType<typeof prepareSourceTemplate> | undefined;
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
+  // Publish the common source once through production. Cases copy its bytes into
+  // independent files and still run their own staging, validation and activation.
+  await (sourceTemplate ??= prepareSourceTemplate());
   root = await fs.mkdtemp(join(tmpdir(), "kozane-canonical-recovery-staging-"));
-});
+}, 120_000);
 afterEach(async () => {
   for (const opened of validationDatabases.splice(0)) opened.close();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
+  if (root) await fs.rm(root, { recursive: true, force: true });
 });
-let sourceSnapshot: ReturnType<typeof prepareSource> | undefined;
+afterAll(async () => {
+  if (templateRoot) await fs.rm(templateRoot, { recursive: true, force: true });
+});
 async function prepareSource(catalog: AssetManifest) {
   const source = await actionHistoryBundleFixture({ catalog });
   return {
@@ -68,9 +77,10 @@ async function prepareSource(catalog: AssetManifest) {
     bundle: source.bundle,
   };
 }
-export async function fixture(mode: "complete" | "shared-only" = "complete", publish = true) {
-  const sourceRoot = join(root, "source"),
-    destinationRoot = join(root, "destination");
+async function prepareSourceTemplate() {
+  templateRoot = await fs.mkdtemp(join(tmpdir(), "kozane-recovery-source-template-"));
+  const sourceRoot = join(templateRoot, "source"),
+    destinationRoot = join(templateRoot, "destination");
   await fs.mkdir(sourceRoot);
   await fs.mkdir(destinationRoot);
   const bytes = archiveImageNames.map((_, n) => Buffer.from(`<svg>${n + 1}</svg>`)),
@@ -82,9 +92,7 @@ export async function fixture(mode: "complete" | "shared-only" = "complete", pub
         sha256: createHash("sha256").update(bytes[n]).digest("hex"),
       })),
     },
-    // Build canonical source data once. Every case receives independent data,
-    // databases and files, and still publishes and validates its own bundle.
-    source = structuredClone(await (sourceSnapshot ??= prepareSource(catalog))),
+    source = await prepareSource(catalog),
     db = await createTestDB(join(sourceRoot, "catalog.sqlite")),
     destination = await createTestDB(join(destinationRoot, "destination.sqlite"));
   await rememberActionHistoryCheckpoint(db, source.sources.checkpoints);
@@ -97,38 +105,85 @@ export async function fixture(mode: "complete" | "shared-only" = "complete", pub
   await fs.mkdir(join(sourceRoot, ".kozane", "assets", "images"), { recursive: true });
   for (const [n, entry] of catalog.entries.entries())
     await fs.writeFile(join(sourceRoot, entry.name), bytes[n]);
-  const cp = source.sources.checkpoints,
+  const unpublished = join(templateRoot, "unpublished");
+  await fs.mkdir(unpublished);
+  await fs.cp(join(sourceRoot, ".kozane"), join(unpublished, ".kozane"), { recursive: true });
+  await db.run(sql`VACUUM INTO ${join(unpublished, "catalog.sqlite")}`);
+  const options = sourceOptions(source, sourceRoot, db, destinationRoot, destination, "complete");
+  await saveRegisteredActionHistoryRecoveryBundle({
+    ...options,
+    input: source.bundle.index,
+    contents: source.contents,
+  });
+  const published = join(templateRoot, "published");
+  await fs.mkdir(published);
+  await fs.cp(join(sourceRoot, ".kozane"), join(published, ".kozane"), { recursive: true });
+  await db.run(sql`VACUUM INTO ${join(published, "catalog.sqlite")}`);
+  // Publication can allocate many native validation handles. None belong to a case.
+  for (const opened of validationDatabases.splice(0)) opened.close();
+  await globalThis.gc?.({ type: "major", execution: "async" });
+  return { source, catalog, bytes, prior, unpublished, published };
+}
+function sourceOptions(
+  source: Awaited<ReturnType<typeof prepareSource>>,
+  sourceRoot: string,
+  db: Awaited<ReturnType<typeof createTestDB>>,
+  destinationRoot: string,
+  destination: typeof db,
+  mode: "complete" | "shared-only",
+) {
+  const cp = source.sources.checkpoints;
+  return {
+    root: sourceRoot,
+    db,
+    destination,
+    destinationRoot,
+    mode,
+    expected: cp.local.identity,
+    destinationExpected:
+      mode === "complete"
+        ? cp.local.identity
+        : { ...cp.local.identity, deviceId: "receiving-device" },
+    checkpoint: source.bundle.checkpoint,
+    localMaxBytes: cp.local.byteLength,
+    sharedMaxBytes: cp.shared.byteLength,
+    executionMaxBytes: cp.executions.byteLength,
+    actionMaxBytes: cp.actions.byteLength,
+    actionArchiveMaxBytes: source.captured.actionArchive.checkpoint.byteLength,
+    runArchiveMaxBytes: source.captured.runArchive.checkpoint.byteLength,
+    assetMaxBytes: source.assets.currentAssets.checkpoint.byteLength,
+    runAssetMaxBytes: source.assets.runAssets.checkpoint.byteLength,
+    maxBytes: source.bundle.checkpoint.byteLength,
+    createValidationDatabase: validationDatabase,
+  };
+}
+export async function fixture(
+  mode: "complete" | "shared-only" = "complete",
+  publish = true,
+  directory = root,
+) {
+  const template = await sourceTemplate!,
+    { source, catalog, prior } = structuredClone({
+      source: template.source,
+      catalog: template.catalog,
+      prior: template.prior,
+    }),
+    bytes = template.bytes.map((bytes) => Buffer.from(bytes)),
+    sourceRoot = join(directory, "source"),
+    destinationRoot = join(directory, "destination");
+  await fs.mkdir(directory, { recursive: true });
+  await fs.cp(publish ? template.published : template.unpublished, sourceRoot, { recursive: true });
+  await fs.mkdir(destinationRoot);
+  const opened = await openDb(fileDbUrl(join(sourceRoot, "catalog.sqlite")));
+  onTestFinished(opened.close);
+  const db = opened.db,
+    destination = await createTestDB(join(destinationRoot, "destination.sqlite")),
     validate = vi.fn(validationDatabase),
     options = {
-      root: sourceRoot,
-      db,
-      destination,
-      destinationRoot,
-      mode,
-      expected: cp.local.identity,
-      destinationExpected:
-        mode === "complete"
-          ? cp.local.identity
-          : { ...cp.local.identity, deviceId: "receiving-device" },
-      checkpoint: source.bundle.checkpoint,
-      localMaxBytes: cp.local.byteLength,
-      sharedMaxBytes: cp.shared.byteLength,
-      executionMaxBytes: cp.executions.byteLength,
-      actionMaxBytes: cp.actions.byteLength,
-      actionArchiveMaxBytes: source.captured.actionArchive.checkpoint.byteLength,
-      runArchiveMaxBytes: source.captured.runArchive.checkpoint.byteLength,
-      assetMaxBytes: source.assets.currentAssets.checkpoint.byteLength,
-      runAssetMaxBytes: source.assets.runAssets.checkpoint.byteLength,
-      maxBytes: source.bundle.checkpoint.byteLength,
+      ...sourceOptions(source, sourceRoot, db, destinationRoot, destination, mode),
       createValidationDatabase: validate,
-    };
-  if (publish)
-    await saveRegisteredActionHistoryRecoveryBundle({
-      ...options,
-      input: source.bundle.index,
-      contents: source.contents,
-    });
-  validate.mockClear();
+    },
+    cp = source.sources.checkpoints;
   const owner = async () =>
     registeredRecoveryDestinationImageOwner(
       await inspectRecoveryStagingDestination(
