@@ -371,8 +371,9 @@ asset descriptor expectations, execution descriptor bindings and original-action
 descriptor bindings,
 including records for absent
 shared identities, file mutations, directory operations and abandonment evidence.
-Versions 7–10 import with an empty journal. Version 11–13 records are retained with
-empty abandonment fields. Operation paths, directory move destinations and
+Versions 7–9 import with an empty journal when it is omitted. Format 26 requires
+the complete journal table and its nullable abandonment fields. Formats 10–25
+are refused. Operation paths, directory move destinations and
 intermediate layout paths
 receive the same containment checks and explicit absolute-path opt-in as local
 attachments. Importing a journal does not run its operations.

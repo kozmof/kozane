@@ -306,6 +306,8 @@ kozane doctor config
 Schema migrations create a database backup first. Back up the entire `.kozane` directory
 to preserve image files as well, and test restores regularly. Database exports and
 database backups do not include image bytes.
+JSON imports accept formats 7, 8, 9 and 26. Unreleased formats 10–25 are refused
+before opening the destination. Format 26 requires every current table and column.
 Normal CLI and server writes retain action history and its required images.
 Deleting the last live image reference preserves files retained by that history.
 Startup validates a baseline before enabling writes. After interrupted baseline

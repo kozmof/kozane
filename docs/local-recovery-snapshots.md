@@ -151,8 +151,8 @@ Known historical schema descriptors remain readable as metadata. Loading their
 snapshot rows still requires explicit schema compatibility. Unknown schema IDs
 and malformed stored descriptors are refused. The public core entry exports the
 descriptor parsers and types for host bookkeeping. JSON version 26 includes
-catalog records, and older supported dumps import with an empty catalog when it
-is absent. Import validates descriptor shape and row identity without installing
+catalog records. Formats 7–9 import with an empty catalog when it is absent.
+Format 26 requires the catalog table. Import validates descriptor shape and row identity without installing
 snapshots.
 
 Shared capture and restoration exclude the catalog. Local checkpoint capture

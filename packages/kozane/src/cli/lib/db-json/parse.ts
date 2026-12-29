@@ -3,6 +3,7 @@ import {
   EXPORT_KIND,
   EXPORT_VERSION,
   OLDEST_SUPPORTED_IMPORT_VERSION,
+  SUPPORTED_IMPORT_VERSIONS,
   COLUMNS_SINCE,
   TABLES,
   type TableRows,
@@ -46,6 +47,13 @@ export function parseDump(
         `renames the database in place and keeps every row.`,
     );
   }
+  if (!SUPPORTED_IMPORT_VERSIONS.some((version) => version === dump.version)) {
+    throw new Error(
+      `Unsupported Kozane database export version: ${dump.version}. ` +
+        `Formats 10–25 were unreleased and are no longer supported. ` +
+        `Supported versions are ${SUPPORTED_IMPORT_VERSIONS.join(", ")}.`,
+    );
+  }
   if (typeof dump.exportedAt !== "string") throw new Error("Import file is missing exportedAt");
   if (typeof dump.migrations !== "object" || dump.migrations === null) {
     throw new Error("Import file is missing migrations");
@@ -81,7 +89,7 @@ export function parseDump(
       }
       const added = COLUMNS_SINCE[table.name] ?? {};
       const columns =
-        table.name === "taskspace" && version < 10
+        table.name === "taskspace" && version !== EXPORT_VERSION
           ? [...table.columns, "path", "path_kind", "last_seen_at"]
           : table.columns;
       for (const column of columns) {
@@ -106,7 +114,7 @@ export function parseDump(
     });
   }
 
-  if (version < 10) {
+  if (version !== EXPORT_VERSION) {
     // Older dumps carried attachments inline. Copy them exactly, then retain only
     // shared columns on taskspace rows. The caller's original dump stays unchanged.
     tables.taskspace_local = tables.taskspace!.map(({ id, path, path_kind, last_seen_at }) => ({

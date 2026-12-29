@@ -135,7 +135,15 @@ with coverage and SQLite WASM. The
 measurements, unchanged receipt fingerprints and workload limits. Complete CI
 runtime remains unverified.
 CL-01 through CL-06 implementation and focused verification are complete.
-CL-07 and CL-08 remain open, and CL-09 requires final verification after that
+CL-07 now accepts JSON formats 7–9 and 26 and refuses unreleased formats 10–25
+before reading rows or opening the destination. Legacy inline taskspace evidence
+is preserved, and current dumps require all tables and columns. Conversion,
+staging and capture checks passed 233 native cases. Full conversion coverage
+passed 166 cases with 100% parser lines and 98.7% parser branches. CLI and corpus
+assertions passed, as did 35 Node WASM cases and packed core/client checks.
+All 35 retained cohorts and their producer bytes remain unchanged. The packed
+restoration harness built, but its Chromium run could not bind the local server.
+CL-07 remains open for that runtime check. CL-08 remains open, and CL-09 requires final verification after that
 cleanup. The 15-minute CI target remains unmet. Per-job and queue timings from
 several complete runs are still needed for further performance work.
 

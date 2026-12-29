@@ -239,6 +239,12 @@ upload handoff, local observations, repair retries and fresh CLI processes.
 
 ## Capture JSON imports
 
+JSON imports accept formats 7, 8, 9 and 26. Formats 10–25 were unreleased and are
+refused before opening the destination. Formats 7–9 retain their inline taskspace
+path and observation conversion. Format 26 requires all current tables and
+columns, including nullable journal abandonment fields. A missing field is not
+treated as an empty catalog or a null value in a current dump.
+
 `kozane db import` enrolls the destination and uses the managed host. It
 validates and owns the dump before opening the database, then stages and verifies
 incoming image requirements before shared replacement. The command records import

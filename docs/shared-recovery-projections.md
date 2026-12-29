@@ -162,9 +162,9 @@ formatting remain allowed. Temporary validation rows are rolled back on either
 outcome. These reads provide no installation receipt or activation permission.
 
 Local snapshots capture this sixth local table with exact tagged values. Shared
-capture and reconstruction exclude it. JSON version 18 exports both descriptor
-catalogs, and earlier supported dumps import with an empty shared catalog when
-it is absent. Import validates each retained pair and row identity without
+capture and reconstruction exclude it. JSON version 26 exports both descriptor
+catalogs. Formats 7–9 import with an empty shared catalog when it is absent.
+Format 26 requires the catalog table. Import validates each retained pair and row identity without
 installing history or image files.
 
 Only trusted host capture should register expectations. Receiving a descriptor

@@ -53,6 +53,7 @@ Change log:
 - 2026-12-27 Completed CL-05 implementation and focused verification. Consolidated the unreleased contracts into contract 1 with the latest lifecycle and namespace-move semantics. Removed version-suffixed public APIs and 21 implementation files. Five filesystem kinds retain explicit local recovery. Source, Node WASM, native host/HTTP, CLI, packed core/client and unchanged corpus checks passed. CL-06 through CL-09 remain open
 
 - 2026-12-27 Completed CL-06 implementation and focused verification. Action schema support starts at 49. Main schema 19 and all 12 copied release-candidate databases upgrade without losing stored rows. Removed intermediate enrollment and recovery epochs refuse without changing their history or authority. Current restoration, interruption, native restart, package and unchanged corpus checks passed. CL-07 through CL-09 remain open
+- 2026-12-29 Implemented CL-07 JSON cleanup. Accept formats 7–9 and 26, refuse 10–25 before destination access and remove intermediate table and column gates. Native, Node WASM, CLI, packed packages and unchanged corpus checks passed. Chromium restoration remains blocked by local socket permissions, so CL-07 remains open for that check
 
 ## 1. Assumptions
 
@@ -85,7 +86,8 @@ The flow is "complete phases 1–5 → PR → sync". A task closes when its prod
 Total: 27 done, 2 open (PR-02, PR-03).
 
 Cleanup status: CL-01 through CL-06 implementation and focused checks are
-complete. CL-07 through CL-09 remain open. The legacy JSON helper, public
+complete. CL-07 implementation and available local checks are complete, with
+Chromium runtime verification pending. CL-07 through CL-09 remain open. The legacy JSON helper, public
 `composeWrite` alias, unused image deletion wrapper and standalone repair
 runners are removed. Shared service and record transaction writers are internal.
 Read-only stacking and local attachment transaction helpers remain public.
@@ -212,9 +214,9 @@ Action enrollment starts at schema 49. Unenrolled databases from main schema 19 
 ### 3.4 JSON export format: stop reading unreleased versions
 
 - Keep the current format number (`EXPORT_VERSION = 26` in `cli/lib/db-json/format.ts`). Do not renumber.
-- Stop reading the unreleased versions 10–25. Accept versions 7–9 (main and earlier) and 26.
-- Simplify the per-version notes and the version gating in `TABLE_ORDER` and `COLUMNS_SINCE` for 10–25.
-- Keep the conversion for dumps before version 10 (splitting taskspace paths and observations into `taskspace_local`).
+- Readers now accept versions 7–9 (main and earlier) and 26. Unreleased versions 10–25 refuse before reading rows or opening the destination.
+- `TABLE_ORDER` now groups local tables at supported format 26. `COLUMNS_SINCE` retains only the inventory fields added in format 9.
+- Formats 7–9 still split taskspace paths and observations into `taskspace_local` without changing the caller's dump.
 
 ### 3.5 Compatibility corpus: keep as is
 
@@ -229,7 +231,7 @@ How the corpus is used (`scripts/compatibility/run-corpus.mjs`, `scripts/restora
 
 Decisions:
 
-- Keep all 34 cohorts, including `core-0.2.0-migration20-wasm` to `core-0.2.0-migration48-wasm`. The append-only policy stays intact, and `scripts/compatibility/retention.mjs` is not changed.
+- Keep all 35 cohorts, including `core-0.2.0-migration20-wasm` to `core-0.2.0-migration49-wasm`. The schema-49 cohort was appended during CL-04. The append-only policy stays intact, and `scripts/compatibility/retention.mjs` is not changed.
 - The intermediate cohorts only repeat the "earlier ID is refused" case. No released demo ever saved recovery copies with those migration IDs, so they add little coverage, but they are harmless.
 - Removing intermediate-epoch code (3.3) does not affect the corpus, because the corpus does not check upgrades or epoch transitions.
 - Migrations are not squashed, so every future migration still needs one new cohort with its migration ID.

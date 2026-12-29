@@ -3,8 +3,9 @@
 Complete CL-01 through CL-09 before opening the stamping and restoration PR
 (PR-02 in the [completion checklist](action-stamping-tasks.md)). The
 [merge plan](action-stamping-merge-plan.en.md) defines the scope and rationale.
-CL-01 through CL-06 implementation and focused checks are complete. CL-07 through
-CL-09 remain open. Earlier phase 1–5 evidence
+CL-01 through CL-06 implementation and focused checks are complete. CL-07
+implementation and available local checks are complete, with Chromium verification
+pending. CL-07 through CL-09 remain open. Earlier phase 1–5 evidence
 does not establish completion of the remaining cleanup.
 
 Follow the order below. Keep task IDs stable and add evidence links when closing
@@ -1845,12 +1846,38 @@ open until that final CI evidence is recorded.
       `EXPORT_VERSION = 26` and accept formats 7–9 and 26. Simplify version gating in
       `TABLE_ORDER` and `COLUMNS_SINCE` while preserving the pre-10 taskspace path and
       observation conversion. Verify legacy imports and current-format round trips,
-      and refuse formats 10–25 with a clear message. Keep all 34 corpus cohorts,
+      and refuse formats 10–25 with a clear message. Keep all 35 corpus cohorts,
       manifests, producer archives and fixture bytes unchanged. Keep the append-only
       policy and `scripts/compatibility/retention.mjs` unchanged. Run the existing
       corpus, retention and package checks for current-ID views, refusal of earlier-ID
       recovery copies and Chromium restoration. Add a new cohort only when a future
       migration changes the current migration ID.
+
+  Implementation now accepts exactly formats 7, 8, 9 and 26. Unreleased formats
+  10–25 refuse before reading rows or opening the managed destination. All local
+  tables have their first supported format set to 26, and nullable abandonment
+  columns are mandatory in current journals. The only remaining column fallback
+  is the two inventory fields added in format 9. Inline paths and observations
+  still split into local rows for formats 7–9 without mutating the caller's dump.
+
+  [Parser checks](../packages/kozane/src/cli/lib/db-json/parse.test.ts) cover all
+  sixteen removed formats, every required current table and exact legacy
+  observations. The full conversion, import preparation, image staging and
+  captured import suites passed 233 cases. Nine CLI and twelve corpus assertions
+  also passed. An initial narrow coverage selection missed the repository
+  thresholds. Including the complete conversion suite passed all 166 selected
+  cases with 100% parser lines and 98.7% parser branches. Focused Node WASM
+  preparation and capture checks passed all 35 cases. CLI compilation,
+  application type checking and packed core/client checks passed on Node 26.13.1.
+
+  Retention passed for 35 cohorts against 34 historical indexes. The previous
+  requirement's count of 34 preceded the schema-49 cohort added during CL-04.
+  Packed corpus checks passed two same-ID views and 338 earlier-ID envelope
+  outcomes. No cohort, manifest, producer archive, fixture, migration or retention
+  checker changed. The restoration harness built successfully. Its Chromium
+  run stopped before tests because the local server could not bind
+  `127.0.0.1:4181` with `EACCES`. Keep CL-07 open for that required runtime check
+  and record the final full CI result under CL-09.
 
 ## Set operational limits and verify completion
 

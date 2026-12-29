@@ -20,7 +20,11 @@ After `6aaf17f5`, the user confirmed that all CI checks passed in 35m 48s. This
 validates the current CL-01 and CL-02 checkpoint, including the CI fixes and
 performance changes. CL-03 implementation and focused checks are now complete.
 The user confirmed all CI passed after `be6988f8` on 2026-12-27, covering
-CL-01 through CL-03. No elapsed time was provided. CL-07 and CL-08 remain open.
+CL-01 through CL-03. No elapsed time was provided. CL-07 implementation now
+accepts JSON formats 7–9 and 26 and refuses 10–25 before destination access.
+Native, Node WASM, CLI, packed package and unchanged corpus checks passed.
+CL-07 remains open for Chromium restoration, whose server cannot bind a local
+socket in this workspace. CL-08 remains open.
 Persistent production recording is implemented in migration 0049 for CL-04,
 with an appended compatibility cohort. CL-04 removes all three prototype helpers
 and moves their remaining consumers to production protocols. Source, Node WASM,

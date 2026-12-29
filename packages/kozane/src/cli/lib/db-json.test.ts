@@ -262,7 +262,7 @@ describe("db JSON export/import", () => {
     expect((await exportDbJson(targetUrl)).tables).toEqual(source.tables);
   });
 
-  it("round-trips retained manifest owners, refuses unsafe or conflicting identity and imports earlier dumps without pins", async () => {
+  it("round-trips retained manifest owners and refuses unsafe or conflicting identity", async () => {
     const sourceUrl = await migratedDbUrl("manifest-source.db");
     const targetUrl = await migratedDbUrl("manifest-target.db");
     const entry = {
@@ -307,9 +307,9 @@ describe("db JSON export/import", () => {
     await expect(importDbJson(targetUrl, conflict)).rejects.toThrow("Conflicting asset bytes");
     expect((await exportDbJson(targetUrl)).tables).toEqual(source.tables);
     const { local_asset_manifest: _manifests, ...tables } = source.tables;
-    expect(
-      (await importDbJson(targetUrl, { ...source, version: 15, tables })).local_asset_manifest,
-    ).toBe(0);
+    await expect(importDbJson(targetUrl, { ...source, version: 15, tables })).rejects.toThrow(
+      "Formats 10–25 were unreleased",
+    );
   });
 
   it("round-trips checkpoint descriptors, preserves historical metadata and rejects invalid catalog identities", async () => {
@@ -363,9 +363,9 @@ describe("db JSON export/import", () => {
     await expect(importDbJson(targetUrl, malformed)).rejects.toThrow();
     expect((await exportDbJson(targetUrl)).tables).toEqual(source.tables);
     const { local_recovery_checkpoint: _catalog, ...tables } = source.tables;
-    expect(
-      (await importDbJson(targetUrl, { ...source, version: 16, tables })).local_recovery_checkpoint,
-    ).toBe(0);
+    await expect(importDbJson(targetUrl, { ...source, version: 16, tables })).rejects.toThrow(
+      "Formats 10–25 were unreleased",
+    );
   });
 
   it("round-trips shared descriptor pairs and preserves historical metadata without installing history", async () => {
@@ -435,10 +435,9 @@ describe("db JSON export/import", () => {
       expect((await exportDbJson(targetUrl)).tables).toEqual(source.tables);
     }
     const { local_recovery_shared_history: _shared, ...tables } = source.tables;
-    expect(
-      (await importDbJson(targetUrl, { ...source, version: 17, tables }))
-        .local_recovery_shared_history,
-    ).toBe(0);
+    await expect(importDbJson(targetUrl, { ...source, version: 17, tables })).rejects.toThrow(
+      "Formats 10–25 were unreleased",
+    );
   });
 
   it("round-trips trusted recovery asset expectations and rejects malformed bindings before replacing rows", async () => {
@@ -520,9 +519,9 @@ describe("db JSON export/import", () => {
       "missing table local_recovery_assets",
     );
     expect((await exportDbJson(targetUrl)).tables).toEqual(source.tables);
-    expect(
-      (await importDbJson(targetUrl, { ...source, version: 18, tables })).local_recovery_assets,
-    ).toBe(0);
+    await expect(importDbJson(targetUrl, { ...source, version: 18, tables })).rejects.toThrow(
+      "Formats 10–25 were unreleased",
+    );
     expect(source.tables.local_recovery_assets).toHaveLength(2);
   });
 
@@ -612,9 +611,9 @@ describe("db JSON export/import", () => {
       "missing table local_recovery_executions",
     );
     expect((await exportDbJson(targetUrl)).tables).toEqual(source.tables);
-    expect(
-      (await importDbJson(targetUrl, { ...source, version: 19, tables })).local_recovery_executions,
-    ).toBe(0);
+    await expect(importDbJson(targetUrl, { ...source, version: 19, tables })).rejects.toThrow(
+      "Formats 10–25 were unreleased",
+    );
     expect(source.tables.local_recovery_executions).toHaveLength(2);
   });
 
@@ -711,9 +710,9 @@ describe("db JSON export/import", () => {
       "missing table local_recovery_actions",
     );
     expect((await exportDbJson(targetUrl)).tables).toEqual(source.tables);
-    expect(
-      (await importDbJson(targetUrl, { ...source, version: 20, tables })).local_recovery_actions,
-    ).toBe(0);
+    await expect(importDbJson(targetUrl, { ...source, version: 20, tables })).rejects.toThrow(
+      "Formats 10–25 were unreleased",
+    );
     expect(source.tables.local_recovery_actions).toHaveLength(2);
   });
 
@@ -836,10 +835,9 @@ describe("db JSON export/import", () => {
       "missing table local_recovery_retained_history",
     );
     expect((await exportDbJson(targetUrl)).tables).toEqual(source.tables);
-    expect(
-      (await importDbJson(targetUrl, { ...source, version: 21, tables }))
-        .local_recovery_retained_history,
-    ).toBe(0);
+    await expect(importDbJson(targetUrl, { ...source, version: 21, tables })).rejects.toThrow(
+      "Formats 10–25 were unreleased",
+    );
     expect(source.tables.local_recovery_retained_history).toHaveLength(2);
   });
 
@@ -946,10 +944,9 @@ describe("db JSON export/import", () => {
       "missing table local_recovery_action_archives",
     );
     expect((await exportDbJson(targetUrl)).tables).toEqual(source.tables);
-    expect(
-      (await importDbJson(targetUrl, { ...source, version: 23, tables }))
-        .local_recovery_action_archives,
-    ).toBe(0);
+    await expect(importDbJson(targetUrl, { ...source, version: 23, tables })).rejects.toThrow(
+      "Formats 10–25 were unreleased",
+    );
     expect(source.tables.local_recovery_action_archives).toHaveLength(2);
   });
 
@@ -1082,10 +1079,9 @@ describe("db JSON export/import", () => {
       "missing table local_recovery_run_archives",
     );
     expect((await exportDbJson(targetUrl)).tables).toEqual(source.tables);
-    expect(
-      (await importDbJson(targetUrl, { ...source, version: 24, tables }))
-        .local_recovery_run_archives,
-    ).toBe(0);
+    await expect(importDbJson(targetUrl, { ...source, version: 24, tables })).rejects.toThrow(
+      "Formats 10–25 were unreleased",
+    );
     expect(source.tables.local_recovery_run_archives).toHaveLength(2);
   });
 
@@ -1218,10 +1214,9 @@ describe("db JSON export/import", () => {
       "missing table local_recovery_retained_assets",
     );
     expect((await exportDbJson(targetUrl)).tables).toEqual(source.tables);
-    expect(
-      (await importDbJson(targetUrl, { ...source, version: 22, tables }))
-        .local_recovery_retained_assets,
-    ).toBe(0);
+    await expect(importDbJson(targetUrl, { ...source, version: 22, tables })).rejects.toThrow(
+      "Formats 10–25 were unreleased",
+    );
     expect(source.tables.local_recovery_retained_assets).toHaveLength(2);
   });
   it("round-trips trusted run-manifest expectations and refuses malformed source bindings before replacing rows", async () => {
@@ -1363,9 +1358,9 @@ describe("db JSON export/import", () => {
       "missing table local_recovery_run_assets",
     );
     expect((await exportDbJson(targetUrl)).tables).toEqual(source.tables);
-    expect(
-      (await importDbJson(targetUrl, { ...source, version: 25, tables })).local_recovery_run_assets,
-    ).toBe(0);
+    await expect(importDbJson(targetUrl, { ...source, version: 25, tables })).rejects.toThrow(
+      "Formats 10–25 were unreleased",
+    );
     expect(source.tables.local_recovery_run_assets).toHaveLength(2);
   });
 
@@ -1403,9 +1398,9 @@ describe("db JSON export/import", () => {
     );
     expect((await exportDbJson(targetUrl)).tables.local_image_upload).toHaveLength(4);
     const { local_image_upload: _uploads, ...tables } = source.tables;
-    expect(
-      (await importDbJson(targetUrl, { ...source, version: 14, tables })).local_image_upload,
-    ).toBe(0);
+    await expect(importDbJson(targetUrl, { ...source, version: 14, tables })).rejects.toThrow(
+      "Formats 10–25 were unreleased",
+    );
   });
 
   it("round-trips local file operations whose shared identities are absent", async () => {
@@ -1437,22 +1432,9 @@ describe("db JSON export/import", () => {
     await importDbJson(targetUrl, source, { allowAbsolutePaths: true });
   });
 
-  it("imports version 10 with an empty local operation journal", async () => {
-    const sourceUrl = await migratedDbUrl("operations-v10-source.db");
-    const targetUrl = await migratedDbUrl("operations-v10-target.db");
-    await seedDb(sourceUrl);
-    const source = await exportDbJson(sourceUrl);
-    const { local_file_operation: _operations, ...tables } = source.tables;
-    const legacy = { ...source, version: 10, tables };
-    const original = JSON.stringify(legacy);
-    expect((await importDbJson(targetUrl, legacy)).local_file_operation).toBe(0);
-    expect((await exportDbJson(targetUrl)).tables).toEqual(source.tables);
-    expect(JSON.stringify(legacy)).toBe(original);
-  });
-
-  it("imports version 11 claim records unchanged without running them", async () => {
-    const sourceUrl = await migratedDbUrl("v11-source.db");
-    const targetUrl = await migratedDbUrl("v11-target.db");
+  it("round-trips claim records unchanged without running them", async () => {
+    const sourceUrl = await migratedDbUrl("claim-source.db");
+    const targetUrl = await migratedDbUrl("claim-target.db");
     const client = createClient({ url: sourceUrl });
     try {
       await client.execute(
@@ -1462,11 +1444,11 @@ describe("db JSON export/import", () => {
       client.close();
     }
     const source = await exportDbJson(sourceUrl);
-    const legacy = { ...source, version: 11 };
-    const original = JSON.stringify(legacy);
-    expect((await importDbJson(targetUrl, legacy)).local_file_operation).toBe(1);
+    const input = structuredClone(source);
+    const original = JSON.stringify(input);
+    expect((await importDbJson(targetUrl, input)).local_file_operation).toBe(1);
     expect((await exportDbJson(targetUrl)).tables).toEqual(source.tables);
-    expect(JSON.stringify(legacy)).toBe(original);
+    expect(JSON.stringify(input)).toBe(original);
   });
 
   it("round-trips orphan directory intents and validates their destination before import", async () => {
@@ -1501,9 +1483,9 @@ describe("db JSON export/import", () => {
     );
   });
 
-  it("imports version 12 file journals without executing their callbacks", async () => {
-    const sourceUrl = await migratedDbUrl("file-v12-source.db");
-    const targetUrl = await migratedDbUrl("file-v12-target.db");
+  it("round-trips file journals without executing their callbacks", async () => {
+    const sourceUrl = await migratedDbUrl("file-journal-source.db");
+    const targetUrl = await migratedDbUrl("file-journal-target.db");
     const client = createClient({ url: sourceUrl });
     try {
       await client.execute(
@@ -1513,40 +1495,35 @@ describe("db JSON export/import", () => {
       client.close();
     }
     const source = await exportDbJson(sourceUrl);
-    const legacy = { ...source, version: 12 };
-    const original = JSON.stringify(legacy);
-    expect((await importDbJson(targetUrl, legacy)).local_file_operation).toBe(1);
+    const input = structuredClone(source);
+    const original = JSON.stringify(input);
+    expect((await importDbJson(targetUrl, input)).local_file_operation).toBe(1);
     expect((await exportDbJson(targetUrl)).tables).toEqual(source.tables);
-    expect(JSON.stringify(legacy)).toBe(original);
+    expect(JSON.stringify(input)).toBe(original);
   });
 
-  it("imports version 13 journals with empty abandonment fields without mutating the dump", async () => {
-    const sourceUrl = await migratedDbUrl("v13-source.db");
-    const targetUrl = await migratedDbUrl("v13-target.db");
-    const client = createClient({ url: sourceUrl });
-    try {
-      await client.execute(
-        "INSERT INTO local_file_operation(id,kind,version,taskspace_id,namespace_id,path,path_kind,state,intent,created_at) VALUES('pending','taskspace.directory',1,'missing','missing','local/path','workspace_relative','pending','{}',1)",
-      );
-    } finally {
-      client.close();
-    }
-    const source = await exportDbJson(sourceUrl);
-    const legacy = {
-      ...source,
-      version: 13,
-      tables: {
-        ...source.tables,
-        local_file_operation: source.tables.local_file_operation.map(
-          ({ abandoned_at: _at, abandon_reason: _reason, ...row }) => row,
-        ),
-      },
-    };
-    const original = JSON.stringify(legacy);
-    expect((await importDbJson(targetUrl, legacy)).local_file_operation).toBe(1);
-    expect((await exportDbJson(targetUrl)).tables).toEqual(source.tables);
-    expect(JSON.stringify(legacy)).toBe(original);
-  });
+  it.each(["abandoned_at", "abandon_reason"])(
+    "requires current journal column %s before changing destination rows",
+    async (column) => {
+      const sourceUrl = await migratedDbUrl("journal-source.db");
+      const targetUrl = await migratedDbUrl("journal-target.db");
+      const client = createClient({ url: sourceUrl });
+      try {
+        await client.execute(
+          "INSERT INTO local_file_operation(id,kind,version,taskspace_id,namespace_id,path,path_kind,state,intent,created_at) VALUES('pending','taskspace.directory',1,'missing','missing','local/path','workspace_relative','pending','{}',1)",
+        );
+      } finally {
+        client.close();
+      }
+      const source = await exportDbJson(sourceUrl);
+      delete source.tables.local_file_operation[0][column];
+      const original = structuredClone(source),
+        before = await exportDbJson(targetUrl);
+      await expect(importDbJson(targetUrl, source)).rejects.toThrow("missing column " + column);
+      expect((await exportDbJson(targetUrl)).tables).toEqual(before.tables);
+      expect(source).toEqual(original);
+    },
+  );
 
   it("round-trips abandonment evidence and rejects unsafe intermediate layout paths before import", async () => {
     const sourceUrl = await migratedDbUrl("abandoned-source.db");

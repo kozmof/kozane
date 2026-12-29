@@ -12,35 +12,22 @@ export const EXPORT_VERSION = 26;
  *
  * Version 8 adds `scope_area`. `parseDump` treats that table as empty in older supported
  * dumps and requires it in versions that include it. {@link TABLE_ORDER} records each table's
- * first version.
+ * first supported version.
  *
  * Version 9 adds `inventory` and the `card.inventory_id` and `card.inventory_slot` columns.
  * Older dumps read as having no inventories and no stored cards. {@link COLUMNS_SINCE} records
  * each added column's first version.
  *
- * Version 10 moves inline taskspace paths and observations into `taskspace_local`.
- * Local rows may outlive shared taskspaces. Imports of older dumps split those fields.
- * Version 11 adds retained local filesystem operation records.
- * Version 12 includes taskspace file mutation intents in the same local journal.
- * Version 13 adds managed taskspace directory move and removal intents.
- * Version 14 adds explicit abandonment metadata and planned CLI layout paths.
- * Version 15 includes local image upload pins and their installation evidence.
- * Version 16 includes retained asset manifest owners and explicit release decisions.
- * Version 17 includes the local trusted checkpoint descriptor catalog.
- * Version 18 includes shared-history descriptors and their original local checkpoint bindings.
- * Version 19 includes trusted recovery asset descriptors bound to both original checkpoints.
- * Version 20 includes trusted selected-execution descriptors and their original local bindings.
- * Version 21 includes trusted original-action descriptors and their original local bindings.
- * Version 22 includes trusted retained-history descriptors and their original local bindings.
- * Version 23 includes retained-manifest descriptors with all original source bindings.
- * Version 24 includes broader original-action archive descriptors and original local bindings.
- * Version 25 includes broader retained-run archive descriptors and original local bindings.
- * Version 26 includes broader run-manifest descriptors with all original source bindings.
+ * Version 26 carries separate taskspace attachments and the complete local journal,
+ * image protection and recovery descriptor tables. Imports of versions 7–9 split inline
+ * taskspace paths and observations into local rows and default absent local tables to empty.
+ * Unreleased versions 10–25 are not supported.
  *
  * Dumps before version 7 are rejected. Migrate an old workspace database in place before
  * exporting it. Migration 0014 renames the tables without discarding rows.
  */
 export const OLDEST_SUPPORTED_IMPORT_VERSION = 7;
+export const SUPPORTED_IMPORT_VERSIONS = [7, 8, 9, EXPORT_VERSION] as const;
 
 /**
  * Tables in foreign-key insertion order. Restore deletes them in reverse order.
@@ -59,59 +46,59 @@ const TABLE_ORDER = [
   // Before `card`, whose `inventory_id` points at it.
   { name: "inventory", orderBy: ["id"], since: 9 },
   { name: "taskspace", orderBy: ["id"] },
-  { name: "taskspace_local", orderBy: ["taskspace_id"], since: 10 },
-  { name: "local_file_operation", orderBy: ["id"], since: 11 },
-  { name: "local_image_upload", orderBy: ["filename"], since: 15 },
-  { name: "local_asset_manifest", orderBy: ["owner_kind", "owner_id"], since: 16 },
+  { name: "taskspace_local", orderBy: ["taskspace_id"], since: EXPORT_VERSION },
+  { name: "local_file_operation", orderBy: ["id"], since: EXPORT_VERSION },
+  { name: "local_image_upload", orderBy: ["filename"], since: EXPORT_VERSION },
+  { name: "local_asset_manifest", orderBy: ["owner_kind", "owner_id"], since: EXPORT_VERSION },
   {
     name: "local_recovery_checkpoint",
     orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
-    since: 17,
+    since: EXPORT_VERSION,
   },
   {
     name: "local_recovery_shared_history",
     orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
-    since: 18,
+    since: EXPORT_VERSION,
   },
   {
     name: "local_recovery_assets",
     orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
-    since: 19,
+    since: EXPORT_VERSION,
   },
   {
     name: "local_recovery_executions",
     orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
-    since: 20,
+    since: EXPORT_VERSION,
   },
   {
     name: "local_recovery_actions",
     orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
-    since: 21,
+    since: EXPORT_VERSION,
   },
   {
     name: "local_recovery_retained_history",
     orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
-    since: 22,
+    since: EXPORT_VERSION,
   },
   {
     name: "local_recovery_retained_assets",
     orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
-    since: 23,
+    since: EXPORT_VERSION,
   },
   {
     name: "local_recovery_action_archives",
     orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
-    since: 24,
+    since: EXPORT_VERSION,
   },
   {
     name: "local_recovery_run_archives",
     orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
-    since: 25,
+    since: EXPORT_VERSION,
   },
   {
     name: "local_recovery_run_assets",
     orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
-    since: 26,
+    since: EXPORT_VERSION,
   },
   { name: "card", orderBy: ["id"] },
   { name: "glue", orderBy: ["id"] },
@@ -126,7 +113,6 @@ const TABLE_ORDER = [
  */
 export const COLUMNS_SINCE: Partial<Record<string, Record<string, number>>> = {
   card: { inventory_id: 9, inventory_slot: 9 },
-  local_file_operation: { abandoned_at: 14, abandon_reason: 14 },
 };
 
 /** Every table in the Drizzle schema, by its SQL name, with the columns it declares. */

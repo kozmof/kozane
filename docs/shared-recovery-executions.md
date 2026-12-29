@@ -150,8 +150,8 @@ allowed. Received catalog rows never establish their own trusted expectation.
 Local snapshots include this eighth local table with exact tagged values.
 Isolated local validation checks nested execution descriptors and their original
 local bindings before allocating a database. Shared capture and replacement
-exclude the catalog. JSON version 26 includes its records. Versions 7 through 19
-import with an empty execution catalog when omitted. Import preserves coherent
+exclude the catalog. JSON version 26 includes its records. Formats 7–9 import
+with an empty execution catalog when omitted. Format 26 requires the catalog table. Import preserves coherent
 historical and orphaned metadata without installing execution records or images.
 
 Registration stores expectations rather than payload bytes. It does not save

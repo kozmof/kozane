@@ -145,7 +145,7 @@ it("plans incoming image requirements from the exact shared input without local 
   expect(prepared.requiredImages).toEqual([name(1), name(2)]);
 });
 
-it.each([7, 9])(
+it.each([7, 8, 9])(
   "adapts version %s inline paths without including them in shared input",
   (version) => {
     const source = { ...dump(), version };

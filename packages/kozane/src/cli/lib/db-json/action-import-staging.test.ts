@@ -167,7 +167,7 @@ it("keeps the same shared reservation when only transported local data changes",
   expect(next.changed).toBe(false);
 });
 
-it.each([7, 9])(
+it.each([7, 8, 9])(
   "stages legacy version %s shared rows while excluding inline taskspace paths",
   async (version) => {
     const source = { ...dump(), version };
