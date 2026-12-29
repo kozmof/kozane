@@ -3,11 +3,17 @@
 Complete CL-01 through CL-09 before opening the stamping and restoration PR
 (PR-02 in the [completion checklist](action-stamping-tasks.md)). The
 [merge plan](action-stamping-merge-plan.en.md) defines the scope and rationale.
-CL-01 through CL-06 implementation and focused checks are complete. CL-07
-implementation and available local checks are complete, with Chromium verification
-pending. CL-08's local retention policy is complete. CL-07 and CL-09 remain open.
-Earlier phase 1–5 evidence
-does not establish completion of the remaining cleanup.
+CL-01 through CL-09 are complete. On 2026-12-29, the user confirmed that all CI
+tests passed after [`e8d15cb5`](https://github.com/kozmof/kozane/commit/e8d15cb5).
+This closes the previously pending Chromium and full-matrix acceptance checks.
+No run URL or elapsed time was supplied. This is user-confirmed evidence,
+not an independently retrieved GitHub report. The 15-minute CI target remains
+separate and open.
+
+The [final PR brief](action-stamping-pr.md) records the tested checkpoint, final
+scope, compatibility changes, review map and retention limits. Continue with
+PR-02 and PR-03. Earlier pending statements below describe their historical
+checkpoints and are superseded by this final acceptance record.
 
 Follow the order below. Keep task IDs stable and add evidence links when closing
 a task. Preserve supported database upgrades, exact restoration and filesystem
@@ -19,10 +25,9 @@ readers for formats 10–25 while retaining formats 7–9 and the current format
 Keep the corpus append-only and leave its retention checker unchanged.
 
 After `6aaf17f5`, the user confirmed that all CI checks passed in 35m 48s. This
-validates the current CL-01 and CL-02 checkpoint and the CI follow-up changes.
-Run focused local checks as each remaining task changes behavior, then rerun full
-CI after cleanup implementation and local verification are complete. Keep CL-09
-open until that final CI evidence is recorded.
+validated CL-01 and CL-02 and the CI follow-up changes at that earlier checkpoint.
+The final `e8d15cb5` pass covers the remaining cleanup. Keep the earlier timings
+as historical observations without assigning them to the latest run.
 
 ## Remove compatibility and duplicate paths
 
@@ -1843,7 +1848,7 @@ open until that final CI evidence is recorded.
   under the CI worker pool with V8 coverage. Production schema validation,
   migrations, generated manifests and retained cohorts are unchanged.
 
-- [ ] CL-07 Remove readers for unreleased JSON formats 10–25. Keep
+- [x] CL-07 Remove readers for unreleased JSON formats 10–25. Keep
       `EXPORT_VERSION = 26` and accept formats 7–9 and 26. Simplify version gating in
       `TABLE_ORDER` and `COLUMNS_SINCE` while preserving the pre-10 taskspace path and
       observation conversion. Verify legacy imports and current-format round trips,
@@ -1877,8 +1882,9 @@ open until that final CI evidence is recorded.
   outcomes. No cohort, manifest, producer archive, fixture, migration or retention
   checker changed. The restoration harness built successfully. Its Chromium
   run stopped before tests because the local server could not bind
-  `127.0.0.1:4181` with `EACCES`. Keep CL-07 open for that required runtime check
-  and record the final full CI result under CL-09.
+  `127.0.0.1:4181` with `EACCES`. The user-confirmed full CI pass after
+  `e8d15cb5` supplies the previously missing Chromium acceptance and closes
+  CL-07. The local browser attempt remains recorded as blocked.
 
 ## Set operational limits and verify completion
 
@@ -1910,7 +1916,7 @@ open until that final CI evidence is recorded.
   on Node 26.13.1 against `d095a942`. This is a documentation and policy decision.
   It adds no purge code and changes no migrations or retained corpus data.
 
-- [ ] CL-09 Verify the final cleanup and update its evidence. Rerun full CI,
+- [x] CL-09 Verify the final cleanup and update its evidence. Rerun full CI,
       including native, both Node versions, Node WASM, browser capture and end-to-end,
       package checks and coverage. Repeat P4-08 checks for the corpus, populated
       upgrades, restoration constraints, corrupt images and interrupted activation.
@@ -1925,19 +1931,37 @@ open until that final CI evidence is recorded.
       around the final cleanup scope and remove claims about fixtures or adapters
       deleted by this work. Link final validation to the tested revision.
 
+  Final acceptance is the user-confirmed all-CI pass after `e8d15cb5`, reported
+  on 2026-12-29. The configured workflow includes both Node entries (`24` and
+  `node`), package and production checks, native source tests and merged coverage,
+  Node WASM, browser capture and application, client and restoration end-to-end
+  checks. This closes the earlier full-matrix and Chromium gaps. No run URL,
+  exact CI Node versions, per-suite totals or elapsed time were supplied, so
+  none are inferred here. The result was not independently fetched from GitHub.
+
+  The final [PR brief](action-stamping-pr.md) is rewritten around managed
+  capture, exact recovery, persistent recording, the consolidated contract,
+  supported schemas and JSON formats, and the selected local retention policy.
+  Its review map points to the current implementations and tests. Prototype
+  helpers are described as removed, and the fixed adapter gate remains current.
+  All 35 corpus cohorts and the append-only retention checker remain unchanged.
+  This closes CL-09. PR publication, review and merge remain under PR-02 and
+  PR-03, while CI timing remains under CI-09.
+
   Local final-verification preparation against `d095a942` passed all 23 current
   contract inventory, production routing and filesystem audit checks. Contract
   consolidation reduced its inventory suite from 25 cases to four. Production
   and filesystem routing still cover 19 cases. The earlier 44-case total is a
-  historical count. Both Node matrix entries, Chromium runtime and the complete
-  final CI rerun remain required before closing CL-09.
+  historical count. At that local checkpoint, both Node matrix entries,
+  Chromium runtime and final CI were still pending. The final acceptance above
+  now closes those gaps.
 
   Another 24 native checks passed for released-schema upgrades and workspace
   startup against `d095a942`. These cover copies of all twelve supported release
   fixtures, populated main schema 19, schema 48, stable enrollment, protected
   baseline images, interrupted startup, custom paths and memory isolation.
-  All local checks used Node 26.13.1. They do not replace the final matrix or
-  Chromium run.
+  All local checks used Node 26.13.1. They remain separate from the subsequently
+  user-confirmed full matrix and Chromium result.
 
   The first cleanup CI run found stale package recording assertions, unenrolled
   decoder and directory-recovery fixtures, removed directory-move expectations
@@ -1969,10 +1993,12 @@ open until that final CI evidence is recorded.
   original cause remains unclassified. This validates the current checkpoint.
   The user also confirmed all CI passed after `be6988f8` on 2026-12-27, covering
   CL-01 through CL-03. No elapsed time was provided for this checkpoint.
-  CL-09 stays open for verification after CL-04 through CL-08 are complete.
+  Those earlier passes did not close CL-09. The later `e8d15cb5` confirmation
+  above supplies its final acceptance evidence.
 
-Done when CL-01 through CL-09 have acceptance evidence and the PR materials
-describe the final implementation. Then continue with PR-02 and PR-03.
+CL-01 through CL-09 have acceptance evidence, and the PR materials describe the
+final implementation. Continue with PR-02 and PR-03. Sync phases 6–9 remain
+deferred until PR review and merge are complete.
 
 The sync appendix's [required verification cases](action-stamping-merge-plan.en.md#required-sync-verification)
 belong to phases 6–9. Implement them with the sync work after the stamping PR.
@@ -2070,8 +2096,9 @@ retaining all 6,003 effects and the atomicity checks. All 408 focused native cas
 passed with coverage, and all 408 passed on SQLite WASM. The
 [receipt decoding report](receipt-decoding-performance.md) records the raw
 measurements and the workloads that showed little benefit. This is a local
-production-code gain. CI-09, CL-07 and CL-09 remain open. CL-08's local retention
-policy is now complete.
+production-code gain. The subsequent `e8d15cb5` confirmation closes CL-07 and
+CL-09. CI-09 remains open because no runtime was supplied for that passing run.
+CL-08's local retention policy is complete.
 
 - [ ] CI-01 Collect baseline per-suite and per-job durations, queue times and
       memory observations from several CI runs. Identify the measured critical path

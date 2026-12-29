@@ -6,25 +6,33 @@ take stamping and restoration through a PR, then start
 The [implementation history](action-stamping-progress.md) preserves earlier work
 and maps every original open requirement to a task below.
 
-| Stage      | Status                             | Completion gate           |
-| ---------- | ---------------------------------- | ------------------------- |
-| Phases 1–5 | CI pass confirmed by user          | Passed after `d4e3dcff`   |
-| Cleanup    | CL-01 through CL-06 and CL-08 done | Complete before PR-02     |
-| PR         | Brief prepared locally             | Open PR, review and merge |
-| Phases 6–9 | Deferred until after the PR        | Separate sync checklist   |
+| Stage      | Status                       | Completion gate           |
+| ---------- | ---------------------------- | ------------------------- |
+| Phases 1–5 | CI pass confirmed by user    | Passed after `d4e3dcff`   |
+| Cleanup    | CL-01 through CL-09 complete | Passed after `e8d15cb5`   |
+| PR         | Brief prepared locally       | Open PR, review and merge |
+| Phases 6–9 | Deferred until after the PR  | Separate sync checklist   |
 
 The [current cleanup plan](action-stamping-merge-plan.en.md) keeps migrations
 0020–0048 and the compatibility corpus unchanged. CL-06 removes intermediate-epoch
 support code. CL-07 keeps JSON formats 7–9 and 26 and removes readers for 10–25.
+On 2026-12-29, the user confirmed all CI tests passed after
+[`e8d15cb5`](https://github.com/kozmof/kozane/commit/e8d15cb5). This closes
+CL-01 through CL-09, including the Chromium and final-matrix checks that could
+not run locally. No run URL or elapsed time was supplied. The result is recorded
+as user-confirmed rather than independently retrieved from GitHub. The
+[final PR brief](action-stamping-pr.md) is ready for publication or update.
+PR-02 and PR-03 remain open, and sync phases 6–9 remain deferred until merge.
+
 After `6aaf17f5`, the user confirmed that all CI checks passed in 35m 48s. This
-validates the current CL-01 and CL-02 checkpoint, including the CI fixes and
+validated CL-01 and CL-02 at that earlier checkpoint, including the CI fixes and
 performance changes. CL-03 implementation and focused checks are now complete.
 The user confirmed all CI passed after `be6988f8` on 2026-12-27, covering
 CL-01 through CL-03. No elapsed time was provided. CL-07 implementation now
 accepts JSON formats 7–9 and 26 and refuses 10–25 before destination access.
 Native, Node WASM, CLI, packed package and unchanged corpus checks passed.
-CL-07 remains open for Chromium restoration, whose server cannot bind a local
-socket in this workspace. CL-08's [local retention policy](action-data-retention.md)
+The local Chromium server could not bind a socket. The final CI confirmation
+closes that CL-07 gap. CL-08's [local retention policy](action-data-retention.md)
 is complete. Recorded data has no automatic expiry or complete purge command.
 Image cleanup and explicit owner release retain their existing limits. Cross-device
 compaction and coordinated purge remain phase 6 work.
@@ -32,8 +40,8 @@ Persistent production recording is implemented in migration 0049 for CL-04,
 with an appended compatibility cohort. CL-04 removes all three prototype helpers
 and moves their remaining consumers to production protocols. Source, Node WASM,
 native restart and image checks, acknowledged crash cases and packed corpus
-checks passed. Fixed adapter gate paths are unchanged. Keep CL-09 open for final
-verification after the remaining cleanup is implemented.
+checks passed. Fixed adapter gate paths are unchanged. The final CI pass now
+completes CL-09's matrix verification after the cleanup.
 CL-05 consolidates the unreleased contracts into contract 1 with unversioned
 public APIs. Production service and CLI preparation and client operation types
 use the consolidated registry. Exactly five filesystem kinds remain local-only.
@@ -47,7 +55,7 @@ without replacing their ledger or authority. Current recovery, pending transitio
 refusal, native restart and packed-package checks pass. See the
 [CL-06 evidence](action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths).
 The selected [CI time improvements](action-stamping-cleanup-tasks.md#ci-time-proposals)
-CI-02 and CI-03 are implemented. The 15-minute target remains unmet, and the other
+CI-02 and CI-03 are implemented. The 15-minute target remains unverified, and the other
 proposals remain unselected.
 
 CL-02 implementation and focused checks are complete. Managed service and CLI
@@ -145,8 +153,8 @@ helpers, readers and types remain. The stacking read helper and local attachment
 transaction helper remain public. Source, WASM, native capture, interruption,
 packed API and unchanged corpus checks passed. CL-03 implementation and focused
 verification are complete. CL-04 through CL-06 and CL-08 are also complete.
-CL-07 implementation is complete with Chromium restoration verification pending.
-Full CI remains under CL-09.
+CL-07 and CL-09 are complete with the final user-confirmed full CI result at
+`e8d15cb5`.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.
 CLI card layer and partition assignment now require a host and accept no recording
@@ -393,16 +401,19 @@ crashes and cleanup, and version one can ship with mandatory guards.
       write inventory, restoration and migration boundaries, and filesystem coverage
       together. Resolve remaining opt-in or prototype gaps in the shipping path.
       The [checkpoint review map](action-stamping-pr.md#review-map) joins the
-      production entry points and acceptance evidence. All 44 contract, production
-      routing and filesystem audit checks passed locally. Active guides now
+      production entry points and acceptance evidence. The original 44 contract,
+      production routing and filesystem checks passed locally. After contract
+      consolidation, all 23 current audit checks passed at `d095a942`. Active guides now
       distinguish mandatory managed capture from explicit portable embeddings.
-- [ ] PR-02 Prepare the stamping and restoration PR with its scope, behavior,
-      validation and remaining sync work. Run required checks and require passing
-      browser runtime verification in CI.
-      The [local PR title and description](action-stamping-pr.md) are ready, and
-      the user confirmed CI for the earlier phase 1–5 checkpoint. Complete CL-07
-      through CL-09, update the PR materials for the final scope and record the
-      user's final cleanup CI results before opening the PR.
+- [ ] PR-02 Publish or update the stamping and restoration PR with its scope,
+      behavior, compatibility changes, validation and remaining sync work. Require
+      passing browser runtime verification in CI.
+      The [final title and description](action-stamping-pr.md) and all cleanup
+      acceptance evidence are ready. The user confirmed all CI tests passed after
+      `e8d15cb5`, including the previously missing browser and matrix checks.
+      GitHub access is unavailable here, so PR publication or update and its
+      current remote state remain unverified. No PR was created or updated in
+      this documentation follow-up.
 - [ ] PR-03 Address review and CI failures and complete the repository's PR
       process before starting phases 6–9.
 

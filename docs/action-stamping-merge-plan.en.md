@@ -1,6 +1,6 @@
 # action-stamping-and-sync: pre-merge cleanup plan
 
-Target branch: `action-stamping-and-sync`. The latest CI checkpoint is `be6988f8`. The user confirmed all checks passed on 2026-12-27. No elapsed time was supplied for this run.
+Target branch: `action-stamping-and-sync`. The latest user-confirmed CI checkpoint is [`e8d15cb5`](https://github.com/kozmof/kozane/commit/e8d15cb5). The user confirmed all CI tests passed on 2026-12-29. No run URL or elapsed time was supplied, and the result was not independently retrieved from GitHub. CL-01 through CL-09 are complete. PR publication or update, review and merge remain outstanding.
 
 Track cleanup progress in the [pre-PR cleanup checklist](action-stamping-cleanup-tasks.md).
 
@@ -55,6 +55,7 @@ Change log:
 - 2026-12-27 Completed CL-06 implementation and focused verification. Action schema support starts at 49. Main schema 19 and all 12 copied release-candidate databases upgrade without losing stored rows. Removed intermediate enrollment and recovery epochs refuse without changing their history or authority. Current restoration, interruption, native restart, package and unchanged corpus checks passed. CL-07 through CL-09 remain open
 - 2026-12-29 Implemented CL-07 JSON cleanup. Accept formats 7–9 and 26, refuse 10–25 before destination access and remove intermediate table and column gates. Native, Node WASM, CLI, packed packages and unchanged corpus checks passed. Chromium restoration remains blocked by local socket permissions, so CL-07 remains open for that check
 - 2026-12-29 Completed CL-08's minimal local retention policy. Keep recorded action data without automatic expiry and expose no complete text/history purge or compaction. Document retained copies, image owner release, cleanup and erasure limits in the PR brief and retention guide. All 113 focused deletion and retention checks passed. Coordinated cross-device purge remains in phase 6
+- 2026-12-29 Recorded the user-confirmed full CI pass after `e8d15cb5`. Closed CL-07's Chromium acceptance and CL-09's final matrix verification. Rewrote the PR brief around the final implementation, compatibility changes, review map and retention limits. PR publication or update remains unverified because GitHub access is unavailable. Sync phases 6–9 remain deferred until review and merge
 
 ## 1. Assumptions
 
@@ -86,10 +87,9 @@ The flow is "complete phases 1–5 → PR → sync". A task closes when its prod
 
 Total: 27 done, 2 open (PR-02, PR-03).
 
-Cleanup status: CL-01 through CL-06 implementation and focused checks are
-complete. CL-07 implementation and available local checks are complete, with
-Chromium runtime verification pending. CL-08's local retention policy is complete.
-CL-07 and CL-09 remain open. The legacy JSON helper, public
+Cleanup status: CL-01 through CL-09 are complete at the user-confirmed
+`e8d15cb5` checkpoint. CI acceptance closes the previously pending Chromium
+and full-matrix checks. The legacy JSON helper, public
 `composeWrite` alias, unused image deletion wrapper and standalone repair
 runners are removed. Shared service and record transaction writers are internal.
 Read-only stacking and local attachment transaction helpers remain public.
@@ -100,10 +100,9 @@ removed APIs and captured composition or caller-owned recording replacements.
 CL-03 verification covers source and Node WASM algorithms, action recording and
 replay, complete native enrolled-service and CLI suites, repair/import/image
 interruption boundaries, packed public APIs and the unchanged compatibility
-corpus. This is focused local evidence. The latest user-confirmed full CI pass
-is `be6988f8`, confirmed by the user on 2026-12-27 without an elapsed time.
-Rerun full CI after the remaining cleanup and
-record that result under CL-09.
+corpus. The latest user-confirmed full CI pass is `e8d15cb5`, confirmed on
+2026-12-29 without a run URL or elapsed time. CL-09 records that final result
+separately from the earlier focused local checks.
 
 - Guards became mandatory in P5-05.
 - Completed 12/12–12/13:
@@ -380,16 +379,18 @@ Use the [cleanup checklist](action-stamping-cleanup-tasks.md) to record completi
 
 ### 9.3 Verification
 
-The user confirmed all CI checks passed after `6aaf17f5` in 35m 48s. This covers
-the current CL-01 and CL-02 checkpoint. Rerun full CI after the remaining cleanup
-implementation and focused local checks are complete. Record that final evidence
-under CL-09 before closing the task.
+The user confirmed all CI tests passed after `e8d15cb5` on 2026-12-29. This
+closes CL-09 and includes the Chromium checks blocked by local socket permissions.
+No run URL or elapsed time was supplied. The earlier `6aaf17f5` pass took 35m 48s
+and covered CL-01 and CL-02. It is a separate historical timing observation.
+The following acceptance inventory is complete through the final user-confirmed
+CI result and the focused evidence recorded in the cleanup checklist.
 
 - Rerun the full CI (native, both Node versions, Node WASM, browser capture and end-to-end, packages, coverage).
 - Redo the P4-08 checks: compatibility corpus, populated database upgrades, restoration constraints, corrupt images and interrupted activation.
 - Confirm with the existing upgrade checks (not the corpus) that main's schema 19 databases and supported 0.1.0 rc databases upgrade to the current schema (currently 49), and that enrollment, restoration and epoch transitions work at schema 49 after removing intermediate-schema code.
 - Confirm that JSON imports of versions 7–9 and 26 succeed and 10–25 are refused.
-- Rerun the 44 contract, production routing and filesystem audit checks.
+- Rerun the current 23 contract, production routing and filesystem audit checks. The earlier 44-case count included contract variants removed during consolidation.
 - Run corpus retention and package verification with the unchanged corpus (current-ID view outcomes, refusal of earlier-ID recovery copies, Chromium restoration).
 - Update the evidence in `docs/action-stamping-tasks.md`, the validation record and review map in `docs/action-stamping-pr.md`, and migration numbers and version names in the docs.
 
