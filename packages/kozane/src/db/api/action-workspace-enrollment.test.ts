@@ -1,3 +1,4 @@
+import { withActionService } from "../../../../core/src/actions/service-frame.js";
 import { createNamespaceInTx } from "../../../../core/src/api/internal/namespace.js";
 import { deleteScopeFromNamespaceInTx } from "../../../../core/src/api/internal/scope.js";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
@@ -1986,4 +1987,25 @@ it("runs requested populated inventory repair once without stamping it or normal
   const after = await state(f.db);
   expect((await repairActionWorkspaceInitialization(f.db, staged.request)).changed).toBe(false);
   expect(await state(f.db)).toEqual(after);
+});
+
+it("bounds admission queries and rechecks authority after enrollment on the same database", async () => {
+  const f = await fixture();
+  await withTx(f.db, async (tx) => {
+    const values = vi.spyOn(tx, "values").mockClear();
+    const work = vi.fn(async () => "allowed");
+    expect(await withActionService(tx, work)).toBe("allowed");
+    expect(values).toHaveBeenCalledTimes(4);
+    expect(work).toHaveBeenCalledTimes(1);
+  });
+  await enrollEmptyActionWorkspace(f.db, identity);
+  await withTx(f.db, async (tx) => {
+    const values = vi.spyOn(tx, "values").mockClear();
+    const work = vi.fn(async () => "must not run");
+    await expect(withActionService(tx, work)).rejects.toMatchObject({
+      code: "action-scope-required",
+    });
+    expect(values).toHaveBeenCalledTimes(3);
+    expect(work).not.toHaveBeenCalled();
+  });
 });

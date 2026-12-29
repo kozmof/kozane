@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { TAG_CACHE_BYTES_MAX } from "../constants.js";
 import {
+  readTagCacheAsync,
+  writeTagCacheAsync,
   databaseSignature,
   readTagCache,
   tagCachePath,
@@ -321,5 +323,46 @@ describe("databaseSignature", () => {
 
   it("has nothing to sign for a database that is not there", () => {
     expect(databaseSignature(join(root, "nope.db"))).toBeNull();
+  });
+});
+
+describe("asynchronous cache I/O", () => {
+  it("reads both writer formats and publishes complete replacements before resolving", async () => {
+    const first = cache({ db: "first" });
+    writeTagCache(root, first);
+    expect(await readTagCacheAsync(root)).toEqual(first);
+    const second = cache({ db: "second" });
+    await writeTagCacheAsync(root, second);
+    expect(readTagCache(root)).toEqual(second);
+  });
+
+  it.each([
+    ["truncated JSON", '{"version":'],
+    ["unsupported version", JSON.stringify(cache({ version: 999 }))],
+    [
+      "invalid nested data",
+      JSON.stringify(cache({ files: { dir: { file: { hits: [] } } } } as never)),
+    ],
+  ])("treats %s as a cache miss", async (_name, contents) => {
+    writeFileSync(tagCachePath(root), contents);
+    expect(await readTagCacheAsync(root)).toBeNull();
+  });
+
+  it("treats absent and oversized files as cache misses", async () => {
+    expect(await readTagCacheAsync(root)).toBeNull();
+    writeFileSync(tagCachePath(root), " ".repeat(TAG_CACHE_BYTES_MAX + 1));
+    expect(await readTagCacheAsync(root)).toBeNull();
+  });
+
+  it("preserves existing contents when an oversized UTF-8 write is refused", async () => {
+    const original = cache();
+    await writeTagCacheAsync(root, original);
+    await writeTagCacheAsync(root, cache({ db: "あ".repeat(TAG_CACHE_BYTES_MAX / 2) }));
+    expect(await readTagCacheAsync(root)).toEqual(original);
+  });
+
+  it("does not fail a gather when persistence fails", async () => {
+    rmSync(join(root, ".kozane"), { recursive: true });
+    await expect(writeTagCacheAsync(root, cache())).resolves.toBeUndefined();
   });
 });

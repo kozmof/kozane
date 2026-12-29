@@ -30,6 +30,10 @@ In-memory databases bypass persistent database caching.
 Missing, malformed, truncated, and unknown-version caches are ignored. Each cache
 has a 16 MiB read and write limit. Oversized results are gathered without persistence.
 
+Live tag gathers read and replace the cache with asynchronous file I/O. They await
+replacement and cleanup before returning. JSON parsing, validation and serialization
+still run on the server thread.
+
 Writes use a temporary file and atomic rename. A cache write failure leaves
 the database and taskspace files unchanged. Requests continue without the cache.
 

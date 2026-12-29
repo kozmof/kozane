@@ -8,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { lstat, open, rename, rm, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 /**
@@ -80,5 +81,48 @@ export function writeFileAtomic(
   } finally {
     if (fd !== undefined) closeSync(fd);
     rmSync(temporary, { force: true });
+  }
+}
+
+/** Apply the same replacement and durability rules without synchronous filesystem I/O. */
+export async function writeFileAtomicAsync(
+  target: string,
+  contents: string,
+  { mode }: WriteFileAtomicOptions = {},
+): Promise<void> {
+  let finalMode = mode;
+  if (finalMode === undefined) {
+    try {
+      const stat = await lstat(target);
+      if (stat.isFile()) finalMode = stat.mode & 0o7777;
+    } catch {
+      // Missing or unreadable targets use the process umask, as in the synchronous writer.
+    }
+  }
+  const temporary = join(
+    dirname(target),
+    `.${basename(target)}.tmp-${process.pid}-${Date.now()}-${temporaryCounter++}`,
+  );
+  let file: FileHandle | undefined;
+  try {
+    file = await open(temporary, "wx", finalMode);
+    await file.writeFile(contents);
+    if (finalMode !== undefined) await file.chmod(finalMode);
+    await file.sync();
+    await file.close();
+    file = undefined;
+    await rename(temporary, target);
+    const directory = await open(dirname(target), "r");
+    try {
+      await directory.sync();
+    } finally {
+      await directory.close();
+    }
+  } finally {
+    try {
+      await file?.close();
+    } finally {
+      await rm(temporary, { force: true });
+    }
   }
 }

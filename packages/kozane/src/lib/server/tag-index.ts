@@ -5,7 +5,7 @@ import { getAllTaskspaces, getTaskspacesInNamespace } from "../../db/api/taskspa
 import { getWorkspaceRoot } from "../../db/internal/config.js";
 import { resolveTaskspacePath } from "./taskspace-path.js";
 import { createScanPool, scanTaskspaceTagsAsync, type ScanLimits } from "./taskspace-tags.js";
-import { databaseSignature, openTagCache } from "./tag-cache.js";
+import { databaseSignature, openTagCacheAsync } from "./tag-cache.js";
 
 /**
  * Yield to the event loop between taskspaces. Use `setImmediate` so pending I/O can
@@ -105,7 +105,7 @@ async function gatherTagIndex({
   // Without a root, skip both.
   const store =
     cache && root && !scopedFilesOnly
-      ? openTagCache({ root, dbUrl: cache.dbUrl, ...(namespaceId && { namespaceId }) })
+      ? await openTagCacheAsync({ root, dbUrl: cache.dbUrl, ...(namespaceId && { namespaceId }) })
       : null;
 
   const stored = store?.cards();
@@ -121,7 +121,7 @@ async function gatherTagIndex({
   // No workspace root means no directory to resolve a taskspace against. The cards are still
   // a complete answer about cards, so the index is served rather than refused.
   if (!includeFiles || !root) {
-    store?.save({ cards, changed });
+    await store?.save({ cards, changed });
     return {
       hits,
       cardData,
@@ -171,7 +171,7 @@ async function gatherTagIndex({
     if (scan.missing) missing.push(taskspace.id);
   }
 
-  store?.save({ cards, scanned, changed });
+  await store?.save({ cards, scanned, changed });
   return {
     hits,
     cardData,

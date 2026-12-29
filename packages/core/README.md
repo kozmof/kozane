@@ -36,6 +36,34 @@ Connect your application to core with the following steps.
 If core will also apply migrations, provide the optional migration hook described below.
 Use pure helpers directly when a feature only needs a local calculation or preview.
 
+### Choose a read or write boundary
+
+| Task                                  | Entry point                                  | Guarantees and host responsibilities                                                                                                |
+| ------------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Read domain data                      | Resource services                            | Use the registered database and validated service context. Use snapshot helpers for related reads that must agree.                  |
+| Change shared data                    | Registered actions with trusted capture      | Validate inputs, bind allocations and publish history in the owning transaction. Establish enrollment or recovery activation first. |
+| Complete local image work             | Host callbacks inside the action transaction | Verify and retain image bytes through host-owned workflows. Propagate callback failures.                                            |
+| Resolve records or integrate a driver | Low-level records from the database entry    | Supply configured validation and action capture at the owning boundary. Records alone do not provide either guarantee.              |
+
+Read namespaces through the service API.
+
+```ts
+import { createServiceContext } from "@kozane/core/database";
+import { namespaces } from "@kozane/core/services";
+
+const context = createServiceContext();
+const entries = await namespaces.list(db, context);
+```
+
+For a captured write, follow the complete
+[action execution example](../../docs/actions/action-execution-scopes.md#use-the-public-opt-in-boundary).
+It supplies a registry, fresh bindings, the schema version and trusted capture hooks.
+For card creation with local image work, follow
+[HTTP card creation](../../docs/actions/action-composition.md#http-card-creation).
+The Node host completes upload pins before history publication in the same transaction.
+Use the host's prepared service action rather than calling a resource writer directly
+on an enrolled workspace. Request data must never select capture authority.
+
 ### Public entry points
 
 Import from these seven entry points. Private module paths are unsupported and may change.
@@ -137,8 +165,8 @@ does not grant epoch or write authority.
 `blockRecoveryWrites` persists a verified destination's write block. SQL guards
 hold shared rows and canonical history across connections and restarts while
 local observations remain writable. Read intent with `readRecoveryWriteBlock`.
-See [recovery write blocking](../../docs/recovery/recovery-write-block.md). Unblocking
-and epoch activation remain separate work.
+Continue with [recovery epoch activation](../../docs/recovery/recovery-epoch-activation.md)
+after [recovery write blocking](../../docs/recovery/recovery-write-block.md).
 Opt-in capture records its transaction-owned handler and publication scope in
 schema 43 and clears it before success. Recovery refuses an unfinished scope.
 See [capture scope ownership](../../docs/actions/action-capture-scope.md).
@@ -216,7 +244,8 @@ content descriptor. The Node host can
 [publish registered bundles](../../docs/recovery/recovery-bundles.md) after verifying all
 source contents, exact original bindings and protected image bytes. Destination
 image installation and canonical history restoration are described below.
-Activation remains pending.
+Continue with initial bookkeeping, write blocking and captured epoch activation
+as described in [recovery epoch activation](../../docs/recovery/recovery-epoch-activation.md).
 
 [One-time local installation](../../docs/recovery/local-recovery-installation.md) stages
 exact local rows and a destination-owned record in one commit. It requires an

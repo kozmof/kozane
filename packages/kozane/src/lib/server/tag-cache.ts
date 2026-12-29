@@ -1,7 +1,8 @@
 import { readFileSync, statSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { TAG_CACHE_BYTES_MAX, TAG_CACHE_DIRS_MAX, TAG_CACHE_SCOPES_MAX } from "../constants.js";
-import { writeFileAtomic } from "./atomic-write.js";
+import { writeFileAtomic, writeFileAtomicAsync } from "./atomic-write.js";
 import { databaseSignature } from "./file-signature.js";
 import { evictRecord, setLast } from "./lru.js";
 import { exportTaskspaceTagCache, importTaskspaceTagCache } from "./taskspace-tags.js";
@@ -134,6 +135,47 @@ export function readTagCache(root: string): TagCache | null {
   return isTagCache(parsed) ? parsed : null;
 }
 
+/** Read one opened file asynchronously and bound allocation even if it grows during reading. */
+export async function readTagCacheAsync(root: string): Promise<TagCache | null> {
+  try {
+    const file = await open(tagCachePath(root), "r");
+    let contents: Buffer;
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || stat.size > TAG_CACHE_BYTES_MAX) return null;
+      contents = Buffer.alloc(stat.size + 1);
+      let offset = 0;
+      while (offset < contents.length) {
+        const { bytesRead } = await file.read(contents, offset, contents.length - offset, null);
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+      }
+      // A changed file is a cache miss. Never parse a truncated prefix of a growing file.
+      if (offset !== stat.size) return null;
+    } finally {
+      await file.close();
+    }
+    const parsed: unknown = JSON.parse(contents.subarray(0, contents.length - 1).toString("utf-8"));
+    return isTagCache(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Await atomic persistence so the gather owns completion and cleanup. */
+export async function writeTagCacheAsync(root: string, cache: TagCache): Promise<void> {
+  try {
+    const serialized = JSON.stringify(cache);
+    if (Buffer.byteLength(serialized) > TAG_CACHE_BYTES_MAX) {
+      warnOversizeOnce(root);
+      return;
+    }
+    await writeFileAtomicAsync(tagCachePath(root), serialized);
+  } catch {
+    // Cache persistence must not prevent serving source data.
+  }
+}
+
 /**
  * Workspace roots already warned about oversized cache writes. Warn once per process to avoid
  * repeating the same message on every gather.
@@ -192,26 +234,38 @@ export type SaveCache = {
  * and file entries against their own signatures before use. This module owns persistence and
  * eviction, while `tag-index.ts` gathers source data.
  */
-export function openTagCache({
-  root,
-  dbUrl,
-  namespaceId,
-}: {
+type OpenTagCache = {
   root: string;
   dbUrl: string;
-  /**
-   * Optional namespace filter for this gather. Derive both the cache key and
-   * directory-pruning policy from it so a namespace gather cannot prune other namespaces'
-   * taskspaces.
-   */
+  /** Namespace gathers retain cached directories belonging to other namespaces. */
   namespaceId?: string;
-}) {
-  const scope = scopeKey(namespaceId);
-  const signature = databaseSignature(dbUrl);
-  // Skip persistent card-hit caching when the database has no signature to validate against.
-  if (!signature) return null;
+};
 
-  const existing = readTagCache(root);
+export function openTagCache(options: OpenTagCache) {
+  const signature = databaseSignature(options.dbUrl);
+  if (!signature) return null;
+  return createTagCacheStore(options, signature, readTagCache(options.root), writeTagCache);
+}
+
+/** Capture the database revision before awaiting cache I/O, so concurrent writes invalidate it. */
+export async function openTagCacheAsync(options: OpenTagCache) {
+  const signature = databaseSignature(options.dbUrl);
+  if (!signature) return null;
+  return createTagCacheStore(
+    options,
+    signature,
+    await readTagCacheAsync(options.root),
+    writeTagCacheAsync,
+  );
+}
+
+function createTagCacheStore<Result>(
+  { root, namespaceId }: OpenTagCache,
+  signature: string,
+  existing: TagCache | null,
+  persist: (root: string, cache: TagCache) => Result,
+) {
+  const scope = scopeKey(namespaceId);
   // Invalidate card hits when the database changes. Keep file entries, which are validated
   // against their own files.
   const fresh = existing?.db === signature;
@@ -257,7 +311,7 @@ export function openTagCache({
       // Skip writing when all results came from the existing cache unchanged.
       if (!changed && unchangedFrom(existing, scope, cards, scopes, nextFiles)) return;
 
-      writeTagCache(root, {
+      return persist(root, {
         version: TAG_CACHE_VERSION,
         // Store the pre-gather database signature. A mid-gather write then causes a mismatch
         // on the next load instead of making partially stale hits appear current.

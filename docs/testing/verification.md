@@ -40,6 +40,24 @@ Each capture gate rejects skipped or missing checks. CI runs the production
 dependency audit before verification so dependency failures surface earlier.
 See the [capture prototype guide](../archive/prototypes/action-capture-prototype.md#run-the-checks).
 
+## What coverage measures
+
+The thresholds in `vitest.source.config.ts` apply to measured TypeScript source.
+They require 85% lines, statements and functions, and 75% branches.
+These are configured thresholds, not a report of current coverage across the application.
+
+| Verification layer          | What it checks                                                  | Limits of the source coverage report                                             |
+| --------------------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Source tests                | Core rules, services, client adapters and measured host helpers | Excludes test infrastructure, database setup and schema declarations.            |
+| Component and browser tests | Svelte views, hydration, interaction and lifecycle              | Compiled Svelte coverage is not attributed to component source by this V8 setup. |
+| CLI subprocess tests        | Command registration, workspace discovery and command behavior  | Subprocess execution is not included in the parent process's source coverage.    |
+| Application integration     | Route loading, server behavior and browser workflows            | Page and layout server modules are excluded from source coverage.                |
+| Package consumer checks     | Published exports, declarations and isolated consumer builds    | Source aliases alone cannot verify the shipped artifacts.                        |
+
+Report source coverage beside the results of the relevant browser, subprocess and
+package checks. Use the exclusions in `vitest.source.config.ts` as the exact inventory.
+A passing source threshold does not establish that the other layers passed.
+
 ## Parallel CI verification
 
 CI runs source coverage in eight shards for each supported Node version. Package

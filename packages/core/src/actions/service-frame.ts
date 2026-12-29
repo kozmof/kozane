@@ -15,20 +15,16 @@ async function requireEnrolledServiceCapture(handle: DB | Tx, frame?: ServiceFra
   if (ownsWorkspaceMaintenance(handle)) return;
   // Historical adapters predate enrollment. Never cache absence across enrollment
   // or reuse an enrollment decision from another transaction or connection.
-  if (
-    !(
-      await handle.values(
-        sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_workspace_enrollment'`,
-      )
-    ).length
-  )
-    return;
-  if (
+  const tables = new Set(
     (
-      await handle.values(
-        sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_workspace_transition'`,
-      )
-    ).length &&
+      await handle.values(sql`SELECT name FROM sqlite_schema WHERE type='table' AND name IN (
+        'action_workspace_enrollment', 'action_workspace_transition', 'recovery_epoch_activation'
+      )`)
+    ).map((row) => row[0]),
+  );
+  if (!tables.has("action_workspace_enrollment")) return;
+  if (
+    tables.has("action_workspace_transition") &&
     (
       await handle.values(
         sql`SELECT 1 FROM action_workspace_transition WHERE state<>'completed' LIMIT 1`,
@@ -40,11 +36,7 @@ async function requireEnrolledServiceCapture(handle: DB | Tx, frame?: ServiceFra
     (await handle.values(sql`SELECT 1 FROM action_workspace_enrollment LIMIT 1`)).length !== 0;
   if (
     !enrolled &&
-    (!(
-      await handle.values(
-        sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name='recovery_epoch_activation'`,
-      )
-    ).length ||
+    (!tables.has("recovery_epoch_activation") ||
       !(
         await handle.values(
           sql`SELECT 1 FROM recovery_write_block UNION ALL SELECT 1 FROM recovery_epoch_activation UNION ALL SELECT 1 FROM local_recovery_installation UNION ALL SELECT 1 FROM shared_recovery_installation UNION ALL SELECT 1 FROM shared_only_recovery_installation LIMIT 1`,
