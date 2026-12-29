@@ -193,9 +193,21 @@ export class HttpClient implements ManagedClient {
   ): Promise<T> {
     this.assertActive();
     if (!this.capabilities.writable) throw new ClientError("read_only", "This client is read-only");
-    const response = await this.transport.request(path, method, input, {
-      keepalive: options?.keepalive,
-    });
+    let response: Response;
+    try {
+      response = await this.transport.request(path, method, input, {
+        keepalive: options?.keepalive,
+      });
+    } catch (error) {
+      // A lost response or server failure may follow a committed write. Revalidate
+      // cached data without replaying the mutation or claiming it rolled back.
+      if (
+        error instanceof ClientError &&
+        (error.code === "network" || error.code === "unavailable")
+      )
+        this.invalidateAll();
+      throw error;
+    }
     // The HTTP mutation committed even if its response body cannot be decoded.
     this.invalidateAll();
     try {

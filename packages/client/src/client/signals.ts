@@ -49,7 +49,7 @@ export class ClientSignals {
     this.currentState = Object.freeze({ ...state });
     this.notify(this.stateListeners, this.currentState);
   }
-  /** Call only after a successful committed write or an observed external change. */
+  /** Publish data that must be revalidated after a write or an observed or possible change. */
   publish(
     datasets: readonly ClientDataset[],
     namespaceIds?: readonly string[],

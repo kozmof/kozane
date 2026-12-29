@@ -82,6 +82,13 @@ export class SidebarState {
 }
 
 export class NamespaceState {
+  #sessionVersion = 0;
+
+  /** A reset starts a new view session, even when returning to the same namespace. */
+  get sessionVersion(): number {
+    return this.#sessionVersion;
+  }
+
   #preferenceGeneration: number | undefined;
   constructor(private readonly preferences: PreferenceStorage = createSessionPreferences()) {}
 
@@ -135,6 +142,7 @@ export class NamespaceState {
   }
 
   resetFromData(data: NamespaceDataSnapshot) {
+    this.#sessionVersion++;
     this.namespaceId = data.namespace.id;
     this.cards = data.cards;
     this.partitions = data.partitions;

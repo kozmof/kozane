@@ -10,7 +10,7 @@ Read methods accept an optional `ReadOptions.signal`, including through `Snapsho
 
 `ManagedClient` adds owner-only `dispose()` outside the borrowed operation interface. Disposal is synchronous and idempotent. It stops subscriptions and polling, aborts reads and rejects new operations. An already dispatched HTTP mutation can settle with its known result, without publishing through the disposed client. Disposal never establishes rollback.
 
-Reads do not publish invalidations. Successful HTTP mutations publish all five datasets (`snapshot`, `tags`, `map`, `namespaces`, `warpDirectory`) after the response succeeds, including when response decoding fails afterward. Failed requests publish nothing. Static mutations reject with `read_only` and publish nothing.
+Reads do not publish invalidations. Successful HTTP mutations publish all five datasets (`snapshot`, `tags`, `map`, `namespaces`, `warpDirectory`) after the response succeeds, including when response decoding fails afterward. Mutations rejected with `network` or `unavailable` also invalidate all five datasets because the server may have committed before the failure. These invalidations request fresh data and do not establish whether the write committed. Other rejected mutations publish nothing. No failed mutation is replayed. Static mutations reject with `read_only` and publish nothing.
 
 HTTP requests share authentication, permission, throttling and network handling. Statuses 401, 403 and 429 are authoritative. Other errors use the allowlisted `X-Kozane-Error-Code` header or the status fallback. See the [HTTP error mapping](../../../../docs/guides/http-errors.md). Static reads reject missing records with `not_found` and datasets absent from an export with `unavailable`.
 
@@ -20,7 +20,7 @@ Hosts can import `PollLifecycle`, `NavigationAdapter`, `NavigationDriver` and `P
 
 While subscribed, the HTTP client polls visible workspaces and starts a fresh token baseline for each subscription session. A successful poll after a failure revalidates all datasets even when its token matches the last successful baseline. Hidden or disposed views defer or discard pending work.
 
-Committed writes and workspace-wide external invalidations expire HTTP snapshot validators. The next snapshot request therefore forces server assembly instead of reusing a metadata-only conditional cache entry, including after conservative change tokens. Known unchanged-token filesystem refreshes can retain conditional snapshot reads.
+Committed writes, uncertain mutation outcomes and workspace-wide external invalidations expire HTTP snapshot validators. The next snapshot request therefore forces server assembly instead of reusing a metadata-only conditional cache entry, including after conservative change tokens. Known unchanged-token filesystem refreshes can retain conditional snapshot reads.
 
 A failed HTTP change-token poll leaves the client ready and its data version unchanged. The ready state carries an optional `refreshError` until the next successful poll. Shared views show a retry notice and retain their last data. Renewing a subscription retries a failed polling session through the shared throttle deadline. Healthy polling sessions keep their normal timing.
 

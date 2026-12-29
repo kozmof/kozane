@@ -66,6 +66,21 @@ function state(): NamespaceState {
 function persistence(s: NamespaceState) {
   return createClientBoardPersistence(s, client);
 }
+function navigate(s: NamespaceState, namespaceId: string) {
+  s.resetFromData({
+    namespace: { id: namespaceId },
+    cards: [],
+    partitions: [],
+    layers: [],
+    warps: [],
+    inventories: [],
+    scopes: [],
+    scopeRels: [],
+    scopeAreas: [],
+    glueRels: [],
+    taskspaces: [],
+  });
+}
 beforeEach(() => vi.resetAllMocks());
 
 describe("createClientBoardPersistence", () => {
@@ -124,7 +139,79 @@ describe("createClientBoardPersistence", () => {
     expect(s.scopeAreas).toBe(previous);
     expect(s.mutations.idle).toBe(true);
   });
+  it("does not apply geometry from an earlier namespace session", async () => {
+    const s = state();
+    const warp = Promise.withResolvers<Warp>();
+    const area = Promise.withResolvers<ScopeArea>();
+    client.warps.update.mockReturnValueOnce(warp.promise);
+    client.scopes.updateArea.mockReturnValueOnce(area.promise);
+    const persist = persistence(s);
+    const pendingWarp = persist.persistWarpPosition("w1", { posX: 10, posY: 10 });
+    const pendingArea = persist.persistScopeArea("s1", "a1", {
+      posX: 10,
+      posY: 10,
+      width: 200,
+      height: 200,
+    });
+    navigate(s, "ns-2");
+    navigate(s, "ns-1");
+    s.warps = [{ id: "w1", namespaceId: "ns-1", posX: 0, posY: 0 }];
+    s.scopeAreas = [
+      { id: "a1", namespaceId: "ns-1", scopeId: "s1", posX: 0, posY: 0, width: 200, height: 200 },
+    ];
+    warp.resolve({ ...s.warps[0], posX: 10 });
+    area.resolve({ ...s.scopeAreas[0], posX: 10 });
+    await expect(pendingWarp).resolves.toBe(true);
+    await expect(pendingArea).resolves.toBe(true);
+    expect(s.warps[0].posX).toBe(0);
+    expect(s.scopeAreas[0].posX).toBe(0);
+    expect(s.mutations.idle).toBe(true);
+  });
   describe("submitComposer", () => {
+    it.each([false, true])(
+      "ignores late creation after navigation (returning: %s)",
+      async (returning) => {
+        const s = state();
+        s.sidebar.activeScope = "old-scope";
+        const answer = Promise.withResolvers<CardCreateResult>();
+        client.cards.create.mockReturnValueOnce(answer.promise);
+        const pending = persistence(s).submitComposer(null, "created", "p1", () => ({
+          posX: 0,
+          posY: 0,
+        }));
+        navigate(s, "ns-2");
+        if (returning) navigate(s, "ns-1");
+        s.cards = [card("current")];
+        answer.resolve(creationResult(card("late")));
+        await pending;
+        expect(s.cards.map(({ id }) => id)).toEqual(["current"]);
+        expect(s.scopeRels).toEqual([]);
+        expect(s.lastError).toBeNull();
+        expect(s.mutations.idle).toBe(true);
+        expect(client.cards.create).toHaveBeenCalledWith("ns-1", expect.anything());
+      },
+    );
+    it.each([false, true])(
+      "ignores late edits and errors after navigation (rejected: %s)",
+      async (rejected) => {
+        const s = state();
+        const answer =
+          Promise.withResolvers<Awaited<ReturnType<KozaneClient["cards"]["update"]>>>();
+        client.cards.update.mockReturnValueOnce(answer.promise);
+        const pending = persistence(s).submitComposer("c1", "old edit", "p1", vi.fn());
+        navigate(s, "ns-2");
+        s.cards = [card("c1", { content: "current" })];
+        s.selection.composerCard = s.cards[0];
+        s.setError("current error");
+        if (rejected) answer.reject(refused);
+        else answer.resolve({ ...succeeded, content: "old edit" });
+        await pending;
+        expect(s.cards[0].content).toBe("current");
+        expect(s.selection.composerCard).toEqual(s.cards[0]);
+        expect(s.lastError).toBe("current error");
+        expect(s.mutations.idle).toBe(true);
+      },
+    );
     it("saves an edit and closes the composer", async () => {
       const s = state();
       s.cards = [card("c1")];

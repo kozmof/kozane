@@ -86,6 +86,26 @@ describe.each(entries)("%s mutation contract", (_name, operation) => {
     unsubscribe();
   });
 
+  it.each(["network", "server"])(
+    "revalidates an uncertain %s outcome without replay",
+    async (failure) => {
+      const fetcher = vi.fn(async () => {
+        if (failure === "network") throw new TypeError("Response lost after commit");
+        return new Response("Cleanup failed after commit", { status: 500 });
+      });
+      const client = new HttpClient({ capabilities, fetcher });
+      const events: ClientInvalidation[] = [];
+      const unsubscribe = client.subscribe((event) => events.push(event));
+      await expect(operation.call(client)).rejects.toMatchObject({
+        code: failure === "network" ? "network" : "unavailable",
+      });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(events).toEqual([{ generation: 0, revision: 1, datasets }]);
+      unsubscribe();
+      client.dispose();
+    },
+  );
+
   it.each(["http", "static"])("rejects read-only %s calls without effects", async (kind) => {
     const fetcher = vi.fn();
     const client: KozaneClient =

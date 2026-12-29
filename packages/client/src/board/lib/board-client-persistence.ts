@@ -13,6 +13,11 @@ export function createClientBoardPersistence(
   s: NamespaceState,
   client: Pick<KozaneClient, "cards" | "warps" | "scopes">,
 ) {
+  const captureSession = () => {
+    const namespaceId = s.namespaceId,
+      version = s.sessionVersion;
+    return () => s.namespaceId === namespaceId && s.sessionVersion === version;
+  };
   const placements = (cards: CardWithGlue[], value: unknown) => {
     const changes = new Map((readPlacements(value) ?? []).map((row) => [row.cardId, row]));
     return cards.map((card) => {
@@ -41,10 +46,11 @@ export function createClientBoardPersistence(
     }
   }
   async function persistWarpPosition(id: string, position: BoardPoint): Promise<boolean> {
+    const current = captureSession();
     try {
       return await s.mutations.track(async () => {
         const stored = readWarp(await client.warps.update(s.namespaceId, id, position));
-        if (stored) s.warps = s.warps.map((warp) => (warp.id === id ? stored : warp));
+        if (stored && current()) s.warps = s.warps.map((warp) => (warp.id === id ? stored : warp));
         return true;
       });
     } catch {
@@ -56,12 +62,14 @@ export function createClientBoardPersistence(
     areaId: string,
     rect: BoardRect,
   ): Promise<boolean> {
+    const current = captureSession();
     try {
       return await s.mutations.track(async () => {
         const stored = readScopeArea(
           await client.scopes.updateArea(s.namespaceId, scopeId, areaId, { ...rect }),
         );
-        if (stored) s.scopeAreas = s.scopeAreas.map((area) => (area.id === areaId ? stored : area));
+        if (stored && current())
+          s.scopeAreas = s.scopeAreas.map((area) => (area.id === areaId ? stored : area));
         return true;
       });
     } catch {
@@ -74,10 +82,12 @@ export function createClientBoardPersistence(
     partitionId: string,
     placeNew: () => BoardPoint,
   ): Promise<void> {
+    const current = captureSession();
     await s.mutations.track(async () => {
       try {
         if (id) {
           const body = await client.cards.update(s.namespaceId, id, { content, partitionId });
+          if (!current()) return;
           const stored = typeof body.content === "string" ? body.content : content.trim();
           s.cards = placements(s.cards, body).map((card) =>
             card.id === id ? { ...card, content: stored, partitionId } : card,
@@ -96,6 +106,7 @@ export function createClientBoardPersistence(
           ...(layerId ? { layerId } : {}),
           ...(inventoryId ? { inventoryId } : {}),
         });
+        if (!current()) return;
         const created = readCard(body);
         if (!created) {
           s.setError("Failed to create card");
@@ -108,6 +119,7 @@ export function createClientBoardPersistence(
         )
           s.scopeRels = [...s.scopeRels, { scopeId, cardId: created.id }];
       } catch (error) {
+        if (!current()) return;
         s.setError(
           error instanceof ClientError
             ? error.message

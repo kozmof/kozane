@@ -34,7 +34,7 @@ import { readActionHistoryRootsInTx, requireActionHistoryReadState } from "./his
 import { readActionHistoryReceipt } from "./history-writer.js";
 import { hasEmptyActionHistory } from "./history-storage.js";
 import { actionHistoryTableNames } from "./history-tables.js";
-import { parseTaggedRow, taggedRowKey, type TaggedRow, type TaggedValue } from "./row-codec.js";
+import type { TaggedValue } from "./row-codec.js";
 import { installationInsert, type InstallationValue } from "./sql-codec.js";
 import {
   reconstructSharedRecoveryProjection,
@@ -44,6 +44,13 @@ import {
   parseActionHistoryCheckpointSelection,
   type ActionHistoryCheckpointSelection,
 } from "./action-history-checkpoint.js";
+import { RecoveryActionHistoryError } from "./recovery-action-history-errors.js";
+import {
+  planRecoveryActionHistory,
+  type RecoveryActionHistoryPlan as Plan,
+} from "./recovery-action-history-plan.js";
+
+export { RecoveryActionHistoryError } from "./recovery-action-history-errors.js";
 
 export interface RecoveryActionHistoryOptions {
   readonly index: unknown;
@@ -64,11 +71,7 @@ export interface RecoveryActionHistoryInstallation extends RecoveryStagingDestin
   readonly executionCount: number;
   readonly effectCount: number;
 }
-export class RecoveryActionHistoryError extends Error {
-  override readonly name = "RecoveryActionHistoryError";
-}
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const text = (value: string | null): TaggedValue => (value === null ? ["null"] : ["text", value]);
 const integer = (value: string | number): TaggedValue => ["integer", String(value)];
 function own(input: RecoveryActionHistoryOptions) {
   const value = fields(input, [
@@ -95,122 +98,6 @@ function own(input: RecoveryActionHistoryOptions) {
   };
 }
 type Request = ReturnType<typeof own>;
-function plan(request: Request) {
-  const { actionArchive, runArchive } = request.contents,
-    actions = actionArchive.actions,
-    sets = runArchive.effectSets;
-  for (const rootId of actionArchive.selection.rootIds) {
-    const originals = actions.filter((action) => action.rootId === rootId),
-      origins = sets.filter((set) => set.rootId === rootId && set.source === "origin");
-    if (origins.length !== 1)
-      throw new RecoveryActionHistoryError(
-        "Canonical history restoration requires exactly one origin for every archived root",
-      );
-    const origin = origins[0].executions.effectSets[0];
-    const root = originals.find((action) => action.id === rootId)!;
-    if (originals.some((action) => action.deviceId !== root.deviceId || action.hlc !== root.hlc))
-      throw new RecoveryActionHistoryError(
-        "Canonical originals must retain one device and clock per root",
-      );
-    if (origin.executions.length !== originals.length)
-      throw new RecoveryActionHistoryError("Canonical origin must execute every archived original");
-    const byId = new Map(originals.map((action) => [action.id, action]));
-    for (const entry of origin.executions) {
-      const original = byId.get(entry.id);
-      if (
-        !original ||
-        !same(entry.input, original.input) ||
-        (entry.parentId !== null && !same(entry.generated, original.generated))
-      )
-        throw new RecoveryActionHistoryError(
-          "Canonical origin differs from its first-recorded inputs or bindings",
-        );
-    }
-  }
-  const rows: Record<string, TaggedRow[]> = {
-    action: [],
-    action_effect_set: [],
-    action_execution: [],
-    action_effect: [],
-    action_context: [
-      parseTaggedRow({
-        singleton: integer(1),
-        root_id: text(null),
-        action_id: text(null),
-        effect_set_id: text(null),
-        next_ord: integer(0),
-        next_execution_ord: integer(0),
-        mode: text("record"),
-      }),
-    ],
-  };
-  for (const action of actions)
-    rows.action.push(
-      parseTaggedRow({
-        seq: integer(action.seq),
-        id: text(action.id),
-        root_id: text(action.rootId),
-        parent_id: text(action.parentId),
-        kind: text(action.kind),
-        contract_ver: integer(action.contractVersion),
-        input: text(JSON.stringify(action.input)),
-        generated: text(JSON.stringify(action.generated)),
-        hlc: text(action.hlc),
-        device_id: text(action.deviceId),
-        epoch_id: text(action.epochId),
-        schema_ver: integer(migrations.at(-1)!.idx),
-      }),
-    );
-  const groups = sets.map((set) => {
-    const execution = set.executions.effectSets[0],
-      row = parseTaggedRow({
-        id: text(set.id),
-        root_id: text(set.rootId),
-        source: text(set.source),
-        complete: integer(1),
-      }),
-      executions = execution.executions.map((entry) =>
-        parseTaggedRow({
-          effect_set_id: text(set.id),
-          action_id: text(entry.id),
-          parent_id: text(entry.parentId),
-          kind: text(entry.kind),
-          contract_ver: integer(entry.contractVersion),
-          execution_ord: integer(entry.executionOrd),
-          input: text(JSON.stringify(entry.input)),
-          generated: text(JSON.stringify(entry.generated)),
-        }),
-      ),
-      effects = set.history.history.effectSets[0].effects.map((effect, index) =>
-        parseTaggedRow({
-          effect_set_id: text(set.id),
-          root_id: text(set.rootId),
-          action_id: text(execution.effects[index].actionId),
-          ord: integer(effect.ord),
-          tbl: text(effect.table),
-          op: text(effect.op),
-          row_key: text(JSON.stringify(effect.key)),
-          before_image: text(effect.before === null ? null : JSON.stringify(effect.before)),
-          after_image: text(effect.after === null ? null : JSON.stringify(effect.after)),
-        }),
-      );
-    rows.action_effect_set.push(row);
-    rows.action_execution.push(...executions);
-    rows.action_effect.push(...effects);
-    return { id: set.id, row, executions, effects };
-  });
-  return {
-    rows,
-    groups,
-    receipt: Object.fromEntries(
-      canonicalSchemaManifest
-        .filter((table) => table.type === "table" && rows[table.name])
-        .map(({ name }) => [name, rows[name].map(taggedRowKey).sort()]),
-    ),
-    maxSequence: actions.at(-1)?.seq ?? null,
-  };
-}
-type Plan = ReturnType<typeof plan>;
 
 function materializationSelection(request: Request) {
   const shared = request.contents.sharedHistory;
@@ -250,7 +137,7 @@ export async function inspectRecoveryMaterialization(
     request.expected,
     request.contents,
   );
-  const wanted = plan(request),
+  const wanted = planRecoveryActionHistory(request.contents),
     owner = await imageOwner(request),
     shared = request.contents.sharedHistory,
     projection = reconstructSharedRecoveryProjection(shared.history, shared.selection),
@@ -302,7 +189,7 @@ export async function inspectRecoveryActivationProgress(
     request.expected,
     request.contents,
   );
-  const wanted = plan(request),
+  const wanted = planRecoveryActionHistory(request.contents),
     owner = await imageOwner(request),
     record = materializationRecord(request);
   const read = async (tx: Tx | ReadTx): Promise<RecoveryActivationProgress> => {
@@ -363,7 +250,7 @@ export async function verifyRecoveryActivation(
   destination: DB,
   input: RecoveryActionHistoryOptions,
 ): Promise<RecoveryMaterializationRecord> {
-  return (await verifyActivation(destination, input, false)).record;
+  return (await verifyActivation(destination, input, "verify")).record;
 }
 export interface RecoveryWriteBlockInstallation extends RecoveryMaterializationRecord {
   readonly changed: boolean;
@@ -376,7 +263,7 @@ export async function activateRecoveryEpoch(
   destination: DB,
   input: RecoveryActionHistoryOptions,
 ): Promise<RecoveryEpochActivation> {
-  const result = await verifyActivation(destination, input, false, true);
+  const result = await verifyActivation(destination, input, "activate");
   return Object.freeze({ ...result.record, changed: result.changed });
 }
 /** Block shared and canonical history writes durably after verifying the restored destination. */
@@ -384,15 +271,16 @@ export async function blockRecoveryWrites(
   destination: DB,
   input: RecoveryActionHistoryOptions,
 ): Promise<RecoveryWriteBlockInstallation> {
-  const result = await verifyActivation(destination, input, true);
+  const result = await verifyActivation(destination, input, "block");
   return Object.freeze({ ...result.record, changed: result.changed });
 }
 async function verifyActivation(
   destination: DB,
   input: RecoveryActionHistoryOptions,
-  block: boolean,
-  activate = false,
+  operation: "verify" | "block" | "activate",
 ) {
+  const block = operation === "block",
+    activate = operation === "activate";
   const request = own(input);
   await requireRecoveryBundleCheckpoint(
     request.index,
@@ -400,7 +288,7 @@ async function verifyActivation(
     request.expected,
     request.contents,
   );
-  const wanted = plan(request),
+  const wanted = planRecoveryActionHistory(request.contents),
     owner = await imageOwner(request),
     record = materializationRecord(request);
   return withTx(destination, async (tx) => {
@@ -581,7 +469,7 @@ export async function installRecoveryMaterialization(
     request.expected,
     request.contents,
   );
-  const wanted = plan(request),
+  const wanted = planRecoveryActionHistory(request.contents),
     owner = await imageOwner(request),
     record = materializationRecord(request);
   const check = async (tx: Tx | ReadTx) => {
@@ -825,7 +713,7 @@ export async function installRecoveryActionHistory(
     request.expected,
     request.contents,
   );
-  const wanted = plan(request),
+  const wanted = planRecoveryActionHistory(request.contents),
     owner = await imageOwner(request),
     already = await withReadTx(destination, async (tx) => {
       await staged(tx, request, owner);
