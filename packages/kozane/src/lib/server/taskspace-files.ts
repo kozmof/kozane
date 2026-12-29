@@ -15,6 +15,8 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { createHash } from "node:crypto";
 import { basename, dirname, relative, resolve, sep } from "node:path";
 import { TASKSPACE_DIR_ENTRIES_MAX, TASKSPACE_FILE_BYTES_MAX } from "../constants.js";
@@ -120,10 +122,10 @@ type ListTaskspaceDirectory = {
  * and resolved real path to prevent traversal through `..` or symlinks. Hide dot-prefixed
  * entries.
  */
-export function listTaskspaceDirectory({
-  baseDir,
-  subPath = "",
-}: ListTaskspaceDirectory): TaskspaceListing {
+function resolveListingDirectory({ baseDir, subPath = "" }: ListTaskspaceDirectory): {
+  realBase: string;
+  real: string;
+} {
   let realBase: string;
   try {
     realBase = realpathSync(baseDir);
@@ -154,6 +156,11 @@ export function listTaskspaceDirectory({
   if (resolvesThroughDotEntry(realBase, real))
     throw new TaskspaceFilesError("invalid-path", "Dot-entries cannot be opened");
 
+  return { realBase, real };
+}
+
+export function listTaskspaceDirectory(target: ListTaskspaceDirectory): TaskspaceListing {
+  const { realBase, real } = resolveListingDirectory(target);
   let dirents: Dirent[];
   try {
     if (!lstatSync(real).isDirectory())
@@ -187,6 +194,76 @@ export function listTaskspaceDirectory({
     });
   }
 
+  return { path: relative(realBase, real).split(sep).join("/"), entries, truncated };
+}
+
+/** Select the same sorted prefix without sorting an arbitrarily large directory. */
+async function listingPrefix(dirents: Dirent[]) {
+  // Keep the largest selected entry at the root of a bounded max heap.
+  const kept: Dirent[] = [];
+  let visible = 0;
+  for (let n = 0; n < dirents.length; n++) {
+    if (n > 0 && n % 256 === 0) await yieldToEventLoop();
+    const entry = dirents[n];
+    if (entry.name.startsWith(".")) continue;
+    visible++;
+    if (kept.length < TASKSPACE_DIR_ENTRIES_MAX) {
+      let index = kept.length;
+      kept.push(entry);
+      while (index > 0) {
+        const parent = (index - 1) >>> 1;
+        if (compareEntries(kept[parent], entry) >= 0) break;
+        kept[index] = kept[parent];
+        index = parent;
+      }
+      kept[index] = entry;
+    } else if (compareEntries(entry, kept[0]) < 0) {
+      let index = 0;
+      while (index * 2 + 1 < kept.length) {
+        let child = index * 2 + 1;
+        if (child + 1 < kept.length && compareEntries(kept[child + 1], kept[child]) > 0) child++;
+        if (compareEntries(entry, kept[child]) >= 0) break;
+        kept[index] = kept[child];
+        index = child;
+      }
+      kept[index] = entry;
+    }
+  }
+  kept.sort(compareEntries);
+  return { kept, truncated: visible > TASKSPACE_DIR_ENTRIES_MAX };
+}
+
+/** Use asynchronous directory and metadata reads during HTTP tag scans. */
+export async function listTaskspaceDirectoryAsync(
+  target: ListTaskspaceDirectory,
+): Promise<TaskspaceListing> {
+  const { realBase, real } = resolveListingDirectory(target);
+  let dirents: Dirent[];
+  try {
+    if (!(await lstat(real)).isDirectory())
+      throw new TaskspaceFilesError("invalid-path", "Not a directory");
+    dirents = await readdir(real, { withFileTypes: true });
+  } catch (e) {
+    if (e instanceof TaskspaceFilesError) throw e;
+    throw mapFsError(e, "Directory not found");
+  }
+  const { kept, truncated } = await listingPrefix(dirents);
+  const entries: TaskspaceEntry[] = [];
+  for (const dirent of kept) {
+    const kind = entryKind(dirent);
+    let stat;
+    try {
+      stat = await lstat(resolve(real, dirent.name));
+    } catch {
+      continue;
+    }
+    entries.push({
+      name: dirent.name,
+      kind,
+      size: kind === "file" ? stat.size : null,
+      modifiedAt: stat.mtime.toISOString(),
+    });
+  }
   return { path: relative(realBase, real).split(sep).join("/"), entries, truncated };
 }
 

@@ -39,6 +39,8 @@ export type BoardGestureHost = {
   pendingScopeAreaRect: WorldRect | null;
   /** Which cards the drawn board shows overlapping a world rectangle. */
   cardIdsInRect(rect: WorldRect): Set<string>;
+  /** Fresh geometry shared across all rectangles in one membership calculation. */
+  measureCardCoverage?(): (rect: WorldRect) => Set<string>;
   /** What a drag would land on at this screen point. See `inventory-drop.ts`. */
   dropTargetAt(clientX: number, clientY: number): DropTarget | null;
 

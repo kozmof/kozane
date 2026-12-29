@@ -92,7 +92,8 @@ function receiptObservations(tx: Tx | ReadTx) {
 
 /** Compare exact freshly observed bytes. The snapshot belongs only to this verifier. */
 export async function observeActionHistoryReceipt(tx: Tx | ReadTx) {
-  const expected = new Map<string, Map<string, number>>();
+  type Observation = { count: number; seen: number; generation?: symbol };
+  const expected = new Map<string, Map<string, Observation>>();
   const initial = await receiptObservations(tx);
   const count = initial.length;
   for (const row of initial) {
@@ -100,20 +101,26 @@ export async function observeActionHistoryReceipt(tx: Tx | ReadTx) {
       observed = String(row[1]);
     // Retain the same initial encoding validation as a canonical receipt read.
     decodeCapturedRow(observed);
-    const entries = expected.get(name) ?? new Map<string, number>();
-    entries.set(observed, (entries.get(observed) ?? 0) + 1);
+    const entries = expected.get(name) ?? new Map<string, Observation>();
+    const entry = entries.get(observed);
+    if (entry) entry.count++;
+    else entries.set(observed, { count: 1, seen: 0 });
     expected.set(name, entries);
   }
   return async () => {
     const observed = await receiptObservations(tx);
     if (observed.length !== count) return false;
-    const remaining = new Map([...expected].map(([name, entries]) => [name, new Map(entries)]));
+    // Comparisons run synchronously after their reads. Separate generations isolate
+    // overlapping reads and comparisons that return early on a mismatch.
+    const generation = Symbol();
     for (const row of observed) {
-      const entries = remaining.get(String(row[0])),
-        value = String(row[1]);
-      const left = entries?.get(value) ?? 0;
-      if (!left) return false;
-      entries!.set(value, left - 1);
+      const entry = expected.get(String(row[0]))?.get(String(row[1]));
+      if (!entry) return false;
+      if (entry.generation !== generation) {
+        entry.generation = generation;
+        entry.seen = 0;
+      }
+      if (++entry.seen > entry.count) return false;
     }
     return true;
   };

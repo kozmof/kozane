@@ -12,6 +12,7 @@ import { addTaskspace, deleteTaskspace } from "../../db/api/taskspace.js";
 import { clearTaskspaceTagCache } from "./taskspace-tags.js";
 import { readTagCache, tagCachePath, writeTagCache } from "./tag-cache.js";
 import { loadTagIndex } from "./tag-index.js";
+import * as tagService from "../../services/tags.js";
 
 /** Sort gathered tags so assertions do not depend on result order. */
 const tags = (hits: { tag: string }[]) => hits.map(({ tag }) => tag).sort();
@@ -267,6 +268,52 @@ describe("loadTagIndex", () => {
     const gather = (db: Awaited<ReturnType<typeof createTestDB>>, cache: TagCacheLocation) =>
       loadTagIndex({ db, includeFiles: true, root, cache });
     type TagCacheLocation = { dbUrl: string };
+
+    it("shares only active gathers and revalidates after completion", async () => {
+      const { db, namespaceId, partitionId, cache } = await cachedSetup();
+      await seedTaskspace(db, namespaceId, "notes", ":before\n");
+      const first = gather(db, cache);
+      const second = gather(db, cache);
+      expect(first).toBe(second);
+      expect(tags((await first).hits)).toEqual(["before"]);
+      await addCard({ db, partitionId, content: ":new" });
+      const next = gather(db, cache);
+      expect(next).not.toBe(first);
+      expect(tags((await next).hits)).toEqual(["before", "new"]);
+    });
+
+    it("starts a new gather when a write commits during an active gather", async () => {
+      const { db, partitionId, cache } = await cachedSetup();
+      let release!: () => void;
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const original = tagService.get;
+      const get = vi.spyOn(tagService, "get").mockImplementationOnce(async (...args) => {
+        await blocked;
+        return original(...args);
+      });
+      try {
+        const first = gather(db, cache);
+        await addCard({ db, partitionId, content: ":committed" });
+        const second = gather(db, cache);
+        expect(second).not.toBe(first);
+        release();
+        const results = await Promise.all([first, second]);
+        expect(results.map(({ hits }) => tags(hits))).toEqual([["committed"], ["committed"]]);
+      } finally {
+        release();
+        get.mockRestore();
+      }
+    });
+
+    it("keeps concurrent namespace gathers separate", async () => {
+      const { db, namespaceId, cache } = await cachedSetup();
+      const all = gather(db, cache);
+      const scoped = loadTagIndex({ db, namespaceId, includeFiles: true, root, cache });
+      expect(all).not.toBe(scoped);
+      await Promise.all([all, scoped]);
+    });
 
     it("writes a cache, and does not when it was not asked to", async () => {
       const { db, partitionId } = await cachedSetup();

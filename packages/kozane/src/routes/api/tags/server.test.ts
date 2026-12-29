@@ -75,3 +75,46 @@ it("revalidates filesystem edits, renames, deletion and missing roots without a 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("persists API tag results against the open database and invalidates after edits", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kozane-api-tag-cache-"));
+  mkdirSync(join(root, ".kozane"));
+  writeFileSync(join(root, ".kozane", "config.json"), "{}");
+  const dbPath = join(root, ".kozane", "kozane.db");
+  vi.stubEnv("KOZANE_WORKSPACE_ROOT", root);
+  _resetWorkspaceRootForTest();
+  const database = await import("../../../db/client.js");
+  const { readTagCache } = await import("../../../lib/server/tag-cache.js");
+  const opened = vi.spyOn(database, "openedDbUrl").mockReturnValue(`file:${dbPath}`);
+  try {
+    const db = await createTestDB(dbPath);
+    const namespaceId = await createNamespace({ db, name: "Cached" });
+    const partition = await getDefaultPartition({ db, namespaceId });
+    bindCapturedServiceFixture(db);
+    const add = (content: string) =>
+      create(db, createServiceContext(), namespaceId, {
+        partitionId: partition!.id,
+        content,
+      });
+    const event = {
+      locals: { db },
+      url: new URL("http://localhost/api/tags?namespaceId=" + namespaceId),
+    } as Parameters<typeof GET>[0];
+    await add(":first");
+    await GET(event);
+    expect(readTagCache(root)?.scopes[namespaceId].hits.map(({ tag }) => tag)).toEqual(["first"]);
+    await add(":second");
+    const response = readTagsViewData(await (await GET(event)).json());
+    expect(response?.index.hits.map(({ tag }) => tag).sort()).toEqual(["first", "second"]);
+    expect(
+      readTagCache(root)
+        ?.scopes[namespaceId].hits.map(({ tag }) => tag)
+        .sort(),
+    ).toEqual(["first", "second"]);
+  } finally {
+    opened.mockRestore();
+    vi.unstubAllEnvs();
+    _resetWorkspaceRootForTest();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

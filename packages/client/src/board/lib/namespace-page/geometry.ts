@@ -88,6 +88,22 @@ export function cardIdsOverlapping(
   return hit;
 }
 
+/** Measure once for a group of coverage queries. Recreate after layout changes. */
+export function measureCardCoverage(
+  cardEls: Iterable<HTMLElement>,
+): (rect: ScreenRect) => Set<string> {
+  const measured: { id: string; rect: RectLike }[] = [];
+  for (const el of cardEls) {
+    const id = el.dataset.cardId;
+    if (id) measured.push({ id, rect: el.getBoundingClientRect() });
+  }
+  return (rect) => {
+    const hit = new Set<string>();
+    for (const card of measured) if (rectsIntersect(card.rect, rect)) hit.add(card.id);
+    return hit;
+  };
+}
+
 /** Which cards crossed a frame's edge, in each direction. */
 export type MembershipTransition = { entered: string[]; exited: string[] };
 

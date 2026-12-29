@@ -298,8 +298,8 @@ async function applyScopeAreaChanges(
 }
 
 // The host method as a plain function, for the `scope-areas.ts` helpers.
-function cardIdsInRectOf(host: BoardGestureHost): (rect: WorldRect) => Set<string> {
-  return (rect) => host.cardIdsInRect(rect);
+export function cardIdsInRectOf(host: BoardGestureHost): (rect: WorldRect) => Set<string> {
+  return host.measureCardCoverage?.() ?? ((rect) => host.cardIdsInRect(rect));
 }
 
 function scopeAreaChangesOf(

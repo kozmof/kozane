@@ -7,6 +7,7 @@ import {
   clearTaskspaceTagCache,
   exportTaskspaceTagCache,
   scanTaskspaceTags,
+  scanTaskspaceTagsAsync,
 } from "./taskspace-tags.js";
 import type { TagHit } from "../types.js";
 import { TASKSPACE_DIR_ENTRIES_MAX, TASKSPACE_FILE_BYTES_MAX } from "../constants.js";
@@ -40,6 +41,41 @@ describe("scanTaskspaceTags", () => {
 
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it.each([{}, { bytes: 5 }, { nodes: 2 }, { depth: 0 }, { hits: 1 }, { files: 1 }])(
+    "matches asynchronous traversal with synchronous limits %j",
+    async (limits) => {
+      mkdirSync(join(dir, "nested"));
+      write(join(dir, "nested", "one.md"), ":nested\n");
+      write(join(dir, "two.md"), ":two\n:three\n");
+      write(join(dir, ".hidden"), ":secret\n");
+      symlinkSync(join(dir, "two.md"), join(dir, "link.md"));
+      const expected = scan(dir, limits);
+      clearTaskspaceTagCache();
+      expect(await scanTaskspaceTagsAsync(dir, TASKSPACE_ID, limits)).toEqual(expected);
+    },
+  );
+
+  it("lets queued work run within a single warm taskspace", async () => {
+    for (let n = 0; n < 96; n++) write(join(dir, String(n) + ".md"), ":tag\n");
+    scan(dir);
+    let ran = false;
+    setImmediate(() => {
+      ran = true;
+    });
+    const result = await scanTaskspaceTagsAsync(dir, TASKSPACE_ID);
+    expect(ran).toBe(true);
+    expect(result.hits).toHaveLength(96);
+    expect(result.changed).toBe(false);
+  });
+
+  it("reports an unavailable asynchronous root", async () => {
+    rmSync(dir, { recursive: true });
+    expect(await scanTaskspaceTagsAsync(dir, TASKSPACE_ID)).toMatchObject({
+      missing: true,
+      hits: [],
+    });
   });
 
   it("finds a tag in a file, with its path and line", () => {

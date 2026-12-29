@@ -19,6 +19,7 @@
   import {
     buildGlueGroupMap,
     cardIdsOverlapping,
+    measureCardCoverage as measureScreenCardCoverage,
     glueIdByCardId,
     INACTIVE_LAYER_OPACITY,
     groupCardsByLayer,
@@ -105,6 +106,15 @@
     return cardIdsOverlapping(cardElements(), viewport.toScreen(rect));
   }
 
+  function measureCardCoverage(): (rect: WorldRect) => Set<string> {
+    // Boards without frames need no measurements.
+    let measured: ReturnType<typeof measureScreenCardCoverage> | undefined;
+    return (rect) => {
+      measured ??= measureScreenCardCoverage(cardElements());
+      return measured(viewport.toScreen(rect));
+    };
+  }
+
   /**
    * Manage pointer gestures through `board-gestures.svelte.ts`. Use getters for changing
    * props and setters for bound state that gestures replace.
@@ -129,6 +139,7 @@
     get pendingScopeAreaRect() { return pendingScopeAreaRect; },
     set pendingScopeAreaRect(rect) { pendingScopeAreaRect = rect; },
     cardIdsInRect,
+    measureCardCoverage,
     dropTargetAt: (clientX, clientY) => dropTargetAt(document, clientX, clientY),
     get onPositionActivityStart() { return onPositionActivityStart; },
     get onPositionActivityEnd() { return onPositionActivityEnd; },

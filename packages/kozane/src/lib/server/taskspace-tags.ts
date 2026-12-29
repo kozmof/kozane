@@ -12,9 +12,13 @@ import {
   TASKSPACE_FILE_BYTES_MAX,
 } from "../constants.js";
 import { scanTagLines, type TagLineHit } from "../tag.js";
-import type { TagHit, TagScanTruncation } from "../types.js";
+import type { TaskspaceListing, TagHit, TagScanTruncation } from "../types.js";
 import { evict, touch, touchOrCreate } from "./lru.js";
-import { listTaskspaceDirectory, readTaskspaceFile } from "./taskspace-files.js";
+import {
+  listTaskspaceDirectory,
+  listTaskspaceDirectoryAsync,
+  readTaskspaceFile,
+} from "./taskspace-files.js";
 
 /**
  * Scan taskspace files for tags through the shared directory and file readers. Reuse their
@@ -256,7 +260,10 @@ function noteTruncatedPath(scan: Scan, path: string): void {
 // in `TAG_SCAN_SKIP_DIRS`.
 const skipDirs = new Set<string>(TAG_SCAN_SKIP_DIRS);
 
-function walk(scan: Scan, subPath: string, depth: number): void {
+type ScanStep = { baseDir: string; subPath: string } | undefined;
+type ScanSteps<T> = Generator<ScanStep, T, TaskspaceListing | undefined>;
+
+function* walk(scan: Scan, subPath: string, depth: number): ScanSteps<void> {
   if (depth > scan.depthMax) {
     scan.truncated.add("depth");
     return;
@@ -264,7 +271,7 @@ function walk(scan: Scan, subPath: string, depth: number): void {
 
   let listing;
   try {
-    listing = listTaskspaceDirectory({ baseDir: scan.baseDir, subPath });
+    listing = (yield { baseDir: scan.baseDir, subPath })!;
   } catch {
     // Report and skip unreadable directories. If the root itself cannot be listed, mark the
     // taskspace missing instead of partially scanned.
@@ -295,6 +302,8 @@ function walk(scan: Scan, subPath: string, depth: number): void {
       scan.truncated.add("hits");
       return;
     }
+    // Let the asynchronous driver yield even when all file contents are cached.
+    yield;
     scan.budget.nodes -= 1;
     const childPath = subPath ? `${subPath}/${entry.name}` : entry.name;
 
@@ -302,7 +311,7 @@ function walk(scan: Scan, subPath: string, depth: number): void {
       // Skipped directories are outside the scan's scope and do not count as truncation. See
       // `TAG_SCAN_SKIP_DIRS`.
       if (skipDirs.has(entry.name)) continue;
-      walk(scan, childPath, depth + 1);
+      yield* walk(scan, childPath, depth + 1);
       continue;
     }
     // A symlink is not followed, and nothing else is a file to read.
@@ -372,12 +381,12 @@ function pruneStale(baseDir: string, seen: Set<string>, completed: Set<string>):
  * deleted, moved, or unreadable taskspaces so one unavailable taskspace does not fail the
  * page. See {@link TaskspaceTagScan.missing}.
  */
-export function scanTaskspaceTags(
+function* scanTaskspaceTagSteps(
   baseDir: string,
   taskspaceId: string,
   limits: TaskspaceScanLimits = {},
   pool?: ScanPool,
-): TaskspaceTagScan {
+): ScanSteps<TaskspaceTagScan> {
   // Touch the directory before scanning so a cache-only scan still refreshes recency.
   touchDir(baseDir);
 
@@ -401,7 +410,7 @@ export function scanTaskspaceTags(
     missing: false,
   };
 
-  walk(scan, "", 0);
+  yield* walk(scan, "", 0);
 
   // Charge the shared pool for bytes actually read. Cache hits consume no byte budget.
   if (pool) {
@@ -421,4 +430,56 @@ export function scanTaskspaceTags(
     paths: scan.paths,
     changed: scan.parsed || pruned,
   };
+}
+
+/** Synchronous reader retained for CLI and direct callers. */
+export function scanTaskspaceTags(
+  baseDir: string,
+  taskspaceId: string,
+  limits: TaskspaceScanLimits = {},
+  pool?: ScanPool,
+): TaskspaceTagScan {
+  const steps = scanTaskspaceTagSteps(baseDir, taskspaceId, limits, pool);
+  let step = steps.next();
+  while (!step.done) {
+    if (step.value) {
+      let listing: TaskspaceListing;
+      try {
+        listing = listTaskspaceDirectory(step.value);
+      } catch (error) {
+        step = steps.throw(error);
+        continue;
+      }
+      step = steps.next(listing);
+    } else step = steps.next();
+  }
+  return step.value;
+}
+
+/** Yield within a taskspace while preserving the synchronous reader's traversal and budgets. */
+export async function scanTaskspaceTagsAsync(
+  baseDir: string,
+  taskspaceId: string,
+  limits: TaskspaceScanLimits = {},
+  pool?: ScanPool,
+): Promise<TaskspaceTagScan> {
+  const steps = scanTaskspaceTagSteps(baseDir, taskspaceId, limits, pool);
+  let step = steps.next();
+  let visited = 0;
+  while (!step.done) {
+    if (step.value) {
+      let listing: TaskspaceListing;
+      try {
+        listing = await listTaskspaceDirectoryAsync(step.value);
+      } catch (error) {
+        step = steps.throw(error);
+        continue;
+      }
+      step = steps.next(listing);
+    } else {
+      if (++visited % 32 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+      step = steps.next();
+    }
+  }
+  return step.value;
 }

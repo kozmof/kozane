@@ -58,3 +58,30 @@ it("validates the initial captured encoding before retaining a snapshot", async 
     "UTF-8",
   );
 });
+
+it("isolates overlapping fresh reads and recovers after a partial comparison fails", async () => {
+  const original = [
+    ["action", first],
+    ["action", first],
+    ["action", second],
+  ];
+  const values = vi.fn().mockResolvedValueOnce(original);
+  const matches = await observeActionHistoryReceipt({ values } as unknown as ReadTx);
+  let finish!: (rows: string[][]) => void;
+  values.mockReturnValueOnce(
+    new Promise<string[][]>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  values.mockResolvedValueOnce([
+    ["action", first],
+    ["action", first],
+    ["action", first],
+  ]);
+  const earlier = matches();
+  expect(await matches()).toBe(false);
+  finish(original);
+  expect(await earlier).toBe(true);
+  values.mockResolvedValueOnce(original);
+  expect(await matches()).toBe(true);
+});
