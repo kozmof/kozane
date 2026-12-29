@@ -67,7 +67,16 @@
   {
     "path": "lib/server/atomic-write.ts",
     "boundary": "primitive",
-    "capabilities": ["chmodSync", "openSync", "renameSync", "rmSync", "writeFileSync"]
+    "capabilities": [
+      "chmodSync",
+      "open",
+      "openSync",
+      "rename",
+      "renameSync",
+      "rm",
+      "rmSync",
+      "writeFileSync"
+    ]
   },
   {
     "path": "lib/server/file-signature.ts",
@@ -117,7 +126,7 @@
   {
     "path": "lib/server/tag-cache.ts",
     "boundary": "cache",
-    "capabilities": ["writeFileAtomic"]
+    "capabilities": ["open", "writeFileAtomic"]
   },
   {
     "path": "lib/server/taskspace-directory-operations.ts",

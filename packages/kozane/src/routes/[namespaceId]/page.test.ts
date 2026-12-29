@@ -165,7 +165,7 @@ describe("Namespace page", () => {
     const card = screen.getByRole("button", { name: "Card: Alpha" });
     await fireEvent.mouseDown(card, { button: 0, clientX: 30, clientY: 60 });
     await fireEvent.mouseMove(window, { clientX: 222, clientY: 180 });
-    expect(card).toHaveStyle({ left: "216px", top: "168px" });
+    await waitFor(() => expect(card).toHaveStyle({ left: "216px", top: "168px" }));
 
     resolveSnapshot({ ok: true, json: snapshotJson });
     await waitFor(() => expect(snapshotJson).toHaveBeenCalledOnce());
@@ -259,6 +259,7 @@ describe("Namespace page", () => {
     const card = screen.getByRole("button", { name: "Card: Alpha" });
     await fireEvent.mouseDown(card, { button: 0, clientX: 30, clientY: 60 });
     await fireEvent.mouseMove(window, { clientX: 222, clientY: 180 });
+    await waitFor(() => expect(card).toHaveStyle({ left: "216px", top: "168px" }));
 
     resolveSnapshot(tagged());
     await waitFor(() => expect(snapshotJson).toHaveBeenCalledOnce());
@@ -304,8 +305,10 @@ describe("Namespace page", () => {
 
     // Alpha goes where the pointer took it. Beta is moved by the same delta rather than to
     // the same place, so the 72px the two were apart is still there afterwards.
-    expect(alpha).toHaveStyle({ left: "216px", top: "168px" });
-    expect(beta).toHaveStyle({ left: "288px", top: "168px" });
+    await waitFor(() => {
+      expect(alpha).toHaveStyle({ left: "216px", top: "168px" });
+      expect(beta).toHaveStyle({ left: "288px", top: "168px" });
+    });
 
     await fireEvent.mouseUp(window);
   });
@@ -544,7 +547,7 @@ describe("Card width", () => {
 
     await fireEvent.mouseDown(handle, { button: 0, clientX: 240 });
     await fireEvent.mouseMove(window, { clientX: 340 });
-    expect(card).toHaveStyle({ width: "310px" });
+    await waitFor(() => expect(card).toHaveStyle({ width: "310px" }));
 
     // Snap 310 to 312 on the 24-pixel grid at release.
     await fireEvent.mouseUp(window);
