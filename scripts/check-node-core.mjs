@@ -383,13 +383,9 @@ if (!process.execArgv.includes(flag)) {
     import.meta.resolve("drizzle-orm/sqlite-core", parent)
   );
   const cardProbeDialect = new SQLiteSyncDialect();
-  const enrollmentSchemaRead =
-    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_workspace_enrollment'";
+  const admissionSchemaRead =
+    "SELECT name FROM sqlite_schema WHERE type='table' AND name IN ( 'action_workspace_enrollment', 'action_workspace_transition', 'recovery_epoch_activation' )";
   const enrollmentRead = "SELECT 1 FROM action_workspace_enrollment LIMIT 1";
-  const maintenanceSchemaRead =
-    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_workspace_transition'";
-  const recoverySchemaRead =
-    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='recovery_epoch_activation'";
   function createCardProbe(state) {
     const reads = [];
     const cardProbeHandle = {
@@ -409,18 +405,15 @@ if (!process.execArgv.includes(flag)) {
         // application read and write forbidden in this package identity probe.
         const statement = cardProbeDialect.sqlToQuery(query.getSQL());
         assert.deepEqual(statement.params, []);
+        // Compilation may change indentation inside multiline SQL templates.
+        const querySql = statement.sql.replace(/\s+/g, " ").trim();
         assert.ok(
-          [
-            enrollmentSchemaRead,
-            enrollmentRead,
-            maintenanceSchemaRead,
-            recoverySchemaRead,
-          ].includes(statement.sql),
+          [admissionSchemaRead, enrollmentRead].includes(querySql),
           `Unexpected card probe SQL: ${statement.sql}`,
         );
-        reads.push(statement.sql);
-        if ([maintenanceSchemaRead, recoverySchemaRead].includes(statement.sql)) return [];
-        if (statement.sql === enrollmentSchemaRead) return state === "historical" ? [] : [[1]];
+        reads.push(querySql);
+        if (querySql === admissionSchemaRead)
+          return state === "historical" ? [] : [["action_workspace_enrollment"]];
         assert.notEqual(state, "historical");
         return state === "enrolled" ? [[1]] : [];
       },
@@ -465,11 +458,7 @@ if (!process.execArgv.includes(flag)) {
       );
       assert.deepEqual(
         [...new Set(reads)],
-        state === "historical"
-          ? [enrollmentSchemaRead]
-          : state === "enrolled"
-            ? [enrollmentSchemaRead, maintenanceSchemaRead, enrollmentRead]
-            : [enrollmentSchemaRead, maintenanceSchemaRead, enrollmentRead, recoverySchemaRead],
+        state === "historical" ? [admissionSchemaRead] : [admissionSchemaRead, enrollmentRead],
       );
     }
   }
