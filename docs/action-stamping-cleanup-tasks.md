@@ -1997,6 +1997,16 @@ requirements. The [glue CI follow-up](glue-limit-ci-followup.md) records the pha
 profile and the reported source-job tail of 30m 56s. The workflow target remains
 unmet.
 
+Further production measurements found allocation overhead in hex decoding for
+captured TEXT and BLOB values. Decoding validated hex directly into bytes reduced
+three fresh receipt observations over 2,000–6,000 effects by about 63%. Two runs
+of the complete 2,000-card WASM glue case improved from about 19.1 s to 12.0 s,
+retaining all 6,003 effects and the atomicity checks. All 408 focused native cases
+passed with coverage, and all 408 passed on SQLite WASM. The
+[receipt decoding report](receipt-decoding-performance.md) records the raw
+measurements and the workloads that showed little benefit. This is a local
+production-code gain. CI-09 and CL-07 through CL-09 remain open.
+
 - [ ] CI-01 Collect baseline per-suite and per-job durations, queue times and
       memory observations from several CI runs. Identify the measured critical path
       before choosing an optimization.

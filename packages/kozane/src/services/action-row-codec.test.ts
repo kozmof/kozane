@@ -67,6 +67,16 @@ it.each([new Uint8Array(), new Uint8Array([0, 255, 128, 1])])(
   },
 );
 
+it("decodes every byte and owns each decoded BLOB buffer", () => {
+  const bytes = Uint8Array.from({ length: 256 }, (_, index) => index);
+  const encoded = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const first = decodeStorageValue(["blob", encoded]);
+  expect(first).toEqual({ type: "blob", value: bytes });
+  if (first.type !== "blob") throw Error("Expected BLOB");
+  first.value.fill(0);
+  expect(decodeStorageValue(["blob", encoded])).toEqual({ type: "blob", value: bytes });
+});
+
 it("distinguishes NULL, absent images and missing columns", () => {
   expect(encodeStorageValue({ type: "null", value: null })).toEqual(["null"]);
   expect(decodeStorageValue(["null"])).toEqual({ type: "null", value: null });
@@ -106,6 +116,7 @@ it.each([
   ["unknown", "value"],
 ])("rejects malformed or unsupported tagged value %s", (value) => {
   expect(() => parseTaggedValue(value)).toThrow(RowEncodingError);
+  expect(() => decodeStorageValue(value)).toThrow(RowEncodingError);
 });
 
 it("refuses INTEGER numbers and unsupported raw values", () => {
@@ -237,6 +248,20 @@ it("preserves a captured BOM, embedded NUL and combining characters through UTF-
   expect(decodeCapturedRow('{"content":["text-utf8","efbbbf6500cc81"]}')).toEqual({
     content: ["text", "\ufeffe\0\u0301"],
   });
+});
+
+it("decodes long captured TEXT exactly and refuses malformed hex before UTF-8 decoding", () => {
+  const content = "\ufeffe\0\u0301🪁\n".repeat(8193);
+  const encoded = Array.from(new TextEncoder().encode(content), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  expect(decodeCapturedRow(JSON.stringify({ content: ["text-utf8", encoded] }))).toEqual({
+    content: ["text", content],
+  });
+  for (const invalid of [encoded + "0", encoded + "gg", encoded.toUpperCase(), encoded + "\n"])
+    expect(() => decodeCapturedRow(JSON.stringify({ content: ["text-utf8", invalid] }))).toThrow(
+      RowEncodingError,
+    );
 });
 
 it("bounds installation batches by real-cell bindings and preserves reordered row columns", () => {

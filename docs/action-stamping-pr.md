@@ -126,6 +126,14 @@ inventory and remove stale reports. See the
 [glue limit follow-up](glue-limit-ci-followup.md) for measurements and the remaining
 runtime gap. This change does not establish an improvement to the reported
 40-minute workflow.
+Production receipt decoding now converts validated hex directly into bytes.
+Three fresh receipt observations over 2,000–6,000 effects measured about 63%
+faster locally. The complete 2,000-card WASM glue case fell from about 19.1 s to
+12.0 s with all 6,003 effects retained. All 408 focused cases passed on native
+with coverage and SQLite WASM. The
+[receipt decoding report](receipt-decoding-performance.md) records the raw
+measurements, unchanged receipt fingerprints and workload limits. Complete CI
+runtime remains unverified.
 CL-01 through CL-06 implementation and focused verification are complete.
 CL-07 and CL-08 remain open, and CL-09 requires final verification after that
 cleanup. The 15-minute CI target remains unmet. Per-job and queue timings from

@@ -27,8 +27,17 @@ const MIN_INTEGER = -(1n << 63n);
 const MAX_INTEGER = (1n << 63n) - 1n;
 const hex = (bytes: Uint8Array) =>
   Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
-const unhex = (value: string) =>
-  Uint8Array.from(value.match(/../g) ?? [], (byte) => Number.parseInt(byte, 16));
+// Callers validate lowercase, even-length hex before decoding. Avoid allocating
+// a two-character string for every byte of captured TEXT and BLOB values.
+const unhex = (value: string) => {
+  const bytes = new Uint8Array(value.length / 2);
+  for (let index = 0; index < bytes.length; index++) {
+    const high = value.charCodeAt(index * 2),
+      low = value.charCodeAt(index * 2 + 1);
+    bytes[index] = ((high <= 57 ? high - 48 : high - 87) << 4) | (low <= 57 ? low - 48 : low - 87);
+  }
+  return bytes;
+};
 
 // Only this module's deeply frozen outputs are reusable. Caller-owned objects,
 // including frozen ones and proxies around owned values, still pass every check.
