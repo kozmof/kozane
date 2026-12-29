@@ -78,9 +78,8 @@ function stored(row: StoredRow): string {
     ),
   );
 }
-export async function readActionHistoryReceipt(tx: Tx | ReadTx): Promise<Receipt> {
-  const result: Receipt = Object.fromEntries(tables.map(({ name }) => [name, []]));
-  const rows = await tx.values(
+function receiptObservations(tx: Tx | ReadTx) {
+  return tx.values(
     sql.join(
       tables.map(
         (table) =>
@@ -89,7 +88,41 @@ export async function readActionHistoryReceipt(tx: Tx | ReadTx): Promise<Receipt
       sql` UNION ALL `,
     ),
   );
-  for (const row of rows) result[String(row[0])].push(receiptRow(tx, String(row[1])));
+}
+
+/** Compare exact freshly observed bytes. The snapshot belongs only to this verifier. */
+export async function observeActionHistoryReceipt(tx: Tx | ReadTx) {
+  const expected = new Map<string, Map<string, number>>();
+  const initial = await receiptObservations(tx);
+  const count = initial.length;
+  for (const row of initial) {
+    const name = String(row[0]),
+      observed = String(row[1]);
+    // Retain the same initial encoding validation as a canonical receipt read.
+    decodeCapturedRow(observed);
+    const entries = expected.get(name) ?? new Map<string, number>();
+    entries.set(observed, (entries.get(observed) ?? 0) + 1);
+    expected.set(name, entries);
+  }
+  return async () => {
+    const observed = await receiptObservations(tx);
+    if (observed.length !== count) return false;
+    const remaining = new Map([...expected].map(([name, entries]) => [name, new Map(entries)]));
+    for (const row of observed) {
+      const entries = remaining.get(String(row[0])),
+        value = String(row[1]);
+      const left = entries?.get(value) ?? 0;
+      if (!left) return false;
+      entries!.set(value, left - 1);
+    }
+    return true;
+  };
+}
+
+export async function readActionHistoryReceipt(tx: Tx | ReadTx): Promise<Receipt> {
+  const result: Receipt = Object.fromEntries(tables.map(({ name }) => [name, []]));
+  for (const row of await receiptObservations(tx))
+    result[String(row[0])].push(receiptRow(tx, String(row[1])));
   for (const entries of Object.values(result)) entries.sort();
   return result;
 }

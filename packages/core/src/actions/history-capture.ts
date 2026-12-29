@@ -37,7 +37,7 @@ import type { ActionHistoryCheckpointSelection } from "./action-history-checkpoi
 import {
   publishOriginActionHistory,
   publishLaterActionHistory,
-  readActionHistoryReceipt,
+  observeActionHistoryReceipt,
   type OriginHistoryPublication,
 } from "./history-writer.js";
 
@@ -100,10 +100,17 @@ async function protectedReceipt(tx: Tx) {
   const sequence = await tx.values(
     sql`SELECT CAST(seq AS TEXT),typeof(seq) FROM main.sqlite_sequence WHERE name='action'`,
   );
-  return JSON.stringify({
-    history: await readActionHistoryReceipt(tx),
-    sequence: sequence.map((row) => [row[0], row[1]]),
-  });
+  const matchesHistory = await observeActionHistoryReceipt(tx);
+  const expected = JSON.stringify(sequence.map((row) => [row[0], row[1]]));
+  return async () => {
+    const sequence = await tx.values(
+      sql`SELECT CAST(seq AS TEXT),typeof(seq) FROM main.sqlite_sequence WHERE name='action'`,
+    );
+    return (
+      (await matchesHistory()) &&
+      JSON.stringify(sequence.map((row) => [row[0], row[1]])) === expected
+    );
+  };
 }
 async function baselineRows(tx: Tx): Promise<readonly ProjectionRow[]> {
   const rows: ProjectionRow[] = [];
@@ -215,7 +222,7 @@ export function createActionHistoryCaptureHooks(
     used = false,
     closed = false,
     stable = "",
-    protectedRows = "",
+    protectedRows = async () => false,
     epochReceipt = "",
     materializationReceipt = "",
     enrollmentReceipt = "",
@@ -254,7 +261,7 @@ export function createActionHistoryCaptureHooks(
   };
   const verifyProtected = async (tx: Tx) => {
     await verifyActionConnection((query) => tx.values(sql.raw(query)));
-    if ((await stableReceipt(tx)) !== stable || (await protectedReceipt(tx)) !== protectedRows)
+    if ((await stableReceipt(tx)) !== stable || !(await protectedRows()))
       throw new ActionHistoryCaptureError("Capture changed protected history or schema");
     if ((await recoveryEpochReceipt(tx)) !== epochReceipt)
       throw new ActionHistoryCaptureError("Capture changed recovery epoch authority");

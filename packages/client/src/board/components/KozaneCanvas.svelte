@@ -308,11 +308,30 @@
 
   // Track pointers on the window so drags can continue and finish outside the board.
   $effect(() => {
-    const onMove = (e: MouseEvent) => gestures.move(e.clientX, e.clientY);
-    const onUp = () => void gestures.release();
+    let frame: number | undefined;
+    let pending: { x: number; y: number } | undefined;
+    const flush = () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+      const pointer = pending;
+      pending = undefined;
+      if (pointer) gestures.move(pointer.x, pointer.y);
+    };
+    const onMove = (e: MouseEvent) => {
+      gestures.observePointer(e.clientX, e.clientY);
+      if (!gestures.gesture) return;
+      pending = { x: e.clientX, y: e.clientY };
+      if (frame === undefined) frame = requestAnimationFrame(flush);
+    };
+    const onUp = () => {
+      // A quick drag can finish before its first frame. Save its final position.
+      flush();
+      void gestures.release();
+    };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
     return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };

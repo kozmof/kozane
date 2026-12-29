@@ -263,25 +263,29 @@ export class BoardGestures {
 
   // ── Moving ───────────────────────────────────────────────────────────────
 
-  /**
-   * Move the active gesture and record the pointer position. An exhaustive switch requires
-   * every {@link BoardGesture} variant to have a handler.
-   */
-  move(clientX: number, clientY: number): void {
+  /** Observe every event so an excursion past the threshold survives frame coalescing. */
+  observePointer(clientX: number, clientY: number): void {
     this.lastPointer = { x: clientX, y: clientY };
+    const g = this.gesture;
+    if (!g) return;
+    if (g.kind === "card-resize") markMovedHorizontally(g, clientX);
+    else if (g.kind === "area-draw") markMoved(g, clientX, clientY, SCOPE_AREA_DRAW_MIN);
+    else if (g.kind !== "pan") markMoved(g, clientX, clientY);
+  }
+
+  /** Move the active gesture. Every gesture variant must have a handler. */
+  move(clientX: number, clientY: number): void {
+    this.observePointer(clientX, clientY);
     const g = this.gesture;
     if (!g) return;
     switch (g.kind) {
       case "marquee":
-        markMoved(g, clientX, clientY);
         this.selectionRect = selectionRectFromPoints(
           { x: g.startWorldX, y: g.startWorldY },
           this.#host.viewport.toWorld(clientX, clientY),
         );
         return;
       case "area-draw":
-        // Use the larger threshold so an Alt-click does not open the scope prompt.
-        markMoved(g, clientX, clientY, SCOPE_AREA_DRAW_MIN);
         this.scopeAreaDraft = selectionRectFromPoints(
           { x: g.startWorldX, y: g.startWorldY },
           this.#host.viewport.toWorld(clientX, clientY),
@@ -289,40 +293,32 @@ export class BoardGestures {
         return;
       case "card-drag":
         g.pointer = { x: clientX, y: clientY };
-        markMoved(g, clientX, clientY);
         moveCard(this.#host, g, clientX, clientY);
         // Only an inventory is a different place to drop a canvas card.
         if (g.moved) this.#aimAt(clientX, clientY, "inventory");
         return;
       case "warp-drag":
-        markMoved(g, clientX, clientY);
         moveWarp(this.#host, g, clientX, clientY);
         return;
       case "inventory-drag":
         g.pointer = { x: clientX, y: clientY };
-        markMoved(g, clientX, clientY);
         moveInventory(this.#host, g, clientX, clientY);
         return;
       case "stowed-drag":
         g.pointer = { x: clientX, y: clientY };
-        markMoved(g, clientX, clientY);
         if (!g.moved) return;
         this.stowedPointer = g.pointer;
         this.#aimAt(clientX, clientY, "any");
         return;
       case "area-drag":
-        markMoved(g, clientX, clientY);
         moveArea(this.#host, g, clientX, clientY);
         return;
       case "area-resize":
         g.pointer = { x: clientX, y: clientY };
-        markMoved(g, clientX, clientY);
         resizeArea(this.#host, g, clientX, clientY);
         return;
       case "card-resize":
         g.pointerX = clientX;
-        // Require horizontal motion to resize. See `markMovedHorizontally`.
-        markMovedHorizontally(g, clientX);
         resizeCard(this.#host, g, clientX);
         return;
       case "pan": {

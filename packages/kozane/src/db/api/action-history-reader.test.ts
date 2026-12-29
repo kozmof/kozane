@@ -19,7 +19,10 @@ import {
   type ActionHistoryOriginExpectation,
 } from "../../../../core/src/actions/history-reader.js";
 import type { ActionGroupResult } from "../../../../core/src/actions/execution.js";
-import { readActionHistoryReceipt } from "../../../../core/src/actions/history-writer.js";
+import {
+  observeActionHistoryReceipt,
+  readActionHistoryReceipt,
+} from "../../../../core/src/actions/history-writer.js";
 import { migrations } from "../../../../core/src/generated/migrations.js";
 import { createRowProjection } from "../../../../core/src/actions/projection.js";
 import { sharedRecoveryPlan } from "../../../../core/src/actions/shared-recovery.js";
@@ -455,6 +458,8 @@ it("reuses pure receipt encoding while observing changed and restored history by
       await tx.values(sql`SELECT input FROM action WHERE id=${original.invocation.id}`)
     )[0][0];
     const before = await readActionHistoryReceipt(tx);
+    const matches = await observeActionHistoryReceipt(tx);
+    expect(await matches()).toBe(true);
     expect(await readActionHistoryReceipt(tx)).toEqual(before);
     await corrupt(
       tx,
@@ -462,12 +467,14 @@ it("reuses pure receipt encoding while observing changed and restored history by
       sql`UPDATE action SET input='{"changed":true}' WHERE id=${original.invocation.id}`,
     );
     expect((await readActionHistoryReceipt(tx)).action).not.toEqual(before.action);
+    expect(await matches()).toBe(false);
     await corrupt(
       tx,
       "action",
       sql`UPDATE action SET input=${String(input)} WHERE id=${original.invocation.id}`,
     );
     expect(await readActionHistoryReceipt(tx)).toEqual(before);
+    expect(await matches()).toBe(true);
   });
 });
 it.each([

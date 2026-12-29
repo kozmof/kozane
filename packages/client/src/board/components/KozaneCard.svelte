@@ -112,7 +112,7 @@
 >
   <!-- Image height follows its intrinsic ratio as the card width changes. -->
   {#if imageUrl}
-    <img src={resolveImageUrl(imageUrl)} alt="Card attachment" draggable="false" style="display: block; width: 100%; height: auto" />
+    <img src={resolveImageUrl(imageUrl)} alt="Card attachment" loading="lazy" decoding="async" draggable="false" style="display: block; width: 100%; height: auto" />
   {:else}
   <!-- Content -->
   <div

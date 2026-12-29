@@ -367,7 +367,8 @@ describe("KozaneCanvas scope area drawing", () => {
 
     down(surface(container), 100, 100, { altKey: true });
     move(500, 460);
-    // Wait for Svelte's DOM update before asserting the in-progress draw.
+    // Pointer previews update once per frame, then Svelte applies the draft.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     await settle();
 
     // Show the rectangle during the drag so the user can place it accurately.

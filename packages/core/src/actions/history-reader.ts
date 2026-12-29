@@ -81,11 +81,17 @@ async function rows(tx: Tx | ReadTx, table: string, where: ReturnType<typeof sql
   const definition = canonicalSchemaManifest.find(
     (entry) => entry.type === "table" && entry.name === table,
   )!;
-  return (
-    await tx.values(
-      sql`SELECT ${sql.raw(captureRowSql(definition.columns!.map((column) => String(column[1]))))} FROM main.${sql.identifier(table)} ${where}`,
-    )
-  ).map((row) => decodeCapturedRow(String(row[0])));
+  const captured = await tx.values(
+    sql`SELECT ${sql.raw(captureRowSql(definition.columns!.map((column) => String(column[1]))))} FROM main.${sql.identifier(table)} ${where}`,
+  );
+  const decoded: TaggedRow[] = [];
+  for (let index = 0; index < captured.length; index++) {
+    const value = captured[index][0];
+    // Release each hex-encoded record as its decoded row takes over ownership.
+    captured[index] = [];
+    decoded.push(decodeCapturedRow(String(value)));
+  }
+  return decoded;
 }
 
 /** Missing roots return null. Child IDs, pending history and unsupported or malformed records refuse the read. */
@@ -267,11 +273,6 @@ export async function readActionHistoryRootsInTx(
           executionsBySet,
         ),
       );
-      for (const set of setsByRoot.get(rootId) ?? []) {
-        const setId = text(set, "id");
-        effectsBySet.delete(setId);
-        executionsBySet.delete(setId);
-      }
       originalsByRoot.delete(rootId);
       setsByRoot.delete(rootId);
     }
@@ -279,12 +280,18 @@ export async function readActionHistoryRootsInTx(
   return result;
 }
 
+function takeRows(groups: Map<string, TaggedRow[]>, id: string): readonly TaggedRow[] {
+  const rows = groups.get(id) ?? [];
+  groups.delete(id);
+  return rows;
+}
+
 function parseRoot(
   rootId: string,
   originals: readonly TaggedRow[],
   storedSets: readonly TaggedRow[],
-  effectsBySet: ReadonlyMap<string, readonly TaggedRow[]>,
-  executionsBySet: ReadonlyMap<string, readonly TaggedRow[]>,
+  effectsBySet: Map<string, TaggedRow[]>,
+  executionsBySet: Map<string, TaggedRow[]>,
 ): ActionHistoryRoot | null {
   if (!originals.length && !storedSets.length) return null;
   const first = originals[0],
@@ -338,16 +345,29 @@ function parseRoot(
       source = text(row, "source");
     if (count(row, "complete") !== 1 || !["origin", "rebase", "authoritative"].includes(source))
       throw new ActionHistoryReadError("History inspection requires completed execution sets");
+    const executions = takeRows(executionsBySet, setId).map((row) => ({
+      id: text(row, "action_id"),
+      parentId: nullableText(row, "parent_id"),
+      kind: text(row, "kind"),
+      contractVersion: count(row, "contract_ver", 1),
+      executionOrd: count(row, "execution_ord"),
+      input: data(row, "input"),
+      generated: data(row, "generated"),
+    }));
+    if (!executions.length) throw new ActionHistoryReadError("History requires a root execution");
+    const ordinals = new Map(executions.map((entry) => [entry.id, entry.executionOrd]));
     const effects = Object.freeze(
-      (effectsBySet.get(setId) ?? []).map((row, ord) => {
+      takeRows(effectsBySet, setId).map((row, ord) => {
         if (text(row, "root_id") !== rootId || count(row, "ord") !== ord)
           throw new ActionHistoryReadError(
             "History effects differ from their root or consecutive order",
           );
+        const actionId = id(text(row, "action_id"));
         const effect = Object.freeze({
           ord,
-          actionId: id(text(row, "action_id")),
-          // The execution ordinal is resolved below from the stored execution, never inferred from effect order.
+          actionId,
+          // Resolve attribution from the stored execution, never from effect order.
+          executionOrd: ordinals.get(actionId)!,
           table: text(row, "tbl"),
           op: text(row, "op") as "I" | "U" | "D",
           key: parseTaggedRow(data(row, "row_key")),
@@ -374,22 +394,6 @@ function parseRoot(
       }
     }
     createRowProjection(sharedRecoveryPlan.loadOrder, before).apply(effects);
-    const executions = (executionsBySet.get(setId) ?? []).map((row) => ({
-      id: text(row, "action_id"),
-      parentId: nullableText(row, "parent_id"),
-      kind: text(row, "kind"),
-      contractVersion: count(row, "contract_ver", 1),
-      executionOrd: count(row, "execution_ord"),
-      input: data(row, "input"),
-      generated: data(row, "generated"),
-    }));
-    if (!executions.length) throw new ActionHistoryReadError("History requires a root execution");
-    const ordinals = new Map(executions.map((entry) => [entry.id, entry.executionOrd]));
-    const attributed = Object.freeze(
-      effects.map((effect) =>
-        Object.freeze({ ...effect, executionOrd: ordinals.get(effect.actionId)! }),
-      ),
-    );
     const execution = parseRecoveryExecutionSet(
       {
         id: setId,
@@ -401,14 +405,14 @@ function parseRoot(
         },
         generated: root.generated,
         executions,
-        effects: attributed.map(({ ord, actionId, executionOrd }) => ({
+        effects: effects.map(({ ord, actionId, executionOrd }) => ({
           ord,
           actionId,
           executionOrd,
         })),
       },
       { id: setId, rootId, executionCount: executions.length },
-      attributed.length,
+      effects.length,
     );
     for (const entry of execution.executions) {
       const original = byId.get(entry.id);
@@ -431,7 +435,7 @@ function parseRoot(
         id: setId,
         source: source as ActionHistoryEffectSet["source"],
         execution,
-        effects: attributed,
+        effects,
       }),
     );
   }

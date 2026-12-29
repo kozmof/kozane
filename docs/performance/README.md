@@ -20,6 +20,7 @@ the grouped replay benchmark and current client performance changes.
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | Schema admission        | [Schema inspection](schema-inspection-performance.md)                                                                   |
 | Captured row decoding   | [Receipt decoding](receipt-decoding-performance.md), [owned row reuse](owned-row-performance.md)                        |
+| Repeated receipt checks | [History observation](history-observation-performance.md)                                                               |
 | Capture and publication | [History capture](history-capture-performance.md), [action history](action-history-performance.md)                      |
 | Recovery history        | [Active history](recovery-history-performance.md), [inspection](recovery-inspection-performance.md)                     |
 | Archive reconstruction  | [Archive reconstruction](archive-reconstruction-performance.md), [workspace archives](workspace-archive-performance.md) |
