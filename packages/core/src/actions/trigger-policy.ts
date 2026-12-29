@@ -19,7 +19,11 @@ export function requireCaptureTriggerPolicy(
         (entry) =>
           entry.type === "trigger" && entry.name === trigger.name && entry.table === trigger.table,
       );
-    if (infrastructure && JSON.stringify(infrastructure.sql) === JSON.stringify(trigger.sql))
+    if (
+      infrastructure &&
+      (infrastructure === trigger ||
+        JSON.stringify(infrastructure.sql) === JSON.stringify(trigger.sql))
+    )
       continue;
     const tokens = trigger.sql?.map((token) => token.toUpperCase()) ?? [];
     const declaration = tokens.indexOf("TRIGGER");

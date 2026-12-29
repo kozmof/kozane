@@ -6,6 +6,7 @@ import { compareSchemaManifests } from "../migrations/schema.js";
 import { validateMigrationHistory } from "../migrations/history.js";
 import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
 import { captureRowSql } from "./sql-codec.js";
+import { populatedTables } from "./table-presence.js";
 import { LocalRecoveryError } from "./local-recovery.js";
 import type { LocalRecoveryIdentity } from "./local-recovery.js";
 import { migrations } from "../generated/migrations.js";
@@ -57,9 +58,15 @@ export async function withRecoveryInstallationScope<T>(
 /** Capture protected metadata as provisional SQL images, including migration history. */
 export async function captureRecoveryDestinationRows(tx: Tx, excluded: ReadonlySet<string>) {
   const result: Record<string, readonly string[]> = {};
-  for (const table of canonicalSchemaManifest.filter(
+  const tables = canonicalSchemaManifest.filter(
     (entry) => entry.type === "table" && !excluded.has(entry.name),
-  )) {
+  );
+  const populated = await populatedTables(tx, tables);
+  for (const table of tables) {
+    if (!populated.has(table.name)) {
+      result[table.name] = [];
+      continue;
+    }
     const columns = table.columns!.map((column) => String(column[1]));
     const name = '"' + table.name.replaceAll('"', '""') + '"';
     result[table.name] = (await tx.values(sql.raw(`SELECT ${captureRowSql(columns)} FROM ${name}`)))

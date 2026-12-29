@@ -6,6 +6,7 @@ import { configureActionConnection } from "./connection.js";
 import { requireRecoveryDestinationSchema } from "./recovery-destination.js";
 import { recoveryDestinationTableNames } from "./local-tables.js";
 import { sharedRecoveryPlan } from "./shared-recovery.js";
+import { populatedTables } from "./table-presence.js";
 import { captureRowSql, decodeCapturedRow } from "./sql-codec.js";
 import { ROW_ENCODING_VERSION } from "./row-codec.js";
 import { requireCaptureTriggerPolicy } from "./trigger-policy.js";
@@ -35,6 +36,24 @@ export class ActionWorkspaceEnrollmentError extends Error {
 // SHA-256 of the canonical UTF-8 shared baseline rows, [].
 const emptyBaselineSha256 = "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945";
 const tableName = "action_workspace_enrollment";
+const recoveryTables = recoveryDestinationTableNames
+  .filter((name) => name !== tableName)
+  .map((name) => ({ name }));
+const historyTables = actionHistoryTableNames
+  .filter((name) => name !== "action_context")
+  .map((name) => ({ name }));
+// Keep destination order because the serialized archive is compared byte for byte.
+const archiveTables = recoveryTables
+  .filter(
+    ({ name }) =>
+      !name.startsWith("action_workspace_") &&
+      name !== "action_capture_scope" &&
+      !name.startsWith("kozane_action_capture_"),
+  )
+  .map(
+    ({ name }) =>
+      canonicalSchemaManifest.find((entry) => entry.type === "table" && entry.name === name)!,
+  );
 function identity(input: ActionWorkspaceIdentity): ActionWorkspaceIdentity {
   const value = fields(input, ["workspaceId", "deviceId", "epochId"]);
   return Object.freeze({
@@ -119,19 +138,14 @@ export function enrollEmptyActionWorkspace(
         throw new ActionWorkspaceEnrollmentError("Workspace enrollment identity mismatch");
       return enrolled;
     }
-    for (const table of recoveryDestinationTableNames.filter((name) => name !== tableName))
-      if ((await tx.values(sql`SELECT 1 FROM ${sql.identifier(table)} LIMIT 1`)).length)
-        throw new ActionWorkspaceEnrollmentError("Workspace enrollment refuses recovery authority");
-    for (const table of sharedRecoveryPlan.loadOrder)
-      if ((await tx.values(sql`SELECT 1 FROM ${sql.identifier(table.name)} LIMIT 1`)).length)
-        throw new ActionWorkspaceEnrollmentError(
-          "Workspace enrollment requires an empty workspace",
-        );
-    for (const table of actionHistoryTableNames.filter((name) => name !== "action_context"))
-      if ((await tx.values(sql`SELECT 1 FROM ${sql.identifier(table)} LIMIT 1`)).length)
-        throw new ActionWorkspaceEnrollmentError(
-          "Workspace enrollment requires empty action history",
-        );
+    if ((await populatedTables(tx, recoveryTables)).size)
+      throw new ActionWorkspaceEnrollmentError("Workspace enrollment refuses recovery authority");
+    if ((await populatedTables(tx, sharedRecoveryPlan.loadOrder)).size)
+      throw new ActionWorkspaceEnrollmentError("Workspace enrollment requires an empty workspace");
+    if ((await populatedTables(tx, historyTables)).size)
+      throw new ActionWorkspaceEnrollmentError(
+        "Workspace enrollment requires empty action history",
+      );
     if ((await tx.values(sql`PRAGMA foreign_key_check`)).length)
       throw new ActionWorkspaceEnrollmentError("Workspace enrollment requires valid foreign keys");
     // The persistent admission trigger repeats the empty-row and clear-marker checks.
@@ -195,16 +209,13 @@ export async function requireActionWorkspaceCaptureAdmission(
 /** Snapshot immutable recovery authority when a recovered workspace moves to a normal epoch. */
 export async function workspaceRecoveryArchiveReceipt(tx: Tx | ReadTx) {
   const result: Record<string, readonly string[]> = {};
-  let present = false;
-  for (const table of recoveryDestinationTableNames.filter(
-    (name) =>
-      !name.startsWith("action_workspace_") &&
-      name !== "action_capture_scope" &&
-      !name.startsWith("kozane_action_capture_"),
-  )) {
-    const definition = canonicalSchemaManifest.find(
-      (entry) => entry.type === "table" && entry.name === table,
-    )!;
+  const populated = await populatedTables(tx, archiveTables);
+  for (const definition of archiveTables) {
+    const table = definition.name;
+    if (!populated.has(table)) {
+      result[table] = [];
+      continue;
+    }
     const rows = (
       await tx.values(
         sql`SELECT ${sql.raw(captureRowSql(definition.columns!.map((column) => String(column[1]))))} FROM ${sql.identifier(table)}`,
@@ -212,10 +223,9 @@ export async function workspaceRecoveryArchiveReceipt(tx: Tx | ReadTx) {
     )
       .map((row) => String(row[0]))
       .sort();
-    if (rows.length) present = true;
     result[table] = rows;
   }
-  return { present, receipt: JSON.stringify(result) };
+  return { present: populated.size > 0, receipt: JSON.stringify(result) };
 }
 export async function requireWorkspaceRecoveryArchive(
   tx: Tx | ReadTx,

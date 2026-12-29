@@ -41,12 +41,15 @@ function capturedValue(value: string): string {
 
 /** ASCII-only capture keeps invalid UTF-8 and embedded NUL out of driver string conversion. */
 export function captureRowSql(columns: readonly string[], source?: "OLD" | "NEW"): string {
-  return `json_object(${columns
-    .map((name) => {
-      const column = `${source ? `${source}.` : ""}${identifier(name)}`;
-      return `'${name.replaceAll("'", "''")}',${capturedValue(column)}`;
-    })
-    .join(",")})`;
+  if (!columns.length) return "json_object()";
+  // Compile the recursive REAL encoder once per row expression, not once per
+  // column. VALUES passes each cell through SQLite with its storage class intact.
+  const cells = columns.map((name, index) => {
+    const column = `${source ? `${source}.` : ""}${identifier(name)}`;
+    return `(${index},'${name.replaceAll("'", "''")}',${column})`;
+  });
+  return `(WITH cells(ord,k,v) AS (VALUES ${cells.join(",")})
+    SELECT json_group_object(cells.k,${capturedValue("cells.v")} ORDER BY cells.ord) FROM cells)`;
 }
 
 /** Normalize provisional capture inside the write transaction before publishing effects. */

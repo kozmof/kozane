@@ -501,6 +501,7 @@ it.each(["nonfinite-real", "invalid-utf8"])(
 
 it.each([
   "drop-guard",
+  "replace-guard",
   "context",
   "counter",
   "history",
@@ -515,6 +516,12 @@ it.each([
       await context.db.run(sql`UPDATE namespace SET name='Before failure' WHERE id='n'`);
       if (fault === "drop-guard")
         await raw.run(sql`DROP TRIGGER main.kozane_action_capture_namespace_U`);
+      if (fault === "replace-guard") {
+        await raw.run(sql`DROP TRIGGER main.kozane_action_capture_namespace_U`);
+        await raw.run(
+          sql`CREATE TRIGGER kozane_action_capture_namespace_U BEFORE UPDATE ON namespace BEGIN SELECT 1; END`,
+        );
+      }
       if (fault === "context")
         await raw.run(sql`UPDATE main.kozane_action_capture_context SET action_id='unknown'`);
       if (fault === "counter")

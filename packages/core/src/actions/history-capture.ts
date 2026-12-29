@@ -24,6 +24,7 @@ import {
   requireRecoveryCaptureAdmission,
 } from "./recovery-epoch-admission.js";
 import { sharedRecoveryPlan } from "./shared-recovery.js";
+import { populatedTables } from "./table-presence.js";
 import {
   recoveryMaterializationReceipt,
   verifiedRecoveryMaterialization,
@@ -91,10 +92,24 @@ async function stableReceipt(tx: Tx) {
   const history = await tx.values(
     sql`SELECT ${sql.raw(captureRowSql(["id", "hash", "created_at"]))} FROM main.__drizzle_migrations`,
   );
-  return JSON.stringify({
+  return {
     schema: schema.map((row) => [row[0], row[1], row[2], row[3]]),
     history: history.map((row) => row[0]).sort(),
-  });
+  };
+}
+// Compare freshly read fields directly. Serializing the entire trigger SQL at
+// every handler boundary would copy hundreds of kilobytes per check.
+async function observeStableReceipt(tx: Tx) {
+  const expected = await stableReceipt(tx);
+  return async () => {
+    const { schema, history } = await stableReceipt(tx);
+    return (
+      schema.length === expected.schema.length &&
+      history.length === expected.history.length &&
+      schema.every((row, i) => row.every((field, j) => field === expected.schema[i][j])) &&
+      history.every((row, i) => row === expected.history[i])
+    );
+  };
 }
 async function protectedReceipt(tx: Tx) {
   const sequence = await tx.values(
@@ -114,11 +129,14 @@ async function protectedReceipt(tx: Tx) {
 }
 async function baselineRows(tx: Tx): Promise<readonly ProjectionRow[]> {
   const rows: ProjectionRow[] = [];
-  for (const table of sharedRecoveryPlan.loadOrder)
+  const populated = await populatedTables(tx, sharedRecoveryPlan.loadOrder, "main");
+  for (const table of sharedRecoveryPlan.loadOrder) {
+    if (!populated.has(table.name)) continue;
     for (const row of await tx.values(
       sql`SELECT ${sql.raw(captureRowSql(table.columns))} FROM main.${sql.identifier(table.name)}`,
     ))
       rows.push(Object.freeze({ table: table.name, row: decodeCapturedRow(String(row[0])) }));
+  }
   return Object.freeze(rows);
 }
 function entryData(input: Entry): Entry {
@@ -221,7 +239,7 @@ export function createActionHistoryCaptureHooks(
   let owner: Tx | undefined,
     used = false,
     closed = false,
-    stable = "",
+    stable = async () => false,
     protectedRows = async () => false,
     epochReceipt = "",
     materializationReceipt = "",
@@ -261,7 +279,7 @@ export function createActionHistoryCaptureHooks(
   };
   const verifyProtected = async (tx: Tx) => {
     await verifyActionConnection((query) => tx.values(sql.raw(query)));
-    if ((await stableReceipt(tx)) !== stable || !(await protectedRows()))
+    if (!(await stable()) || !(await protectedRows()))
       throw new ActionHistoryCaptureError("Capture changed protected history or schema");
     if ((await recoveryEpochReceipt(tx)) !== epochReceipt)
       throw new ActionHistoryCaptureError("Capture changed recovery epoch authority");
@@ -349,7 +367,7 @@ export function createActionHistoryCaptureHooks(
         );
         if (Number(clear[0]?.[0]) !== 1)
           throw new ActionHistoryCaptureError("Capture requires a clear history context");
-        stable = await stableReceipt(tx);
+        stable = await observeStableReceipt(tx);
         protectedRows = await protectedReceipt(tx);
         epochReceipt = await recoveryEpochReceipt(tx);
         if (activated) workspaceSelection = await verifiedRecoveryMaterialization(tx);
@@ -501,7 +519,7 @@ export function createActionHistoryCaptureHooks(
         if (JSON.stringify(await recoveryMaterializationReceipt(tx)) !== materializationReceipt)
           throw new ActionHistoryCaptureError("Local publication changed current materialization");
         await scope(tx, "publication", null);
-        if ((await stableReceipt(tx)) !== stable)
+        if (!(await stable()))
           throw new ActionHistoryCaptureError(
             "Local publication changed capture schema or migrations",
           );

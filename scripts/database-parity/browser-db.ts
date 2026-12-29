@@ -2,6 +2,7 @@ import { onTestFinished } from "vitest";
 import { createWasmDatabase } from "./adapter.js";
 export * from "../../packages/kozane/src/test-utils/db-common.js";
 const exports = new WeakMap<object, () => Promise<Uint8Array>>();
+let template: Uint8Array | undefined;
 export async function exportTestDB(db: object) {
   return exports.get(db)!();
 }
@@ -27,22 +28,16 @@ export async function createTestDB() {
     else request.resolve(data.rows);
   };
   onTestFinished(() => fail(new Error("Database parity test finished")));
-  const db = await createWasmDatabase(
-    (sql, args = []) =>
-      new Promise((resolve, reject) => {
-        const id = ++sequence;
-        pending.set(id, { resolve, reject });
-        worker.postMessage({ id, sql, args });
-      }),
-  );
-  exports.set(
-    db,
-    () =>
-      new Promise((resolve, reject) => {
-        const id = ++sequence;
-        pending.set(id, { resolve: resolve as unknown as (rows: unknown[][]) => void, reject });
-        worker.postMessage({ id, method: "export" });
-      }),
-  );
+  function request<T>(message: object) {
+    return new Promise<T>((resolve, reject) => {
+      const id = ++sequence;
+      pending.set(id, { resolve: resolve as (rows: unknown[][]) => void, reject });
+      worker.postMessage({ id, ...message });
+    });
+  }
+  if (template) await request({ method: "restore", bytes: template });
+  const db = await createWasmDatabase((sql, args = []) => request({ sql, args }));
+  exports.set(db, () => request({ method: "export" }));
+  template ??= await exportTestDB(db);
   return db;
 }

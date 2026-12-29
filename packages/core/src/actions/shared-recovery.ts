@@ -10,6 +10,7 @@ import { configureActionConnection, verifyActionConnection } from "./connection.
 import { localTableNames, recoveryDestinationTableNames } from "./local-tables.js";
 import { actionHistoryTableNames } from "./history-tables.js";
 import { hasEmptyActionHistory } from "./history-storage.js";
+import { populatedTables } from "./table-presence.js";
 import { createRestorationPlan } from "./restoration-plan.js";
 import { isActionIdentity } from "./identity.js";
 import { createRowProjection, type ProjectionEffect } from "./projection.js";
@@ -283,9 +284,8 @@ export async function validateSharedRecoveryProjection(
     );
     if (!(await hasEmptyActionHistory(tx)))
       throw new SharedRecoveryError("Shared recovery validation requires empty history");
-    for (const table of applicationTables)
-      if ((await execute(`SELECT 1 FROM ${quote(table.name)} LIMIT 1`)).length)
-        throw new SharedRecoveryError("Shared recovery validation requires an empty database");
+    if ((await populatedTables(tx, applicationTables)).size)
+      throw new SharedRecoveryError("Shared recovery validation requires an empty database");
     await tx.run(sql`SAVEPOINT shared_recovery_validation`);
     try {
       await writeSharedRecoveryProjection(tx, snapshot);
@@ -318,10 +318,11 @@ export async function verifySharedRecoveryProjection(
     ).length
   )
     throw new SharedRecoveryError("Shared recovery validation inventory pair invariant failed");
+  const populated = await populatedTables(tx, plan.loadOrder);
   for (const table of plan.loadOrder) {
-    const loaded = await execute(
-      `SELECT ${captureRowSql(table.columns)} FROM ${quote(table.name)}`,
-    );
+    const loaded = populated.has(table.name)
+      ? await execute(`SELECT ${captureRowSql(table.columns)} FROM ${quote(table.name)}`)
+      : [];
     target.verifyInstalledRows(
       table.name,
       loaded.map((row) => {

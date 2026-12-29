@@ -8,6 +8,7 @@ import type { ActionGroupResult } from "./execution.js";
 import { fields, array, id, integer, invocation, json, bindings } from "./recovery-action-data.js";
 import { parseRecoveryExecutionSet } from "./shared-recovery-executions.js";
 import { sharedRecoveryPlan } from "./shared-recovery.js";
+import { populatedTables } from "./table-presence.js";
 import { requireRecoveryDestinationSchema } from "./recovery-destination.js";
 import { verifyActionConnection } from "./connection.js";
 import { createRowProjection, type ProjectionEffect, type ProjectionRow } from "./projection.js";
@@ -218,7 +219,12 @@ async function clear(tx: Tx) {
     throw new ActionHistoryError("History publication requires a clear context");
 }
 async function verifyRows(tx: Tx, target: ReturnType<typeof createRowProjection>) {
+  const populated = await populatedTables(tx, sharedRecoveryPlan.loadOrder);
   for (const table of sharedRecoveryPlan.loadOrder) {
+    if (!populated.has(table.name)) {
+      target.verifyInstalledRows(table.name, []);
+      continue;
+    }
     const rows = await tx.values(
       sql`SELECT ${sql.raw(captureRowSql(table.columns))} FROM ${sql.identifier(table.name)}`,
     );

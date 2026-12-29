@@ -482,18 +482,59 @@ it.each([
   },
 );
 
+it("keeps migrated fixtures independent across schema, data and connection changes", async () => {
+  const first = await createTestDB();
+  await first.run(sql`INSERT INTO namespace(id,name) VALUES('seed','Seed')`);
+  await first.run(sql`CREATE TABLE fixture_only(id INTEGER)`);
+  await first.run(sql`PRAGMA foreign_keys=OFF`);
+  const second = await createTestDB();
+  expect(await second.values(sql`SELECT id FROM namespace`)).toEqual([]);
+  expect(
+    await second.values(sql`SELECT name FROM sqlite_schema WHERE name='fixture_only'`),
+  ).toEqual([]);
+  expect((await second.values(sql`PRAGMA foreign_keys`))[0][0]).toBe(1);
+  await second.run(sql`INSERT INTO namespace(id,name) VALUES('seed','Different')`);
+  expect((await first.values(sql`SELECT name FROM namespace`))[0][0]).toBe("Seed");
+});
+
+it("includes empty tables and observes inserts and deletes in each recovery snapshot", async () => {
+  const db = await createTestDB();
+  await withTx(db, async (tx) => {
+    const snapshot = () =>
+      captureRecoveryDestinationRows(
+        tx as unknown as Parameters<typeof captureRecoveryDestinationRows>[0],
+        new Set(),
+      );
+    const empty = await snapshot();
+    expect(empty.namespace).toEqual([]);
+    expect(empty.card).toEqual([]);
+    await tx.run(sql`INSERT INTO namespace(id,name) VALUES('n','New')`);
+    expect((await snapshot()).namespace).toHaveLength(1);
+    await tx.run(sql`DELETE FROM namespace`);
+    expect(await snapshot()).toEqual(empty);
+  });
+});
+
 it("captures REAL columns whose names overlap SQL helper aliases", async () => {
   const db = await setup();
-  await db.run(sql`CREATE TABLE probe_names(id TEXT PRIMARY KEY,x,e,s,"quote""'")`);
+  await db.run(sql`CREATE TABLE probe_names(id TEXT PRIMARY KEY,x,e,s,"quote""'",ord,k,v)`);
   const expected: TaggedRow = {
     id: ["text", "names"],
     x: encodeStorageValue({ type: "real", value: -Number.MIN_VALUE }),
     e: encodeStorageValue({ type: "real", value: -Math.PI }),
     s: encodeStorageValue({ type: "real", value: -0 }),
     "quote\"'": ["text", "escaped identifier"],
+    ord: ["integer", "9223372036854775807"],
+    k: ["blob", "00ff"],
+    v: ["real", "3ff0000000000000"],
   };
   await db.run(statement(installationInsert("probe_names", expected)));
   expect(await capture(db, "probe_names", Object.keys(expected))).toEqual([expected]);
+  const names = ["v", "ord", "k", "id"];
+  const [[image]] = await query(db, sql.raw(`SELECT ${captureRowSql(names)} FROM probe_names`));
+  expect(image).toBe(
+    '{"v":["real","3ff0000000000000"],"ord":["integer","9223372036854775807"],"k":["blob","00ff"],"id":["text-utf8","6e616d6573"]}',
+  );
 });
 
 it.each([
