@@ -136,6 +136,47 @@ async function fixture(handler?: ActionHandler<Input, Context>) {
   return { db, input, run, local, cards, capture, now, allocateId, complete };
 }
 
+it("imports SQL syntax in IDs and text as data without changing the schema or local rows", async () => {
+  const f = await fixture();
+  const payload = `x'); DROP TABLE card; -- " OR 1=1 /*`;
+  const beforeSchema = await f.db.values(sql`SELECT name,sql FROM sqlite_schema ORDER BY name`);
+  const beforeLocal = await f.local();
+  f.input.card[0].id = payload;
+  f.input.card[0].content = payload;
+  f.input.namespace[0].name = payload;
+  f.input.glue_rel[0].card_id = payload;
+  f.input.scope_rel[0].card_id = payload;
+
+  await f.run();
+
+  expect(await f.cards()).toEqual([expect.objectContaining({ id: payload, content: payload })]);
+  expect(await f.db.select().from(schema.namespaceTable)).toEqual([
+    expect.objectContaining({ id: "n", name: payload }),
+  ]);
+  expect(await f.db.values(sql`SELECT name,sql FROM sqlite_schema ORDER BY name`)).toEqual(
+    beforeSchema,
+  );
+  expect(await f.local()).toEqual(beforeLocal);
+});
+
+it.each(["table", "column"])(
+  "rejects injected import %s names before replacing rows",
+  async (kind) => {
+    const f = await fixture();
+    const before = await captureApplicationRows(f.db);
+    const payload = `card"; DROP TABLE namespace; --`;
+    if (kind === "table") {
+      f.input[payload] = f.input.card;
+      delete f.input.card;
+    } else {
+      f.input.card[0][payload] = "injected";
+    }
+
+    await expect(f.run()).rejects.toThrow(/Import requires/);
+    expect(await captureApplicationRows(f.db)).toEqual(before);
+  },
+);
+
 it("imports all shared tables, records missing timestamps and replays changed row order without clocks", async () => {
   const f = await fixture(async (input, { context, bindings }) => {
     if (bindings.mode === "replay") input.tables.card.reverse();

@@ -43,6 +43,28 @@ async function setup() {
   return { db, namespaceId, partitionId };
 }
 
+it("keeps SQL syntax in card content and lookup IDs from changing query scope", async () => {
+  const { db, namespaceId, partitionId } = await setup();
+  const payload = `x' OR 1=1; DROP TABLE card; --`;
+  const cardId = await addCard({ db, partitionId, content: payload });
+  const neighborId = await addCard({ db, partitionId, content: "Unchanged" });
+  expect(await getCard({ db, partitionId, cardId })).toMatchObject({ content: payload });
+  expect(await getAllCards({ db, partitionId: payload })).toEqual([]);
+  expect(await getCardsByPartitions({ db, partitionIds: [payload] })).toEqual([]);
+  expect(await cardsInNamespace({ db, namespaceId, cardIds: [payload] })).toEqual([]);
+  await expect(
+    updateCard({ db, partitionId, cardId: payload, content: "Injected" }),
+  ).rejects.toThrow(NotFoundError);
+  await updateCard({ db, partitionId, cardId, content: payload + " updated" });
+  expect(await getCard({ db, partitionId, cardId })).toMatchObject({
+    content: payload + " updated",
+  });
+  expect(await getCard({ db, partitionId, cardId: neighborId })).toMatchObject({
+    content: "Unchanged",
+  });
+  expect(await getAllCards({ db, partitionId })).toHaveLength(2);
+});
+
 describe("addCard stacking", () => {
   it("puts a card with no zIndex above every card on its layer", async () => {
     const { db, namespaceId, partitionId } = await setup();
