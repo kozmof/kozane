@@ -76,7 +76,7 @@ Use `kozane open --memory` for a temporary database with a namespace named
 to the database are discarded when the server stops. Imported image files can
 remain in `.kozane/assets/images`.
 
-The `/health` endpoint checks server and database readiness. If the workspace has an API key, send it with monitoring probes. See [Production operations](./docs/production.md).
+The `/health` endpoint checks server and database readiness. If the workspace has an API key, send it with monitoring probes. See [Production operations](docs/guides/production.md).
 
 ## UI
 
@@ -92,7 +92,7 @@ To add an image, select Image beside the partition list. Drop a JPEG, PNG, or SV
 into the drop area, or click Choose file at the bottom right. The card is created
 after upload and keeps the image’s aspect ratio when resized.
 
-See the [Browser UI handbook](./docs/browser-ui-handbook.md) for selection,
+See the [Browser UI handbook](docs/guides/browser-ui-handbook.md) for selection,
 keyboard shortcuts, layers, scopes, and taskspaces.
 
 ### Browsing tags
@@ -233,9 +233,9 @@ exists, every HTTP request requires authentication. API clients send
 
 API and `fetch` requests without valid credentials receive `401`. Browser requests can authenticate with the login cookie. For browser access, see [Remote login](#remote-login).
 
-`--allow-remote` requires a generated key. Binding to a non-loopback address also requires `--no-open` and HTTPS. Remote plain HTTP requests are rejected. Terminate TLS at a reverse proxy, configure the trusted protocol header as described in [Production operations](./docs/production.md), and use firewall restrictions and an unprivileged runtime user.
+`--allow-remote` requires a generated key. Binding to a non-loopback address also requires `--no-open` and HTTPS. Remote plain HTTP requests are rejected. Terminate TLS at a reverse proxy, configure the trusted protocol header as described in [Production operations](docs/guides/production.md), and use firewall restrictions and an unprivileged runtime user.
 
-For a full breakdown of what each run mode exposes, see the [Security matrix](./docs/security-matrix.md).
+For a full breakdown of what each run mode exposes, see the [Security matrix](docs/guides/security-matrix.md).
 
 ### Publishing a read-only static site
 
@@ -312,14 +312,14 @@ Normal CLI and server writes retain action history and its required images.
 Deleting the last live image reference preserves files retained by that history.
 Editing or deleting content does not erase earlier text from baselines, action
 inputs, effects or saved recovery data. This release has no complete text or
-history purge. See the [retention policy](./docs/action-data-retention.md).
+history purge. See the [retention policy](docs/actions/action-data-retention.md).
 Startup validates a baseline before enabling writes. After interrupted baseline
 initialization, inspect the failure and run `kozane db migrate` to resume its exact
-reservation. See [workspace enrollment](./docs/action-workspace-enrollment.md).
+reservation. See [workspace enrollment](docs/actions/action-workspace-enrollment.md).
 After hand-editing `.kozane/config.json`, `kozane doctor config` lists every missing key,
 unknown key, and invalid value in one pass.
 For persisted-cache contents, refresh rules, and safe cleanup, see
-[Cache behavior](./docs/cache.md).
+[Cache behavior](docs/guides/cache.md).
 
 ## License
 
@@ -339,4 +339,5 @@ CLI artifact during builds.
 
 ## Contributor checks
 
-See [verification checks](docs/verification.md) to choose checks for a change.
+See [verification checks](docs/testing/verification.md) to choose checks for a change.
+The [documentation index](docs/README.md) links to guides, contracts, recovery workflows and performance reports.

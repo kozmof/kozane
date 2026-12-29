@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { constants, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -179,7 +179,7 @@ async function handoff() {
     if (existsSync(file(n))) await fs.utimes(file(n), new Date(0), new Date(0));
   }
 }
-beforeEach(async () => {
+async function prepareSource() {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
   root = await fs.mkdtemp(join(tmpdir(), "kozane-bundle-publication-"));
   mainDatabase = await openDb(`file:${join(root, "db.sqlite")}`);
@@ -318,6 +318,45 @@ beforeEach(async () => {
   await files.saveRegisteredRunArchiveAssetPayload({ ...ctx, input: assets.payload });
   await reserveAssetManifest(db, stage, assets.payload.manifest);
   bundle = await recovery.describeRecoveryBundleIndex(assets.checkpoint, contents());
+}
+let template: Awaited<ReturnType<typeof prepareTemplate>> | undefined;
+let templateRoot: string | undefined;
+async function prepareTemplate() {
+  await prepareSource();
+  const preparedRoot = root;
+  try {
+    templateRoot = await fs.mkdtemp(join(tmpdir(), "kozane-bundle-template-"));
+    await fs.cp(join(root, ".kozane"), join(templateRoot, ".kozane"), { recursive: true });
+    // A standalone committed image includes WAL data without copying a live connection.
+    await db.run(sql`VACUUM INTO ${join(templateRoot, "db.sqlite")}`);
+    return { root: templateRoot, source, assets, bundle, uploads };
+  } finally {
+    mainDatabase?.close();
+    mainDatabase = undefined;
+    for (const opened of validationDatabases.splice(0)) opened.close();
+    await fs.rm(preparedRoot, { recursive: true, force: true });
+    await globalThis.gc?.({ type: "major", execution: "async" });
+  }
+}
+beforeAll(async () => {
+  // Preparing all prerequisite publications is suite setup. Keep that cold start
+  // separate from the unchanged per-case hook and operation budgets.
+  template = await prepareTemplate();
+}, 120_000);
+beforeEach(async () => {
+  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
+  // Only the common prerequisite publication is reused. Each case owns fresh files,
+  // SQL connections and metadata and runs its own bundle save/load and refusal checks.
+  const prepared = template!;
+  root = await fs.mkdtemp(join(tmpdir(), "kozane-bundle-publication-"));
+  await fs.cp(prepared.root, root, { recursive: true });
+  ({ source, assets, bundle, uploads } = structuredClone(prepared));
+  mainDatabase = await openDb(`file:${join(root, "db.sqlite")}`);
+  db = mainDatabase.db;
+  await migrateNodeDatabase(db, { migrationsFolder: resolve("drizzle") });
+});
+afterAll(async () => {
+  if (templateRoot) await fs.rm(templateRoot, { recursive: true, force: true });
 });
 afterEach(async () => {
   vi.restoreAllMocks();

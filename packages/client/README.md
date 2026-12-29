@@ -236,6 +236,6 @@ and `@kozane/service-worker`. Each transport owns its lifecycle and keeps reques
 handling independent of Svelte. Service Worker support requires explicit restart and
 reconnection handling.
 
-See the [worker package design](../../docs/web-demo-specification.md#future-worker-packages)
+See the [worker package design](../../docs/plans/web-demo-specification.md#future-worker-packages)
 for protocol boundaries and the separate focus-sharing contract. See the
-[local release guide](../../docs/releases.md) for package preparation and publication.
+[local release guide](../../docs/guides/releases.md) for package preparation and publication.

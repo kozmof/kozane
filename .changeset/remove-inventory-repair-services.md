@@ -18,4 +18,4 @@ matching registry contract version, fresh bindings and trusted capture hooks.
 
 Keep action-frame admission, failure latching, complete repair results and card
 timestamps unchanged. The `system.repair` handler calls the shared kernel
-directly. The migration guide is `docs/core-write-boundaries.md`.
+directly. The migration guide is `docs/actions/core-write-boundaries.md`.

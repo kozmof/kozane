@@ -9,7 +9,7 @@ and their application aliases. This is a breaking core API change for the 0.x pa
 
 Dispatch `system.repair` through a captured composition. Use
 `withActionRecordingTransaction` and `session.record` when repair and local
-bookkeeping need a caller-owned commit. See `docs/core-write-boundaries.md`.
+bookkeeping need a caller-owned commit. See `docs/actions/core-write-boundaries.md`.
 
 Keep `findInventoryConflicts`, `InventoryConflicts` and `InventoryRepair`
 public through both record namespaces. The registered action uses the same

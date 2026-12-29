@@ -20,7 +20,7 @@ Dispatch the matching `taskspaces` actions and `cards.createBatch` through
 `composeActionsV8` with fresh bindings and trusted capture. Use
 `withActionRecordingTransaction` and `session.record` when roots and local
 bookkeeping share a caller-owned outer commit. The migration guide is
-`docs/core-write-boundaries.md`.
+`docs/actions/core-write-boundaries.md`.
 
 Preserve exact names, namespace visibility, shared lifecycle, batch placement
 and local attachment evidence. Filesystem work belongs to the host.

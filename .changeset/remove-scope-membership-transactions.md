@@ -12,7 +12,7 @@ Record `scopes.addMembers` and `scopes.removeMembers` through a captured
 composition. For creation, pass `scopeId` to `cards.create` or
 `cards.createBatch`. Use `withActionRecordingTransaction` and
 `session.record` for a caller-owned commit with local bookkeeping. See
-`docs/core-write-boundaries.md` for envelopes and migration guidance.
+`docs/actions/core-write-boundaries.md` for envelopes and migration guidance.
 
 Keep all six DB-level membership methods, four readers and both result types
 public. The private handlers keep batching, duplicate suppression, namespace

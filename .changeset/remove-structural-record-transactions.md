@@ -14,7 +14,7 @@ Record `layers.remove`, `layers.reorder` and `partitions.remove` through
 a captured composition or caller-owned recording session. Recorded removal
 reassigns cards to namespace defaults and protects default layers and partitions.
 Record explicit card deletion in the same composition when cards should be deleted.
-See `docs/core-write-boundaries.md` for migration guidance.
+See `docs/actions/core-write-boundaries.md` for migration guidance.
 
 Keep DB-level structural helpers, readers, `ReorderResult`, `ReorderRejection`
 and `PartitionCardCount` public. The same guarded private handlers preserve

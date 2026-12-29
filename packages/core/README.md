@@ -78,50 +78,50 @@ materialization order and validate the complete projection.
 host preflight under one outer commit. Each root has its own savepoint. Escaping
 failures and failed commits roll back all roots, while failed savepoint cleanup
 prevents commit even when caught. See
-[recording sessions](../../docs/action-execution-scopes.md#record-roots-inside-one-transaction)
+[recording sessions](../../docs/actions/action-execution-scopes.md#record-roots-inside-one-transaction)
 for binding, ordering and lifetime rules.
 `inspectActionHistoryOrigin` matches an independently retained original invocation,
 complete bindings and capture metadata in one read snapshot. It reports matching
 recorded history or unused root and effect-set IDs and refuses conflicting
-requests. See [origin inspection](../../docs/action-history-storage.md#match-a-retained-origin-request)
+requests. See [origin inspection](../../docs/actions/action-history-storage.md#match-a-retained-origin-request)
 for retry and snapshot limits.
 `captureActionHistoryCheckpoint` in the recovery entry captures matching local
 rows, selected canonical effects, actual executions and original actions in one
 read snapshot. Supply a trusted baseline and ordered expected counts. The helper
 verifies exact live reconstruction before hashing four existing descriptors.
-See [canonical checkpoint capture](../../docs/recovery-checkpoint-capture.md#capture-from-canonical-action-history)
+See [canonical checkpoint capture](../../docs/recovery/recovery-checkpoint-capture.md#capture-from-canonical-action-history)
 for the existing parent-relation limit and host responsibilities.
 `captureActionHistoryArchives` also captures broader originals and independent
 run contexts on that snapshot. Supply explicit original and run inventories and
 a complete trusted before-state for each run. The result uses existing archive
 formats and leaves registration, SQL endpoint validation and image protection
-to the host. See [canonical archive capture](../../docs/action-history-archives.md).
+to the host. See [canonical archive capture](../../docs/recovery/action-history-archives.md).
 `rememberActionHistoryCheckpoint` registers all four trusted descriptors in one
 transaction. It completes matching partial chains, preserves existing metadata
 and refuses conflicting contents or changed SQL receipts. Retain payloads and
-images separately. See [checkpoint registration](../../docs/recovery-checkpoint-capture.md#register-a-complete-checkpoint).
+images separately. See [checkpoint registration](../../docs/recovery/recovery-checkpoint-capture.md#register-a-complete-checkpoint).
 `describeActionHistoryCheckpointAssets` derives the existing recovery asset
 payload from all four verified contents, independently trusted descriptors and
 an image catalog. It includes transient effects, skipped original inputs and
 active local requirements. It performs no SQL or image reads. See
-[checkpoint image protection](../../docs/action-history-checkpoint-images.md)
+[checkpoint image protection](../../docs/recovery/action-history-checkpoint-images.md)
 for the Node save, reserve and verify sequence and broader-history limits.
 `describeActionHistoryArchiveAssets` derives both current and broader image
 manifests from the six archive sources and their independently trusted
 descriptors. It keeps per-run baselines, full effects, actual inputs and every
 archived original input beside current local requirements. See
-[canonical archive images](../../docs/action-history-archive-images.md) for the
+[canonical archive images](../../docs/recovery/action-history-archive-images.md) for the
 eight-file save and protected verification workflow.
 `parseRecoveryBundleSources` owns and freezes the eight payloads used by
 `describeRecoveryBundleIndex`. Parsing checks structure without authenticating
 source contents or publication state. The Node host can
-[assemble the registered canonical bundle](../../docs/action-history-recovery-bundles.md)
+[assemble the registered canonical bundle](../../docs/recovery/action-history-recovery-bundles.md)
 and return only after published files and image protection pass a fresh read.
 `installRecoveryActionHistory` restores originals and sealed runs into matching
 staged destinations after isolated SQL validation. It preserves exact sequence
 integers, tagged attribution and later receiving edits on retry. The Node host
 also verifies destination artifacts and protected images under the writer lock.
-See [canonical history restoration](../../docs/recovery-action-history.md).
+See [canonical history restoration](../../docs/recovery/recovery-action-history.md).
 `inspectRecoveryMaterialization` checks restored history and current shared rows
 in one read snapshot, then returns the original baseline and ordered selection.
 It prepares bookkeeping without persisting a selection or authorizing activation.
@@ -129,7 +129,7 @@ It prepares bookkeeping without persisting a selection or authorizing activation
 selection once. Matching retries preserve later receiving edits. Read the
 immutable metadata with `readRecoveryMaterializationInstallation`. The Node host
 rechecks artifacts and images before publication. See
-[initial recovery bookkeeping](../../docs/recovery-materialization-installation.md).
+[initial recovery bookkeeping](../../docs/recovery/recovery-materialization-installation.md).
 `verifyRecoveryActivation` checks that bookkeeping against the exact restored
 ledger, sequence head and current shared rows under the writer lock. The Node
 preflight also checks staged artifacts and image bytes. The returned snapshot
@@ -137,113 +137,113 @@ does not grant epoch or write authority.
 `blockRecoveryWrites` persists a verified destination's write block. SQL guards
 hold shared rows and canonical history across connections and restarts while
 local observations remain writable. Read intent with `readRecoveryWriteBlock`.
-See [recovery write blocking](../../docs/recovery-write-block.md). Unblocking
+See [recovery write blocking](../../docs/recovery/recovery-write-block.md). Unblocking
 and epoch activation remain separate work.
 Opt-in capture records its transaction-owned handler and publication scope in
 schema 43 and clears it before success. Recovery refuses an unfinished scope.
-See [capture scope ownership](../../docs/action-capture-scope.md).
+See [capture scope ownership](../../docs/actions/action-capture-scope.md).
 `activateRecoveryEpoch` verifies a blocked destination and commits captured-write
 authority. Handlers can change shared rows and publication can append history.
 Direct writes stay blocked, and matching retries preserve later captured work.
 Read initial metadata with `readRecoveryEpochActivation`. See
-[recovery epoch activation](../../docs/recovery-epoch-activation.md).
+[recovery epoch activation](../../docs/recovery/recovery-epoch-activation.md).
 `readActiveRecoveryMaterialization` verifies the initial baseline and ordered
 applied runs against the live shared projection. Use it inside the checkpoint
 reader's supplied snapshot, or call `captureActiveRecoveryCheckpoint` with the
 trusted activation identity and a new checkpoint ID. The helper captures all four
 formats in one snapshot without a selection callback. See
-[current recovery materialization](../../docs/current-recovery-materialization.md).
-See [durable history storage](../../docs/action-history-storage.md) and
-[opt-in action execution](../../docs/action-execution-scopes.md#use-the-public-opt-in-boundary).
+[current recovery materialization](../../docs/recovery/current-recovery-materialization.md).
+See [durable history storage](../../docs/actions/action-history-storage.md) and
+[opt-in action execution](../../docs/actions/action-execution-scopes.md#use-the-public-opt-in-boundary).
 
 The recovery entry provides portable staging, activation and checkpoint operations
 for trusted hosts. Workspace enrollment and complete bundle file publication
 remain host responsibilities.
 Hosts retain the expected descriptor independently of received snapshot data and
 own filesystem access and validation database disposal. See
-[local recovery snapshots](../../docs/local-recovery-snapshots.md) and
-[shared recovery projections](../../docs/shared-recovery-projections.md) for the
+[local recovery snapshots](../../docs/recovery/local-recovery-snapshots.md) and
+[shared recovery projections](../../docs/recovery/shared-recovery-projections.md) for the
 current contracts and remaining integration work.
 
-[Combined checkpoint capture](../../docs/recovery-checkpoint-capture.md) reads
+[Combined checkpoint capture](../../docs/recovery/recovery-checkpoint-capture.md) reads
 local rows and complete selected shared history in one consistent snapshot.
 It verifies exact current shared rows against the reconstruction and hashes both
 existing payload formats after successful read completion.
 
-[Shared recovery executions](../../docs/shared-recovery-executions.md) prepare
+[Shared recovery executions](../../docs/recovery/shared-recovery-executions.md) prepare
 selected scope records and effect attribution without invoking handlers. Their
 descriptors preserve no-op children and invocation image requirements beside the
 shared row checkpoint. Trusted descriptors can be retained in a local catalog.
-The Node host can retain [saved execution payloads](../../docs/shared-recovery-execution-payloads.md)
+The Node host can retain [saved execution payloads](../../docs/recovery/shared-recovery-execution-payloads.md)
 after validating both saved source payloads and their original catalog bindings.
 
-[Original recovery actions](../../docs/shared-recovery-actions.md) preserve
+[Original recovery actions](../../docs/recovery/shared-recovery-actions.md) preserve
 first-recorded inputs, bindings, local sequence values and provenance beside
 selected executions. Their verification permits changed child inputs while
 requiring the original root input and provider map. Trusted action expectations
 can be retained in a local catalog with their original source bindings. Original
-payloads can be retained by the [Node host](../../docs/shared-recovery-action-payloads.md).
+payloads can be retained by the [Node host](../../docs/recovery/shared-recovery-action-payloads.md).
 The host can check original invocation images against saved manifests and carry
 all five original expectations through image protection.
 
-[Action archives](../../docs/shared-recovery-action-archives.md) prepare
+[Action archives](../../docs/recovery/shared-recovery-action-archives.md) prepare
 first-recorded roots and descendants outside the current materialization. Their
 trusted inventory preserves current originals exactly while retaining additional
 inputs, bindings, sequence strings and provenance. Trusted archive descriptors
 can be registered with all four original source bindings. Catalog verification
 rechecks all five expectations after hashing. The Node host can retain
-[saved archive payloads](../../docs/shared-recovery-action-archive-payloads.md)
+[saved archive payloads](../../docs/recovery/shared-recovery-action-archive-payloads.md)
 after validating all four saved sources.
-[Run archives](../../docs/shared-recovery-run-archives.md) bind additional roots'
+[Run archives](../../docs/recovery/shared-recovery-run-archives.md) bind additional roots'
 origin, rebase and authoritative runs to those originals. They check each run's
 independent context and both SQL endpoints while preserving current selected
 contents. Trusted run descriptors can be registered locally with all five
 original source bindings. Catalog verification rechecks all six expectations
 after hashing. The Node host can retain
-[saved run payloads](../../docs/shared-recovery-run-archive-payloads.md) after
+[saved run payloads](../../docs/recovery/shared-recovery-run-archive-payloads.md) after
 validating all saved sources and independent SQL endpoints.
-[Run archive asset checkpoints](../../docs/run-archive-asset-checkpoints.md) retain
+[Run archive asset checkpoints](../../docs/recovery/run-archive-asset-checkpoints.md) retain
 trusted descriptors in a local catalog and bind per-run and first-recorded input
 requirements to those original expectations and the current assets. The Node host can retain
-[saved broader manifests](../../docs/run-archive-asset-payloads.md) after validating
+[saved broader manifests](../../docs/recovery/run-archive-asset-payloads.md) after validating
 all seven saved sources. The
-[broader image workflow](../../docs/recovery-checkpoint-images.md#check-saved-broader-run-images)
+[broader image workflow](../../docs/recovery/recovery-checkpoint-images.md#check-saved-broader-run-images)
 reserves and verifies their combined requirements while checking all eight
 original catalog bindings and files.
-[Recovery bundle indexes](../../docs/recovery-bundle-indexes.md) bind all eight
+[Recovery bundle indexes](../../docs/recovery/recovery-bundle-indexes.md) bind all eight
 payload references and their exact combined image requirements to an independent
 content descriptor. The Node host can
-[publish registered bundles](../../docs/recovery-bundles.md) after verifying all
+[publish registered bundles](../../docs/recovery/recovery-bundles.md) after verifying all
 source contents, exact original bindings and protected image bytes. Destination
 image installation and canonical history restoration are described below.
 Activation remains pending.
 
-[One-time local installation](../../docs/local-recovery-installation.md) stages
+[One-time local installation](../../docs/recovery/local-recovery-installation.md) stages
 exact local rows and a destination-owned record in one commit. It requires an
 empty canonical destination and complete migration history. The Node host can
 validate a published bundle before this step. Matching retries preserve later
-edits. Continue with [shared projection staging](../../docs/shared-recovery-installation.md)
+edits. Continue with [shared projection staging](../../docs/recovery/shared-recovery-installation.md)
 after matching local installation. It preserves current local metadata and commits
 exact shared rows with its own immutable destination record. Continue with
 destination images below. Canonical history restoration follows artifact
 retention. Continue with initial bookkeeping and captured epoch activation above.
-[Shared-only staging](../../docs/shared-only-recovery-installation.md) uses an
+[Shared-only staging](../../docs/recovery/shared-only-recovery-installation.md) uses an
 independently trusted receiving identity and starts without source-device local
 attachments. It requires a new empty destination and preserves later edits on
 matching retries.
-[Destination image installation](../../docs/recovery-image-installation.md)
+[Destination image installation](../../docs/recovery/recovery-image-installation.md)
 copies required bytes under committed manifest protection, preserves interrupted
 evidence and reuses verified files on retry. History, bookkeeping and activation
 remain separate requirements.
-[Staged bundle retention](../../docs/staged-recovery-bundles.md) preserves all
+[Staged bundle retention](../../docs/recovery/staged-recovery-bundles.md) preserves all
 eight payloads and their index beside the destination images. The Node loader
 revalidates those artifacts without source catalogs or files. History restoration,
 initial bookkeeping and captured epoch activation follow these checks.
-[Staged pending-operation inspection](../../docs/recovery-file-operation-inspection.md)
+[Staged pending-operation inspection](../../docs/recovery/recovery-file-operation-inspection.md)
 reads exact journal evidence without replay or confirmation. It requires matching
 local installation authority and preserves values outside the JavaScript date range.
 
-[Retained recovery history](../../docs/shared-recovery-retained-history.md)
+[Retained recovery history](../../docs/recovery/shared-recovery-retained-history.md)
 prepares origin, superseded rebase and authoritative runs for selected roots.
 It checks each run against its own complete before-state and can validate both
 endpoints in isolated SQL databases. Durable complete history retention remains
@@ -252,19 +252,19 @@ pending.
 Trusted retained-history descriptors can be registered locally with all four
 original source bindings. Catalog-backed verification rechecks all five records
 after hashing. The Node host can retain
-[saved retained-history payloads](../../docs/shared-recovery-retained-payloads.md)
+[saved retained-history payloads](../../docs/recovery/shared-recovery-retained-payloads.md)
 after validating all saved sources and each run's before and after SQL states.
 Complete bundles remain pending.
 
-[Retained asset checkpoints](../../docs/retained-recovery-asset-checkpoints.md)
+[Retained asset checkpoints](../../docs/recovery/retained-recovery-asset-checkpoints.md)
 bind per-run and original-input manifests to the retained history and current
 asset descriptor. Verification checks all six source payloads and independent
 row and invocation coverage before accepting the combined image requirements.
 Trusted descriptors can be registered with all six original source bindings.
 Catalog-backed verification rechecks all seven records after hashing. The Node
-host can retain [saved manifest files](../../docs/retained-recovery-asset-payloads.md)
+host can retain [saved manifest files](../../docs/recovery/retained-recovery-asset-payloads.md)
 after validating all six saved sources. The
-[image workflow](../../docs/recovery-checkpoint-images.md#check-saved-retained-run-images)
+[image workflow](../../docs/recovery/recovery-checkpoint-images.md#check-saved-retained-run-images)
 can reserve and verify their combined requirements while checking all seven
 original catalog bindings and files. Complete bundles remain pending.
 
@@ -280,7 +280,7 @@ with a service registry, registered readers, fresh bindings and trusted capture
 hooks for shared writes that must commit together. Use
 `withActionRecordingTransaction` when a host needs several recorded roots and
 local bookkeeping under its own outer commit. See the
-[write boundary migration guide](../../docs/core-write-boundaries.md).
+[write boundary migration guide](../../docs/actions/core-write-boundaries.md).
 
 The `records` export provides table-level access through namespaces such as
 `records.namespace`, `records.partition`, and `records.card`. It supports reference
@@ -295,13 +295,13 @@ Inventory repair uses the registered `system.repair` action with
 `records.inventory` and `records.inventoryRepair`. Both retain
 `findInventoryConflicts`, `InventoryConflicts` and `InventoryRepair`. Dispatch repair
 through the captured registry, including when an import and repair must share a
-transaction. See the [repair migration guidance](../../docs/core-write-boundaries.md#request-inventory-repair-through-an-action).
+transaction. See the [repair migration guidance](../../docs/actions/core-write-boundaries.md#request-inventory-repair-through-an-action).
 
 All published service `*InTx` exports are removed. Dispatch registered action kinds through a captured
 composition or caller-owned recording session. Internal registry handlers retain
 domain validation, configured limits and cleanup in the owning action. DB-level
 methods, namespace readers and input types remain available. See the
-[removed export list](../../docs/core-write-boundaries.md#replace-transaction-bound-service-calls)
+[removed export list](../../docs/actions/core-write-boundaries.md#replace-transaction-bound-service-calls)
 for each method and its replacement.
 
 Application card creation and editing keep upload completion in the owning
@@ -320,7 +320,7 @@ to `cards.create` or `cards.createBatch` for membership during creation.
 Use a recording session for a caller-owned commit. Existing memberships still
 produce no extra insert or capture. Duplicate IDs in a recorded request remain
 invalid. All six DB-level methods, four readers and both result types remain public. See the
-[record migration guidance](../../docs/core-write-boundaries.md#replace-transaction-bound-record-calls).
+[record migration guidance](../../docs/actions/core-write-boundaries.md#replace-transaction-bound-record-calls).
 
 Layer and partition cascade transaction exports and layer transaction reordering
 are removed. The two reassignment transaction exports are removed from both
@@ -329,7 +329,7 @@ are removed. The two reassignment transaction exports are removed from both
 namespace defaults and protects default layers and partitions. Record explicit
 card deletion in the same composition when cards should be deleted. DB-level
 helpers, readers and reorder and count types remain public. Use the
-[record migration guidance](../../docs/core-write-boundaries.md#replace-transaction-bound-record-calls)
+[record migration guidance](../../docs/actions/core-write-boundaries.md#replace-transaction-bound-record-calls)
 for the affected exports and caller-owned commits.
 
 The remaining shared record transaction exports are also removed, including
@@ -339,7 +339,7 @@ DB-level helpers, readers and types remain public. `nextLayerZIndexInTx` only
 reads stacking bounds. `updateTaskspaceLocationInTx` only changes local
 attachments. Recovery metadata and image journals retain their own explicit
 transaction APIs. See the
-[complete migration list](../../docs/core-write-boundaries.md#replace-transaction-bound-record-calls).
+[complete migration list](../../docs/actions/core-write-boundaries.md#replace-transaction-bound-record-calls).
 
 Input preparation accepts up to 64 nested object or array containers, counting the
 root. Deeper inputs fail with `ValidationError` before dispatch. JSON input preparation
@@ -545,5 +545,5 @@ the pinned Chromium installation, and full Git history for corpus retention chec
 Earlier corpus records must remain unchanged.
 
 See the [corpus workflow](../../tests/compatibility/README.md),
-[verification guidance](../../docs/verification.md), and
-[local release guide](../../docs/releases.md) for maintenance and publication procedures.
+[verification guidance](../../docs/testing/verification.md), and
+[local release guide](../../docs/guides/releases.md) for maintenance and publication procedures.

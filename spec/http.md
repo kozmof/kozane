@@ -1,7 +1,7 @@
 # Kozane HTTP API reference
 
 This reference covers JSON endpoints used by browser and API clients.
-For HTML pages, see the [browser UI handbook](../docs/browser-ui-handbook.md).
+For HTML pages, see the [browser UI handbook](../docs/guides/browser-ui-handbook.md).
 Endpoint coverage is checked by `packages/kozane/src/routes/spec.test.ts`.
 
 ## Conventions
@@ -21,7 +21,7 @@ Invalid credentials return 401 with `WWW-Authenticate: Bearer realm="Kozane"`.
 Top-level browser navigations instead receive 303 to `/login?next=…`.
 Repeated failures per client address return 429 with `Retry-After`.
 Keyless local workspaces permit unauthenticated access subject to host checks.
-See the [security matrix](../docs/security-matrix.md).
+See the [security matrix](../docs/guides/security-matrix.md).
 
 ### Request bodies
 
@@ -489,7 +489,7 @@ links and unchanged shared creation fields. Changed confirmation evidence retain
 the directory and pending claim without publishing an attachment. Failed directory
 creation removes the new shared record only while its original fields, journal
 evidence and absence of local metadata and linked cards still match. See
-[local filesystem operation records](../docs/local-file-operations.md).
+[local filesystem operation records](../docs/filesystem/local-file-operations.md).
 
 ### `PATCH /[namespaceId]/api/taskspaces/[taskspaceId]/label`
 
@@ -563,7 +563,7 @@ File mutations recheck visibility, the current attachment and the recorded disk
 outcome after confirmation triggers finish. Failed verification returns 500 with
 a recovery message. Completed disk work and newer file edits stay in place, and
 the operation remains pending. Run `kozane doctor` before repeating the change.
-See [local filesystem operation records](../docs/local-file-operations.md).
+See [local filesystem operation records](../docs/filesystem/local-file-operations.md).
 
 ### `POST /[namespaceId]/api/taskspaces/[taskspaceId]/files`
 

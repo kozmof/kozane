@@ -21,7 +21,7 @@ API change for the 0.x package.
 Dispatch these kinds through `composeActionsV8` with fresh bindings and trusted
 capture. Use `withActionRecordingTransaction` and `session.record` when roots and
 local bookkeeping share a caller-owned outer commit. The migration guide is
-`docs/core-write-boundaries.md`.
+`docs/actions/core-write-boundaries.md`.
 
 Keep the ten DB-level card methods and ten card input types public. The
 registered handlers retain validation, placement, namespace moves, deletion and

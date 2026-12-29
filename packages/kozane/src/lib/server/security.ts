@@ -119,7 +119,7 @@ export function remoteThrottleWarning(
     "Bound remotely with no ADDRESS_HEADER set. Every request will be counted against the " +
     "proxy's own address, so one client failing to authenticate throttles all of them. Set " +
     "ADDRESS_HEADER (typically x-forwarded-for) and XFF_DEPTH for your proxy chain — see " +
-    "docs/production.md."
+    "docs/guides/production.md."
   );
 }
 

@@ -16,5 +16,5 @@ roots. An uncaught error or failed outer commit rolls back both roots and
 bookkeeping. Use `withTx` for local metadata and adapter infrastructure rather
 than as a replacement for captured shared writes. Read-only work uses `withReadTx`.
 
-The migration guide is `docs/core-write-boundaries.md`. Image maintenance retains
+The migration guide is `docs/actions/core-write-boundaries.md`. Image maintenance retains
 its existing locks, pin and retention checks and post-commit cleanup behavior.

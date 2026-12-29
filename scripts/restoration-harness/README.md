@@ -156,4 +156,4 @@ A current-ID producer cohort is mandatory, so a migration change cannot pass wit
 fallback cases. No retained fixture or expectation is rewritten for a new candidate.
 Basic `run()` cases close their candidate after reporting validation. Retained cases
 keep it until `close()`. The persistent editing client is implemented in Phase 4.
-See the [web demo tasks](../../docs/web-demo-tasks.md) and [specification](../../docs/web-demo-specification.md).
+See the [web demo tasks](../../docs/plans/web-demo-tasks.md) and [specification](../../docs/plans/web-demo-specification.md).

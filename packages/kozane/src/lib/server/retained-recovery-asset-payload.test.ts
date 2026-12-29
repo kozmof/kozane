@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { constants, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -57,8 +57,10 @@ const key = {
   checkpointId: identity.checkpointId,
 };
 const openValidationDatabase = createRecoveryValidationFactory();
+const preparationDatabases: Awaited<ReturnType<typeof openValidationDatabase>>[] = [];
 const factory = async () => {
   const opened = await openValidationDatabase();
+  preparationDatabases.push(opened);
   onTestFinished(opened.close);
   return opened.db;
 };
@@ -158,7 +160,7 @@ async function saveSources() {
     input: source.currentAssets,
   });
 }
-beforeEach(async () => {
+async function prepareSource() {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
   root = await fs.mkdtemp(join(tmpdir(), "kozane-retained-assets-payload-"));
   db = await createTestDB(join(root, "db.sqlite"));
@@ -173,8 +175,34 @@ beforeEach(async () => {
   await recovery.rememberRecoveryAssetCheckpoint(db, cp.current);
   await recovery.rememberRetainedRecoveryAssetCheckpoint(db, cp.assets);
   await saveSources();
+}
+let template: Awaited<ReturnType<typeof prepareTemplate>> | undefined;
+let templateRoot: string | undefined;
+async function prepareTemplate() {
+  await prepareSource();
+  templateRoot = await fs.mkdtemp(join(tmpdir(), "kozane-retained-assets-template-"));
+  await fs.cp(join(root, ".kozane"), join(templateRoot, ".kozane"), { recursive: true });
+  await db.run(sql`VACUUM INTO ${join(templateRoot, "db.sqlite")}`);
+  // The preparation database belongs to this first test and closes onTestFinished.
+  // Keep its directory until then, independently of the case's working directory.
+  const preparedRoot = root;
+  onTestFinished(() => fs.rm(preparedRoot, { recursive: true, force: true }));
+  for (const opened of preparationDatabases.splice(0)) opened.close();
+  return { root: templateRoot, source, assets };
+}
+beforeEach(async () => {
+  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
+  template ??= await prepareTemplate();
+  root = await fs.mkdtemp(join(tmpdir(), "kozane-retained-assets-payload-"));
+  await fs.cp(template.root, root, { recursive: true });
+  ({ source, assets } = structuredClone(template));
+  db = await createTestDB(join(root, "db.sqlite"));
+});
+afterAll(async () => {
+  if (templateRoot) await fs.rm(templateRoot, { recursive: true, force: true });
 });
 afterEach(async () => {
+  preparationDatabases.length = 0;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   await fs.rm(root, { recursive: true, force: true });

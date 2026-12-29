@@ -2,7 +2,7 @@
 
 Start by adding cards. Use other structures only when you need them.
 See the [README](../README.md) for installation and the
-[browser UI handbook](../docs/browser-ui-handbook.md) for browser operations.
+[browser UI handbook](../docs/guides/browser-ui-handbook.md) for browser operations.
 
 ## Common behavior
 
@@ -52,7 +52,7 @@ namespace rename, do not prevent startup. See [old taskspace layout](#old-tasksp
 
 `--allow-remote` requires a generated API key. Non-loopback bindings also require
 `--no-open` and HTTPS through a reverse proxy.
-See the [Security matrix](../docs/security-matrix.md).
+See the [Security matrix](../docs/guides/security-matrix.md).
 
 ```bash
 kozane open [--host <host>] [--port <port>] [--memory] [--log-requests]
@@ -95,7 +95,7 @@ toolchain. Run from a cloned repository after `pnpm install`.
 
 Scopes, taskspaces, and files are excluded unless `--include-scoped-files` is given. That
 option publishes real contents of scoped taskspaces. See the
-[Security matrix](../docs/security-matrix.md#static-export-ssg) for limits and exclusions.
+[Security matrix](../docs/guides/security-matrix.md#static-export-ssg) for limits and exclusions.
 
 ```bash
 kozane net ssg generate [--out <dir>] [--base <path>] [--include-scoped-files]
@@ -747,7 +747,7 @@ a directory. Run `kozane taskspace scan --apply --cleanup` to reconcile moved or
 taskspaces.
 
 Results are cached in `.kozane/tag-index.json` and validated before reuse. See
-[Cache behavior](../docs/cache.md) for refresh and cleanup.
+[Cache behavior](../docs/guides/cache.md) for refresh and cleanup.
 
 ```bash
 kozane tag list [--namespace <namespaceId>]
@@ -936,7 +936,7 @@ state, conflicting SQL records, temporary payload evidence or failed byte checks
 
 The phase is `staged`, `history`, `materialization`, `blocked` or `active`.
 An active destination reports its current selection count after later capture.
-See [recovery activation](../docs/recovery-epoch-activation.md) for the host activation
+See [recovery activation](../docs/recovery/recovery-epoch-activation.md) for the host activation
 workflow and the meaning of each phase.
 
 ### `kozane db recovery history <expectations> <rootId>`
@@ -1002,7 +1002,7 @@ capturing device even when shared-only recovery uses another receiving device.
 original root ID, registered kind, numeric contract version and full original
 input. `generated` is the complete original root binding map. It is empty for a
 standalone inventory repair. See
-[origin request inspection](../docs/action-history-storage.md#match-a-retained-origin-request)
+[origin request inspection](../docs/actions/action-history-storage.md#match-a-retained-origin-request)
 for an example and matching rules. Extra fields and malformed requests are refused.
 
 Verify recovery progress and match retained origin history in one SQL snapshot
@@ -1203,7 +1203,7 @@ attachment and local observation time together. An interrupted claim retains its
 shared identity and recovery evidence. Inspect the printed operation ID with
 `kozane taskspace recover <operationId>`. Confirm matching completed work with
 `--apply`, which changes no files. See
-[local filesystem operation records](../docs/local-file-operations.md).
+[local filesystem operation records](../docs/filesystem/local-file-operations.md).
 
 Before committing attachment, recheck the namespace, path, path kind, observation
 and marker after confirmation triggers finish. Changed publication rolls back
@@ -1275,7 +1275,7 @@ symbolic links and unchanged shared creation fields. A failed claim compensates
 shared creation only while the original record and journal evidence remain
 unchanged and no local metadata or linked cards have appeared. Confirmation or
 compensation failures report that recovery is needed. Run `kozane doctor` before
-creating again. See [local filesystem operation records](../docs/local-file-operations.md).
+creating again. See [local filesystem operation records](../docs/filesystem/local-file-operations.md).
 
 ```bash
 kozane taskspace create <name> [--scope <scopeId>] [--no-scope]
@@ -1386,4 +1386,4 @@ to update its recorded path.
 `taskspace.defaultDir` or a `taskspace.namespacePaths` directory, either from the browser
 or with `taskspace create` without `--dir`. The browser renames and deletes these
 directories only while they remain in a managed location and contain no other taskspace.
-See the [HTTP reference](http.md#patch-namespaceidapitaskspacestaskspaceid) for the conditions.
+See the [HTTP reference](http.md#patch-namespaceidapitaskspacestaskspaceidlabel) for the conditions.

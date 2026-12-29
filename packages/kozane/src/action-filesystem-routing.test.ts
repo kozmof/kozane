@@ -8,7 +8,7 @@ import {
 
 it("accounts for every application filesystem writer and taskspace mutation consumer", () => {
   const inventory = JSON.parse(
-    readFileSync(resolve("docs/action-filesystem-writers.json"), "utf8"),
+    readFileSync(resolve("docs/filesystem/action-filesystem-writers.json"), "utf8"),
   ) as {
     path: string;
     boundary: string;
@@ -18,7 +18,7 @@ it("accounts for every application filesystem writer and taskspace mutation cons
   expect(filesystemWriters(resolve("packages/kozane/src"))).toEqual(
     Object.fromEntries(inventory.map(({ path, capabilities }) => [path, capabilities])),
   );
-  const guide = readFileSync(resolve("docs/action-filesystem-coverage.md"), "utf8");
+  const guide = readFileSync(resolve("docs/filesystem/action-filesystem-coverage.md"), "utf8");
   for (const { boundary } of inventory) {
     expect(boundary).toMatch(/^[a-z]+$/);
     expect(guide).toMatch(new RegExp(`\\|\\s*${boundary}\\s*\\|`));

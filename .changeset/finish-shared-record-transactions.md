@@ -28,7 +28,7 @@ The inventory aggregate also loses `releaseCardsInTx`. Slot plans,
 `reassignPartitionCards` and private transaction kernels have no supported
 package subpath. Dispatch the registered replacement through a captured
 composition or use `withActionRecordingTransaction` and `session.record`
-for a caller-owned commit. See `docs/core-write-boundaries.md`.
+for a caller-owned commit. See `docs/actions/core-write-boundaries.md`.
 
 Keep DB-level helpers, readers and types. Keep `nextLayerZIndexInTx` as a read
 helper and `updateTaskspaceLocationInTx` for local attachment bookkeeping.

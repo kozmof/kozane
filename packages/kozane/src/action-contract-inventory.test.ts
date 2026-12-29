@@ -15,7 +15,7 @@ import {
 
 const versions = actionContractRegistries();
 const firstSchemas = [49];
-const rows = readFileSync(resolve("docs/action-contract-inventory.md"), "utf8")
+const rows = readFileSync(resolve("docs/actions/action-contract-inventory.md"), "utf8")
   .split("\n")
   .filter((line) => /^\| `[a-z]+\./.test(line))
   .map((line) => {

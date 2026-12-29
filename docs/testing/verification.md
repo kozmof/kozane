@@ -1,0 +1,159 @@
+# Choose verification checks
+
+Run checks from the workspace root. Use Node 24 or later and the pnpm version
+declared in `package.json`.
+
+Run `pnpm lint` and `pnpm fmt:check` for source changes. Build the application
+with `pnpm build` before running application end-to-end tests.
+
+Run `pnpm verify` for the workspace verification plan. The plan is defined in
+`scripts/verification-plan.mjs`. Use `pnpm verify:production` when checking a
+production candidate, including package installation and browser behavior.
+
+## Choose checks for a change
+
+| Change                          | Checks                                                                     |
+| ------------------------------- | -------------------------------------------------------------------------- |
+| Core validation or services     | `pnpm test` and `pnpm check:core-browser`                                  |
+| Database adapters               | `pnpm check:core-package` and `pnpm test:db-wasm`                          |
+| Browser database adapters       | Also run `pnpm test:db-browser`                                            |
+| Capture and epoch prototypes    | `pnpm test:capture:native` and `pnpm test:capture:wasm`                    |
+| Browser capture gate            | `pnpm test:capture:browser`                                                |
+| Public types or exports         | `pnpm check:core-package` and `pnpm check:client-package`                  |
+| Client contracts or adapters    | `pnpm test`, `pnpm check:client-contract`, and `pnpm check:client-browser` |
+| Client views or lifecycle       | `pnpm test` and `pnpm test:client-package`                                 |
+| Restoration                     | `pnpm test:restoration-harness`                                            |
+| Host integration                | `pnpm check:app-imports` and `pnpm check`                                  |
+| Application integration         | `pnpm check`, `pnpm test`, and `pnpm test:e2e`                             |
+| Release scripts or versioning   | `pnpm release:check`                                                       |
+| Package exports or build output | `pnpm test:packages`                                                       |
+| Documentation                   | Check local links and run CLI/HTTP reference coverage tests                |
+| Formatting and lint             | `pnpm fmt:check` and `pnpm lint`                                           |
+
+The verification plan consumes prepared artifacts. Use `pnpm verify` to run the
+workspace verification entry point. Use `pnpm release:local` for release preparation.
+
+The verification plan checks the fixed native capture inventory from the full
+source coverage report, so those tests run once. It also runs the focused WASM
+capture gate. CI and full local release preparation run the browser capture gate.
+Each capture gate rejects skipped or missing checks. CI runs the production
+dependency audit before verification so dependency failures surface earlier.
+See the [capture prototype guide](../archive/prototypes/action-capture-prototype.md#run-the-checks).
+
+## Parallel CI verification
+
+CI runs source coverage in eight shards for each supported Node version. Package
+checks and the WASM capture gate run alongside those shards. The final `verify`
+job requires every parallel job to pass, merges coverage and enforces the
+original global thresholds. It also requires every source test file exactly once
+and checks the fixed native capture inventory for skipped or missing tests.
+
+Shards balance sixteen execution lanes across eight two-worker jobs, then run the
+longest estimated suites first. A separate `source-timings` job updates scheduling
+estimates from completed, passing suites even when another suite fails. It checks
+both the JSON report and the worker completion event. Failed, interrupted and
+entirely skipped suites retain their earlier estimates. Timing updates never
+authorize coverage or verification success. A shared timing snapshot keeps shard
+assignments consistent within each run. The planning job resolves each Node
+version once. Its shards and merge job use that exact version. The first run
+estimates costs from test file sizes. Merged results and timings remain available
+as CI artifacts.
+The WASM gate also retains its full JSON report for three days as
+`capture-wasm-24` or `capture-wasm-node`, including on runner failure. An invocation
+removes its previous report before starting. Report retention does not change
+the gate's exit status or complete-inventory checks. For local retention, set
+`KOZANE_CAPTURE_REPORT_DIRECTORY` when running `pnpm test:capture:wasm`.
+The target is at most 15 minutes from workflow start through all required checks.
+Confirm it with complete passing runs and include queue, setup and coverage merge
+time. Failed runs can stop tests early and do not establish the full runtime.
+After `6aaf17f5`, the user confirmed that all CI checks passed in 35m 48s. The
+15-minute target remains unmet. Collect per-job execution and queue timings from
+several complete passing runs to guide further changes. Parallel jobs can use
+more total CI minutes.
+
+The [action history performance report](../performance/action-history-performance.md) records
+local production-code measurements and a repeatable benchmark. Those operation
+timings do not establish the complete CI runtime.
+The [run 327 and 332 comparison](../performance/ci-performance-327-332.md) records the later CI
+regression and local recovery-source preparation measurements. Staging cases use
+independent copies of a source published once per suite. They retain their own
+validation, destination and file evidence.
+The [schema inspection report](../performance/schema-inspection-performance.md) measures immutable
+SQL token reuse on native libsql and SQLite WASM, plus the archive-image timeout
+follow-up. Every schema inspection retains its five live database reads.
+The [glue limit follow-up](../performance/glue-limit-ci-followup.md) records the four-worker stress
+check and its case-specific budget. This budget change is not a CI speedup claim.
+The [production operation report](../performance/production-operations-performance.md) adds
+receipt, restoration, inventory-repair and image-publication measurements.
+The [inventory repair report](../performance/inventory-repair-performance.md) measures grouped
+footprint reads, including memory use and smaller-workspace overhead.
+The [recovery history report](../performance/recovery-history-performance.md) measures bulk
+history reads and captured edits after recovery activation.
+The [recovery inspection report](../performance/recovery-inspection-performance.md) measures
+archive validation during inspection and activation acknowledgements.
+The [history capture report](../performance/history-capture-performance.md) measures checkpoint
+and archive capture, including read transaction time and content equivalence.
+The [workspace archive report](../performance/workspace-archive-performance.md) measures durable
+run-context reconstruction and its remaining scaling costs.
+The [selection batch report](../performance/workspace-selection-batch-performance.md) measures
+shared reads across prior selections while retaining per-selection reconstruction.
+The [owned row report](../performance/owned-row-performance.md) measures repeated row parsing,
+fresh-input overhead and wider workspace capture.
+The [archive reconstruction report](../performance/archive-reconstruction-performance.md) measures
+duplicate validation work and reports repeated wider-fixture comparisons.
+
+The recovery-staging gate has six independently scheduled suites containing the
+same 84 cases. Each case receives fresh databases, files and a copy of canonical
+source data prepared once per suite. Schema introspection reads all objects in
+five queries. Only SQL tokenization and the deeply frozen canonical expectation
+are reused. Every validation still reads the live database schema.
+
+The WASM capture gate uses four forks, each capped at 768 MiB of V8 old space.
+Browser capture uses two isolated test pages per job. Both gates still require
+every fixed suite and reject skipped, failed or missing assertions. These worker
+budgets use the existing CI jobs and retain both Node versions.
+
+Source forks set `--max-old-space-size=768` and expose garbage collection to
+recovery fixtures. Those fixtures collect after test-owned database handles close. The
+[native driver's detached transaction handles](https://github.com/tursodatabase/libsql-client-ts/issues/350)
+can otherwise survive until a later collection despite client cleanup. This
+test-only cleanup reduces native retention between cases. It does not retry tests
+or accept worker crashes. Worker diagnostics retain the interrupted suite, exit
+signal and available memory observations.
+
+Run-asset retention checks prepare their saved sources once, then copy the
+checkpointed database and published files into a new directory for each case.
+Each case keeps independent database and file identities while exercising its
+own validation, catalog changes, image races and cleanup.
+
+Run `pnpm verify` for complete local verification. CI uses
+`pnpm verify --package-checks-only` for its package job. That flag omits source
+coverage and WASM tests, which CI requires in separate jobs.
+
+Browser verification runs in four capture jobs plus independent application,
+restoration and client test jobs. The capture partitions cover every fixed suite
+exactly once and refuse missing or skipped tests. Each browser worker runs files
+sequentially, with two files running concurrently in each capture job. Restoration cases are split into three jobs with one browser worker
+per job. One build produces the application and both harnesses for all five test
+jobs. Browser capture runs alongside that build. The required `browser-e2e`
+status requires every capture partition, the build and every browser test job.
+
+To reproduce source shards, use a fresh output directory and run all eight before
+merging. The merge requires the same revision, Node version and timing snapshot
+for every shard.
+
+```sh
+for shard in 1 2 3 4 5 6 7 8; do
+  pnpm test:coverage:shard "$shard" tmp/source-shards
+done
+pnpm test:coverage:merge tmp/source-shards
+```
+
+Run the complete local browser capture gate with `pnpm test:capture:browser`.
+Append a partition number from 1 to 4 to reproduce one CI capture job.
+Restoration CI jobs add `--fully-parallel` and `--shard=1/3` through
+`--shard=3/3` to their Playwright command.
+
+For every driver, retain consumer checks for committed writes, rollback after
+callback failure, reads after rollback and subsequent successful writes. Test
+commit and rollback failures in the host that owns the driver hooks.

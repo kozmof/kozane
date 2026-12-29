@@ -4,4 +4,4 @@ Run `pnpm changeset` for changes to public packages. Select each affected packag
 
 Run `pnpm release:status` to review pending versions. Run `pnpm release:version` on a release branch to apply them and refresh the lockfile. Commit the package versions and lockfile together. Changelog generation is disabled.
 
-See [the release guide](../docs/releases.md) for package checks and publishing.
+See [the release guide](../docs/guides/releases.md) for package checks and publishing.
