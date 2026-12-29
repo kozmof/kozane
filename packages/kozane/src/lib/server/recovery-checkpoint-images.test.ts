@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import * as fs from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
@@ -22,6 +22,10 @@ import {
   rememberRecoveryAssetCheckpoint,
 } from "@kozane/core/recovery";
 import { createTestDB } from "../../test-utils/db.js";
+import {
+  createRecoveryValidationFactory,
+  recoveryTestTimeouts,
+} from "../../test-utils/recovery-validation-database.js";
 import { openDb } from "../../db/client.js";
 import { localImageUploadTable } from "../../db/schema.js";
 import {
@@ -48,6 +52,14 @@ import {
   retainRegisteredRecoveryCheckpointImages,
 } from "./recovery-checkpoint-images.js";
 import * as evidence from "./image-upload-evidence.js";
+
+vi.setConfig(recoveryTestTimeouts);
+const openValidationDb = createRecoveryValidationFactory();
+async function createValidationDatabase() {
+  const opened = await openValidationDb();
+  onTestFinished(opened.close);
+  return opened.db;
+}
 
 let root: string;
 let db: Awaited<ReturnType<typeof createTestDB>>;
@@ -86,7 +98,7 @@ const options = () => ({
   localMaxBytes: local.checkpoint.byteLength,
   sharedMaxBytes: shared.checkpoint.byteLength,
   history: history(),
-  createValidationDatabase: () => createTestDB(),
+  createValidationDatabase,
 });
 const file = (n: number) => join(imageDirectory(root), uploads[n].filename);
 const localPath = () =>
@@ -105,7 +117,11 @@ const inspect = () => inspectAssetManifest(db, owner());
 
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-checkpoint-images-"));
+  const directory = await fs.mkdtemp(join(tmpdir(), "kozane-checkpoint-images-"));
+  // Vitest runs finalizers in reverse order. Close the SQLite clients before
+  // removing their files, without queuing cleanup on the shard's single I/O worker.
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+  root = directory;
   db = await createTestDB(join(root, "db.sqlite"));
   uploads = [];
   for (let n = 0; n < 5; n++) {
@@ -215,10 +231,9 @@ beforeEach(async () => {
     input: assets.payload,
   });
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
 });
 
 it("reserves the union of row-history, invocation and local requirements without reading image bytes", async () => {
@@ -412,7 +427,7 @@ it("copies manifest inputs before asynchronous payload validation", async () => 
   input.createValidationDatabase = async () => {
     input.history.baseline.id = "changed";
     input.history.effectSets.reverse();
-    return createTestDB();
+    return createValidationDatabase();
   };
   expect((await retainRegisteredRecoveryCheckpointImages(input)).state).toBe("retained");
 });
@@ -856,7 +871,7 @@ it("owns saved workflow identity, root and byte limits before validation callbac
     input.assetMaxBytes = 0;
     input.localMaxBytes = 0;
     input.sharedMaxBytes = 0;
-    return createTestDB();
+    return createValidationDatabase();
   };
   expect((await retainRegisteredRecoveryCheckpointImages(input)).assetCheckpoint).toEqual(
     assets.checkpoint,
