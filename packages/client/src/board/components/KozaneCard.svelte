@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { deferCardText } from "../lib/card-visibility.js";
   import { useImageResolver } from "../../rendering/image-context.js";
   const resolveImageUrl = useImageResolver();
   import { imagePath } from "../../images.js";
@@ -116,6 +117,7 @@
   {:else}
   <!-- Content -->
   <div
+    use:deferCardText={[card.content, cardWidth, fontSize, fontFamily, tagHref]}
     class={css({ padding: "8px 10px", lineHeight: "1.65", minHeight: "44px", wordBreak: "break-word", whiteSpace: "pre-wrap" })}
     style:font-size="{fontSize}px"
     style:font-family={fontFamily}

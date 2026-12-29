@@ -80,7 +80,8 @@ export function areaDragGesture(
   const area = host.scopeAreas.find((a) => a.id === areaId);
   if (!area) return null;
   // Move cards inside this frame, but compare membership across every frame of the scope.
-  const cardIds = [...host.cardIdsInRect(areaWorldRect(area))];
+  const coverage = cardIdsInRectOf(host);
+  const cardIds = [...coverage(areaWorldRect(area))];
   return {
     kind: "area-drag",
     areaId,
@@ -90,7 +91,7 @@ export function areaDragGesture(
     cardIds,
     cardIdSet: new Set(cardIds),
     cardPrevPositions: previousPositions(host.cards, cardIds),
-    membersBefore: scopeMembersOf(host, area),
+    membersBefore: scopeMembersOf(host, area, coverage),
   };
 }
 

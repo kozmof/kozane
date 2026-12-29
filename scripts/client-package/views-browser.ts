@@ -1,20 +1,28 @@
 import "@kozane/client/styles.css";
-import { hydrate, tick } from "svelte";
+import { hydrate, mount, tick } from "svelte";
 import { BoardView, TagsView, MapView } from "@kozane/client/ui";
 import { createViewFixture } from "./view-fixture.js";
-const fixture = createViewFixture({
-  beforeNavigate: () => {},
-  navigate: async (url) => {
-    document.body.dataset.navigation = String(url);
+const count = Number(new URLSearchParams(location.search).get("benchmarkCards"));
+const benchmark = [1000, 5000, 10000].includes(count);
+const fixture = createViewFixture(
+  {
+    beforeNavigate: () => {},
+    navigate: async (url) => {
+      document.body.dataset.navigation = String(url);
+    },
+    replace: (url) => {
+      document.body.dataset.navigation = url;
+    },
   },
-  replace: (url) => {
-    document.body.dataset.navigation = url;
-  },
-});
+  benchmark ? count : 1,
+);
 const target = document.getElementById("packed-view")!;
 switch (document.body.dataset.view) {
   case "board":
-    hydrate(BoardView, { target, props: fixture.board });
+    if (benchmark) {
+      target.replaceChildren();
+      mount(BoardView, { target, props: fixture.board });
+    } else hydrate(BoardView, { target, props: fixture.board });
     break;
   case "tags":
     hydrate(TagsView, { target, props: fixture.tags });

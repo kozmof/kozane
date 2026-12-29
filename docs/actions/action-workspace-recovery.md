@@ -180,6 +180,18 @@ its actual before-state. Broader archives preserve unselected runs and their
 independent contexts. Restored bundles install verified contexts with their
 canonical ledger, so subsequent backups retain them too.
 
+Run contexts use three local formats. Version 1 stores a complete selection.
+Version 2 stores the explicit baseline of an imported run. Version 3 links to a
+run on an earlier root in the same epoch. Capture writes a link only when the
+parent's recorded selection matches the entire prefix before the last selected
+run. Otherwise it writes a complete version 1 selection.
+
+During export, the reader reconstructs each linked selection in order and checks
+its digest against the expanded selection, including the baseline and execution
+counts. It applies the parent run once and shares the result across branches.
+Existing records stay intact. Use a version 3 capable reader to export a workspace
+after it receives linked contexts. The exported bundle format stays the same.
+
 `describeActionWorkspaceRecoveryBundle` joins those contents with trusted image
 requirements and the existing complete bundle format. It performs no file writes
 or owner releases. Local snapshots include local recovery evidence. Shared

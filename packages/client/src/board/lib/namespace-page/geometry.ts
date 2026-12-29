@@ -97,10 +97,53 @@ export function measureCardCoverage(
     const id = el.dataset.cardId;
     if (id) measured.push({ id, rect: el.getBoundingClientRect() });
   }
+  // A single frame only needs the linear pass. Build the index on the second
+  // query, and cap cell visits for very tall cards and board-sized rectangles.
+  let queried = false;
+  let index: ReturnType<typeof coverageIndex> | undefined;
   return (rect) => {
+    if (queried && measured.length >= 128) index ??= coverageIndex(measured);
+    queried = true;
+    const candidates = index?.(rect) ?? measured;
     const hit = new Set<string>();
-    for (const card of measured) if (rectsIntersect(card.rect, rect)) hit.add(card.id);
+    for (const card of candidates) if (rectsIntersect(card.rect, rect)) hit.add(card.id);
     return hit;
+  };
+}
+
+function coverageIndex(cards: { id: string; rect: RectLike }[]) {
+  const bins = new Map<string, number[]>();
+  const overflow: number[] = [];
+  function visit(rect: RectLike, accept: (key: string) => void) {
+    const x = Math.floor(rect.left / 512),
+      y = Math.floor(rect.top / 512);
+    const width = Math.floor(rect.right / 512) - x + 1;
+    const height = Math.floor(rect.bottom / 512) - y + 1;
+    if (!(width > 0 && height > 0 && width * height <= 64)) return false;
+    for (let i = 0; i < width; i++) for (let j = 0; j < height; j++) accept(`${x + i},${y + j}`);
+    return true;
+  }
+  cards.forEach(({ rect }, n) => {
+    if (
+      !visit(rect, (key) => {
+        const bin = bins.get(key);
+        if (bin) bin.push(n);
+        else bins.set(key, [n]);
+      })
+    )
+      overflow.push(n);
+  });
+  return (rect: RectLike) => {
+    const found = new Set(overflow);
+    if (
+      !visit(rect, (key) => {
+        for (const n of bins.get(key) ?? []) found.add(n);
+      }) ||
+      found.size > cards.length / 2
+    )
+      return cards;
+    // Preserve DOM order, including the primary selection when cards overlap.
+    return [...found].sort((a, b) => a - b).map((n) => cards[n]);
   };
 }
 

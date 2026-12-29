@@ -255,7 +255,9 @@ export function requireRecoveryRetainedRelations(
   executions: SharedRecoveryExecutionHistory,
   history: SharedRecoveryHistoryPayload,
 ) {
-  for (const set of effectSets) requireRecoveryActionOriginals(actions, set.executions);
+  requireRecoveryActionOriginals(actions, {
+    effectSets: effectSets.flatMap((set) => set.executions.effectSets),
+  });
   const retained = new Map(effectSets.map((set) => [set.id, set]));
   let before = history.history.baseline.projection;
   for (const [index, selected] of history.history.effectSets.entries()) {

@@ -1,4 +1,5 @@
 /** Build core, then run node --expose-gc --import tsx scripts/benchmark-action-history.ts. */
+import { getHeapStatistics } from "node:v8";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, cpus } from "node:os";
@@ -68,7 +69,14 @@ async function measure(name: string, detail: object, operation: () => unknown | 
     await operation();
     const elapsedMs = performance.now() - started;
     const usage = process.cpuUsage(cpu);
-    observations.push({ elapsedMs, cpuMs: (usage.user + usage.system) / 1000, queries });
+    const heapUsed = getHeapStatistics().used_heap_size;
+    observations.push({
+      elapsedMs,
+      cpuMs: (usage.user + usage.system) / 1000,
+      queries,
+      heapUsed,
+      processPeakRssKiB: process.resourceUsage().maxRSS,
+    });
   }
   const ordered = observations.map(({ elapsedMs }) => elapsedMs).sort((a, b) => a - b);
   const result = {
@@ -183,10 +191,22 @@ try {
       const selection = await readActionWorkspaceMaterialization(db, identity);
       assert.equal(selection.effectSets.length, roots);
     });
-    await measure("captured-edit", { rootsBeforeFirstSample: roots }, async () => {
-      const group = await edit();
-      assert.equal(group.invocation.id, `root-${sequence}`);
-    });
+    const storage = await client.execute(`SELECT
+      sum(length(CAST(descriptor AS BLOB))) AS context_bytes,
+      (SELECT page_count FROM pragma_page_count) * (SELECT page_size FROM pragma_page_size) AS database_bytes
+      FROM action_workspace_run_context`);
+    await measure(
+      "captured-edit",
+      {
+        rootsBeforeFirstSample: roots,
+        contextBytes: Number(storage.rows[0].context_bytes),
+        databaseBytes: Number(storage.rows[0].database_bytes),
+      },
+      async () => {
+        const group = await edit();
+        assert.equal(group.invocation.id, `root-${sequence}`);
+      },
+    );
     const stored = await client.execute("SELECT name FROM namespace WHERE id='benchmark'");
     assert.equal(stored.rows.length, 1);
     assert.equal(stored.rows[0].name, `Name ${sequence}`);

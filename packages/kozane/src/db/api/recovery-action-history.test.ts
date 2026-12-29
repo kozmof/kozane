@@ -63,17 +63,46 @@ async function unloggedSharedWrite(db: DB, statement: ReturnType<typeof sql>) {
     for (const row of guards) await tx.run(sql.raw(String(row[1])));
   });
 }
-async function fixture(
-  mode: "complete" | "shared-only" = "complete",
-  options: { noOrigins?: boolean; unprepared?: boolean; baselineOnly?: boolean } = {},
-) {
-  const source = await actionHistoryBundleFixture(
+// Reuse only serialized source evidence. Each destination, callback and mutable
+// request is private to its test. Live source comparisons always build a fresh DB.
+type BundleSource = Awaited<ReturnType<typeof actionHistoryBundleFixture>>;
+let sourceJson: string | undefined;
+async function bundleSource(options: {
+  noOrigins?: boolean;
+  baselineOnly?: boolean;
+  liveSource?: boolean;
+}) {
+  if (options.noOrigins || options.baselineOnly || options.liveSource)
+    return actionHistoryBundleFixture(
       options.noOrigins
         ? { baselineOnly: true, noRuns: true }
         : { baselineOnly: options.baselineOnly },
-    ),
+    );
+  if (!sourceJson) {
+    const { contents, bundle, captured } = await actionHistoryBundleFixture();
+    sourceJson = JSON.stringify({
+      contents,
+      bundle,
+      captured: { shared: { projection: captured.shared.projection } },
+    });
+  }
+  return JSON.parse(sourceJson) as Pick<BundleSource, "contents" | "bundle"> & {
+    captured: { shared: Pick<BundleSource["captured"]["shared"], "projection"> };
+    db?: undefined;
+  };
+}
+async function fixture(
+  mode: "complete" | "shared-only" = "complete",
+  options: {
+    noOrigins?: boolean;
+    unprepared?: boolean;
+    baselineOnly?: boolean;
+    liveSource?: boolean;
+  } = {},
+) {
+  const source = await bundleSource(options),
     destination = await database(),
-    expected = source.captured.local.snapshot.identity,
+    expected = source.contents.localSnapshot.identity,
     destinationExpected = mode === "complete" ? expected : { ...expected, deviceId: "receiving" },
     factory = vi.fn(database),
     checkpoint = source.bundle.checkpoint;
@@ -1332,9 +1361,9 @@ it("refuses writer callbacks and released image authority during read-only inspe
 it.each(["complete", "shared-only"] as const)(
   "restores exact canonical %s history, effect attribution and unsafe sequence integers",
   async (mode) => {
-    const f = await fixture(mode),
+    const f = await fixture(mode, { liveSource: true }),
       before = await snapshot(f.destination),
-      source = await receipt(f.source.db),
+      source = await receipt(f.source.db!),
       installed = await installRecoveryActionHistory(f.destination, f.factory, f.request);
     expect(installed).toMatchObject({
       changed: true,
@@ -1350,7 +1379,7 @@ it.each(["complete", "shared-only"] as const)(
     expect({ ...restored, action_effect: [] }).toEqual({ ...source, action_effect: [] });
     for (const rootId of installed.rootIds)
       expect(await readActionHistoryRoot(f.destination, rootId)).toEqual(
-        await readActionHistoryRoot(f.source.db, rootId),
+        await readActionHistoryRoot(f.source.db!, rootId),
       );
     expect(protectedState(await snapshot(f.destination))).toEqual(protectedState(before));
     expect(

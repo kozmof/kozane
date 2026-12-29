@@ -258,13 +258,41 @@ export async function appendWorkspaceMaterialization(
         : null;
   if (!identity) return;
   if (!previous) throw Error("Workspace publication requires its original materialization context");
-  const context = {
-    version: 1,
-    identity,
-    selection: previous,
-  };
+  // Link only to an earlier root whose own before-state is exactly our prefix.
+  // Reordered restorations and imported explicit baselines start new full anchors.
+  const last = previous.effectSets.at(-1);
+  let parent: string | undefined;
+  if (last) {
+    const rows = await tx.values(sql`SELECT c.descriptor FROM action_workspace_run_context c
+      JOIN action_effect_set s ON s.id=c.effect_set_id
+      JOIN action p ON p.id=s.root_id JOIN action r ON r.id=${rootId}
+      WHERE c.effect_set_id=${last.id} AND p.seq<r.seq AND p.epoch_id=r.epoch_id`);
+    if (typeof rows[0]?.[0] === "string") {
+      const prior = JSON.parse(rows[0][0]);
+      if (
+        (prior.version === 1 || prior.version === 3) &&
+        prior.sha256 ===
+          (await workspaceDigest({
+            version: prior.version,
+            identity,
+            selection: {
+              baseline: previous.baseline,
+              effectSets: previous.effectSets.slice(0, -1),
+            },
+          }))
+      )
+        parent = last.id;
+    }
+  }
+  // Hash the expanded selection, binding the entire chain including counts and order.
+  const version = parent === undefined ? 1 : 3;
+  const sha256 = await workspaceDigest({ version, identity, selection: previous });
+  const context =
+    parent === undefined
+      ? { version, identity, selection: previous, sha256 }
+      : { version, identity, parent, sha256 };
   await tx.run(
-    sql`INSERT INTO action_workspace_run_context(effect_set_id,descriptor) VALUES(${effectSetId},${JSON.stringify({ ...context, sha256: await workspaceDigest(context) })})`,
+    sql`INSERT INTO action_workspace_run_context(effect_set_id,descriptor) VALUES(${effectSetId},${JSON.stringify(context)})`,
   );
   if (!enrolled) return;
   const rows = await tx.values(sql`SELECT count(*) FROM action_workspace_selection`);

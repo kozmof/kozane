@@ -477,6 +477,28 @@ describe("cardIdsOverlapping", () => {
     expect(measure).toHaveBeenCalledTimes(2);
   });
 
+  it("matches direct overlap in DOM order across bins, negative coordinates and tall cards", () => {
+    const elements = Array.from({ length: 512 }, (_, index) => {
+      const left = ((index % 32) - 16) * 160,
+        top = (Math.floor(index / 32) - 8) * 190;
+      return cardEl(String(index), {
+        left,
+        top,
+        right: left + 480,
+        bottom: top + (index % 7 ? 250 : 60000),
+      });
+    });
+    const covers = measureCardCoverage(elements);
+    for (const rect of [
+      frame,
+      frame,
+      { left: -512, top: -1024, right: 0, bottom: 0 },
+      { left: -3000, top: -4000, right: 3000, bottom: 80000 },
+    ]) {
+      expect([...covers(rect)]).toEqual([...cardIdsOverlapping(elements, rect)]);
+    }
+  });
+
   it("takes a card that overlaps the frame at all", () => {
     // Any overlap counts, so a card hanging over the edge is in. Its measured box is what
     // decides, because a card has no stored height to decide with.

@@ -21,6 +21,7 @@ import {
   listTaskspaceDirectory,
   listTaskspaceDirectoryAsync,
   readTaskspaceFile,
+  createTagTextReader,
   TaskspaceFilesError,
   writeTaskspaceFile,
 } from "./taskspace-files.js";
@@ -46,6 +47,26 @@ describe("listTaskspaceDirectory", () => {
   function names(subPath?: string): string[] {
     return listTaskspaceDirectory({ baseDir: base, subPath }).entries.map(({ name }) => name);
   }
+
+  it("reads tag text without following hidden, linked or non-text entries", async () => {
+    const readTagTextAsync = createTagTextReader();
+    writeFileSync(join(base, "notes"), "hello :tag");
+    writeFileSync(join(base, ".hidden"), ":secret");
+    writeFileSync(join(base, "binary"), new Uint8Array([255]));
+    symlinkSync(outside, join(base, "escape"));
+    symlinkSync(join(base, "notes"), join(base, "link"));
+    await expect(readTagTextAsync({ baseDir: base, subPath: "notes" })).resolves.toBe("hello :tag");
+    for (const subPath of [
+      ".hidden",
+      "binary",
+      "escape/secret.txt",
+      "link",
+      "../outside/secret.txt",
+    ])
+      await expect(readTagTextAsync({ baseDir: base, subPath })).rejects.toBeInstanceOf(
+        TaskspaceFilesError,
+      );
+  });
 
   it("lists directories before files, each sorted by name", () => {
     mkdirSync(join(base, "src"));

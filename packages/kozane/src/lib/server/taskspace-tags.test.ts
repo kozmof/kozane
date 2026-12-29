@@ -57,6 +57,15 @@ describe("scanTaskspaceTags", () => {
     },
   );
 
+  it.each([{}, { bytes: 96 }, { nodes: 19 }, { hits: 21 }])(
+    "keeps concurrent reads ordered and skips invalid text with limits %j",
+    async (limits) => {
+      for (let n = 0; n < 40; n++) write(join(dir, n + ".txt"), n === 10 ? "\0bad" : ":tag-" + n);
+      const expected = scan(dir, limits);
+      clearTaskspaceTagCache();
+      expect(await scanTaskspaceTagsAsync(dir, TASKSPACE_ID, limits)).toEqual(expected);
+    },
+  );
   it("lets queued work run within a single warm taskspace", async () => {
     for (let n = 0; n < 96; n++) write(join(dir, String(n) + ".md"), ":tag\n");
     scan(dir);

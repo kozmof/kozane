@@ -93,6 +93,12 @@ function receiptObservations(tx: Tx | ReadTx) {
 
 /** Compare exact freshly observed bytes. The snapshot belongs only to this verifier. */
 export async function observeActionHistoryReceipt(tx: Tx | ReadTx) {
+  return observeReceipt(tx);
+}
+
+// Publication adds known rows. Compare retained bytes directly and canonicalize only
+// new rows, keeping separate multiplicities for each table and each observation.
+async function observeReceipt(tx: Tx | ReadTx, additions?: Map<string, Map<string, number>>) {
   type Observation = { count: number; seen: number; generation?: symbol };
   const expected = new Map<string, Map<string, Observation>>();
   const initial = await receiptObservations(tx);
@@ -110,13 +116,29 @@ export async function observeActionHistoryReceipt(tx: Tx | ReadTx) {
   }
   return async () => {
     const observed = await receiptObservations(tx);
-    if (observed.length !== count) return false;
+    let remaining = count;
+    const pending = new Map<string, Map<string, number>>();
+    if (additions) {
+      for (const [table, rows] of additions) {
+        pending.set(table, new Map(rows));
+        for (const n of rows.values()) remaining += n;
+      }
+    }
+    if (observed.length !== remaining) return false;
     // Comparisons run synchronously after their reads. Separate generations isolate
     // overlapping reads and comparisons that return early on a mismatch.
     const generation = Symbol();
     for (const row of observed) {
       const entry = expected.get(String(row[0]))?.get(String(row[1]));
-      if (!entry) return false;
+      if (!entry) {
+        const rows = pending.get(String(row[0]));
+        if (!rows) return false;
+        const key = receiptRow(tx, String(row[1]));
+        const left = rows.get(key);
+        if (!left) return false;
+        rows.set(key, left - 1);
+        continue;
+      }
       if (entry.generation !== generation) {
         entry.generation = generation;
         entry.seen = 0;
@@ -313,7 +335,8 @@ async function publishActionHistory(
   await clear(tx);
   if (!origin) await retainedOrigin(tx, publication);
   await verifyRows(tx, target);
-  const expected = await readActionHistoryReceipt(tx);
+  const additions = new Map<string, Map<string, number>>();
+  const matchesReceipt = await observeReceipt(tx, additions);
   const sequenceBefore = await tx.values(
     sql`SELECT CAST(seq AS TEXT),typeof(seq) FROM sqlite_sequence WHERE name='action'`,
   );
@@ -326,7 +349,12 @@ async function publishActionHistory(
       BigInt(sequenceBefore[0][0]) > 9223372036854775807n)
   )
     throw new ActionHistoryError("Later history requires an exact retained first-record sequence");
-  const append = (table: string, row: StoredRow) => expected[table].push(stored(row));
+  const append = (table: string, row: StoredRow) => {
+    const rows = additions.get(table) ?? new Map<string, number>();
+    const key = stored(row);
+    rows.set(key, (rows.get(key) ?? 0) + 1);
+    additions.set(table, rows);
+  };
   let lastSeq = origin ? "" : String(sequenceBefore[0]?.[0]);
   for (const entry of set.executions) {
     const generated = entry.parentId === null ? set.generated : entry.generated;
@@ -417,13 +445,12 @@ async function publishActionHistory(
     source: metadata.source,
     complete: 1,
   });
-  for (const rows of Object.values(expected)) rows.sort();
   const verify = async () => {
     await verifyActionConnection(connection);
     await requireRecoveryDestinationSchema(tx);
     await clear(tx);
     await verifyRows(tx, target);
-    if (JSON.stringify(await readActionHistoryReceipt(tx)) !== JSON.stringify(expected))
+    if (!(await matchesReceipt()))
       throw new ActionHistoryError("History publication changed its receipt or retained history");
     const sequence = await tx.values(
       sql`SELECT CAST(seq AS TEXT),typeof(seq) FROM sqlite_sequence WHERE name='action'`,

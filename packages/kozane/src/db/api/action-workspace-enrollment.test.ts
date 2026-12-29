@@ -1819,6 +1819,76 @@ it("captures every original run with its own before-state after restoration crea
   expect(await state(f.db)).toEqual(before);
 });
 
+it("starts a full context after reordered restoration and links subsequent edits to it", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  // Both orders must preserve the original before-state of every selected run.
+  const noop = { work: async () => {} };
+  await f.run("one", noop);
+  await f.run("two", noop);
+  const before = await readActionWorkspaceMaterialization(f.db, identity);
+  const selection = { ...before, effectSets: [...before.effectSets].reverse() };
+  const restore = await stageActionWorkspaceRestoration(f.db, {
+    id: "reorder",
+    identity,
+    selection,
+  });
+  await prepareActionWorkspaceBaseline(
+    f.db,
+    restore.request,
+    async () => createTestDB() as unknown as DB,
+  );
+  await activateActionWorkspaceBaseline(f.db, restore.request);
+  await f.run("three");
+  await f.run("four");
+  const contexts = await f.db.values(
+    sql`SELECT descriptor FROM action_workspace_run_context WHERE effect_set_id IN ('set-three','set-four') ORDER BY effect_set_id`,
+  );
+  expect(JSON.parse(String(contexts[1][0]))).toMatchObject({ version: 1, selection });
+  expect(JSON.parse(String(contexts[0][0]))).toMatchObject({ version: 3, parent: "set-three" });
+  const archive = await captureActionWorkspaceArchives(f.db, identity, "reordered");
+  expect(archive.local.snapshot.selection.effectSetIds).toEqual([
+    "set-two",
+    "set-one",
+    "set-three",
+    "set-four",
+  ]);
+});
+
+it("uses compact links for successive runs and verifies their expanded prefixes", async () => {
+  const f = await fixture();
+  await enrollEmptyActionWorkspace(f.db, identity);
+  for (const label of ["one", "two", "three", "four"]) await f.run(label);
+  const contexts = (
+    await f.db.values(
+      sql`SELECT descriptor FROM action_workspace_run_context ORDER BY effect_set_id`,
+    )
+  ).map((row) => JSON.parse(String(row[0])));
+  expect(contexts.map(({ version, parent }) => [version, parent])).toEqual([
+    [3, "set-three"],
+    [1, undefined],
+    [3, "set-two"],
+    [3, "set-one"],
+  ]);
+  expect(contexts[0]).not.toHaveProperty("selection");
+  const archive = await captureActionWorkspaceArchives(f.db, identity, "linked");
+  expect(
+    archive.runArchive.payload.effectSets.map(
+      (run) =>
+        run.history.history.baseline.projection.tables.find((t) => t.name === "namespace")!.rows
+          .length,
+    ),
+  ).toEqual([0, 1, 2, 3]);
+  await corruptWithCanonicalTrigger(
+    f.db,
+    "action_workspace_run_context_update",
+    sql`UPDATE action_workspace_run_context SET descriptor=json_set(descriptor,'$.parent','set-one') WHERE effect_set_id='set-four'`,
+  );
+  await expect(captureActionWorkspaceArchives(f.db, identity, "tampered")).rejects.toThrow(
+    "run context content mismatch",
+  );
+});
+
 it("refuses changed durable run context bytes before describing a complete recovery bundle", async () => {
   const f = await fixture();
   await enrollEmptyActionWorkspace(f.db, identity);

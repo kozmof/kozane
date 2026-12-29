@@ -20,11 +20,50 @@ import { fields, id } from "./recovery-action-data.js";
 import { describeActionHistoryArchiveAssets } from "./action-history-archive-assets.js";
 import { describeRecoveryBundleIndex } from "./recovery-bundle-index.js";
 import { parseAssetManifest, type AssetManifest } from "./asset-manifest.js";
-import { parseSharedRecoveryProjection, type SharedRecoveryProjection } from "./shared-recovery.js";
+import {
+  parseActionHistoryCheckpointSelection,
+  type ActionHistoryCheckpointSelection,
+} from "./action-history-checkpoint.js";
+import {
+  reconstructSharedRecoveryProjection,
+  parseSharedRecoveryProjection,
+  type SharedRecoveryProjection,
+} from "./shared-recovery.js";
 
 type PreparedRun = Omit<ActionHistoryArchivesSelection["runs"][number], "baseline"> & {
   projection?: SharedRecoveryProjection;
+  parent?: string;
+  sha256?: unknown;
+  anchor?: boolean;
 };
+
+type Prefix = {
+  prior: Prefix | undefined;
+  anchor?: ActionHistoryCheckpointSelection;
+  entry: ActionHistoryCheckpointSelection["effectSets"][number];
+  after: () => SharedRecoveryProjection;
+};
+
+// Expand only for digest verification. Keep a single link per run between batches.
+async function expand(tx: ReadTx, prefix: Prefix): Promise<ActionHistoryCheckpointSelection> {
+  const tail = [prefix.entry];
+  let node = prefix;
+  while (node.prior) {
+    node = node.prior;
+    tail.push(node.entry);
+  }
+  // Old databases can have a full selection in every row. Only retain a full
+  // selection if a later link actually uses it. The owning snapshot is unchanged.
+  if (!node.anchor) {
+    const descriptor = (await readRunContexts(tx, [node.entry.id])).get(node.entry.id);
+    if (!descriptor) throw Error("Workspace archive is missing a complete run context");
+    node.anchor = parseActionHistoryCheckpointSelection(JSON.parse(descriptor).selection);
+  }
+  const effectSets = [...node.anchor.effectSets, ...tail.reverse()];
+  if (new Set(effectSets.map(({ id }) => id)).size !== effectSets.length)
+    throw Error("Duplicate workspace archive prefix entry");
+  return { baseline: node.anchor.baseline, effectSets };
+}
 
 async function readRunContexts(tx: ReadTx, setIds: string[]) {
   const result = new Map<string, string>();
@@ -68,6 +107,7 @@ export function captureActionWorkspaceArchives(
       const rows = await tx.values(
         sql`SELECT id FROM action WHERE id=root_id AND epoch_id=${identity.epochId} ORDER BY seq`,
       );
+      const prefixes = new Map<string, Prefix>();
       const roots = [],
         actions = [],
         runs: ActionHistoryArchivesSelection["runs"][number][] = [];
@@ -84,7 +124,12 @@ export function captureActionWorkspaceArchives(
           setIds.push(...root.effectSets.map((set) => set.id));
         }
         const contexts = await readRunContexts(tx, setIds);
-        const entries: Omit<PreparedRun, "projection">[] = [];
+        const entries: PreparedRun[] = [];
+        const sets = new Map(
+          [...histories.values()].flatMap((root) =>
+            root!.effectSets.map((set) => [set.id, set] as const),
+          ),
+        );
         for (const rootId of batch) {
           const root = histories.get(rootId)!;
           roots.push(root.root.id);
@@ -110,14 +155,18 @@ export function captureActionWorkspaceArchives(
             const value = fields(parsed, [
               "version",
               "identity",
-              parsed.version === 2 ? "baseline" : "selection",
+              parsed.version === 3 ? "parent" : parsed.version === 2 ? "baseline" : "selection",
               "sha256",
             ]);
             if (
-              ![1, 2].includes(Number(value.version)) ||
+              ![1, 2, 3].includes(value.version as number) ||
               JSON.stringify(ownWorkspaceIdentity(value.identity)) !== JSON.stringify(identity)
             )
               throw Error("Workspace archive run context identity mismatch");
+            if (value.version === 3) {
+              prepared.push({ ...entry, parent: id(value.parent), sha256: value.sha256 });
+              continue;
+            }
             if (
               value.sha256 !==
               (await workspaceDigest({
@@ -143,12 +192,60 @@ export function captureActionWorkspaceArchives(
               identity,
               pending.map(({ selection }) => selection),
             );
-            for (const [index, { run }] of pending.entries())
+            for (const [index, { run }] of pending.entries()) {
               run.projection = resolved[index].projection;
+              run.anchor = true;
+            }
           }
-          for (const { projection, ...entry } of prepared) {
+          for (const { projection: resolved, parent, anchor, sha256, ...entry } of prepared) {
+            let projection = resolved;
+            const prior = parent === undefined ? undefined : prefixes.get(parent);
+            if (parent !== undefined) {
+              if (
+                !prior ||
+                prior.entry.rootId === entry.rootId ||
+                sha256 !==
+                  (await workspaceDigest({
+                    version: 3,
+                    identity,
+                    selection: await expand(tx, prior),
+                  }))
+              )
+                throw Error("Workspace archive run context content mismatch");
+              projection = prior.after();
+            }
             if (!projection) throw Error("Workspace archive run context was not resolved");
-            runs.push({ ...entry, baseline: { id: entry.id, projection } });
+            const baseline = { id: entry.id, projection };
+            if (anchor || prior) {
+              const { id, rootId, effectCount, executionCount } = entry;
+              const set = sets.get(id)!;
+              let after: SharedRecoveryProjection | undefined;
+              prefixes.set(id, {
+                prior,
+                entry: { id, rootId, effectCount, executionCount },
+                after: () =>
+                  (after ??= reconstructSharedRecoveryProjection(
+                    {
+                      baseline,
+                      effectSets: [
+                        {
+                          id,
+                          effects: set.effects.map(({ ord, table, key, op, before, after }) => ({
+                            ord,
+                            table,
+                            key,
+                            op,
+                            before,
+                            after,
+                          })),
+                        },
+                      ],
+                    },
+                    { baselineId: id, effectSets: [{ id, effectCount }] },
+                  )),
+              });
+            }
+            runs.push({ ...entry, baseline });
           }
         }
       }

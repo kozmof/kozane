@@ -17,7 +17,8 @@ import { evict, touch, touchOrCreate } from "./lru.js";
 import {
   listTaskspaceDirectory,
   listTaskspaceDirectoryAsync,
-  readTaskspaceFile,
+  readTagText,
+  createTagTextReader,
 } from "./taskspace-files.js";
 
 /**
@@ -175,13 +176,15 @@ type FileTags =
   | { hits: TagLineHit[]; parsed?: boolean }
   | { skipped: Extract<TagScanTruncation, "budget" | "too-large" | "unreadable"> };
 
-/** One file's tags, from the cache when the bytes have not changed since they were parsed. */
-function fileTagHits(
+/** A cache miss with a reserved byte budget. */
+type ReadFile = { baseDir: string; subPath: string; size: number; signature: string | null };
+
+function planFile(
   baseDir: string,
   subPath: string,
   entry: { size: number | null; modifiedAt: string | null },
   budget: Budget,
-): FileTags {
+): FileTags | ReadFile {
   const size = entry.size ?? 0;
   // Read files without a modification time on every scan because their cache signatures
   // cannot distinguish changed content.
@@ -204,9 +207,14 @@ function fileTagHits(
   if (size > budget.remaining) return { skipped: "budget" };
   budget.remaining -= size;
 
+  return { baseDir, subPath, size, signature };
+}
+
+function parseFile({ baseDir, subPath, signature }: ReadFile, content?: string): FileTags {
   let hits: TagLineHit[];
   try {
-    hits = scanTagLines(readTaskspaceFile({ baseDir, subPath }).content);
+    if (typeof content !== "string") return { skipped: "unreadable" };
+    hits = scanTagLines(content);
   } catch {
     // Skip files that disappeared, became unreadable, or contain invalid text. Do not cache
     // failed reads.
@@ -260,8 +268,12 @@ function noteTruncatedPath(scan: Scan, path: string): void {
 // in `TAG_SCAN_SKIP_DIRS`.
 const skipDirs = new Set<string>(TAG_SCAN_SKIP_DIRS);
 
-type ScanStep = { baseDir: string; subPath: string } | undefined;
-type ScanSteps<T> = Generator<ScanStep, T, TaskspaceListing | undefined>;
+type ScanStep =
+  | { kind: "files"; files: ReadFile[] }
+  | { kind: "directory"; baseDir: string; subPath: string }
+  | undefined;
+type ScanResult = TaskspaceListing | (string | undefined)[];
+type ScanSteps<T> = Generator<ScanStep, T, ScanResult | undefined>;
 
 function* walk(scan: Scan, subPath: string, depth: number): ScanSteps<void> {
   if (depth > scan.depthMax) {
@@ -271,7 +283,7 @@ function* walk(scan: Scan, subPath: string, depth: number): ScanSteps<void> {
 
   let listing;
   try {
-    listing = (yield { baseDir: scan.baseDir, subPath })!;
+    listing = (yield { kind: "directory", baseDir: scan.baseDir, subPath }) as TaskspaceListing;
   } catch {
     // Report and skip unreadable directories. If the root itself cannot be listed, mark the
     // taskspace missing instead of partially scanned.
@@ -291,7 +303,8 @@ function* walk(scan: Scan, subPath: string, depth: number): ScanSteps<void> {
     noteTruncatedPath(scan, `${subPath || "."}/`);
   }
 
-  for (const entry of listing.entries) {
+  for (let index = 0; index < listing.entries.length; index++) {
+    const entry = listing.entries[index];
     if (scan.budget.nodes <= 0) {
       scan.truncated.add("nodes");
       return;
@@ -317,33 +330,65 @@ function* walk(scan: Scan, subPath: string, depth: number): ScanSteps<void> {
     // A symlink is not followed, and nothing else is a file to read.
     if (entry.kind !== "file") continue;
 
-    scan.seen.add(childPath);
-    const found = fileTagHits(scan.baseDir, childPath, entry, scan.budget);
-    if ("skipped" in found) {
-      scan.truncated.add(found.skipped);
-      noteTruncatedPath(scan, childPath);
+    const plan = planFile(scan.baseDir, childPath, entry, scan.budget);
+    if (!("subPath" in plan)) {
+      collectFile(scan, childPath, plan);
       continue;
     }
-    if (found.parsed) scan.parsed = true;
-    const taskspaceId = scan.taskspaceId;
-    for (const { tag, line, excerpt } of found.hits) {
-      // Check within each file to enforce the exact hit limit, even when one file contains
-      // more tags than the scan can return.
-      if (scan.hits.length >= scan.hitsMax) {
-        scan.truncated.add("hits");
+    const files = [plan];
+    // Every hit needs a sigil and a name (at least two bytes). Only read ahead when even the
+    // densest possible input leaves room to visit the next file. Stop at
+    // cache boundaries so recency and budget changes stay in traversal order.
+    let room = scan.hitsMax - scan.hits.length - Math.floor(plan.size / 2);
+    while (files.length < 16 && room > 0 && scan.budget.nodes > 0) {
+      const next = listing.entries[index + 1];
+      if (
+        next?.kind !== "file" ||
+        next.size === null ||
+        next.size > scan.budget.remaining ||
+        next.size > TASKSPACE_FILE_BYTES_MAX
+      )
         break;
-      }
-      scan.hits.push({
-        tag,
-        source: { kind: "file", taskspaceId, path: childPath, line },
-        excerpt,
-      });
+      const path = subPath ? subPath + "/" + next.name : next.name;
+      if (fileCache.get(scan.baseDir)?.has(path)) break;
+      const request = planFile(scan.baseDir, path, next, scan.budget);
+      if (!("subPath" in request)) throw Error("Unexpected cached tag read");
+      files.push(request);
+      room -= Math.floor(request.size / 2);
+      index++;
+      scan.budget.nodes--;
     }
+    const results = yield { kind: "files", files };
+    if (!Array.isArray(results)) throw Error("Missing tag file results");
+    for (const [n, file] of files.entries())
+      collectFile(scan, file.subPath, parseFile(file, results[n]));
   }
 
-  // Mark the directory complete only after visiting every entry in a complete listing. All
-  // budget and truncation exits return before this point.
   if (!listing.truncated) scan.completed.add(subPath);
+}
+
+function collectFile(scan: Scan, childPath: string, found: FileTags) {
+  scan.seen.add(childPath);
+  if ("skipped" in found) {
+    scan.truncated.add(found.skipped);
+    noteTruncatedPath(scan, childPath);
+    return;
+  }
+  if (found.parsed) scan.parsed = true;
+  const taskspaceId = scan.taskspaceId;
+  for (const { tag, line, excerpt } of found.hits) {
+    // Check within each file to enforce the exact hit limit, even when one file contains
+    // more tags than the scan can return.
+    if (scan.hits.length >= scan.hitsMax) {
+      scan.truncated.add("hits");
+      break;
+    }
+    scan.hits.push({
+      tag,
+      source: { kind: "file", taskspaceId, path: childPath, line },
+      excerpt,
+    });
+  }
 }
 
 /**
@@ -443,17 +488,31 @@ export function scanTaskspaceTags(
   let step = steps.next();
   while (!step.done) {
     if (step.value) {
-      let listing: TaskspaceListing;
+      let result: ScanResult;
       try {
-        listing = listTaskspaceDirectory(step.value);
+        result =
+          step.value.kind === "files"
+            ? step.value.files.map((file) => {
+                try {
+                  return readTagText(file);
+                } catch {
+                  return undefined;
+                }
+              })
+            : listTaskspaceDirectory(step.value);
       } catch (error) {
         step = steps.throw(error);
         continue;
       }
-      step = steps.next(listing);
+      step = steps.next(result);
     } else step = steps.next();
   }
   return step.value;
+}
+
+async function readTagBatch(files: ReadFile[]) {
+  const read = createTagTextReader();
+  return Promise.all(files.map((file) => read(file, file.size).catch(() => undefined)));
 }
 
 /** Yield within a taskspace while preserving the synchronous reader's traversal and budgets. */
@@ -468,14 +527,17 @@ export async function scanTaskspaceTagsAsync(
   let visited = 0;
   while (!step.done) {
     if (step.value) {
-      let listing: TaskspaceListing;
+      let result: ScanResult;
       try {
-        listing = await listTaskspaceDirectoryAsync(step.value);
+        result =
+          step.value.kind === "files"
+            ? await readTagBatch(step.value.files)
+            : await listTaskspaceDirectoryAsync(step.value);
       } catch (error) {
         step = steps.throw(error);
         continue;
       }
-      step = steps.next(listing);
+      step = steps.next(result);
     } else {
       if (++visited % 32 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
       step = steps.next();

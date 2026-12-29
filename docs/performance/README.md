@@ -13,6 +13,9 @@ and summed runner time do not establish complete CI elapsed time.
 
 ## Runtime measurements
 
+[Captured edits and run context storage](captured-edits.md) compares full edits
+at 10, 100 and 200 roots. It also covers the tag and board benchmarks.
+
 [Projection replay and client updates](projection-replay-performance.md) describes
 the grouped replay benchmark and current client performance changes.
 

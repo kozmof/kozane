@@ -148,6 +148,7 @@
     "boundary": "taskspace",
     "capabilities": [
       "mkdirSync",
+      "open",
       "openSync",
       "renameSync",
       "rmSync",

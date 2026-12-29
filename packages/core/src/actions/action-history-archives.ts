@@ -97,13 +97,11 @@ function selection(input: unknown): ActionHistoryArchivesSelection {
       executionCount: integer(run.executionCount, 1),
     });
   });
-  if (
-    new Set(runs.map(({ id }) => id)).size !== runs.length ||
-    runs.some(({ rootId }) => !roots.has(rootId))
-  )
+  const byId = new Map(runs.map((run) => [run.id, run]));
+  if (byId.size !== runs.length || runs.some(({ rootId }) => !roots.has(rootId)))
     throw new SharedRecoveryError("Duplicate canonical archive run or root outside inventory");
   for (const current of checkpoint.effectSets) {
-    const run = runs.find(({ id }) => id === current.id);
+    const run = byId.get(current.id);
     if (
       !run ||
       run.rootId !== current.rootId ||
@@ -161,8 +159,11 @@ export async function captureActionHistoryArchives(
       expected,
     );
     const applied = new Set(selected.checkpoint.effectSets.map(({ id }) => id));
+    const setsByRoot = new Map(
+      [...roots].map(([id, root]) => [id, new Map(root!.effectSets.map((set) => [set.id, set]))]),
+    );
     const runs = selected.runs.map((entry) => {
-      const set = roots.get(entry.rootId)!.effectSets.find((set) => set.id === entry.id);
+      const set = setsByRoot.get(entry.rootId)?.get(entry.id);
       if (
         !set ||
         set.source !== entry.source ||
@@ -195,12 +196,14 @@ export async function captureActionHistoryArchives(
           baselineId: entry.baseline.id,
           effectSets: [{ id: entry.id, effectCount: entry.effectCount }],
         });
-      requireRecoveryActionOriginals(actions, { effectSets: [set.execution] });
+
       return { entry, history, execution: set.execution };
     });
+    requireRecoveryActionOriginals(actions, { effectSets: runs.map((run) => run.execution) });
+    const byId = new Map(runs.map((run) => [run.entry.id, run]));
     let before = selected.checkpoint.baseline.projection;
     for (const current of selected.checkpoint.effectSets) {
-      const run = runs.find(({ entry }) => entry.id === current.id)!;
+      const run = byId.get(current.id)!;
       if (JSON.stringify(run.entry.baseline.projection) !== JSON.stringify(before))
         throw new SharedRecoveryError(
           "Canonical archive selected before-state differs from materialization",

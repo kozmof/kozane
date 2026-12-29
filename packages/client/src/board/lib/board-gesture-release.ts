@@ -310,7 +310,11 @@ function scopeAreaChangesOf(
 }
 
 /** Cards overlapping any frame of this scope on the board. */
-export function scopeMembersOf(host: BoardGestureHost, area: ScopeArea): Set<string> {
+export function scopeMembersOf(
+  host: BoardGestureHost,
+  area: ScopeArea,
+  coverage = cardIdsInRectOf(host),
+): Set<string> {
   const scopeAreas = areasByScope(host.scopeAreas).get(area.scopeId) ?? [area];
-  return cardIdsInScope(scopeAreas, cardIdsInRectOf(host));
+  return cardIdsInScope(scopeAreas, coverage);
 }

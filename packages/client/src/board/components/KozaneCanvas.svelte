@@ -160,7 +160,7 @@
   // `card.zIndex` orders cards within them.
   const draggingLayerId = $derived(
     gestures.draggingCardId
-      ? (cards.find(({ id }) => id === gestures.draggingCardId)?.layerId ?? null)
+      ? (cardById.get(gestures.draggingCardId)?.layerId ?? null)
       : null,
   );
   const layerGroups = $derived(
@@ -220,8 +220,6 @@
    * fall back to configured width before layout is available.
    */
   function measureCardsAt(at: { x: number; y: number }): PositionedCardSize[] {
-    // Index cards once to avoid a linear search for every rendered element.
-    const cardById = new Map(visibleCards.map((card) => [card.id, card]));
     return cardElements().flatMap((el) => {
       const cardId = el.dataset.cardId;
       const card = cardId ? cardById.get(cardId) : undefined;
