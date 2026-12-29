@@ -219,11 +219,10 @@ export function prepareSharedRecoveryHistory(input: unknown, expected: SharedRec
   }
   if (sets.size !== selected.effectSets.length)
     throw new SharedRecoveryError("Missing selected shared recovery effect set");
-  let projection = createRowProjection(
+  const projection = createRowProjection(
     plan.loadOrder,
     initial.tables.flatMap((table) => table.rows.map((row) => ({ table: table.name, row }))),
-  );
-  for (const { id } of selected.effectSets) projection = projection.apply(sets.get(id)!);
+  ).applyGroups(selected.effectSets.map(({ id }) => sets.get(id)!));
   return Object.freeze({
     history: Object.freeze({
       baseline: Object.freeze({ id: selected.baselineId, projection: initial }),

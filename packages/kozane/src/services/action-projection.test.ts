@@ -161,3 +161,31 @@ it("checks table coverage and complete keys even for codec-owned row images", ()
   ).toThrow("Before image mismatch");
   expect(baseline.rows("card")).toEqual([image("0")]);
 });
+
+it("replays groups with independent ordinals and leaves its source and branches unchanged", () => {
+  const baseline = createRowProjection(schema, initial);
+  const groups = [[update(0, "0", "1")], [], [update(0, "1", "2"), update(1, "2", "3")]];
+  const sequential = groups.reduce((state, effects) => state.apply(effects), baseline);
+  const grouped = baseline.applyGroups(groups);
+  expect(grouped.rows("card")).toEqual(sequential.rows("card"));
+  expect(baseline.rows("card")).toEqual([image("0")]);
+  expect(grouped.apply([update(0, "3", "4")]).rows("card")).toEqual([image("4")]);
+  expect(grouped.rows("card")).toEqual([image("3")]);
+  expect(baseline.apply([update(0, "0", "5")]).rows("card")).toEqual([image("5")]);
+});
+
+it("discards every replay group when a later group or its iterator fails", () => {
+  const baseline = createRowProjection(schema, initial);
+  expect(() => baseline.applyGroups([[update(0, "0", "1")], [update(0, "7", "2")]])).toThrow(
+    "Before image mismatch",
+  );
+  expect(() =>
+    baseline.applyGroups([[update(0, "0", "1")], [update(1, "1", "2"), update(0, "2", "3")]]),
+  ).toThrow("ordinals");
+  function* interrupted() {
+    yield [update(0, "0", "1")];
+    throw new Error("Replay interrupted");
+  }
+  expect(() => baseline.applyGroups(interrupted())).toThrow("Replay interrupted");
+  expect(baseline.rows("card")).toEqual([image("0")]);
+});

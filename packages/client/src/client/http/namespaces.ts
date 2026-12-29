@@ -21,6 +21,12 @@ export function createNamespaces(context: HttpResourceContext): KozaneClient["na
       return result;
     },
     create: (input: { name: string }) =>
-      context.writeDomain("/api/namespaces", "POST", input, readNamespaceCreated),
+      context.writeDomain("/api/namespaces", "POST", input, readNamespaceCreated, undefined, [
+        "snapshot",
+        "tags",
+        "map",
+        "namespaces",
+        "warpDirectory",
+      ]),
   };
 }

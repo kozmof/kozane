@@ -81,6 +81,7 @@
     readonly = false,
   }: KozaneCanvasProps = $props();
 
+  const cardById = $derived(new Map(cards.map((card) => [card.id, card])));
   const glueGroupMap = $derived(buildGlueGroupMap(glueRels));
   const cardToGlue = $derived(glueIdByCardId(glueRels));
 
@@ -110,6 +111,7 @@
    */
   const gestures: BoardGestures = new BoardGestures({
     get readonly() { return readonly; },
+    get cardById() { return cardById; },
     get el() { return canvasEl; },
     viewport,
     get zoom() { return zoom; },
@@ -318,6 +320,7 @@
 
   // Edge scrolling while a card or inventory icon is dragged against the side of the board.
   $effect(() => {
+    if (!gestures.draggingCardId && !gestures.draggingInventoryId) return;
     let frame: number;
     function autoScroll() {
       gestures.autoScroll();

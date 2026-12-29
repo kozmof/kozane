@@ -224,9 +224,12 @@ export async function readActionHistoryRootsInTx(
       }
     }
     const setsByRoot = group(storedSets, "root_id");
-    const effects: TaggedRow[] = [],
-      executions: TaggedRow[] = [];
+    const effectsBySet = new Map<string, TaggedRow[]>(),
+      executionsBySet = new Map<string, TaggedRow[]>();
     const setIds = storedSets.map((record) => text(record, "id"));
+    // Group maps now own these raw rows. Release duplicate lists before parsing roots.
+    originals.length = 0;
+    storedSets.length = 0;
     for (const sets of chunked(setIds, { size: STATEMENT_PARAMS_MAX })) {
       const selected = sql.join(
         sets.map((value) => sql`${value}`),
@@ -236,18 +239,24 @@ export async function readActionHistoryRootsInTx(
         tx,
         "action_effect",
         sql`WHERE effect_set_id IN (${selected}) ORDER BY effect_set_id COLLATE BINARY,ord`,
-      ))
-        effects.push(effect);
+      )) {
+        const setId = text(effect, "effect_set_id");
+        const entries = effectsBySet.get(setId) ?? [];
+        entries.push(effect);
+        effectsBySet.set(setId, entries);
+      }
       for (const execution of await rows(
         tx,
         "action_execution",
         sql`WHERE effect_set_id IN (${selected}) ORDER BY effect_set_id COLLATE BINARY,execution_ord`,
-      ))
-        executions.push(execution);
+      )) {
+        const setId = text(execution, "effect_set_id");
+        const entries = executionsBySet.get(setId) ?? [];
+        entries.push(execution);
+        executionsBySet.set(setId, entries);
+      }
     }
-    const effectsBySet = group(effects, "effect_set_id"),
-      executionsBySet = group(executions, "effect_set_id");
-    for (const rootId of batch)
+    for (const rootId of batch) {
       result.set(
         rootId,
         parseRoot(
@@ -258,6 +267,14 @@ export async function readActionHistoryRootsInTx(
           executionsBySet,
         ),
       );
+      for (const set of setsByRoot.get(rootId) ?? []) {
+        const setId = text(set, "id");
+        effectsBySet.delete(setId);
+        executionsBySet.delete(setId);
+      }
+      originalsByRoot.delete(rootId);
+      setsByRoot.delete(rootId);
+    }
   }
   return result;
 }

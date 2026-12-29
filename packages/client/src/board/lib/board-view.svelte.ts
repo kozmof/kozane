@@ -80,9 +80,13 @@ export class BoardView {
     ];
   });
 
+  readonly inventoryNumberById = $derived.by(
+    () => new Map(this.#s.inventories.map(({ id }, index) => [id, index + 1])),
+  );
+
   /** An inventory's name, or its number in creation order when it has none. */
   inventoryLabel = (inventory: Inventory): string => {
     if (inventory.name) return inventory.name;
-    return `Inventory ${this.#s.inventories.findIndex(({ id }) => id === inventory.id) + 1}`;
+    return `Inventory ${this.inventoryNumberById.get(inventory.id) ?? 0}`;
   };
 }

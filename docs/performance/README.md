@@ -13,6 +13,9 @@ and summed runner time do not establish complete CI elapsed time.
 
 ## Runtime measurements
 
+[Projection replay and client updates](projection-replay-performance.md) describes
+the grouped replay benchmark and current client performance changes.
+
 | Workload                | Report                                                                                                                  |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | Schema admission        | [Schema inspection](schema-inspection-performance.md)                                                                   |

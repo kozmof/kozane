@@ -39,7 +39,14 @@ export function moveCard(
   const dy = y - g.lastY;
   g.lastX = x;
   g.lastY = y;
-  for (const c of host.cards) {
+  const cardById = host.cardById;
+  const moving = cardById
+    ? [...new Set([cardId, ...groupIdSet])].flatMap((id) => {
+        const card = cardById.get(id);
+        return card ? [card] : [];
+      })
+    : host.cards;
+  for (const c of moving) {
     if (c.id === cardId) {
       c.posX = x;
       c.posY = y;
@@ -63,11 +70,10 @@ export function resizeCard(
     snapToGrid,
     range: CARD_WIDTH_RANGE,
   });
-  for (const c of host.cards) {
-    if (c.id !== g.cardId) continue;
-    c.width = width;
-    break;
-  }
+  const card = host.cardById
+    ? host.cardById.get(g.cardId)
+    : host.cards.find((c) => c.id === g.cardId);
+  if (card) card.width = width;
 }
 
 export function moveWarp(
@@ -140,7 +146,14 @@ export function moveArea(
   area.posX = next.x;
   area.posY = next.y;
 
-  for (const c of host.cards) {
+  const cardById = host.cardById;
+  const moving = cardById
+    ? [...cardIdSet].flatMap((id) => {
+        const card = cardById.get(id);
+        return card ? [card] : [];
+      })
+    : host.cards;
+  for (const c of moving) {
     if (!cardIdSet.has(c.id)) continue;
     const prev = cardPrevPositions.get(c.id);
     if (!prev) continue;

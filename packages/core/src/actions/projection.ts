@@ -104,55 +104,64 @@ export function createRowProjection(
         }
       },
       apply(effects: readonly ProjectionEffect[]) {
-        const next = new Map(state);
-        let previous = -1;
-        for (const effect of effects) {
-          if (!Number.isSafeInteger(effect.ord) || effect.ord < 0 || effect.ord <= previous)
-            throw new ProjectionError("Effects must have strictly increasing nonnegative ordinals");
-          previous = effect.ord;
-          const definition = table(effect.table);
-          const identity = parseTaggedRow(effect.key);
-          if (
-            Object.keys(identity).length !== definition.primaryKey.length ||
-            definition.primaryKey.some((column) => !Object.hasOwn(identity, column))
-          )
-            throw new ProjectionError(`Incomplete effect key: ${effect.table}`);
-          const encodedKey = taggedRowKey(identity);
-          // Untouched tables can share immutable state. Copy a table once before writing,
-          // including when a later branch first changes a previously untouched table.
-          let contents = next.get(effect.table)!;
-          if (contents === state.get(effect.table)) {
-            contents = new Map(contents);
-            next.set(effect.table, contents);
-          }
-          const current = contents.get(encodedKey);
-          const before = effect.before === null ? null : row(effect.table, effect.before);
-          const after = effect.after === null ? null : row(effect.table, effect.after);
-          for (const image of [before, after]) {
-            if (image && !taggedRowsEqual(key(effect.table, image), identity))
-              throw new ProjectionError(
-                `Effect changes or mismatches primary key: ${effect.table} ${encodedKey}`,
-              );
-          }
-          if (effect.op === "I") {
-            if (before !== null || after === null || current)
-              throw new ProjectionError(`Invalid insert effect: ${effect.table} ${encodedKey}`);
-            contents.set(encodedKey, after);
-          } else if (effect.op === "U" || effect.op === "D") {
-            if (before === null || !current || !taggedRowsEqual(current, before))
-              throw new ProjectionError(`Before image mismatch: ${effect.table} ${encodedKey}`);
-            if (effect.op === "D") {
-              if (after !== null) throw new ProjectionError("Delete effect has an after image");
-              contents.delete(encodedKey);
-            } else {
-              if (after === null) throw new ProjectionError("Update effect has no after image");
-              contents.set(encodedKey, after);
-            }
-          } else throw new ProjectionError(`Unknown effect operation: ${effect.op}`);
-        }
-        return projection(next);
+        return applyGroups(state, [effects]);
+      },
+      /** Replay ordered groups without retaining intermediate projections or copying tables per group. */
+      applyGroups(groups: Iterable<readonly ProjectionEffect[]>) {
+        return applyGroups(state, groups);
       },
     });
+  }
+  function applyGroups(state: typeof rows, groups: Iterable<readonly ProjectionEffect[]>) {
+    const next = new Map(state);
+    for (const effects of groups) {
+      let previous = -1;
+      for (const effect of effects) {
+        if (!Number.isSafeInteger(effect.ord) || effect.ord < 0 || effect.ord <= previous)
+          throw new ProjectionError("Effects must have strictly increasing nonnegative ordinals");
+        previous = effect.ord;
+        const definition = table(effect.table);
+        const identity = parseTaggedRow(effect.key);
+        if (
+          Object.keys(identity).length !== definition.primaryKey.length ||
+          definition.primaryKey.some((column) => !Object.hasOwn(identity, column))
+        )
+          throw new ProjectionError(`Incomplete effect key: ${effect.table}`);
+        const encodedKey = taggedRowKey(identity);
+        // Untouched tables can share immutable state. Copy a table once before writing,
+        // including when a later branch first changes a previously untouched table.
+        let contents = next.get(effect.table)!;
+        if (contents === state.get(effect.table)) {
+          contents = new Map(contents);
+          next.set(effect.table, contents);
+        }
+        const current = contents.get(encodedKey);
+        const before = effect.before === null ? null : row(effect.table, effect.before);
+        const after = effect.after === null ? null : row(effect.table, effect.after);
+        for (const image of [before, after]) {
+          if (image && !taggedRowsEqual(key(effect.table, image), identity))
+            throw new ProjectionError(
+              `Effect changes or mismatches primary key: ${effect.table} ${encodedKey}`,
+            );
+        }
+        if (effect.op === "I") {
+          if (before !== null || after === null || current)
+            throw new ProjectionError(`Invalid insert effect: ${effect.table} ${encodedKey}`);
+          contents.set(encodedKey, after);
+        } else if (effect.op === "U" || effect.op === "D") {
+          if (before === null || !current || !taggedRowsEqual(current, before))
+            throw new ProjectionError(`Before image mismatch: ${effect.table} ${encodedKey}`);
+          if (effect.op === "D") {
+            if (after !== null) throw new ProjectionError("Delete effect has an after image");
+            contents.delete(encodedKey);
+          } else {
+            if (after === null) throw new ProjectionError("Update effect has no after image");
+            contents.set(encodedKey, after);
+          }
+        } else throw new ProjectionError(`Unknown effect operation: ${effect.op}`);
+      }
+    }
+    return projection(next);
   }
   return projection(rows);
 }

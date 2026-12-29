@@ -60,7 +60,18 @@ describe.each(entries)("%s mutation contract", (_name, operation) => {
     expect(client.version).toBe(prior);
     respond(Response.json(responses[_name]));
     await pending;
-    expect(events).toEqual([{ generation: 0, revision: 1, datasets }]);
+    expect(events).toEqual([
+      {
+        generation: 0,
+        revision: 1,
+        datasets:
+          _name === "namespaces.create"
+            ? datasets
+            : _name.startsWith("warps.")
+              ? ["snapshot", "warpDirectory"]
+              : ["snapshot", "tags", "map", "warpDirectory"],
+      },
+    ]);
     expect(prior).toEqual({ generation: 0, revision: 0 });
     unsubscribe();
   });

@@ -46,13 +46,25 @@
 
   let cardById = $derived(new Map(s.cards.map((c) => [c.id, c])));
 
+  const cardsByInventory = $derived.by(() => {
+    const grouped = new Map<string, typeof s.cards>();
+    for (const card of s.cards) {
+      const id = card.inventory?.id;
+      if (!id || !s.openInventoryIds.has(id)) continue;
+      const group = grouped.get(id);
+      if (group) group.push(card);
+      else grouped.set(id, [card]);
+    }
+    return grouped;
+  });
+
   /** The open inventories, in creation order, each with the cards it holds. */
   let openInventories = $derived(
     s.inventories
       .filter(({ id }) => s.openInventoryIds.has(id))
       .map((inventory) => ({
         inventory,
-        cards: s.cards.filter((c) => c.inventory?.id === inventory.id),
+        cards: cardsByInventory.get(inventory.id) ?? [],
       })),
   );
 

@@ -26,6 +26,8 @@ export type BoardGestureHost = {
   /** Configured width for cards without a pinned width. */
   readonly cardWidth: number;
   cards: CardWithGlue[];
+  /** Optional index for hosts that keep stable card arrays while dragging. */
+  readonly cardById?: ReadonlyMap<string, CardWithGlue>;
   readonly warps: Warp[];
   readonly inventories: Inventory[];
   readonly scopeAreas: ScopeArea[];

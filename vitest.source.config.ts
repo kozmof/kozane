@@ -17,6 +17,8 @@ export default defineConfig({
   ],
   resolve: {
     conditions: ["browser"],
+    // Setup and package tests must share the render registry that cleanup empties.
+    dedupe: ["@testing-library/svelte"],
     alias: [
       ...["index", "ui", "board", "tags", "map", "editor", "testing", "host"].map((name) => ({
         find: new RegExp("^@kozane/client" + (name === "index" ? "" : "/" + name) + "$"),

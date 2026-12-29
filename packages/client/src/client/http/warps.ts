@@ -13,6 +13,7 @@ export function createWarps(context: HttpResourceContext): KozaneClient["warps"]
         input,
         (value) => readWarpResult(value, ns),
         options,
+        ["snapshot", "warpDirectory"],
       ),
     update: (ns: string, id: string, input, options?: MutationOptions) =>
       context.writeDomain(
@@ -21,6 +22,7 @@ export function createWarps(context: HttpResourceContext): KozaneClient["warps"]
         input,
         (value) => readWarpResult(value, ns, id),
         options,
+        ["snapshot", "warpDirectory"],
       ),
     remove: (ns: string, id: string, options?: MutationOptions) =>
       context.writeDomain(
@@ -29,6 +31,7 @@ export function createWarps(context: HttpResourceContext): KozaneClient["warps"]
         undefined,
         readMutationOk,
         options,
+        ["snapshot", "warpDirectory"],
       ),
   };
 }
