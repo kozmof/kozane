@@ -17,9 +17,9 @@ and character-level text merging outside version one.
 - [ ] Choose the first sync setting from own devices, shared team workspaces or browser and offline use.
 - [ ] Define semantic conflict rules for inventory placement, stacking and layer order, scope names and default namespaces.
 - [ ] Define concurrent text edit ordering and durable preservation of losing text.
-- [ ] Define retention and compaction policies for baselines, history and outcome receipts.
+- [ ] Define sync retention and compaction for baselines, history and outcome receipts. Extend the [local retention policy](action-data-retention.md), which keeps recorded action data without automatic expiry and provides no complete text/history purge.
 - [ ] Define recovery of offline pending work across schema epoch changes.
-- [ ] Define deletion and text purge behavior across baselines, effects, inputs, recovery records and remote copies.
+- [ ] Define coordinated deletion and text purge across baselines, original and execution inputs, effects, recovery catalogs and payload files, assets, backups and remote copies. Preserve surviving reconstruction and image ownership, define invalidation of affected artifacts and verify interrupted purge recovery. Decide how offline copies and rejected text are handled before promising cross-device erasure.
 - [ ] Set retry limits and backoff for temporary failures and contention.
 
 ## 7. Add sync setup and durable state

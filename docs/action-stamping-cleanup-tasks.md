@@ -5,7 +5,8 @@ Complete CL-01 through CL-09 before opening the stamping and restoration PR
 [merge plan](action-stamping-merge-plan.en.md) defines the scope and rationale.
 CL-01 through CL-06 implementation and focused checks are complete. CL-07
 implementation and available local checks are complete, with Chromium verification
-pending. CL-07 through CL-09 remain open. Earlier phase 1–5 evidence
+pending. CL-08's local retention policy is complete. CL-07 and CL-09 remain open.
+Earlier phase 1–5 evidence
 does not establish completion of the remaining cleanup.
 
 Follow the order below. Keep task IDs stable and add evidence links when closing
@@ -1881,11 +1882,34 @@ open until that final CI evidence is recorded.
 
 ## Set operational limits and verify completion
 
-- [ ] CL-08 Decide a minimal retention and purge policy for deletions and text.
+- [x] CL-08 Decide a minimal retention and purge policy for deletions and text.
       Address retained copies in baselines, history/effects, inputs, recovery records
       and assets where applicable. Record supported behavior and limits in
       [the PR brief](action-stamping-pr.md) before opening the PR. Keep remaining
       protocol policy work in the [sync checklist](action-sync-tasks.md).
+
+  The [local retention policy](action-data-retention.md) keeps recorded action
+  data without automatic expiry. Edits and deletions change live rows while
+  baselines, original and execution inputs, full effects, recovery catalogs and
+  payload files may retain earlier content. There is no supported complete
+  text/history purge, compaction, automatic history eviction or secure erasure guarantee.
+  Exports, backups and external copies require separate handling.
+
+  Pending and retained image owners do not expire. Explicit host release records
+  one owner's decision without deleting its manifest, files or other owners.
+  Queued file deletion waits for all live references and pins. Collection after
+  24 hours can archive unreferenced and unpinned images while preserving bytes.
+  Abandoned upload temporary files have separate eligible cleanup. None of these
+  rules provides a complete content purge or a deletion deadline.
+
+  The PR's [operational limits](action-stamping-pr.md#operational-limits-and-follow-up)
+  now record this supported behavior. Coordinated compaction and purge, recovery
+  artifact invalidation, interrupted purge recovery, rejected text and remote or
+  offline copies remain explicit phase 6 decisions. All 113 cases across five
+  existing deletion, manifest, image retention, epoch and cleanup suites passed
+  on Node 26.13.1 against `d095a942`. This is a documentation and policy decision.
+  It adds no purge code and changes no migrations or retained corpus data.
+
 - [ ] CL-09 Verify the final cleanup and update its evidence. Rerun full CI,
       including native, both Node versions, Node WASM, browser capture and end-to-end,
       package checks and coverage. Repeat P4-08 checks for the corpus, populated
@@ -1895,11 +1919,25 @@ open until that final CI evidence is recorded.
       after removing intermediate-schema code. Check JSON imports of formats 7–9 and
       26 and refusal of 10–25. Run corpus checks unchanged for current-ID views and
       earlier-ID recovery refusal. The corpus does not verify database upgrades.
-      Rerun the contract, production routing and filesystem audit suites (44 checks at
-      the previous checkpoint). Update the completion checklist, PR validation record
+      Rerun the contract, production routing and filesystem audit suites (23 current
+      checks after contract consolidation, 44 at the earlier checkpoint). Update the completion checklist, PR validation record
       and review map, migration references and contract names. Rewrite the PR brief
       around the final cleanup scope and remove claims about fixtures or adapters
       deleted by this work. Link final validation to the tested revision.
+
+  Local final-verification preparation against `d095a942` passed all 23 current
+  contract inventory, production routing and filesystem audit checks. Contract
+  consolidation reduced its inventory suite from 25 cases to four. Production
+  and filesystem routing still cover 19 cases. The earlier 44-case total is a
+  historical count. Both Node matrix entries, Chromium runtime and the complete
+  final CI rerun remain required before closing CL-09.
+
+  Another 24 native checks passed for released-schema upgrades and workspace
+  startup against `d095a942`. These cover copies of all twelve supported release
+  fixtures, populated main schema 19, schema 48, stable enrollment, protected
+  baseline images, interrupted startup, custom paths and memory isolation.
+  All local checks used Node 26.13.1. They do not replace the final matrix or
+  Chromium run.
 
   The first cleanup CI run found stale package recording assertions, unenrolled
   decoder and directory-recovery fixtures, removed directory-move expectations
@@ -2032,7 +2070,8 @@ retaining all 6,003 effects and the atomicity checks. All 408 focused native cas
 passed with coverage, and all 408 passed on SQLite WASM. The
 [receipt decoding report](receipt-decoding-performance.md) records the raw
 measurements and the workloads that showed little benefit. This is a local
-production-code gain. CI-09 and CL-07 through CL-09 remain open.
+production-code gain. CI-09, CL-07 and CL-09 remain open. CL-08's local retention
+policy is now complete.
 
 - [ ] CI-01 Collect baseline per-suite and per-job durations, queue times and
       memory observations from several CI runs. Identify the measured critical path

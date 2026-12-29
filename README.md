@@ -310,6 +310,9 @@ JSON imports accept formats 7, 8, 9 and 26. Unreleased formats 10–25 are refus
 before opening the destination. Format 26 requires every current table and column.
 Normal CLI and server writes retain action history and its required images.
 Deleting the last live image reference preserves files retained by that history.
+Editing or deleting content does not erase earlier text from baselines, action
+inputs, effects or saved recovery data. This release has no complete text or
+history purge. See the [retention policy](./docs/action-data-retention.md).
 Startup validates a baseline before enabling writes. After interrupted baseline
 initialization, inspect the failure and run `kozane db migrate` to resume its exact
 reservation. See [workspace enrollment](./docs/action-workspace-enrollment.md).

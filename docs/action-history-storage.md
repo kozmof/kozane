@@ -1,12 +1,11 @@
 # Durable action history storage
 
-Schema 40 adds durable action history tables. Application writes continue to use
-in-memory groups unless a trusted host supplies persistent capture. This migration
-does not install application capture triggers, enroll a workspace or activate sync.
-
-Schema 47 adds explicit [empty-workspace enrollment](action-workspace-enrollment.md).
-Its persistent guards admit shared writes through canonical capture with matching
-workspace, device and epoch metadata. Ordinary workspaces remain unenrolled.
+Migration 0040 introduces the durable action history tables. Current production
+CLI and server writes require [workspace enrollment](action-workspace-enrollment.md)
+and persistent canonical capture at schema 49. The shared guards introduced in
+migration 0047 require matching workspace, device and epoch metadata. Migration
+0049 supplies persistent capture buffers and triggers. Transport and sync remain
+separate work.
 
 ## Stored records
 
@@ -44,8 +43,10 @@ execution in the later set.
 
 Effects are append-only even before publication. SQL duplicate checks refuse
 replacement and ignored inserts independently of recursive trigger settings.
-Completed records cannot be deleted through ordinary SQL. Retention and purge
-protocols remain pending.
+Completed records cannot be deleted through ordinary SQL. The
+[local retention policy](action-data-retention.md) keeps recorded data without
+automatic expiry and provides no complete text/history purge. Coordinated purge
+and compaction remain later protocol work.
 
 Effects accept only the 12 shared application tables. SQL checks require JSON
 row-key and image objects and the before/after null pattern for each operation.
@@ -72,9 +73,10 @@ this empty state before isolated validation. They accept the default context and
 refuse retained actions or another context mode. Shared and portable local coverage remains
 12 and 14 tables, with three separate destination authorities.
 
-Action contracts 1–7 now accept schemas 40–45 while retaining their earlier supported
-schemas and handler meanings. The compatibility corpus verifies upgrades from
-retained earlier databases. No action contract or JSON format version changes.
+The consolidated service registry uses contract 1 at schema 49. Stored original
+records keep their recorded contract and schema identities. The compatibility
+corpus verifies current-ID views and refusal of earlier-ID recovery copies.
+Database upgrades have separate migration tests. JSON exports remain format 26.
 
 ## Publish an origin
 
@@ -113,7 +115,8 @@ an existing transaction and refuses an ordinary database handle. It does not
 allocate identities or clocks, install capture triggers, enroll a workspace or
 track handler entry while handlers run. Use the public capture hooks below to
 collect effects during handler execution. Explicit empty-workspace enrollment is
-available. Populated baseline enrollment remains in phase 4.
+available. [Workspace recovery](action-workspace-recovery.md) supplies populated
+baseline enrollment and explicit restoration.
 
 ## Publish later execution sets
 

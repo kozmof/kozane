@@ -26,6 +26,11 @@ recovery bundles keep their protection through rollback and cleanup. Managed JSO
 imports record shared replacement and requested repair together while preserving
 the destination's local attachments and authority.
 
+Recorded action data has no automatic expiry. Editing or deleting live content
+can leave earlier text and images in baselines, history and saved recovery data.
+This release provides no complete text/history purge or compaction. The
+operational limits below record the retention policy and cleanup boundaries.
+
 The verification workflow splits source coverage and browser work across CI jobs
 while preserving the complete suite inventory and global coverage gates. Recovery
 fixtures reduce repeated preparation and collect detached native handles after
@@ -40,6 +45,7 @@ cleanup. Worker crashes remain failures with diagnostic artifacts.
 | Mandatory shipping entry points               | [Startup contract](action-workspace-enrollment.md#normal-application-startup), [service constructors](../packages/kozane/src/lib/server/service-database.ts), [startup checks](../packages/kozane/src/lib/server/workspace-startup.test.ts) and [production routing](action-stamping-production-routing.md). Raw adapter embeddings supply trusted capture explicitly. |
 | Baselines, restoration and epoch migration    | [Workspace recovery](action-workspace-recovery.md), [portable enrollment checks](../packages/kozane/src/db/api/action-workspace-enrollment.test.ts) and [production recovery integration](../packages/kozane/src/action-workspace-recovery.integration.test.ts).                                                                                                       |
 | Local filesystem evidence and retained images | [Filesystem coverage](action-filesystem-coverage.md), [manifest contract](action-asset-manifests.md), [managed service checks](../packages/kozane/src/lib/server/enrolled-service-actions.test.ts) and [production crash checks](../packages/kozane/src/lib/server/managed-image-crash.test.ts).                                                                       |
+| Retention and deletion limits                 | [Local retention policy](action-data-retention.md), [independent image owners](asset-manifest-retention.md#release-only-the-owners-protection) and [deletion and retention evidence](action-data-retention.md#evidence).                                                                                                                                               |
 
 The checkpoint review traced the shipping constructors, service admission,
 composition dispatch, trusted maintenance and filesystem boundaries against these
@@ -143,9 +149,22 @@ passed 166 cases with 100% parser lines and 98.7% parser branches. CLI and corpu
 assertions passed, as did 35 Node WASM cases and packed core/client checks.
 All 35 retained cohorts and their producer bytes remain unchanged. The packed
 restoration harness built, but its Chromium run could not bind the local server.
-CL-07 remains open for that runtime check. CL-08 remains open, and CL-09 requires final verification after that
+CL-07 remains open for that runtime check. CL-08's local retention policy is
+recorded below, and CL-09 requires final verification after the remaining
 cleanup. The 15-minute CI target remains unmet. Per-job and queue timings from
 several complete runs are still needed for further performance work.
+
+CL-08's documented local retention policy matches the existing implementation.
+All 113 focused cases passed across captured deletion, manifest ownership,
+captured image retention, epoch image retention and image cleanup on Node
+26.13.1 at `d095a942`. This check adds no purge implementation or runtime change.
+
+Local final-verification preparation at the same revision passed all 23 current
+contract inventory, production routing and filesystem audit checks. Consolidation
+reduced the contract inventory from 25 cases to four, while routing still covers
+19 cases. Another 24 released-schema upgrade and startup cases passed, including
+all twelve supported release fixtures and populated main schema 19. Both Node
+matrix entries, Chromium and full CI remain pending.
 
 ## Operational limits and follow-up
 
@@ -158,10 +177,26 @@ Filesystem checks detect observed identity and byte changes. Node's final rename
 and unlink operations cannot compare file identity atomically against arbitrary
 external writers. Retain the journal and inspect changed files before recovery.
 
-History and retained image protection can increase workspace storage. Compaction,
-purge policy, network transport, hub acceptance, spoke reconciliation and conflict
-handling remain in [phases 6–9](action-sync-tasks.md). Begin those after the
-stamping and restoration PR is reviewed and merged.
+Retain recorded action data without automatic expiry for this release. Editing
+or deleting a live row does not erase its earlier text from baselines, original
+inputs, actual executions or complete row effects. Recovery catalogs, saved
+payloads, exports and backups can contain additional copies. JSON import,
+restoration and epoch changes do not constitute a complete purge.
+
+There is no supported text/history purge, automatic history eviction, compaction or
+secure erasure guarantee. History and required image protection can keep growing.
+Pending and retained image owners do not expire. A trusted host's explicit owner
+release records its reason and drops only that owner's protection. It does not
+delete bytes or rewrite retained records. Queued image deletion waits for all
+live references and pins to disappear. Ordinary collection may archive unpinned
+images after 24 hours while retaining their bytes. These are cleanup rules, not
+a deletion deadline or complete erasure. See the
+[retention policy](action-data-retention.md) for copy boundaries and evidence.
+
+Cross-device retention, compaction and coordinated purge remain in
+[phases 6–9](action-sync-tasks.md), alongside network transport, hub acceptance,
+spoke reconciliation and conflict handling. Begin those after the stamping and
+restoration PR is reviewed and merged. The local policy is decided for CL-08.
 
 ## PR state
 

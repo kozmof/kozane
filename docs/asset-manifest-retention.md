@@ -5,6 +5,10 @@ adds `local_asset_manifest` with separate baseline, effect-set, pending-work,
 transfer and recovery owners. Owners have opaque IDs assigned by their workflow.
 The ledger does not establish workspace or epoch identity or create action logs.
 
+The [local retention policy](action-data-retention.md) keeps recorded history
+without automatic expiry. Releasing a manifest owner removes only its image
+protection. It does not erase text, history, saved payloads or other owners.
+
 Each owner keeps an immutable version 1 manifest, a state and progress timestamps.
 The public core parser and merge helpers validate canonical names, lengths and
 SHA-256 hashes. Reservations also check all upload and manifest identity records.
@@ -78,9 +82,9 @@ of an intentional transfer through a separate helper call in the same transactio
 
 The ledger has no foreign keys to shared data. Shared capture, projection
 validation and replacement exclude it and preserve pending, retained and released
-owners. Version 18 JSON exports include all owners and decisions, plus local and
-shared-history checkpoint descriptor records. Earlier
-supported dumps import with an empty ledger when it is absent. Import validates
+owners. Version 26 JSON exports include all owners and decisions, plus local and
+shared-history checkpoint descriptor records. Formats 7–9 import with an empty
+ledger when it is absent. Format 26 requires the ledger table. Import validates
 manifest paths and identity consistency without installing or verifying files.
 Image bytes still require a separate backup.
 
@@ -96,8 +100,8 @@ Protection checks cover other-owner and upload changes through triggers and host
 byte reads. Native and Node WASM tests keep unrelated timestamps exact in every
 owner and upload state, including values outside JavaScript's safe integer range.
 
-The capture prototype now uses these APIs through an optional host publication
-hook. Tests commit baseline and effect-set owners with captured history, verify
+Production capture uses these APIs through the trusted host publication
+boundary. Tests commit baseline and effect-set owners with captured history, verify
 actual files before releasing staging protection and preserve that protection
 after failed publication. They also verify application upload completion in the
 same action transaction. Cleanup contention cannot remove files during handoff.
@@ -107,7 +111,9 @@ The [local checkpoint asset helper](local-recovery-snapshots.md#collect-and-prot
 collects requirements from active snapshot records and selected shared-history
 manifests. Tests reserve the result under a recovery owner before releasing
 earlier pins. Missing required bytes preserve the pending recovery reservation
-and prevent successful verification. Complete bundle publication remains pending.
+and prevent successful verification. The helper does not itself publish bundles.
+[Complete bundle workflows](recovery-bundles.md) combine saved payloads and image
+requirements.
 
 The Node
 [registered checkpoint image workflow](local-recovery-payloads.md#protect-checkpoint-images)

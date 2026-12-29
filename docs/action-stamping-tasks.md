@@ -6,12 +6,12 @@ take stamping and restoration through a PR, then start
 The [implementation history](action-stamping-progress.md) preserves earlier work
 and maps every original open requirement to a task below.
 
-| Stage      | Status                      | Completion gate           |
-| ---------- | --------------------------- | ------------------------- |
-| Phases 1–5 | CI pass confirmed by user   | Passed after `d4e3dcff`   |
-| Cleanup    | CL-01 through CL-06 done    | Complete before PR-02     |
-| PR         | Brief prepared locally      | Open PR, review and merge |
-| Phases 6–9 | Deferred until after the PR | Separate sync checklist   |
+| Stage      | Status                             | Completion gate           |
+| ---------- | ---------------------------------- | ------------------------- |
+| Phases 1–5 | CI pass confirmed by user          | Passed after `d4e3dcff`   |
+| Cleanup    | CL-01 through CL-06 and CL-08 done | Complete before PR-02     |
+| PR         | Brief prepared locally             | Open PR, review and merge |
+| Phases 6–9 | Deferred until after the PR        | Separate sync checklist   |
 
 The [current cleanup plan](action-stamping-merge-plan.en.md) keeps migrations
 0020–0048 and the compatibility corpus unchanged. CL-06 removes intermediate-epoch
@@ -24,7 +24,10 @@ CL-01 through CL-03. No elapsed time was provided. CL-07 implementation now
 accepts JSON formats 7–9 and 26 and refuses 10–25 before destination access.
 Native, Node WASM, CLI, packed package and unchanged corpus checks passed.
 CL-07 remains open for Chromium restoration, whose server cannot bind a local
-socket in this workspace. CL-08 remains open.
+socket in this workspace. CL-08's [local retention policy](action-data-retention.md)
+is complete. Recorded data has no automatic expiry or complete purge command.
+Image cleanup and explicit owner release retain their existing limits. Cross-device
+compaction and coordinated purge remain phase 6 work.
 Persistent production recording is implemented in migration 0049 for CL-04,
 with an appended compatibility cohort. CL-04 removes all three prototype helpers
 and moves their remaining consumers to production protocols. Source, Node WASM,
@@ -141,7 +144,9 @@ and their aggregate aliases, covering 48 qualified exports. Public DB-level
 helpers, readers and types remain. The stacking read helper and local attachment
 transaction helper remain public. Source, WASM, native capture, interruption,
 packed API and unchanged corpus checks passed. CL-03 implementation and focused
-verification are complete. CL-04 through CL-06 are also complete. Continue with CL-07. Full CI remains under CL-09.
+verification are complete. CL-04 through CL-06 and CL-08 are also complete.
+CL-07 implementation is complete with Chromium restoration verification pending.
+Full CI remains under CL-09.
 CLI layer creation, rename and deletion and partition creation and deletion now
 require a host and accept no recording argument.
 CLI card layer and partition assignment now require a host and accept no recording

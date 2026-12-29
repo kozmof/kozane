@@ -54,6 +54,7 @@ Change log:
 
 - 2026-12-27 Completed CL-06 implementation and focused verification. Action schema support starts at 49. Main schema 19 and all 12 copied release-candidate databases upgrade without losing stored rows. Removed intermediate enrollment and recovery epochs refuse without changing their history or authority. Current restoration, interruption, native restart, package and unchanged corpus checks passed. CL-07 through CL-09 remain open
 - 2026-12-29 Implemented CL-07 JSON cleanup. Accept formats 7–9 and 26, refuse 10–25 before destination access and remove intermediate table and column gates. Native, Node WASM, CLI, packed packages and unchanged corpus checks passed. Chromium restoration remains blocked by local socket permissions, so CL-07 remains open for that check
+- 2026-12-29 Completed CL-08's minimal local retention policy. Keep recorded action data without automatic expiry and expose no complete text/history purge or compaction. Document retained copies, image owner release, cleanup and erasure limits in the PR brief and retention guide. All 113 focused deletion and retention checks passed. Coordinated cross-device purge remains in phase 6
 
 ## 1. Assumptions
 
@@ -87,7 +88,8 @@ Total: 27 done, 2 open (PR-02, PR-03).
 
 Cleanup status: CL-01 through CL-06 implementation and focused checks are
 complete. CL-07 implementation and available local checks are complete, with
-Chromium runtime verification pending. CL-07 through CL-09 remain open. The legacy JSON helper, public
+Chromium runtime verification pending. CL-08's local retention policy is complete.
+CL-07 and CL-09 remain open. The legacy JSON helper, public
 `composeWrite` alias, unused image deletion wrapper and standalone repair
 runners are removed. Shared service and record transaction writers are internal.
 Read-only stacking and local attachment transaction helpers remain public.
@@ -273,7 +275,7 @@ The fill behavior of the 0019 trigger `card_stamp_missing_timestamps`, originall
 
 - Directory movement uses the CLI layout journal through `kozane doctor --fix`. The UI changes labels only. This is sufficient for the stamping PR (decided in CL-01).
 - Should local-only kinds stay in the consolidated registry? (Decide together with the phase 3 "separate filesystem handlers from syncable handlers" work.)
-- Sync policy (phase 6, `docs/action-sync-tasks.md`): retention and purge of deletions and text were meant to be decided before guards became mandatory, but guards became mandatory without a decision. Decide a minimal policy before opening the PR and record it in the PR's operational limits (CL-08). The conflict rules are "no overlap: apply both; overlap: first writer wins; same result: success", with no last-writer-wins exceptions and hub data always authoritative. The overlap definition is also decided (see the appendix).
+- Local retention is decided in CL-08. Keep recorded action data without automatic expiry and provide no complete text/history purge or compaction in this release. Edits and deletions can leave earlier content in baselines, inputs, effects, recovery files and backups. Image owner release drops only one protection. See the [retention policy](action-data-retention.md) and PR operational limits. Cross-device compaction and coordinated purge remain in phase 6. The conflict rules are "no overlap: apply both; overlap: first writer wins; same result: success", with no last-writer-wins exceptions and hub data always authoritative. The overlap definition is also decided (see the appendix).
 - Cleanup timing: decided to do all of it before opening the PR (section 9). Track CL-01 to CL-09 in the [cleanup checklist](action-stamping-cleanup-tasks.md).
 - Persistent recording was selected on 2026-12-27. Migration 0049 replaces temporary recording objects while preserving the existing migration history. See 8.4.
 
