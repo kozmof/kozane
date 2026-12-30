@@ -1,8 +1,8 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { withUnrecordedImageDeletionFixture } from "../../test-utils/image-deletion-fixture.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { eq, sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
@@ -31,8 +31,8 @@ const live = () => join(images(), name);
 const archive = () => join(images(), ".retained");
 const queue = () => join(images(), ".pending-delete");
 beforeEach(async () => {
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-image-cleanup-"));
-  outside = await fs.mkdtemp(join(tmpdir(), "kozane-outside-cleanup-"));
+  root = createTestWorkspace("kozane-image-cleanup-");
+  outside = createTestWorkspace("kozane-outside-cleanup-");
   db = await createTestDB(join(root, "db.sqlite"));
   namespaceId = await createNamespace({ db, name: "Cleanup" });
   await fs.mkdir(images(), { recursive: true });
@@ -40,10 +40,8 @@ beforeEach(async () => {
   await fs.utimes(live(), new Date(0), new Date(0));
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
-  await fs.rm(root, { recursive: true, force: true });
-  await fs.rm(outside, { recursive: true, force: true });
 });
 async function reference() {
   const [layer] = await db.select().from(layerTable);

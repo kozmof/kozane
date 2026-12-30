@@ -1,9 +1,10 @@
+import { testValidationDatabaseFactory } from "../../test-utils/recovery-validation-database.js";
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { sql } from "drizzle-orm";
 import {
   createDatabaseAdapter,
@@ -43,15 +44,15 @@ vi.mock("./shared-recovery-action-archive-payload.js", async (original) => ({
 vi.mock("./recovery-bundle.js", async (original) => ({
   ...(await original<typeof import("./recovery-bundle.js")>()),
 }));
+const validationDatabase = testValidationDatabaseFactory();
 let root: string;
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-canonical-bundle-assembly-"));
+  root = createTestWorkspace("kozane-canonical-bundle-assembly-");
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
 });
 async function fixture(invalidSql = false) {
   const bytes = archiveImageNames.map((_, n) => Buffer.from(`<svg>${n + 1}</svg>`)),
@@ -138,7 +139,7 @@ async function fixture(invalidSql = false) {
   await fs.mkdir(join(root, ".kozane", "assets", "images"), { recursive: true });
   for (const [n, entry] of catalog.entries.entries())
     await fs.writeFile(join(root, entry.name), bytes[n]);
-  const validate = vi.fn(() => createTestDB()),
+  const validate = vi.fn(validationDatabase),
     cp = source.sources.checkpoints;
   const options = {
     root,
@@ -350,7 +351,7 @@ it("owns caller contents, identity, paths and limits before validation callbacks
     options.input.payloads.length = 0;
     options.checkpoint.sha256 = "f".repeat(64);
     options.localMaxBytes = 0;
-    return createTestDB();
+    return validationDatabase();
   };
   const saved = await save(options);
   expect(saved.contents).toEqual(f.source.contents);
@@ -361,7 +362,7 @@ it("refuses changed catalogs after SQL validation without saving a prefix", asyn
   const f = await fixture();
   f.validate.mockImplementationOnce(async () => {
     await f.db.run(sql`DELETE FROM local_recovery_run_assets`);
-    return createTestDB();
+    return validationDatabase();
   });
   await expect(save(f.options)).rejects.toThrow("binding changed");
   expect(existsSync(f.localPath)).toBe(false);
@@ -391,7 +392,7 @@ it("refuses recovery directory replacement during validation before creating fil
   f.validate.mockImplementationOnce(async () => {
     await fs.rename(directory, `${directory}.prior`);
     await fs.mkdir(directory);
-    return createTestDB();
+    return validationDatabase();
   });
   await expect(save(f.options)).rejects.toThrow("directory changed");
   expect(await fs.readdir(directory)).toEqual([]);

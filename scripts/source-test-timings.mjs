@@ -15,6 +15,11 @@ export function readSourceTimings(file) {
   return timings;
 }
 
+// Weight the most recent successful run by one third to limit the effect of runner stalls.
+export function estimateDuration(previous, duration) {
+  return previous > 0 ? previous + (duration - previous) / 3 : duration;
+}
+
 /** Learn only from completed passing modules, including runs that failed elsewhere. */
 export function updateSourceTimings(
   directory,
@@ -79,7 +84,7 @@ export function updateSourceTimings(
         updates.set(name, Math.max(updates.get(name) ?? 0, duration));
       }
     }
-  for (const [name, duration] of updates) timings[name] = duration;
+  for (const [name, duration] of updates) timings[name] = estimateDuration(timings[name], duration);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(
     file,
@@ -91,5 +96,42 @@ export function updateSourceTimings(
   );
   return { reports, updated: updates.size, retained: Object.keys(timings).length - updates.size };
 }
-if (process.argv[1] === fileURLToPath(import.meta.url))
-  console.log(JSON.stringify(updateSourceTimings(resolve(process.argv[2] ?? "tmp/source-shards"))));
+export function updateBrowserTimings(directory, file, root = resolve(import.meta.dirname, "..")) {
+  const timings = readSourceTimings(file);
+  let updated = 0;
+  for (const name of readdirSync(directory)) {
+    if (!/^browser-[1-4]\.json$/.test(name)) continue;
+    const report = JSON.parse(readFileSync(join(directory, name), "utf8"));
+    if (!report.success) continue;
+    for (const suite of report.testResults) {
+      const path = relative(root, resolve(suite.name));
+      const duration = suite.endTime - suite.startTime;
+      if (
+        suite.status !== "passed" ||
+        !suite.assertionResults.length ||
+        !suite.assertionResults.every((test) => test.status === "passed") ||
+        !Number.isFinite(duration) ||
+        duration <= 0 ||
+        path.startsWith("..") ||
+        !path.endsWith(".test.ts") ||
+        !existsSync(join(root, path))
+      )
+        continue;
+      timings[path] = estimateDuration(timings[path], duration);
+      updated++;
+    }
+  }
+  writeFileSync(file, JSON.stringify(timings, null, 2));
+  return { updated };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const directory = resolve(process.argv[2] ?? "tmp/source-shards");
+  console.log(
+    JSON.stringify(
+      process.argv[3] === "--browser"
+        ? updateBrowserTimings(directory, resolve("tmp/browser-test-timings.json"))
+        : updateSourceTimings(directory),
+    ),
+  );
+}

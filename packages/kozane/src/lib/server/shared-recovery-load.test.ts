@@ -1,8 +1,8 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { constants } from "node:fs";
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { migrations } from "@kozane/core/migrations";
@@ -49,7 +49,7 @@ const load = (createValidationDatabase = factory) =>
   loadRegisteredSharedRecoveryPayload({ ...options(), createValidationDatabase });
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-shared-load-"));
+  root = createTestWorkspace("kozane-shared-load-");
   db = await createTestDB(join(root, "db.sqlite"));
   const name = "\ufeffstored\0🪁";
   await db.run(sql`INSERT INTO namespace(id,name) VALUES('n',${name})`);
@@ -103,10 +103,9 @@ beforeEach(async () => {
   await rememberSharedRecoveryCheckpoint(db, shared.checkpoint);
   await saveRegisteredSharedRecoveryPayload({ ...options(), input: shared.payload });
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
 });
 
 it("reopens exact shared history and its original binding without filesystem writes or installation", async () => {

@@ -1,3 +1,4 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { afterEach, beforeEach, expect, it, vi, onTestFinished } from "vitest";
 import {
   createRecoveryValidationFactory,
@@ -6,7 +7,6 @@ import {
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { sql } from "drizzle-orm";
 import {
   withTx,
@@ -137,7 +137,7 @@ async function handoff() {
 }
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-retained-image-work-"));
+  root = createTestWorkspace("kozane-retained-image-work-");
   db = await createTestDB(join(root, "db.sqlite"));
   uploads = [];
   for (let n = 0; n < 17; n++) {
@@ -262,10 +262,9 @@ beforeEach(async () => {
   await files.saveRegisteredRetainedRecoveryAssetPayload({ ...ctx, input: assets.payload });
   await reserveAssetManifest(db, stage, assets.payload.manifest);
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
 });
 it("commits protection before reads and preserves origin, superseded, skipped and local images through cleanup", async () => {
   const other = await openDb(`file:${join(root, "db.sqlite")}`),

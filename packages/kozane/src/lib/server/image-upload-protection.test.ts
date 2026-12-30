@@ -1,8 +1,8 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq, sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
@@ -42,7 +42,7 @@ const state = async () => ({
     .where(eq(localImageUploadTable.filename, other)),
 });
 beforeEach(async () => {
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-upload-protection-"));
+  root = createTestWorkspace("kozane-upload-protection-");
   db = await createTestDB(join(root, "db.sqlite"));
   await createNamespace({ db, name: "Protection" });
   await db.insert(localImageUploadTable).values({
@@ -64,9 +64,8 @@ beforeEach(async () => {
     createdAt: new Date(1000),
   });
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
-  await fs.rm(root, { recursive: true, force: true });
 });
 
 const mutations = {

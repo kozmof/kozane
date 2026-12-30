@@ -1,8 +1,8 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { afterEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
 import { failedCommit } from "../../test-utils/workspace-maintenance-fixture.js";
@@ -52,11 +52,9 @@ import {
   retryImageDeletions,
 } from "./image-assets.js";
 
-const roots: string[] = [];
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true });
 });
 const baselineOwner: AssetManifestOwner = { kind: "baseline", id: "fixture-baseline" };
 const baselineStage: AssetManifestOwner = { kind: "pending-work", id: "baseline-staging" };
@@ -68,8 +66,7 @@ type Input = { sequence: string[]; extra?: string; remove?: boolean };
 
 async function fixture(uploads = false, beforeEffectPublication?: (tx: CoreTx) => Promise<void>) {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  const root = await fs.mkdtemp(join(tmpdir(), "kozane-captured-image-retention-"));
-  roots.push(root);
+  const root = createTestWorkspace("kozane-captured-image-retention-");
   const db = await createTestDB(join(root, "db.sqlite"));
   const core = db as unknown as CoreDB;
   await db.insert(namespaceTable).values({ id: "n", name: "Main", isDefault: true });

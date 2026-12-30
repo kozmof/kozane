@@ -17,6 +17,7 @@ import {
   inspectRecoveryStagingDestination,
 } from "@kozane/core/recovery";
 import { migrations } from "@kozane/core/migrations";
+import { createTestWorkspace } from "./workspace.js";
 import { createTestDB } from "./db.js";
 import { openDb } from "../db/client.js";
 import { fileDbUrl } from "../lib/db-url.js";
@@ -55,13 +56,14 @@ beforeEach(async () => {
   // Publish the common source once through production. Cases copy its bytes into
   // independent files and still run their own staging, validation and activation.
   await (sourceTemplate ??= prepareSourceTemplate());
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-canonical-recovery-staging-"));
+  root = createTestWorkspace("kozane-canonical-recovery-staging-");
 }, 120_000);
 afterEach(async () => {
+  // A timed-out setup hook can still be publishing the source. Drain it before closing clients.
+  await sourceTemplate?.catch(() => {});
   for (const opened of validationDatabases.splice(0)) opened.close();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  if (root) await fs.rm(root, { recursive: true, force: true });
 });
 afterAll(async () => {
   if (templateRoot) await fs.rm(templateRoot, { recursive: true, force: true });

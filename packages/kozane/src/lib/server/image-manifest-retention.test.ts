@@ -1,10 +1,10 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import type { Tx as SourceTx } from "../../../../core/src/database.js";
 import { withUnrecordedImageDeletionFixture } from "../../test-utils/image-deletion-fixture.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as crypto from "node:crypto";
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
@@ -50,14 +50,13 @@ const source = '<svg xmlns="http://www.w3.org/2000/svg"/>';
 const bytes = new TextEncoder().encode(source);
 const owner: AssetManifestOwner = { kind: "effect-set", id: "retained-history" };
 beforeEach(async () => {
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-manifest-retention-"));
+  root = createTestWorkspace("kozane-manifest-retention-");
   db = await createTestDB(join(root, "db.sqlite"));
   namespaceId = await createNamespace({ db, name: "Main" });
   partitionId = (await getDefaultPartition({ db, namespaceId }))!.id;
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
-  await fs.rm(root, { recursive: true, force: true });
 });
 async function uploaded(card = true) {
   const url = await storeImage(root, db, "drawing.svg", bytes);

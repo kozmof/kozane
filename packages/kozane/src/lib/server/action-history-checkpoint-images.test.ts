@@ -1,3 +1,4 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { beforeEach, afterEach, expect, it, vi, onTestFinished } from "vitest";
 import {
   createRecoveryValidationFactory,
@@ -10,7 +11,6 @@ import { join, resolve } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { createClient } from "@libsql/client";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { sql } from "drizzle-orm";
 import {
   createDatabaseAdapter,
@@ -129,12 +129,11 @@ async function killAssetWorker(request: string, stop: string, observe: () => Pro
 }
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-canonical-checkpoint-images-"));
+  root = createTestWorkspace("kozane-canonical-checkpoint-images-");
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
 });
 async function fixture(later?: "rebase", saveAssets = true) {
   const contents = checkpointImageNames.map((_, n) => Buffer.from(`<svg>${n + 1}</svg>`));

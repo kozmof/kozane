@@ -1,8 +1,8 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { constants, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { migrations } from "@kozane/core/migrations";
@@ -44,7 +44,7 @@ const load = (maxBytes = captured.checkpoint.byteLength, createValidationDatabas
   });
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-recovery-load-"));
+  root = createTestWorkspace("kozane-recovery-load-");
   db = await createTestDB(join(root, "db.sqlite"));
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('absent','local/🪁' || char(0) || 'file','workspace_relative',9007199254740993)`,
@@ -62,10 +62,9 @@ beforeEach(async () => {
     createValidationDatabase: factory,
   });
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
 });
 
 it("reopens and validates published bytes without filesystem writes or record changes", async () => {

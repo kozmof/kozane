@@ -1,3 +1,4 @@
+import { sourceTestFiles } from "./check-source-shards.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -33,7 +34,10 @@ test("installed Vitest merges shard coverage and enforces the original global th
 import Sequencer from ${JSON.stringify(join(root, "scripts/source-test-sequencer.mjs"))};
 import { sourceWorkerPool } from ${JSON.stringify(join(root, "scripts/source-worker-diagnostics.mjs"))};
 export default { ...base, test: { ...base.test,
-  include: [${JSON.stringify(join(directory, "*.test.mjs"))}], setupFiles: [], environment: 'node',
+  projects: base.test.projects.map((project, index) => ({
+    ...project,
+    test: { ...project.test, include: [${JSON.stringify(directory)} + (index ? "/right.test.mjs" : "/left.test.mjs")] },
+  })),
   pool: sourceWorkerPool,
   sequence: { sequencer: Sequencer },
   coverage: { ...base.test.coverage, include: [${JSON.stringify(join(directory, "calculation.mjs"))}], exclude: [],
@@ -113,7 +117,7 @@ test("source worker diagnostics retain the interrupted suite and exit reason wit
   writeFileSync(
     config,
     `import base from ${JSON.stringify(join(root, "vitest.source-shard.config.ts"))};
-export default { ...base, test: { ...base.test,
+export default { ...base, test: { ...base.test, projects: undefined,
   include: [${JSON.stringify(fixture)}], setupFiles: [], environment: 'node',
   coverage: { enabled: false },
 } };`,
@@ -259,6 +263,66 @@ for (let i = 0; i < 5; i++) test(${JSON.stringify(name)} + i, () => {});`,
     );
     assert.deepEqual(parts.flat().sort(), expected.sort());
     assert.equal(new Set(parts.flat()).size, expected.length);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("source projects partition the inventory and respect the requested worker limit", () => {
+  const vitest = resolve("node_modules/vitest/vitest.mjs");
+  const config = ["--config", "vitest.source-shard.config.ts"];
+  const inventory = JSON.parse(
+    execFileSync(process.execPath, [vitest, "list", ...config, "--filesOnly", "--json"], {
+      encoding: "utf8",
+    }),
+  );
+  assert.deepEqual(
+    inventory.map(({ file }) => file).sort(),
+    sourceTestFiles()
+      .map((file) => resolve(file))
+      .sort(),
+  );
+  const selected = [
+    ["node", "packages/kozane/src/cli/lib/plural.test.ts"],
+    ["node", "packages/kozane/src/cli/lib/opening-status.test.ts"],
+    ["dom", "packages/client/tests/ClientNotice.test.ts"],
+  ];
+  for (const [projectName, file] of selected)
+    assert.ok(
+      inventory.some((entry) => entry.projectName === projectName && entry.file === resolve(file)),
+    );
+  mkdirSync(resolve("tmp"), { recursive: true });
+  const directory = mkdtempSync(resolve("tmp/project-worker-limit-"));
+  try {
+    const output = join(directory, "events.jsonl");
+    execFileSync(
+      process.execPath,
+      [
+        vitest,
+        "run",
+        ...config,
+        "--maxWorkers=1",
+        "--reporter=./scripts/source-worker-diagnostics.mjs",
+        ...selected.map(([, file]) => file),
+      ],
+      { encoding: "utf8", env: { ...process.env, KOZANE_SOURCE_DIAGNOSTICS: output } },
+    );
+    const events = readFileSync(output, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    let active = 0,
+      passed = 0;
+    for (const event of events) {
+      if (event.event === "worker-run") assert.equal(++active, 1);
+      if (event.event === "suite-end") {
+        assert.equal(event.state, "passed");
+        passed++;
+        active--;
+      }
+    }
+    assert.equal(passed, selected.length);
+    assert.equal(active, 0);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

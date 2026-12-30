@@ -32,7 +32,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit:production
-      - run: pnpm verify --package-checks-only --output=tmp/verified-packages
+      - run: pnpm verify --package-checks-only --output=tmp/verified-packages --skip-browser-tests
       - run: pnpm smoke:package --artifacts=tmp/verified-packages
 
   source-plan:
@@ -51,10 +51,19 @@ jobs:
           restore-keys: |
             source-timings-v3-${{ runner.os }}-${{ matrix.node }}-
             source-timings-v2-${{ runner.os }}-${{ matrix.node }}-
+      - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        if: matrix.node == 24
+        with:
+          path: tmp/browser-test-timings.json
+          key: browser-timings-v1-${{ runner.os }}-${{ github.sha }}
+          restore-keys: browser-timings-v1-${{ runner.os }}-
       - name: Record the exact Node version and initialize timings
         run: |
           mkdir -p tmp
           node -p 'process.versions.node' > tmp/source-node-version.txt
+          if ! test -f tmp/browser-test-timings.json; then
+            printf '{}\n' > tmp/browser-test-timings.json
+          fi
           if ! test -f tmp/source-test-timings.json; then
             printf '{}\n' > tmp/source-test-timings.json
           fi
@@ -64,6 +73,7 @@ jobs:
           path: |
             tmp/source-test-timings.json
             tmp/source-node-version.txt
+            tmp/browser-test-timings.json
           if-no-files-found: error
           retention-days: 3
 
@@ -214,7 +224,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      - name: Verify a fixed partition of browser capture checks
+      - name: Verify a timed partition of browser capture checks
+        env:
+          KOZANE_BROWSER_TIMINGS: tmp/browser-test-timings.json
+          KOZANE_CAPTURE_REPORT_DIRECTORY: tmp/browser-reports
         run: pnpm test:capture:browser ${{ matrix.shard }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ failure() }}
@@ -222,6 +235,35 @@ jobs:
           name: browser-capture-failures-${{ matrix.shard }}
           path: packages/kozane/src/**/__screenshots__/**
           retention-days: 3
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-report-${{ matrix.shard }}
+          path: tmp/browser-reports
+          if-no-files-found: error
+          retention-days: 3
+
+  browser-timings:
+    needs: browser-capture
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: source-timing-input-24
+          path: tmp
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: tmp/source-node-version.txt
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: browser-report-*
+          path: tmp/browser-reports
+          merge-multiple: true
+      - run: node scripts/source-test-timings.mjs tmp/browser-reports --browser
+      - uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: tmp/browser-test-timings.json
+          key: browser-timings-v1-${{ runner.os }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   browser-build:
     needs: source-plan

@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { recoveryWorkspace } from "../../test-utils/recovery-workspace.js";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
-import { existsSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { mergeAssetManifests } from "@kozane/core";
@@ -23,7 +23,7 @@ import {
 } from "@kozane/core/recovery";
 import { createTestDB } from "../../test-utils/db.js";
 import {
-  createRecoveryValidationFactory,
+  testValidationDatabaseFactory,
   recoveryTestTimeouts,
 } from "../../test-utils/recovery-validation-database.js";
 import { openDb } from "../../db/client.js";
@@ -54,12 +54,7 @@ import {
 import * as evidence from "./image-upload-evidence.js";
 
 vi.setConfig(recoveryTestTimeouts);
-const openValidationDb = createRecoveryValidationFactory();
-async function createValidationDatabase() {
-  const opened = await openValidationDb();
-  onTestFinished(opened.close);
-  return opened.db;
-}
+const createValidationDatabase = testValidationDatabaseFactory();
 
 let root: string;
 let db: Awaited<ReturnType<typeof createTestDB>>;
@@ -115,14 +110,9 @@ const savedOptions = () => {
 };
 const inspect = () => inspectAssetManifest(db, owner());
 
-beforeEach(async () => {
-  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  const directory = await fs.mkdtemp(join(tmpdir(), "kozane-checkpoint-images-"));
-  // Vitest runs finalizers in reverse order. Close the SQLite clients before
-  // removing their files, without queuing cleanup on the shard's single I/O worker.
-  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+async function prepareSources(directory: string, database: typeof db) {
   root = directory;
-  db = await createTestDB(join(root, "db.sqlite"));
+  db = database;
   uploads = [];
   for (let n = 0; n < 5; n++) {
     const url = await storeImage(
@@ -218,7 +208,10 @@ beforeEach(async () => {
   await rememberSharedRecoveryCheckpoint(db, shared.checkpoint);
   await reserveAssetManifest(db, stage, manifest(0, 1, 2, 4));
   await saveRegisteredLocalRecoveryPayload({ ...options(), input: local.snapshot });
-  await sharedPayload.saveRegisteredSharedRecoveryPayload({ ...options(), input: shared.payload });
+  await sharedPayload.saveRegisteredSharedRecoveryPayload({
+    ...options(),
+    input: shared.payload,
+  });
   assets = await describeRecoveryAssets({
     localSnapshot: local.snapshot,
     sharedHistory: shared.payload,
@@ -230,6 +223,12 @@ beforeEach(async () => {
     ...savedOptions(),
     input: assets.payload,
   });
+  return { uploads, local, shared, assets };
+}
+const prepareWorkspace = recoveryWorkspace("kozane-checkpoint-images-", prepareSources);
+beforeEach(async () => {
+  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
+  ({ root, db, uploads, local, shared, assets } = await prepareWorkspace());
 });
 afterEach(() => {
   vi.restoreAllMocks();

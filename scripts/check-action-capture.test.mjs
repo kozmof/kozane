@@ -463,3 +463,48 @@ test("CI splits browser capture and browser test groups while requiring one shar
       `node scripts/check-action-capture.mjs ${adapter}`,
     );
 });
+
+test("browser shards use the same timing snapshot for scheduling and admission", () => {
+  const directory = mkdtempSync(join(tmpdir(), "browser-timings-"));
+  try {
+    const env = { KOZANE_BROWSER_TIMINGS: join(directory, "timings.json") };
+    const files = (shard) =>
+      actionCapturePlan("browser", env, shard).args.filter((arg) => arg.endsWith(".test.ts"));
+    const inventory = files();
+    const expensive = files(4)[0];
+    writeFileSync(
+      env.KOZANE_BROWSER_TIMINGS,
+      JSON.stringify(
+        Object.fromEntries(inventory.map((file) => [file, file === expensive ? 50000 : 1])),
+      ),
+    );
+    const groups = [1, 2, 3, 4].map(files);
+    assert.ok(groups[0].includes(expensive));
+    assert.deepEqual(groups.flat().sort(), inventory.sort());
+    const report = {
+      success: true,
+      numFailedTests: 0,
+      numPassedTests: groups[0].length,
+      numPendingTests: 0,
+      numTodoTests: 0,
+      testResults: groups[0].map((file) => ({
+        name: resolve(file),
+        status: "passed",
+        assertionResults: [{ status: "passed" }],
+      })),
+    };
+    verifyCaptureResults(report, "browser", 1, env);
+    assert.throws(() => verifyCaptureResults(report, "browser", 1), /inventory/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("CI forbids focused Playwright tests across all browser checks", () => {
+  for (const directory of [".", "scripts/client-package", "scripts/restoration-harness"]) {
+    assert.match(
+      readFileSync(join(directory, "playwright.config.ts"), "utf8"),
+      /forbidOnly: !!process.env.CI/,
+    );
+  }
+});

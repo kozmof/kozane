@@ -105,7 +105,10 @@ bytes and temporary-file replacement. The
 uses acknowledged boundaries to kill real managed services at reservation,
 before file creation, after linking and installation, and before and after card
 commit. It verifies exact protection after reopen and subsequent cleanup.
-The [broader interruption suite](../../packages/kozane/src/lib/server/image-crash.test.ts)
-covers deletion acknowledgment, archive publication, imports and initialization.
+Separate interruption suites cover
+[deletion acknowledgment](../../packages/kozane/src/lib/server/image-crash.test.ts),
+[archive publication](../../packages/kozane/src/lib/server/image-crash-archive.test.ts),
+[imports](../../packages/kozane/src/lib/server/image-crash-import.test.ts) and
+[initialization](../../packages/kozane/src/lib/server/image-crash-initialization.test.ts).
 These checks run alongside the existing manifest, upload, handoff and filesystem
 source audits. Browser runtime verification remains in CI.

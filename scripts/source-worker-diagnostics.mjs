@@ -1,5 +1,6 @@
 /** Preserve worker exit details that Vitest's generic pool error omits. */
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, statfsSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { relative } from "node:path";
 import { ForksPoolWorker } from "vitest/node";
 
@@ -14,6 +15,8 @@ function memoryEvents() {
 function resourceSnapshot(pid) {
   const result = {};
   for (const [name, file] of Object.entries({
+    tasks: "/sys/fs/cgroup/pids.current",
+    taskLimit: "/sys/fs/cgroup/pids.max",
     current: "/sys/fs/cgroup/memory.current",
     peak: "/sys/fs/cgroup/memory.peak",
     limit: "/sys/fs/cgroup/memory.max",
@@ -29,11 +32,18 @@ function resourceSnapshot(pid) {
       // Runner and local sandbox layouts differ. Diagnostics must stay optional.
     }
   }
+  try {
+    const { bavail, bsize, ffree } = statfsSync(tmpdir());
+    result.tempBytesAvailable = bavail * bsize;
+    result.tempInodesAvailable = ffree;
+  } catch {
+    // Filesystem statistics are optional on restricted runners.
+  }
   if (pid) {
     try {
       result.worker = readFileSync(`/proc/${pid}/status`, "utf8")
         .split("\n")
-        .filter((line) => /^(VmRSS|VmHWM|VmSize):/.test(line))
+        .filter((line) => /^(VmRSS|VmHWM|VmSize|Threads):/.test(line))
         .join("\n");
     } catch {
       // An exited worker may already have lost its proc entry.
@@ -145,6 +155,7 @@ export const sourceWorkerPool = {
 export default class SourceWorkerDiagnostics {
   constructor() {
     this.pending = new Map();
+    this.hooks = new WeakMap();
   }
 
   onInit(context) {
@@ -172,6 +183,30 @@ export default class SourceWorkerDiagnostics {
       file: relative(this.root, test.module.moduleId),
       test: test.fullName,
     });
+  }
+
+  onHookStart({ entity, name }) {
+    this.hooks.set(entity, performance.now());
+    const current = this.pending.get(entity.moduleId ?? entity.module.moduleId);
+    if (current) current.hook = name;
+  }
+
+  onHookEnd({ entity, name }) {
+    const start = this.hooks.get(entity);
+    this.hooks.delete(entity);
+    const current = this.pending.get(entity.moduleId ?? entity.module.moduleId);
+    if (current) delete current.hook;
+    if (start === undefined) return;
+    // Vitest batches reporter events. Record slow observed intervals only.
+    const elapsedMs = Math.round(performance.now() - start);
+    if (elapsedMs >= 1000)
+      record(this.output, {
+        event: "slow-hook",
+        file: relative(this.root, entity.moduleId ?? entity.module.moduleId),
+        test: entity.fullName,
+        hook: name,
+        elapsedMs,
+      });
   }
 
   onTestModuleEnd(module) {

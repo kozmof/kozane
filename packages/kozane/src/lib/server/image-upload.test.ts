@@ -1,3 +1,4 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -34,14 +35,13 @@ let partitionId: string;
 const source = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>';
 const bytes = new TextEncoder().encode(source);
 beforeEach(async () => {
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-upload-pins-"));
+  root = createTestWorkspace("kozane-upload-pins-");
   db = await createTestDB(join(root, "db.sqlite"));
   namespaceId = await createNamespace({ db, name: "Main" });
   partitionId = (await getDefaultPartition({ db, namespaceId }))!.id;
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
-  await fs.rm(root, { recursive: true, force: true });
 });
 const store = () => storeImage(root, db, "drawing.svg", bytes);
 const uploads = () => db.select().from(localImageUploadTable);

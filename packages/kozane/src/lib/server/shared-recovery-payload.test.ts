@@ -1,8 +1,8 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import {
@@ -116,7 +116,7 @@ const catalog = async () => ({
 });
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-shared-payload-"));
+  root = createTestWorkspace("kozane-shared-payload-");
   db = await createTestDB(join(root, "db.sqlite"));
   await db.run(sql`INSERT INTO namespace(id,name) VALUES('n',${finalName})`);
   await db.run(
@@ -130,10 +130,9 @@ beforeEach(async () => {
   shared = await recovery.describeSharedRecoveryHistory(history(), identity, selection);
   await recovery.rememberSharedRecoveryCheckpoint(db, shared.checkpoint);
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
 });
 
 it("publishes canonical synced shared bytes only after both descriptor expectations commit and is idempotent", async () => {

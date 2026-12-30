@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createNativeValidationDatabaseFactory } from "./native-validation-factory.js";
@@ -7,6 +7,9 @@ import { sql } from "drizzle-orm";
 import { migrations } from "@kozane/core/migrations";
 import { withTx } from "@kozane/core/database";
 import { createRecoveryValidationFactory } from "./recovery-validation-database.js";
+import { createTestWorkspace } from "./workspace.js";
+import { recoveryWorkspace } from "./recovery-workspace.js";
+import { createTestDB } from "./db.js";
 
 const create = createRecoveryValidationFactory();
 const root = mkdtempSync(join(tmpdir(), "kozane-worker-validation-template-"));
@@ -60,3 +63,40 @@ for (const { kind, create: open } of [
     expect(await opened.db.values(sql`SELECT * FROM card`)).toEqual([]);
   });
 }
+
+it("removes the workspace after the database finalizer has removed its file", async () => {
+  onTestFinished(() => {
+    expect(existsSync(directory)).toBe(false);
+  });
+  const directory = createTestWorkspace("kozane-finalization-");
+  const path = join(directory, "db.sqlite");
+  onTestFinished(() => {
+    expect(existsSync(directory)).toBe(true);
+    expect(existsSync(path)).toBe(false);
+  });
+  await createTestDB(path);
+  expect(existsSync(path)).toBe(true);
+});
+
+let preparations = 0;
+const restore = recoveryWorkspace("kozane-restore-fixture-", async (directory, db) => {
+  preparations++;
+  await db.run(sql`INSERT INTO namespace VALUES('source','Saved',1)`);
+  mkdirSync(join(directory, ".kozane"));
+  writeFileSync(join(directory, ".kozane", "checkpoint"), "saved");
+  return { manifest: { entries: ["saved"] } };
+});
+it("isolates database rows, saved files and nested payloads across recovery workspaces", async () => {
+  const first = await restore();
+  await first.db.run(sql`UPDATE namespace SET name = 'Changed'`);
+  writeFileSync(join(first.root, ".kozane", "checkpoint"), "changed");
+  first.manifest.entries.length = 0;
+  const next = await restore();
+  expect(preparations).toBe(1);
+  expect(next.root).not.toBe(first.root);
+  expect((await next.db.values(sql`SELECT name FROM namespace`)).map((row) => row[0])).toEqual([
+    "Saved",
+  ]);
+  expect(readFileSync(join(next.root, ".kozane", "checkpoint"), "utf8")).toBe("saved");
+  expect(next.manifest.entries).toEqual(["saved"]);
+});

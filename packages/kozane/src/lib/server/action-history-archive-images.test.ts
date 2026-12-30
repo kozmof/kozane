@@ -1,9 +1,9 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { beforeEach, afterEach, expect, it, vi, onTestFinished } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { sql } from "drizzle-orm";
 import {
   createDatabaseAdapter,
@@ -62,12 +62,11 @@ const createValidationDatabase = async () => {
 };
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-canonical-archive-images-"));
+  root = createTestWorkspace("kozane-canonical-archive-images-");
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
 });
 async function fixture() {
   const contents = archiveImageNames.map((_, n) => Buffer.from(`<svg>${n + 1}</svg>`)),

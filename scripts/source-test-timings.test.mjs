@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { updateSourceTimings } from "./source-test-timings.mjs";
+import { updateBrowserTimings, updateSourceTimings } from "./source-test-timings.mjs";
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "kozane-timing-learning-"));
@@ -135,4 +135,46 @@ test("CI refreshes estimates independently of verification and keeps every gate"
   assert.doesNotMatch(verify, /actions\/cache\/save/);
   assert.doesNotMatch(workflow, /continue-on-error/);
   assert.ok(readFileSync("package.json", "utf8").includes("scripts/source-test-timings.test.mjs"));
+});
+
+test("new passing observations smooth existing estimates and leave failed suites alone", () => {
+  const f = fixture();
+  try {
+    f.report([f.suite("unfinished"), f.suite("failed", "failed", "failed")], ["unfinished"]);
+    updateSourceTimings(f.directory, f);
+    assert.equal(f.read()["packages/kozane/src/unfinished.test.ts"], 900 + (250 - 900) / 3);
+    assert.equal(f.read()["packages/kozane/src/failed.test.ts"], 800);
+  } finally {
+    f.close();
+  }
+});
+
+test("browser scheduling learns only from successful browser reports", () => {
+  const f = fixture();
+  try {
+    const report = {
+      success: true,
+      testResults: [
+        f.suite("passed"),
+        f.suite("failed", "failed", "failed"),
+        f.suite("skipped", "passed", "pending"),
+      ],
+    };
+    writeFileSync(join(f.directory, "browser-1.json"), JSON.stringify(report));
+    writeFileSync(
+      join(f.directory, "browser-2.json"),
+      JSON.stringify({
+        success: false,
+        testResults: [f.suite("unfinished")],
+      }),
+    );
+    const file = join(f.root, "tmp/browser-test-timings.json");
+    assert.deepEqual(updateBrowserTimings(f.directory, file, f.root), { updated: 1 });
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), {
+      "packages/kozane/src/passed.test.ts": 250,
+    });
+    assert.equal(f.read()["packages/kozane/src/passed.test.ts"], undefined);
+  } finally {
+    f.close();
+  }
 });

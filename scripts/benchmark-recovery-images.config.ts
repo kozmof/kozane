@@ -1,4 +1,4 @@
-import source from "../vitest.source.config.js";
+import source from "../vitest.source-base.config.js";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({

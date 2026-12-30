@@ -1,7 +1,7 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { mergeAssetManifests } from "@kozane/core";
@@ -178,7 +178,7 @@ async function cleanup() {
 }
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-original-assets-"));
+  root = createTestWorkspace("kozane-original-assets-");
   db = await createTestDB(join(root, "db.sqlite"));
   uploads = [];
   for (let n = 0; n < 9; n++) {
@@ -419,11 +419,10 @@ beforeEach(async () => {
     input: originals.payload,
   });
 });
-afterEach(async () => {
+afterEach(() => {
   for (const opened of validationDatabases.splice(0)) opened.close();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
 });
 
 it("saves and reopens manifests with original and current coverage without changing intent or images", async () => {

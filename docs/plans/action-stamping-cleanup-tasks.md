@@ -1227,7 +1227,7 @@ as historical observations without assigning them to the latest run.
   [repair fault suite](../../packages/kozane/src/cli/lib/action-repair.test.ts),
   [canonical image suite](../../packages/kozane/src/cli/lib/action-history-image-capture.test.ts)
   and all six
-  [repair interruption boundaries](../../packages/kozane/src/lib/server/image-crash.test.ts)
+  [repair interruption boundaries](../../packages/kozane/src/lib/server/image-crash-repair.test.ts)
   keep their existing cases and physical image checks. Prototype capture in the
   fault and crash fixtures remains tracked under CL-04. The
   [release note](../../.changeset/consolidate-node-inventory-repair.md) and

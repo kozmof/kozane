@@ -1,9 +1,13 @@
+import {
+  recoveryTestTimeouts,
+  testValidationDatabaseFactory,
+} from "../../test-utils/recovery-validation-database.js";
+import { recoveryWorkspace } from "../../test-utils/recovery-workspace.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { constants, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import {
@@ -49,7 +53,8 @@ const key = {
   checkpointId: "checkpoint",
 };
 const identity = { ...key, schemaId: migrations.at(-1)!.id };
-const factory = () => createTestDB();
+vi.setConfig(recoveryTestTimeouts);
+const factory = testValidationDatabaseFactory();
 const filename = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}.svg`;
 const reference = (n: number) => `kozane-image:/api/images/${filename(n)}`;
 const row = (n: number) => ({
@@ -107,10 +112,9 @@ const catalog = async () => ({
     sql`SELECT descriptor,local_descriptor,CAST(created_at AS TEXT) FROM local_recovery_executions`,
   ),
 });
-beforeEach(async () => {
-  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-action-payload-"));
-  db = await createTestDB(join(root, "db.sqlite"));
+async function prepareSources(directory: string, database: typeof db) {
+  root = directory;
+  db = database;
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('absent','device-only','workspace_relative',9007199254740993)`,
   );
@@ -225,7 +229,12 @@ beforeEach(async () => {
         invocation,
         generated,
         executions: [
-          { ...invocation, parentId: null, executionOrd: 0, generated: { child: generated.child } },
+          {
+            ...invocation,
+            parentId: null,
+            executionOrd: 0,
+            generated: { child: generated.child },
+          },
           { ...child, parentId: "root", executionOrd: 1, generated: {} },
         ],
         effects: [
@@ -294,11 +303,16 @@ beforeEach(async () => {
     ...options(),
     input: executions.payload,
   });
+  return { local, shared, executions, originals };
+}
+const prepareWorkspace = recoveryWorkspace("kozane-action-payload-", prepareSources);
+beforeEach(async () => {
+  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
+  ({ root, db, local, shared, executions, originals } = await prepareWorkspace());
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
 });
 
 it("publishes canonical originals after all four expectations commit and preserves source files", async () => {

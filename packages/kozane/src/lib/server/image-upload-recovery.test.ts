@@ -1,7 +1,7 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { constants, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
@@ -34,13 +34,12 @@ let root: string;
 const source = '<svg xmlns="http://www.w3.org/2000/svg"/>';
 const bytes = new TextEncoder().encode(source);
 beforeEach(async () => {
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-recover-upload-"));
+  root = createTestWorkspace("kozane-recover-upload-");
   db = await createTestDB(join(root, "db.sqlite"));
   await createNamespace({ db, name: "Main" });
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
-  await fs.rm(root, { recursive: true, force: true });
 });
 const rows = () => db.select().from(localImageUploadTable);
 // The source fixtures and packaged host types describe the same runtime adapter.

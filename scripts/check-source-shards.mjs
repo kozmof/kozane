@@ -113,7 +113,8 @@ export function checkSourceShard(
       stdio: "inherit",
     },
   );
-  const report = JSON.parse(readFileSync(join(output, "results.json"), "utf8"));
+  const results = join(output, "results.json");
+  const report = JSON.parse(readFileSync(results, "utf8"));
   const suites = inventory(report, root);
   if (
     !suites.length ||
@@ -121,6 +122,11 @@ export function checkSourceShard(
     !statSync(join(output, "blob.json")).size
   )
     throw new Error("Source shard produced empty or duplicate evidence");
+  // The blob is the coverage input. Keep all assertions and timings for independent checks.
+  if (report.coverageMap) {
+    delete report.coverageMap;
+    writeFileSync(results, JSON.stringify(report));
+  }
   writeFileSync(
     join(output, "manifest.json"),
     JSON.stringify({ ...identity, index, timingsDigest, suites }, null, 2),

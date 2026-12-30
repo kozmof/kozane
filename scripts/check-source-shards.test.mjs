@@ -3,7 +3,11 @@ import { test } from "node:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { balanceSourceSuites, readSourceTimings } from "./source-test-sequencer.mjs";
+import {
+  balanceSourceSuites,
+  readSourceTimings,
+  weightedSuites,
+} from "./source-test-sequencer.mjs";
 import {
   checkSourceShard,
   checkSourceShards,
@@ -150,11 +154,18 @@ test("shards retain partial evidence and never accept filters, stale outputs or 
           .split("=")
           .slice(1)
           .join("=");
-      writeFileSync(output("json"), JSON.stringify(report(sourceTestFiles().slice(0, 2))));
+      writeFileSync(
+        output("json"),
+        JSON.stringify({ ...report(sourceTestFiles().slice(0, 2)), coverageMap: { heavy: true } }),
+      );
       writeFileSync(output("blob"), "coverage");
     };
     checkSourceShard(1, directory, { run, env: {} });
     assert.equal(JSON.parse(readFileSync(join(directory, "shard-1/manifest.json"))).index, 1);
+    const compact = JSON.parse(readFileSync(join(directory, "shard-1/results.json")));
+    assert.ok(!("coverageMap" in compact));
+    assert.equal(compact.testResults.length, 2);
+    assert.equal(readFileSync(join(directory, "shard-1/blob.json"), "utf8"), "coverage");
     assert.throws(() => checkSourceShard(1, directory, { run, env: {} }), /EEXIST/);
     assert.equal(called, 1);
     assert.throws(() => checkSourceShard(2, directory, { run() {} }), /ENOENT/);
@@ -344,4 +355,35 @@ test("CI runs eight source shards per Node version and requires every parallel c
     assert.ok(download > 0 && download < consumer.indexOf("uses: actions/setup-node@"));
   }
   assert.ok(!workflow.includes("continue-on-error"));
+});
+
+test("unmeasured suites use nearby timing samples before the global fallback", () => {
+  const files = [
+    "slow/a",
+    "slow/b",
+    "slow/c",
+    "slow/d",
+    "fast/a",
+    "fast/b",
+    "fast/c",
+    "fast/d",
+    "fast/e",
+    "other/x",
+  ];
+  const timings = {
+    "slow/a": 100,
+    "slow/b": 110,
+    "slow/c": 9000,
+    "fast/a": 1,
+    "fast/b": 2,
+    "fast/c": 3,
+    "fast/d": 4,
+  };
+  const weighted = Object.fromEntries(
+    weightedSuites(files, timings, () => 2).map(({ file, cost }) => [file, cost]),
+  );
+  assert.equal(weighted["slow/d"], 110);
+  assert.equal(weighted["fast/e"], 3);
+  assert.equal(weighted["other/x"], 4);
+  assert.equal(weighted["slow/c"], 9000);
 });

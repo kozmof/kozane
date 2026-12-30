@@ -1,9 +1,9 @@
+import { recoveryWorkspace } from "../../test-utils/recovery-workspace.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { constants, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import {
@@ -137,10 +137,9 @@ const catalog = async () => ({
     sql`SELECT descriptor,local_descriptor,CAST(created_at AS TEXT) FROM local_recovery_executions`,
   ),
 });
-beforeEach(async () => {
-  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-archive-payload-"));
-  db = await createTestDB(join(root, "db.sqlite"));
+async function prepareSources(directory: string, database: typeof db) {
+  root = directory;
+  db = database;
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('absent','device-only','workspace_relative',9007199254740993)`,
   );
@@ -255,7 +254,12 @@ beforeEach(async () => {
         invocation,
         generated,
         executions: [
-          { ...invocation, parentId: null, executionOrd: 0, generated: { child: generated.child } },
+          {
+            ...invocation,
+            parentId: null,
+            executionOrd: 0,
+            generated: { child: generated.child },
+          },
           { ...child, parentId: "root", executionOrd: 1, generated: {} },
         ],
         effects: [
@@ -330,12 +334,17 @@ beforeEach(async () => {
     ...options(),
     input: originals.payload,
   });
+  return { local, shared, executions, originals, archive };
+}
+const prepareWorkspace = recoveryWorkspace("kozane-archive-payload-", prepareSources);
+beforeEach(async () => {
+  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
+  ({ root, db, local, shared, executions, originals, archive } = await prepareWorkspace());
 });
-afterEach(async () => {
+afterEach(() => {
   for (const opened of validationDatabases.splice(0)) opened.close();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
 });
 
 const clone = (input: unknown) => JSON.parse(JSON.stringify(input));

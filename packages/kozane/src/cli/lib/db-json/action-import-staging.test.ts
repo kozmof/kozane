@@ -1,8 +1,8 @@
+import { createTestWorkspace } from "../../../test-utils/workspace.js";
 import { migrations } from "../../../../../core/src/generated/migrations.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { createHash, webcrypto } from "node:crypto";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../../test-utils/db.js";
@@ -122,15 +122,14 @@ function stage(input: unknown = dump(), catalog: unknown = { version: 1, entries
 }
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-json-import-stage-"));
+  root = createTestWorkspace("kozane-json-import-stage-");
   db = await createTestDB(join(root, "db.sqlite"));
   await fs.mkdir(join(root, ".kozane/assets/images"), { recursive: true });
   await fs.writeFile(join(root, name), image);
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
 });
 
 it("owns a shared staging plan and reports excluded local rows without retaining their payloads", async () => {

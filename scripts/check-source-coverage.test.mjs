@@ -151,4 +151,5 @@ test("CI audits dependencies before expensive verification", () => {
   const audit = verify.indexOf("pnpm audit:production");
   assert.ok(audit > verify.indexOf("pnpm install --frozen-lockfile"));
   assert.ok(verify.indexOf("pnpm verify --package-checks-only --output=") > audit);
+  assert.match(verify, /pnpm verify .*--skip-browser-tests/);
 });

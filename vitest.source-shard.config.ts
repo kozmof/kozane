@@ -1,5 +1,5 @@
 import { defineConfig } from "vitest/config";
-import source from "./vitest.source.config.ts";
+import source, { sourceProjects } from "./vitest.source.config.ts";
 import SourceTestSequencer from "./scripts/source-test-sequencer.mjs";
 import { sourceWorkerPool } from "./scripts/source-worker-diagnostics.mjs";
 
@@ -10,6 +10,10 @@ export default defineConfig({
   test: {
     ...source.test,
     pool: sourceWorkerPool,
+    projects: sourceProjects.map((project) => ({
+      ...project,
+      test: { ...project.test, pool: sourceWorkerPool },
+    })),
     sequence: { sequencer: SourceTestSequencer },
     coverage: { ...source.test?.coverage, reporter: [], thresholds: undefined },
   },

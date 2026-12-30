@@ -66,6 +66,10 @@ job requires every parallel job to pass, merges coverage and enforces the
 original global thresholds. It also requires every source test file exactly once
 and checks the fixed native capture inventory for skipped or missing tests.
 
+Server, database and CLI suites run in Node. Component tests use jsdom with the
+Svelte test setup. The CLI suspension clock explicitly requests jsdom for browser
+events. Both projects contribute to the same coverage report.
+
 Shards balance sixteen execution lanes across eight two-worker jobs, then run the
 longest estimated suites first. A separate `source-timings` job updates scheduling
 estimates from completed, passing suites even when another suite fails. It checks
@@ -74,8 +78,9 @@ entirely skipped suites retain their earlier estimates. Timing updates never
 authorize coverage or verification success. A shared timing snapshot keeps shard
 assignments consistent within each run. The planning job resolves each Node
 version once. Its shards and merge job use that exact version. The first run
-estimates costs from test file sizes. Merged results and timings remain available
-as CI artifacts.
+estimates costs from test file sizes. New suites use timing data from similar
+suites when available. Each new measurement contributes one third of the
+updated estimate. Merged results and timings remain available as CI artifacts.
 The WASM gate also retains its full JSON report for three days as
 `capture-wasm-24` or `capture-wasm-node`, including on runner failure. An invocation
 removes its previous report before starting. Report retention does not change
@@ -120,7 +125,7 @@ fresh-input overhead and wider workspace capture.
 The [archive reconstruction report](../performance/archive-reconstruction-performance.md) measures
 duplicate validation work and reports repeated wider-fixture comparisons.
 
-The recovery-staging gate has six independently scheduled suites containing the
+The recovery-staging gate has nine independently scheduled suites containing the
 same 84 cases. Each case receives fresh databases, files and a copy of canonical
 source data prepared once per suite. Schema introspection reads all objects in
 five queries. Only SQL tokenization and the deeply frozen canonical expectation
@@ -137,7 +142,9 @@ recovery fixtures. Those fixtures collect after test-owned database handles clos
 can otherwise survive until a later collection despite client cleanup. This
 test-only cleanup reduces native retention between cases. It does not retry tests
 or accept worker crashes. Worker diagnostics retain the interrupted suite, exit
-signal and available memory observations.
+signal, slow hook intervals and available memory, process and temporary storage
+statistics. Coverage blobs retain the data for merging. Shard JSON reports
+retain individual test results and timings.
 
 Run-asset retention checks prepare their saved sources once, then copy the
 checkpointed database and published files into a new directory for each case.
@@ -145,8 +152,8 @@ Each case keeps independent database and file identities while exercising its
 own validation, catalog changes, image races and cleanup.
 
 Run `pnpm verify` for complete local verification. CI uses
-`pnpm verify --package-checks-only` for its package job. That flag omits source
-coverage and WASM tests, which CI requires in separate jobs.
+`pnpm verify --package-checks-only --skip-browser-tests` for its package job.
+Separate jobs run source coverage and WASM tests and build the browser harnesses.
 
 Browser verification runs in four capture jobs plus independent application,
 restoration and client test jobs. The capture partitions cover every fixed suite
@@ -168,7 +175,10 @@ pnpm test:coverage:merge tmp/source-shards
 ```
 
 Run the complete local browser capture gate with `pnpm test:capture:browser`.
-Append a partition number from 1 to 4 to reproduce one CI capture job.
+To reproduce a CI partition, download `source-timing-input-24` to `tmp` and run
+`KOZANE_BROWSER_TIMINGS=tmp/browser-test-timings.json pnpm test:capture:browser 1`.
+Use a partition number from 1 to 4. All four jobs use the same browser timing
+snapshot. Without that file, the runner estimates costs from file sizes.
 Restoration CI jobs add `--fully-parallel` and `--shard=1/3` through
 `--shard=3/3` to their Playwright command.
 

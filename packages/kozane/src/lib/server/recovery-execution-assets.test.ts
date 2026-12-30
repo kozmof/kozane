@@ -1,7 +1,11 @@
+import {
+  recoveryTestTimeouts,
+  testValidationDatabaseFactory,
+} from "../../test-utils/recovery-validation-database.js";
+import { recoveryWorkspace } from "../../test-utils/recovery-workspace.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { mergeAssetManifests } from "@kozane/core";
@@ -68,7 +72,8 @@ const identity = {
 };
 const stage = { kind: "transfer" as const, id: "stage" };
 const owner = () => registeredLocalRecoveryImageOwner(identity);
-const factory = () => createTestDB();
+vi.setConfig(recoveryTestTimeouts);
+const factory = testValidationDatabaseFactory();
 const manifest = (...indices: number[]) =>
   mergeAssetManifests([
     {
@@ -154,10 +159,9 @@ async function cleanup() {
   await collectUnusedImages(root, db);
   await retryImageDeletions(root, db);
 }
-beforeEach(async () => {
-  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-execution-assets-"));
-  db = await createTestDB(join(root, "db.sqlite"));
+async function prepareSources(directory: string, database: typeof db) {
+  root = directory;
+  db = database;
   uploads = [];
   for (let n = 0; n < 7; n++) {
     const url = await storeImage(
@@ -334,11 +338,16 @@ beforeEach(async () => {
     ...options(),
     input: executions.payload,
   });
+  return { uploads, local, shared, executions };
+}
+const prepareWorkspace = recoveryWorkspace("kozane-execution-assets-", prepareSources);
+beforeEach(async () => {
+  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
+  ({ root, db, uploads, local, shared, executions } = await prepareWorkspace());
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
 });
 
 it("saves and reopens manifests with trusted execution coverage without changing catalog intent or images", async () => {

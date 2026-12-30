@@ -1,8 +1,8 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { sql } from "drizzle-orm";
 import { migrations } from "@kozane/core/migrations";
 import { mergeAssetManifests } from "@kozane/core";
@@ -82,7 +82,7 @@ const inspect = () => inspectAssetManifest(db, owner());
 
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-recovery-images-"));
+  root = createTestWorkspace("kozane-recovery-images-");
   db = await createTestDB(join(root, "db.sqlite"));
   uploads = [];
   for (let index = 0; index < 5; index++) {
@@ -114,10 +114,9 @@ beforeEach(async () => {
     input: captured.snapshot,
   });
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
 });
 
 it("commits an idempotent checkpoint owner without reading image bytes", async () => {

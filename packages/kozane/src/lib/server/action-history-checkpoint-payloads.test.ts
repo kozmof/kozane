@@ -1,3 +1,4 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync, type BigIntStats } from "node:fs";
@@ -5,7 +6,6 @@ import { join, resolve } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { createClient } from "@libsql/client";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { sql } from "drizzle-orm";
 import {
   createDatabaseAdapter,
@@ -32,12 +32,11 @@ let root: string;
 const moved: string[] = [];
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-canonical-checkpoint-files-"));
+  root = createTestWorkspace("kozane-canonical-checkpoint-files-");
 });
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
   for (const path of moved.splice(0)) await fs.rm(path, { recursive: true, force: true });
 });
 const roles = ["local", "shared", "executions", "actions"] as const;

@@ -1,9 +1,9 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { constants, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import {
@@ -114,7 +114,7 @@ const catalog = async () => {
 };
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-asset-payload-"));
+  root = createTestWorkspace("kozane-asset-payload-");
   db = await createTestDB(join(root, "db.sqlite"));
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('absent','device-only', 'workspace_relative',9007199254740993)`,
@@ -196,10 +196,9 @@ beforeEach(async () => {
   await saveRegisteredLocalRecoveryPayload({ ...options(), input: local.snapshot });
   await saveRegisteredSharedRecoveryPayload({ ...options(), input: shared.payload });
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
 });
 
 it("publishes canonical manifests only after all three expectations commit and preserves source files", async () => {

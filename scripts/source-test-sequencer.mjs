@@ -1,19 +1,37 @@
 import { statSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import { BaseSequencer } from "vitest/node";
 
 import { readSourceTimings } from "./source-test-timings.mjs";
 export { readSourceTimings } from "./source-test-timings.mjs";
 
-function weightedSuites(files, timings, size) {
-  const measured = files.filter((file) => timings[file] > 0);
-  const ratios = measured
-    .map((file) => timings[file] / Math.max(1, size(file)))
-    .sort((a, b) => a - b);
-  const scale = ratios.length ? ratios[Math.floor(ratios.length / 2)] : 1;
+function category(file) {
+  if (/[/\\]lib[/\\]server[/\\].*recovery/.test(file)) return "recovery";
+  if (file.includes("image-crash")) return "image-crash";
+  return dirname(file);
+}
+
+export function weightedSuites(files, timings, size) {
+  const ratios = [];
+  const groups = new Map();
+  for (const file of files) {
+    if (!(timings[file] > 0)) continue;
+    const ratio = timings[file] / Math.max(1, size(file));
+    ratios.push(ratio);
+    const key = category(file);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(ratio);
+  }
+  const median = (values) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
+  const scale = median(ratios) ?? 1;
+  const scales = new Map();
+  for (const [key, group] of groups) if (group.length >= 3) scales.set(key, median(group));
   return files.map((file) => ({
     file,
-    cost: Math.max(1, timings[file] ?? size(file) * scale),
+    cost:
+      timings[file] > 0
+        ? timings[file]
+        : Math.max(1, size(file) * (scales.get(category(file)) ?? scale)),
   }));
 }
 

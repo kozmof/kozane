@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { balanceSourceSuites } from "./source-test-sequencer.mjs";
+import { balanceSourceSuites, readSourceTimings } from "./source-test-sequencer.mjs";
 
 const repository = resolve(fileURLToPath(new URL("..", import.meta.url)));
 export const captureSuites = Object.freeze([
@@ -119,7 +119,9 @@ export function actionCapturePlan(adapter, environment = process.env, shard) {
       : balanceSourceSuites(
           inventory,
           browserCaptureShardCount,
-          {},
+          environment.KOZANE_BROWSER_TIMINGS
+            ? readSourceTimings(environment.KOZANE_BROWSER_TIMINGS)
+            : {},
           (file) => statSync(resolve(repository, file)).size,
           2,
         )[shard - 1];
@@ -143,8 +145,8 @@ export function actionCapturePlan(adapter, environment = process.env, shard) {
   };
 }
 /** A successful process must also prove that every required file ran without skipped checks. */
-export function verifyCaptureResults(report, adapter, shard) {
-  const expected = actionCapturePlan(adapter, {}, shard)
+export function verifyCaptureResults(report, adapter, shard, environment = {}) {
+  const expected = actionCapturePlan(adapter, environment, shard)
     .args.filter((arg) => arg.endsWith(".test.ts"))
     .map((file) => resolve(repository, file));
   if (
@@ -193,7 +195,7 @@ export function checkActionCapture(args, { run = execFileSync, env = process.env
       [...parameters, "--reporter=default", "--reporter=json", "--outputFile=" + report],
       { ...options, stdio: "inherit" },
     );
-    verifyCaptureResults(JSON.parse(readFileSync(report, "utf8")), args[0], shard);
+    verifyCaptureResults(JSON.parse(readFileSync(report, "utf8")), args[0], shard, env);
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }

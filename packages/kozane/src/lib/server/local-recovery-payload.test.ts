@@ -1,8 +1,8 @@
+import { createTestWorkspace } from "../../test-utils/workspace.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { createDatabaseAdapter, type DatabaseHandle } from "@kozane/core/database";
@@ -34,7 +34,7 @@ const key = {
 const identity = { ...key, schemaId: migrations.at(-1)!.id };
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-recovery-payload-"));
+  root = createTestWorkspace("kozane-recovery-payload-");
   db = await createTestDB(join(root, "db.sqlite"));
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('absent','local/🪁','workspace_relative',9007199254740993)`,
@@ -45,10 +45,9 @@ beforeEach(async () => {
   }));
   await rememberLocalRecoveryCheckpoint(db, captured.checkpoint);
 });
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  await fs.rm(root, { recursive: true, force: true });
 });
 const directory = () => join(root, ".kozane", "recovery", "checkpoints");
 const published = () => join(directory(), `${captured.checkpoint.sha256}.json`);
