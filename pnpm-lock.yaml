@@ -12,10 +12,10 @@ importers:
         specifier: 3.0.3
         version: 3.0.3
       '@kozane/client':
-        specifier: workspace:*
+        specifier: workspace:0.3.0
         version: link:packages/client
       '@kozane/core':
-        specifier: workspace:*
+        specifier: workspace:0.2.0
         version: link:packages/core
       '@kozmof/reed':
         specifier: ^4.1.0
