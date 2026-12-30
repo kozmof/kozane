@@ -29,14 +29,17 @@ it.each(["history", "origin"] as const)(
       operation === "history" ? "image-root" : join(f.destinationRoot, "trusted-origin.json");
     if (operation === "origin")
       await fs.writeFile(argument, JSON.stringify(recoveryOriginRequest(f)));
-    const databaseFile = ".kozane/kozane.db";
+    const databaseFile = join(".kozane", "kozane.db");
+    // SQLite can unlink its WAL and shared memory between readdir and lstat.
+    // Compare the writer's database via recoveryState and snapshot only the other files.
+    const writerFiles = [databaseFile, `${databaseFile}-wal`, `${databaseFile}-shm`];
     const setup = createClient({ url: `file:${join(f.destinationRoot, databaseFile)}` });
     try {
       await setup.execute("PRAGMA journal_mode=WAL");
     } finally {
       setup.close();
     }
-    const files = await recoveryFiles(f.destinationRoot);
+    const files = await recoveryFiles(f.destinationRoot, writerFiles);
     let committed: Awaited<ReturnType<typeof recoveryState>> | undefined;
     const output = await interruptRecoveryCli(
       f.destinationRoot,
@@ -78,14 +81,7 @@ it.each(["history", "origin"] as const)(
       status: operation === "history" ? "retained" : "recorded",
     });
     expect(await recoveryState(f.destinationRoot, databaseFile)).toEqual(committed);
-    const afterFiles = await recoveryFiles(f.destinationRoot);
-    // The concurrent writer owns SQLite's database and WAL sidecars. All managed
-    // recovery artifacts and image identities must remain unchanged.
-    for (const name of [databaseFile, `${databaseFile}-wal`, `${databaseFile}-shm`]) {
-      delete files[name];
-      delete afterFiles[name];
-    }
-    expect(afterFiles).toEqual(files);
+    expect(await recoveryFiles(f.destinationRoot, writerFiles)).toEqual(files);
   },
   120_000,
 );

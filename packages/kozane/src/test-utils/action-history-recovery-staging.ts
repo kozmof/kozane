@@ -495,7 +495,7 @@ export async function recoveryState(destinationRoot: string, databaseFile = "des
     connection.close();
   }
 }
-export async function recoveryFiles(destinationRoot: string) {
+export async function recoveryFiles(destinationRoot: string, exclude: readonly string[] = []) {
   const result: Record<string, unknown> = {};
   const visit = async (directory: string) => {
     for (const entry of await fs.readdir(join(destinationRoot, directory), {
@@ -503,7 +503,7 @@ export async function recoveryFiles(destinationRoot: string) {
     })) {
       const relative = join(directory, entry.name);
       if (entry.isDirectory()) await visit(relative);
-      else {
+      else if (!exclude.includes(relative)) {
         const path = join(destinationRoot, relative);
         const stat = await fs.lstat(path, { bigint: true });
         result[relative] = {
