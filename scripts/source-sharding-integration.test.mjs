@@ -1,4 +1,5 @@
-import { sourceTestFiles } from "./check-source-shards.mjs";
+import { checkSourceShards, sourceTestFiles } from "./check-source-shards.mjs";
+import { updateSourceTimings } from "./source-test-timings.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -325,5 +326,61 @@ test("source projects partition the inventory and respect the requested worker l
     assert.equal(active, 0);
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("Vitest runs shard 10 and reports its forecast and isolated worker times", () => {
+  mkdirSync(resolve("tmp"), { recursive: true });
+  const root = mkdtempSync(resolve("tmp/source-shard-ten-"));
+  const directory = join(root, "tmp/source-shards");
+  const file = join(root, "tmp/source-test-timings.json");
+  try {
+    for (const folder of ["packages/kozane/src", "packages/client/tests", "tmp", "scripts"])
+      mkdirSync(join(root, folder), { recursive: true });
+    const timings = {};
+    for (let i = 0; i < 20; i++) {
+      const name = "packages/kozane/src/suite-" + String(i).padStart(2, "0") + ".test.ts";
+      writeFileSync(
+        join(root, name),
+        'import {it,expect} from "vitest"; it("passes", () => expect(1).toBe(1));',
+      );
+      timings[name] = 1000;
+    }
+    writeFileSync(file, JSON.stringify(timings));
+    const reporter = JSON.stringify(resolve("scripts/source-worker-diagnostics.mjs"));
+    const sequencer = JSON.stringify(resolve("scripts/source-test-sequencer.mjs"));
+    writeFileSync(
+      join(root, "scripts/source-worker-diagnostics.mjs"),
+      `export {default} from ${reporter};`,
+    );
+    writeFileSync(
+      join(root, "vitest.source-shard.config.ts"),
+      `
+      import Sequencer from ${sequencer};
+      import {sourceWorkerPool} from ${reporter};
+      export default {test:{pool:sourceWorkerPool,sequence:{sequencer:Sequencer},coverage:{reporter:[]}}};
+    `,
+    );
+    checkSourceShards(["shard", "10", directory], { root });
+    const manifest = JSON.parse(readFileSync(join(directory, "shard-10/manifest.json"), "utf8"));
+    assert.deepEqual(manifest.suites, [Object.keys(timings)[9], Object.keys(timings)[19]]);
+    assert.equal(manifest.predictedMs, 1000);
+    assert.equal(manifest.measured, 2);
+    assert.ok(manifest.elapsedMs > 0);
+    assert.equal(updateSourceTimings(directory, { file, root }).updated, 2);
+    const learned = JSON.parse(readFileSync(file, "utf8"));
+    const events = readFileSync(join(directory, "shard-10/worker-events.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map(JSON.parse);
+    for (const suite of manifest.suites) {
+      const exit = events.find(
+        (event) => event.event === "worker-exit" && event.files.includes(suite),
+      );
+      assert.ok(exit.expected && exit.elapsedMs > 0);
+      assert.equal(learned[suite].sample, exit.elapsedMs);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

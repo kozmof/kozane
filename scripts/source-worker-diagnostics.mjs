@@ -82,6 +82,7 @@ class DiagnosticForksPoolWorker extends ForksPoolWorker {
   }
 
   async start() {
+    this.started = performance.now();
     await super.start();
     this.pid = this.fork.pid;
     if (this.output) {
@@ -105,6 +106,7 @@ class DiagnosticForksPoolWorker extends ForksPoolWorker {
       const expected = this.stopping && this.finished && (code === null || code === 0);
       const event = {
         event: "worker-exit",
+        elapsedMs: Math.round(performance.now() - this.started),
         files: this.files,
         expected,
         stopRequested: this.stopping,

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   balanceSourceSuites,
+  forecastSourceShard,
   readSourceTimings,
   weightedSuites,
 } from "./source-test-sequencer.mjs";
@@ -48,6 +49,14 @@ test("timed sharding is deterministic, complete and spreads the longest suites",
       shard.reduce((sum, file) => sum + timings[file], 0),
       130,
     );
+  assert.deepEqual(
+    forecastSourceShard(files, {}, () => 10, 2),
+    { measured: 0, predictedMs: null },
+  );
+  assert.deepEqual(
+    forecastSourceShard(files, timings, () => 10, 2),
+    { measured: 24, predictedMs: 390 },
+  );
   const first = balanceSourceSuites(files, 6, {}, (file) => Number(file.slice(6)) + 1);
   assert.deepEqual(first.flat().sort(), [...files].sort());
   assert.throws(() => balanceSourceSuites(files, 0), /Invalid shard count/);
@@ -141,7 +150,7 @@ test("shards retain partial evidence and never accept filters, stale outputs or 
       assert.equal(args[args.indexOf("--config") + 1], "vitest.source-shard.config.ts");
       assert.ok(args.includes("--coverage"));
       assert.ok(args.includes("--allowOnly=false"));
-      assert.ok(args.includes("--shard=1/8"));
+      assert.ok(args.includes("--shard=1/10"));
       assert.ok(args.includes("--reporter=./scripts/source-worker-diagnostics.mjs"));
       assert.equal(
         options.env.KOZANE_SOURCE_DIAGNOSTICS,
@@ -173,7 +182,8 @@ test("shards retain partial evidence and never accept filters, stale outputs or 
     for (const args of [
       [],
       ["shard", "0", directory],
-      ["shard", "9", directory],
+      ["shard", "11", directory],
+      ["shard", "01", directory],
       ["shard", "1", directory, "--testNamePattern=x"],
       ["merge", directory, "--coverage=false"],
     ])
@@ -323,14 +333,14 @@ test("merge requires all source suites and compatible shard evidence before invo
   }
 });
 
-test("CI runs eight source shards per Node version and requires every parallel check before merging", () => {
+test("CI runs ten source shards per Node version and requires every parallel check before merging", () => {
   const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
   const section = (name, next) =>
     workflow.slice(workflow.indexOf(`  ${name}:`), workflow.indexOf(`  ${next}:`));
   const source = section("source-tests", "wasm");
   assert.match(source, /node: \[24, node\]/);
-  assert.equal(sourceShardCount, 8);
-  assert.match(source, /shard: \[1, 2, 3, 4, 5, 6, 7, 8\]/);
+  assert.equal(sourceShardCount, 10);
+  assert.match(source, /shard: \[1, 2, 3, 4, 5, 6, 7, 8, 9, 10\]/);
   assert.match(source, /needs: source-plan/);
   assert.match(source, /pnpm test:coverage:shard \$\{\{ matrix.shard \}\} tmp\/source-shards/);
   assert.match(source, /name: source-timing-input-\$\{\{ matrix.node \}\}/);

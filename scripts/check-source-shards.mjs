@@ -20,9 +20,9 @@ import {
   verifySourceCoverageResults,
   verifySuccessfulSourceResults,
 } from "./check-source-coverage.mjs";
-import { readSourceTimings } from "./source-test-sequencer.mjs";
-
-export const sourceShardCount = 8;
+import { forecastSourceShard } from "./source-test-sequencer.mjs";
+import { readSourceTimings, sourceShardCount } from "./source-test-timings.mjs";
+export { sourceShardCount };
 const repository = resolve(import.meta.dirname, "..");
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 
@@ -85,9 +85,8 @@ export function checkSourceShard(
   if (!Number.isInteger(index) || index < 1 || index > sourceShardCount)
     throw new Error("Invalid source shard index");
   const identity = sourceShardIdentity(root, env);
-  const timingsDigest = digest(
-    JSON.stringify(readSourceTimings(join(root, "tmp/source-test-timings.json"))),
-  );
+  const timings = readSourceTimings(join(root, "tmp/source-test-timings.json"), root);
+  const timingsDigest = digest(JSON.stringify(timings));
   const output = join(resolve(directory), `shard-${index}`);
   mkdirSync(resolve(directory), { recursive: true });
   // Refuse stale evidence instead of mixing two test attempts.
@@ -95,6 +94,7 @@ export function checkSourceShard(
   const plan = sourceCoveragePlan(env);
   const args = [...plan.args];
   args[args.indexOf("--config") + 1] = "vitest.source-shard.config.ts";
+  const started = performance.now();
   run(
     process.execPath,
     [
@@ -113,6 +113,7 @@ export function checkSourceShard(
       stdio: "inherit",
     },
   );
+  const elapsedMs = Math.round(performance.now() - started);
   const results = join(output, "results.json");
   const report = JSON.parse(readFileSync(results, "utf8"));
   const suites = inventory(report, root);
@@ -127,9 +128,19 @@ export function checkSourceShard(
     delete report.coverageMap;
     writeFileSync(results, JSON.stringify(report));
   }
+  const { measured, predictedMs } = forecastSourceShard(
+    suites,
+    timings,
+    (file) => statSync(join(root, file)).size,
+    2,
+  );
   writeFileSync(
     join(output, "manifest.json"),
-    JSON.stringify({ ...identity, index, timingsDigest, suites }, null, 2),
+    JSON.stringify(
+      { ...identity, index, timingsDigest, suites, measured, predictedMs, elapsedMs },
+      null,
+      2,
+    ),
   );
   console.log(`Source shard ${index}/${sourceShardCount} completed ${suites.length} suites`);
 }
@@ -141,8 +152,8 @@ export function mergeSourceShards(
   const expected = sourceTestFiles(root);
   const identity = sourceShardIdentity(root, env);
   const shards = Array.from({ length: sourceShardCount }, (_, index) => `shard-${index + 1}`);
-  const entries = readdirSync(directory).sort();
-  if (JSON.stringify(entries) !== JSON.stringify(shards))
+  const entries = new Set(readdirSync(directory));
+  if (entries.size !== shards.length || shards.some((shard) => !entries.has(shard)))
     throw new Error("Missing or unexpected source shard artifacts");
   let timingsDigest;
   const suites = [];
@@ -208,10 +219,17 @@ export function mergeSourceShards(
 }
 
 export function checkSourceShards(args, options) {
-  if (args.length === 3 && args[0] === "shard" && /^[1-8]$/.test(args[1]))
+  if (
+    args.length === 3 &&
+    args[0] === "shard" &&
+    /^[1-9]\d*$/.test(args[1]) &&
+    Number(args[1]) <= sourceShardCount
+  )
     return checkSourceShard(Number(args[1]), args[2], options);
   if (args.length === 2 && args[0] === "merge") return mergeSourceShards(args[1], options);
-  throw new Error("Usage: check-source-shards.mjs shard <1-8> <directory> | merge <directory>");
+  throw new Error(
+    `Usage: check-source-shards.mjs shard <1-${sourceShardCount}> <directory> | merge <directory>`,
+  );
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

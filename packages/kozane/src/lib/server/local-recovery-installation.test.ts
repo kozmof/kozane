@@ -14,6 +14,9 @@ import { openDb } from "../../db/client.js";
 import { migrateNodeDatabase } from "../../db/tx.js";
 import { runArchiveAssetFixture } from "../../test-utils/run-archive-assets.js";
 import { identity } from "../../test-utils/retained-recovery-assets.js";
+import { testValidationDatabaseFactory } from "../../test-utils/recovery-validation-database.js";
+
+const factory = testValidationDatabaseFactory();
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -42,11 +45,6 @@ it.each(["same", "different", "rollback"] as const)(
       await migrateNodeDatabase(first.db, { migrationsFolder: resolve("drizzle") });
       const second = await openDb(`file:${join(root, "db.sqlite")}`);
       opened.push(second);
-      const factory = async () => {
-        const value = await openDb(":memory:");
-        opened.push(value);
-        return value.db;
-      };
       const entered = Promise.withResolvers<void>(),
         proceed = Promise.withResolvers<void>();
       const wrapped = createDatabaseAdapter(new Proxy(first.db, {}), {

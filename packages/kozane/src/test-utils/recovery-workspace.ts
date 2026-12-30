@@ -10,6 +10,7 @@ import { createTestWorkspace } from "./workspace.js";
 export function recoveryWorkspace<T>(
   prefix: string,
   prepare: (root: string, db: Awaited<ReturnType<typeof createTestDB>>) => Promise<T>,
+  databaseName = "db.sqlite",
 ) {
   let template: { directory: string; data: T } | undefined;
   afterAll(() => {
@@ -18,14 +19,14 @@ export function recoveryWorkspace<T>(
   return async () => {
     const root = createTestWorkspace(prefix);
     if (template) cpSync(template.directory, root, { recursive: true });
-    const db = await createTestDB(join(root, "db.sqlite"));
+    const db = await createTestDB(join(root, databaseName));
     if (template) return { root, db, ...structuredClone(template.data) };
 
     const data = await prepare(root, db);
     const directory = mkdtempSync(join(tmpdir(), prefix + "template-"));
     try {
       // VACUUM includes committed WAL pages without copying an open SQLite file.
-      await db.run(sql`VACUUM INTO ${join(directory, "db.sqlite")}`);
+      await db.run(sql`VACUUM INTO ${join(directory, databaseName)}`);
       cpSync(join(root, ".kozane"), join(directory, ".kozane"), { recursive: true });
       template = { directory, data: structuredClone(data) };
     } catch (error) {

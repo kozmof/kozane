@@ -30,7 +30,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --prefer-offline
       - run: pnpm audit:production
       - run: pnpm verify --package-checks-only --output=tmp/verified-packages --skip-browser-tests
       - run: pnpm smoke:package --artifacts=tmp/verified-packages
@@ -47,10 +47,10 @@ jobs:
       - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: tmp/source-test-timings.json
-          key: source-timings-v3-${{ runner.os }}-${{ matrix.node }}-${{ github.sha }}
+          key: source-timings-v4-${{ runner.os }}-${{ matrix.node }}-${{ github.sha }}
           restore-keys: |
+            source-timings-v4-${{ runner.os }}-${{ matrix.node }}-
             source-timings-v3-${{ runner.os }}-${{ matrix.node }}-
-            source-timings-v2-${{ runner.os }}-${{ matrix.node }}-
       - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         if: matrix.node == 24
         with:
@@ -83,7 +83,7 @@ jobs:
       fail-fast: false
       matrix:
         node: [24, node]
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -96,13 +96,14 @@ jobs:
         with:
           node-version-file: tmp/source-node-version.txt
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --prefer-offline
       - run: pnpm test:coverage:shard ${{ matrix.shard }} tmp/source-shards
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
           name: source-${{ matrix.node }}-${{ matrix.shard }}
           path: tmp/source-shards
+          compression-level: 1
           if-no-files-found: error
           retention-days: 3
 
@@ -118,7 +119,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --prefer-offline
       - run: pnpm test:capture:wasm
         env:
           KOZANE_CAPTURE_REPORT_DIRECTORY: tmp/capture-gates
@@ -155,7 +156,7 @@ jobs:
       - uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: tmp/source-test-timings.json
-          key: source-timings-v3-${{ runner.os }}-${{ matrix.node }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: source-timings-v4-${{ runner.os }}-${{ matrix.node }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Keep the existing required status names and require every parallel check.
   verify:
@@ -185,7 +186,7 @@ jobs:
         with:
           node-version-file: tmp/source-node-version.txt
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --prefer-offline
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: source-${{ matrix.node }}-*
@@ -211,8 +212,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: source-timing-input-24
@@ -222,7 +221,7 @@ jobs:
         with:
           node-version-file: tmp/source-node-version.txt
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --prefer-offline
       - run: pnpm exec playwright install --with-deps chromium
       - name: Verify a timed partition of browser capture checks
         env:
@@ -281,7 +280,7 @@ jobs:
         with:
           node-version-file: tmp/source-node-version.txt
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --prefer-offline
       - run: pnpm build:packages --output=tmp/browser-packages
       - run: node scripts/check-core-package.mjs --client-package --client-browser-harness --restoration-harness --artifacts=tmp/browser-packages
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -295,6 +294,7 @@ jobs:
             packages/kozane/drizzle
             tmp/client-package-harness
             tmp/restoration-harness
+          compression-level: 1
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 3
@@ -318,8 +318,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: source-timing-input-24
@@ -329,7 +327,7 @@ jobs:
         with:
           node-version-file: tmp/source-node-version.txt
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --prefer-offline
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: browser-build

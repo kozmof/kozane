@@ -1,7 +1,7 @@
-import { createTestWorkspace } from "../../test-utils/workspace.js";
-import { afterEach, beforeEach, expect, it, vi, onTestFinished } from "vitest";
+import { recoveryWorkspace } from "../../test-utils/recovery-workspace.js";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  createRecoveryValidationFactory,
+  testValidationDatabaseFactory,
   recoveryTestTimeouts,
 } from "../../test-utils/recovery-validation-database.js";
 import * as fs from "node:fs/promises";
@@ -60,12 +60,7 @@ let uploads: (typeof localImageUploadTable.$inferSelect)[];
 const required = [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 const stage = { kind: "transfer" as const, id: "stage" };
 const owner = () => registeredLocalRecoveryImageOwner(identity);
-const openValidationDb = createRecoveryValidationFactory();
-const factory = async () => {
-  const opened = await openValidationDb();
-  onTestFinished(opened.close);
-  return opened.db;
-};
+const factory = testValidationDatabaseFactory();
 const file = (n: number) => join(imageDirectory(root), uploads[n].filename);
 function checkpoints() {
   const retained = source.binding.checkpoint,
@@ -135,10 +130,9 @@ async function handoff() {
     if (existsSync(file(n))) await fs.utimes(file(n), new Date(0), new Date(0));
   }
 }
-beforeEach(async () => {
-  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = createTestWorkspace("kozane-retained-image-work-");
-  db = await createTestDB(join(root, "db.sqlite"));
+const restore = recoveryWorkspace("kozane-retained-image-work-", async (directory, database) => {
+  root = directory;
+  db = database;
   uploads = [];
   for (let n = 0; n < 17; n++) {
     const url = await storeImage(
@@ -261,6 +255,11 @@ beforeEach(async () => {
   });
   await files.saveRegisteredRetainedRecoveryAssetPayload({ ...ctx, input: assets.payload });
   await reserveAssetManifest(db, stage, assets.payload.manifest);
+  return { source, assets, uploads };
+});
+beforeEach(async () => {
+  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
+  ({ root, db, source, assets, uploads } = await restore());
 });
 afterEach(() => {
   vi.restoreAllMocks();

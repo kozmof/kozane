@@ -60,7 +60,7 @@ A passing source threshold does not establish that the other layers passed.
 
 ## Parallel CI verification
 
-CI runs source coverage in eight shards for each supported Node version. Package
+CI runs source coverage in ten shards for each supported Node version. Package
 checks and the WASM capture gate run alongside those shards. The final `verify`
 job requires every parallel job to pass, merges coverage and enforces the
 original global thresholds. It also requires every source test file exactly once
@@ -70,7 +70,7 @@ Server, database and CLI suites run in Node. Component tests use jsdom with the
 Svelte test setup. The CLI suspension clock explicitly requests jsdom for browser
 events. Both projects contribute to the same coverage report.
 
-Shards balance sixteen execution lanes across eight two-worker jobs, then run the
+Shards balance twenty execution lanes across ten two-worker jobs, then run the
 longest estimated suites first. A separate `source-timings` job updates scheduling
 estimates from completed, passing suites even when another suite fails. It checks
 both the JSON report and the worker completion event. Failed, interrupted and
@@ -79,8 +79,18 @@ authorize coverage or verification success. A shared timing snapshot keeps shard
 assignments consistent within each run. The planning job resolves each Node
 version once. Its shards and merge job use that exact version. The first run
 estimates costs from test file sizes. New suites use timing data from similar
-suites when available. Each new measurement contributes one third of the
-updated estimate. Merged results and timings remain available as CI artifacts.
+suites when available. After a test file grows or shrinks by more than 25%,
+the scheduler discards its earlier estimate when it has a recorded file size.
+
+For a single-suite worker, the elapsed time includes startup, imports, hooks
+and shutdown. Each successful sample contributes one third of the updated
+estimate. If two successive samples are both more than 25% above or below
+the estimate, the latest sample contributes two thirds instead.
+
+The `source-timings` job summary compares predicted and actual Vitest times
+per shard, excluding runner queues, checkout and installation. It shows how
+many suites had measured timings and marks incomplete shards. Merged results
+and timings remain available as CI artifacts.
 The WASM gate also retains its full JSON report for three days as
 `capture-wasm-24` or `capture-wasm-node`, including on runner failure. An invocation
 removes its previous report before starting. Report retention does not change
@@ -89,8 +99,8 @@ the gate's exit status or complete-inventory checks. For local retention, set
 The target is at most 15 minutes from workflow start through all required checks.
 Confirm it with complete passing runs and include queue, setup and coverage merge
 time. Failed runs can stop tests early and do not establish the full runtime.
-After `6aaf17f5`, the user confirmed that all CI checks passed in 35m 48s. The
-15-minute target remains unmet. Collect per-job execution and queue timings from
+The last reported passing run with eight shards per Node version took about
+31 minutes. The 15-minute target remains unmet. Collect per-job execution and queue timings from
 several complete passing runs to guide further changes. Parallel jobs can use
 more total CI minutes.
 
@@ -163,12 +173,12 @@ per job. One build produces the application and both harnesses for all five test
 jobs. Browser capture runs alongside that build. The required `browser-e2e`
 status requires every capture partition, the build and every browser test job.
 
-To reproduce source shards, use a fresh output directory and run all eight before
+To reproduce source shards, use a fresh output directory and run all ten before
 merging. The merge requires the same revision, Node version and timing snapshot
 for every shard.
 
 ```sh
-for shard in 1 2 3 4 5 6 7 8; do
+for shard in 1 2 3 4 5 6 7 8 9 10; do
   pnpm test:coverage:shard "$shard" tmp/source-shards
 done
 pnpm test:coverage:merge tmp/source-shards

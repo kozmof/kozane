@@ -1,7 +1,7 @@
-import { createTestWorkspace } from "../../test-utils/workspace.js";
-import { beforeEach, afterEach, expect, it, vi, onTestFinished } from "vitest";
+import { recoveryWorkspace } from "../../test-utils/recovery-workspace.js";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import {
-  createRecoveryValidationFactory,
+  testValidationDatabaseFactory,
   recoveryTestTimeouts,
 } from "../../test-utils/recovery-validation-database.js";
 import * as fs from "node:fs/promises";
@@ -50,12 +50,7 @@ import { collectUnusedImages } from "./image-assets.js";
 // Multi-file retention and validation also run with V8 coverage in CI.
 vi.setConfig(recoveryTestTimeouts);
 let root: string;
-const openValidationDb = createRecoveryValidationFactory();
-const createValidationDatabase = async () => {
-  const opened = await openValidationDb();
-  onTestFinished(opened.close);
-  return opened.db;
-};
+const createValidationDatabase = testValidationDatabaseFactory();
 const identity = (stat: BigIntStats) => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs];
 async function sourceState() {
   const client = createClient({ url: `file:${join(root, "catalog.sqlite")}`, intMode: "bigint" });
@@ -129,56 +124,72 @@ async function killAssetWorker(request: string, stop: string, observe: () => Pro
 }
 beforeEach(async () => {
   if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = createTestWorkspace("kozane-canonical-checkpoint-images-");
 });
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-async function fixture(later?: "rebase", saveAssets = true) {
-  const contents = checkpointImageNames.map((_, n) => Buffer.from(`<svg>${n + 1}</svg>`));
-  const catalog = {
-    version: 1 as const,
-    entries: checkpointImageNames.map((name, n) => ({
-      name: `.kozane/assets/images/${name}`,
-      byteLength: contents[n].length,
-      sha256: createHash("sha256").update(contents[n]).digest("hex"),
-    })),
-  };
-  const source = await actionHistoryCheckpointImageFixture({ later, catalog }),
-    db = await createTestDB(join(root, "catalog.sqlite"));
-  await rememberActionHistoryCheckpoint(db, source.checkpoints);
-  const prior = { kind: "transfer" as const, id: "prior" };
-  await reserveAssetManifest(db, prior, catalog);
-  await fs.mkdir(join(root, ".kozane", "assets", "images"), { recursive: true });
-  for (const [n, entry] of catalog.entries.entries())
-    await fs.writeFile(join(root, entry.name), contents[n]);
-  const limits = {
-    local: source.checkpoints.local.byteLength,
-    shared: source.checkpoints.shared.byteLength,
-    executions: source.checkpoints.executions.byteLength,
-    actions: source.checkpoints.actions.byteLength,
-  };
-  const common = {
-    root,
-    db,
-    expected: source.checkpoints.local.identity,
-    createValidationDatabase,
-  };
-  await saveRegisteredActionHistoryCheckpointPayloads({
-    ...common,
-    limits,
-    input: {
-      local: source.sources.localSnapshot,
-      shared: source.sources.sharedHistory,
-      executions: source.sources.executions,
-      actions: source.sources.actions,
+const checkpointContents = () =>
+  checkpointImageNames.map((_, n) => Buffer.from(`<svg>${n + 1}</svg>`));
+function checkpointWorkspace(later?: "rebase") {
+  return recoveryWorkspace(
+    "kozane-canonical-checkpoint-images-",
+    async (root, db) => {
+      const contents = checkpointContents();
+      const catalog = {
+        version: 1 as const,
+        entries: checkpointImageNames.map((name, n) => ({
+          name: `.kozane/assets/images/${name}`,
+          byteLength: contents[n].length,
+          sha256: createHash("sha256").update(contents[n]).digest("hex"),
+        })),
+      };
+      const source = await actionHistoryCheckpointImageFixture({ later, catalog });
+      await rememberActionHistoryCheckpoint(db, source.checkpoints);
+      const prior = { kind: "transfer" as const, id: "prior" };
+      await reserveAssetManifest(db, prior, catalog);
+      await fs.mkdir(join(root, ".kozane", "assets", "images"), { recursive: true });
+      for (const [n, entry] of catalog.entries.entries())
+        await fs.writeFile(join(root, entry.name), contents[n]);
+      const limits = {
+        local: source.checkpoints.local.byteLength,
+        shared: source.checkpoints.shared.byteLength,
+        executions: source.checkpoints.executions.byteLength,
+        actions: source.checkpoints.actions.byteLength,
+      };
+      const common = {
+        root,
+        db,
+        expected: source.checkpoints.local.identity,
+        createValidationDatabase,
+      };
+      await saveRegisteredActionHistoryCheckpointPayloads({
+        ...common,
+        limits,
+        input: {
+          local: source.sources.localSnapshot,
+          shared: source.sources.sharedHistory,
+          executions: source.sources.executions,
+          actions: source.sources.actions,
+        },
+      });
+      const assets = await describeRegisteredActionHistoryCheckpointAssets(
+        { ...common, limits },
+        catalog,
+      );
+      return { prior, catalog, assets, checkpoints: source.checkpoints, limits };
     },
-  });
-  const assets = await describeRegisteredActionHistoryCheckpointAssets(
-    { ...common, limits },
-    catalog,
+    "catalog.sqlite",
   );
+}
+const restoreInitial = checkpointWorkspace();
+const restoreRebased = checkpointWorkspace("rebase");
+async function fixture(later?: "rebase", saveAssets = true) {
+  const workspace = await (later ? restoreRebased : restoreInitial)();
+  root = workspace.root;
+  const { db, prior, catalog, assets, checkpoints, limits } = workspace;
+  const contents = checkpointContents();
+  const common = { root, db, expected: checkpoints.local.identity, createValidationDatabase };
   if (saveAssets) await rememberRecoveryAssetCheckpoint(db, assets.checkpoint);
   const options = {
     ...common,
@@ -196,7 +207,7 @@ async function fixture(later?: "rebase", saveAssets = true) {
     contents,
     assets,
     options,
-    checkpoints: source.checkpoints,
+    checkpoints,
     checkpointOptions: { ...common, limits },
   };
 }
