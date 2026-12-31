@@ -75,6 +75,26 @@ export async function readImageProtectionStateInTx(
   });
 }
 
+/** Refuses a publication because rows other than its own changed. */
+export class ImageProtectionChangedError extends Error {
+  constructor() {
+    super("Image protection changed during publication");
+  }
+}
+/**
+ * Run an image write that depends on other records. The write count shows that some row changed,
+ * but not which one. `explain` checks those records and throws a more precise error if one of them
+ * is the cause.
+ */
+export async function explainImageChange<T>(work: Promise<T>, explain: () => Promise<void>) {
+  try {
+    return await work;
+  } catch (error) {
+    if (error instanceof ImageProtectionChangedError) await explain();
+    throw error;
+  }
+}
+
 /** Skip the read only when this connection has written nothing since the expected one. */
 export async function assertImageProtectionStateInTx(
   tx: Tx,
@@ -88,8 +108,7 @@ export async function assertImageProtectionStateInTx(
   )
     return;
   const actual = await readImageProtectionStateInTx(tx, except, exceptUploads);
-  if (actual.contents !== expected.contents)
-    throw new Error("Image protection changed during publication");
+  if (actual.contents !== expected.contents) throw new ImageProtectionChangedError();
 }
 
 /** Count every row this connection has written, including rows written by triggers. */
@@ -102,5 +121,5 @@ export async function imageWriteCountInTx(tx: Tx | ReadTx): Promise<bigint> {
  */
 export async function assertImageWriteCountInTx(tx: Tx, start: bigint, written: number) {
   if ((await imageWriteCountInTx(tx)) - start !== BigInt(written))
-    throw new Error("Image protection changed during publication");
+    throw new ImageProtectionChangedError();
 }

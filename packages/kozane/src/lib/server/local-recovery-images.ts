@@ -13,6 +13,7 @@ import {
 import { withTx, type Tx } from "../../db/database.js";
 import { lockImageAssetWork } from "../../db/api/image-upload.js";
 import { reserveAssetManifestInTx, readAssetManifest } from "../../db/api/asset-manifest.js";
+import { explainImageChange } from "../../db/api/image-protection-state.js";
 import { retainImageManifestInTx } from "./image-manifest-retention.js";
 import {
   loadRegisteredLocalRecoveryPayload,
@@ -112,7 +113,10 @@ export async function retainRegisteredLocalRecoveryImages(options: Options) {
     const current = await readAssetManifest(tx, prepared.owner);
     if (JSON.stringify(current.manifest) !== JSON.stringify(prepared.manifest))
       throw new LocalRecoveryPayloadError("Checkpoint image manifest changed");
-    const retained = await retainImageManifestInTx(tx, prepared.root, prepared.owner);
+    const retained = await explainImageChange(
+      retainImageManifestInTx(tx, prepared.root, prepared.owner),
+      () => requireBinding(tx, prepared.checkpoint),
+    );
     await requireBinding(tx, prepared.checkpoint);
     return result(prepared, "retained", reserved.changed || retained.changed);
   });

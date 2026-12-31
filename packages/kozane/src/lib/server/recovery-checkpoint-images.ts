@@ -29,6 +29,7 @@ import {
 } from "@kozane/core/recovery";
 import { lockImageAssetWork } from "../../db/api/image-upload.js";
 import { reserveAssetManifestInTx, readAssetManifest } from "../../db/api/asset-manifest.js";
+import { explainImageChange } from "../../db/api/image-protection-state.js";
 import {
   verifyRetainedImageManifestInTx,
   retainImageManifestInTx,
@@ -425,7 +426,10 @@ export async function reservePreparedRecoveryCheckpointImages(prepared: Prepared
     await lockImageAssetWork(tx);
     await requireRecoveryCheckpointImageBindings(tx, prepared);
     await requirePayloads(prepared);
-    const reserved = await reserveAssetManifestInTx(tx, prepared.owner, prepared.manifest);
+    const reserved = await explainImageChange(
+      reserveAssetManifestInTx(tx, prepared.owner, prepared.manifest),
+      () => requireRecoveryCheckpointImageBindings(tx, prepared),
+    );
     if (reserved.record.state === "released")
       throw new RecoveryCheckpointImagesError("Checkpoint image owner was released");
     await requirePayloads(prepared);
@@ -457,7 +461,10 @@ export async function retainPreparedRecoveryCheckpointImagesInTx(tx: Tx, prepare
   const current = await readAssetManifest(tx, prepared.owner);
   if (JSON.stringify(current.manifest) !== JSON.stringify(prepared.manifest))
     throw new RecoveryCheckpointImagesError("Checkpoint image manifest changed");
-  const retained = await retainImageManifestInTx(tx, prepared.root, prepared.owner);
+  const retained = await explainImageChange(
+    retainImageManifestInTx(tx, prepared.root, prepared.owner),
+    () => requireRecoveryCheckpointImageBindings(tx, prepared),
+  );
   await requirePayloads(prepared);
   await requireRecoveryCheckpointImageBindings(tx, prepared);
   return result(prepared, "retained", retained.changed);
@@ -476,7 +483,9 @@ export async function verifyPreparedRecoveryCheckpointImagesInTx(tx: Tx, prepare
     throw new RecoveryCheckpointImagesError(
       "Checkpoint image protection is not retained or changed",
     );
-  await verifyRetainedImageManifestInTx(tx, prepared.root, prepared.owner);
+  await explainImageChange(verifyRetainedImageManifestInTx(tx, prepared.root, prepared.owner), () =>
+    requireRecoveryCheckpointImageBindings(tx, prepared),
+  );
   await requirePayloads(prepared);
   await requireRecoveryCheckpointImageBindings(tx, prepared);
   return result(prepared, "retained", false);
