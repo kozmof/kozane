@@ -79,11 +79,6 @@
     ]
   },
   {
-    "path": "lib/server/file-signature.ts",
-    "boundary": "readers",
-    "capabilities": ["openSync"]
-  },
-  {
     "path": "lib/server/image-assets.ts",
     "boundary": "images",
     "capabilities": ["archiveUnusedImage", "queueImageDeletion", "removeObservedImageFile"]
@@ -102,6 +97,11 @@
     "path": "lib/server/image-upload.ts",
     "boundary": "images",
     "capabilities": ["link", "mkdir", "open", "unlink", "writeFile"]
+  },
+  {
+    "path": "lib/server/live-database-file.ts",
+    "boundary": "readers",
+    "capabilities": ["openSync"]
   },
   {
     "path": "lib/server/local-file-operations.ts",
@@ -191,10 +191,5 @@
     "path": "lib/server/treemap-snapshot.ts",
     "boundary": "cache",
     "capabilities": ["writeFileAtomic"]
-  },
-  {
-    "path": "lib/server/workspace-change-token.ts",
-    "boundary": "readers",
-    "capabilities": ["openSync"]
   }
 ]
