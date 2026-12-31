@@ -171,6 +171,26 @@ export function parseTaggedRow(input: unknown, encodingVersion = ROW_ENCODING_VE
   return owned;
 }
 
+const canonicalRows = new WeakMap<TaggedRow, TaggedRow>();
+/** Order columns by name. Repeated calls for one owned row share its immutable result. */
+export function canonicalTaggedRow(input: unknown): TaggedRow {
+  const row = parseTaggedRow(input);
+  const known = canonicalRows.get(row);
+  if (known) return known;
+  const canonical = Object.freeze(
+    Object.fromEntries(
+      Object.keys(row)
+        .sort()
+        .map((name) => [name, row[name]]),
+    ),
+  );
+  // Every value is one of this module's frozen tuples, so the copy is owned as well.
+  ownedRows.add(canonical);
+  canonicalRows.set(canonical, canonical);
+  canonicalRows.set(row, canonical);
+  return canonical;
+}
+
 /** Property order is irrelevant. Storage classes and the complete REAL bit pattern must match. */
 export function taggedRowsEqual(left: unknown, right: unknown): boolean {
   const a = parseTaggedRow(left);
@@ -189,13 +209,7 @@ export function taggedRowsEqual(left: unknown, right: unknown): boolean {
 
 /** A stable projection key for a complete tagged primary-key object. */
 export function taggedRowKey(input: unknown): string {
-  const row = parseTaggedRow(input);
+  const row = canonicalTaggedRow(input);
   if (Object.keys(row).length === 0) throw new RowEncodingError("Primary key must contain columns");
-  return JSON.stringify(
-    Object.fromEntries(
-      Object.keys(row)
-        .sort()
-        .map((name) => [name, row[name]]),
-    ),
-  );
+  return JSON.stringify(row);
 }

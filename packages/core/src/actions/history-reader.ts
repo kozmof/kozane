@@ -286,6 +286,13 @@ function takeRows(groups: Map<string, TaggedRow[]>, id: string): readonly Tagged
   return rows;
 }
 
+// Parsing one root is a pure function of its complete stored rows. Rows are immutable and
+// equal captured text decodes to one shared object, so identity comparison covers every byte.
+// Entries live only as long as their first decoded row.
+const parsedRoots = new WeakMap<
+  TaggedRow,
+  { readonly rows: readonly (TaggedRow | null)[]; readonly history: ActionHistoryRoot }
+>();
 function parseRoot(
   rootId: string,
   originals: readonly TaggedRow[],
@@ -294,6 +301,37 @@ function parseRoot(
   executionsBySet: Map<string, TaggedRow[]>,
 ): ActionHistoryRoot | null {
   if (!originals.length && !storedSets.length) return null;
+  const stored: (TaggedRow | null)[] = [...originals, null, ...storedSets];
+  for (const set of storedSets) {
+    const setId = text(set, "id");
+    stored.push(null, ...(executionsBySet.get(setId) ?? []));
+    stored.push(null, ...(effectsBySet.get(setId) ?? []));
+  }
+  const first = originals[0];
+  const known = first && parsedRoots.get(first);
+  if (
+    known &&
+    known.history.root.id === rootId &&
+    known.rows.length === stored.length &&
+    known.rows.every((row, index) => row === stored[index])
+  ) {
+    for (const set of storedSets) {
+      executionsBySet.delete(text(set, "id"));
+      effectsBySet.delete(text(set, "id"));
+    }
+    return known.history;
+  }
+  const history = parseStoredRoot(rootId, originals, storedSets, effectsBySet, executionsBySet);
+  parsedRoots.set(first, { rows: stored, history });
+  return history;
+}
+function parseStoredRoot(
+  rootId: string,
+  originals: readonly TaggedRow[],
+  storedSets: readonly TaggedRow[],
+  effectsBySet: Map<string, TaggedRow[]>,
+  executionsBySet: Map<string, TaggedRow[]>,
+): ActionHistoryRoot {
   const first = originals[0],
     schema = migrations.at(-1)!;
   if (

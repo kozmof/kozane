@@ -908,3 +908,50 @@ it.each([
   expect(await state(f.db)).toEqual(before);
   expect(await temporaryCount(f.db)).toBe(0);
 });
+
+it("detects a protected write hidden in the change-count slack of an ignored insert", async () => {
+  const f = await custom(async (_execution, raw) => {
+      // The ignored insert records an effect without writing its row, one change short.
+      await raw.run(sql`INSERT OR IGNORE INTO namespace VALUES('n','Skipped',0)`);
+      await raw.run(
+        sql`UPDATE __drizzle_migrations SET id=99 WHERE created_at=(SELECT max(created_at) FROM __drizzle_migrations)`,
+      );
+    }),
+    before = await state(f.db);
+  await expect(f.run()).rejects.toThrow("Capture changed protected history or schema");
+  expect(await state(f.db)).toEqual(before);
+  expect(await temporaryCount(f.db)).toBe(0);
+});
+
+it("reads retained history a fixed number of times for each captured root", async () => {
+  const reads: string[] = [];
+  const hooks = createActionHistoryCaptureHooks(options);
+  const dialect = new SQLiteAsyncDialect();
+  const f = await custom(
+    async ({ context }) => {
+      for (const n of [1, 2, 3]) await context.actions.dispatch([`child-${n}`], "child", {});
+    },
+    {
+      child: ({ context }) =>
+        context.db.run(sql`UPDATE namespace SET name=name||'.' WHERE id='n'`) as Promise<unknown>,
+      hooks: {
+        ...hooks,
+        enter: async (tx, entry) => {
+          if (entry.parentId === null) {
+            const values = tx.values.bind(tx);
+            vi.spyOn(tx, "values").mockImplementation(((query: SQL) => {
+              const statement = dialect.sqlToQuery(query.getSQL()).sql;
+              if (/FROM "action_execution"/.test(statement)) reads.push(statement);
+              return values(query);
+            }) as typeof tx.values);
+          }
+          await hooks.enter(tx, entry);
+        },
+      },
+    },
+  );
+  await f.run();
+  // Entry, completion, and publication before and after its local callback. Handler
+  // boundaries must not add reads, or every nested action would rescan all history.
+  expect(reads).toHaveLength(4);
+});

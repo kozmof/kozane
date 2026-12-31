@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { parseAssetManifest, type AssetManifest } from "@kozane/core";
-import { actionSchemaVersions, readActionWorkspaceEnrollment } from "@kozane/core/actions";
+import { actionSchemaVersions } from "@kozane/core/actions";
 import { migrations } from "@kozane/core/migrations";
 import {
   stageActionWorkspaceInitializationWithAssets,
@@ -16,6 +16,7 @@ import { serviceWorkspaceFile } from "../../db/service-action-host.js";
 import { assertImageAssetIdentityInTx } from "../../db/api/asset-manifest.js";
 import { lockImageAssetWork } from "../../db/api/image-upload.js";
 import { describeRetainedImage } from "./image-manifest-discovery.js";
+import { admitWorkspaceEnrollment, admittedWorkspaceEnrollment } from "./enrollment-admission.js";
 import {
   initializeManagedActionWorkspace,
   completeManagedWorkspaceTransition,
@@ -43,28 +44,33 @@ async function initialize(db: DB, resume: boolean) {
   const file = serviceWorkspaceFile(db);
   if (!file) return;
   await assertManagedWorkspaceFile(db, file);
-  const hasSchema = await withReadTx(db, (tx) =>
-    tx.values(
+  // Every request and change poll arrives here, so a verified workspace needs only one read.
+  if (await admittedWorkspaceEnrollment(db)) return;
+  const state = await withReadTx(db, async (tx) => {
+    const hasSchema = await tx.values(
       sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_workspace_transition'`,
-    ),
-  );
-  if (!hasSchema.length)
-    throw Error("Workspace enrollment requires current migrations. Run 'kozane db migrate'.");
-  const state = await withReadTx(db, async (tx) => ({
-    enrollment: await tx.values(sql`SELECT descriptor FROM action_workspace_enrollment`),
-    activation: await tx.values(sql`SELECT descriptor FROM recovery_epoch_activation`),
-    recovery: await tx.values(
-      sql`SELECT 1 FROM recovery_write_block UNION ALL SELECT 1 FROM local_recovery_installation UNION ALL SELECT 1 FROM shared_recovery_installation UNION ALL SELECT 1 FROM shared_only_recovery_installation LIMIT 1`,
-    ),
-    transitions: await tx.values(
-      sql`SELECT request,source FROM action_workspace_transition WHERE state<>'completed'`,
-    ),
-  }));
-  let source = state.enrollment.length ? JSON.parse(String(state.enrollment[0][0])) : null;
-  if (source?.schemaId === migrations.at(-1)!.id) {
-    await readActionWorkspaceEnrollment(db);
-    return;
-  }
+    );
+    if (!hasSchema.length)
+      throw Error("Workspace enrollment requires current migrations. Run 'kozane db migrate'.");
+    const enrollment = await tx.values(sql`SELECT descriptor FROM action_workspace_enrollment`);
+    const source = enrollment.length ? JSON.parse(String(enrollment[0][0])) : null;
+    if (source?.schemaId === migrations.at(-1)!.id) {
+      await admitWorkspaceEnrollment(db, tx);
+      return null;
+    }
+    return {
+      source,
+      activation: await tx.values(sql`SELECT descriptor FROM recovery_epoch_activation`),
+      recovery: await tx.values(
+        sql`SELECT 1 FROM recovery_write_block UNION ALL SELECT 1 FROM local_recovery_installation UNION ALL SELECT 1 FROM shared_recovery_installation UNION ALL SELECT 1 FROM shared_only_recovery_installation LIMIT 1`,
+      ),
+      transitions: await tx.values(
+        sql`SELECT request,source FROM action_workspace_transition WHERE state<>'completed'`,
+      ),
+    };
+  });
+  if (!state) return;
+  let source = state.source;
   // Staged recovery has its own resume flow. Older activated recovery can adopt a normal epoch.
   if (state.recovery.length && !source) {
     if (state.activation.length !== 1) return;

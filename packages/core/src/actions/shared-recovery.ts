@@ -14,7 +14,12 @@ import { populatedTables } from "./table-presence.js";
 import { createRestorationPlan } from "./restoration-plan.js";
 import { isActionIdentity } from "./identity.js";
 import { createRowProjection, type ProjectionEffect } from "./projection.js";
-import { parseTaggedRow, taggedRowKey, ROW_ENCODING_VERSION, type TaggedRow } from "./row-codec.js";
+import {
+  canonicalTaggedRow as canonicalRow,
+  taggedRowKey,
+  ROW_ENCODING_VERSION,
+  type TaggedRow,
+} from "./row-codec.js";
 import {
   captureRowSql,
   decodeCapturedRow,
@@ -92,16 +97,6 @@ function array(input: unknown): unknown[] {
       throw new SharedRecoveryError("Shared recovery requires plain array entries");
     return field.value;
   });
-}
-function canonicalRow(input: unknown): TaggedRow {
-  const parsed = parseTaggedRow(input);
-  return Object.freeze(
-    Object.fromEntries(
-      Object.keys(parsed)
-        .sort()
-        .map((column) => [column, parsed[column]]),
-    ),
-  );
 }
 
 /** Complete shared table coverage is mandatory. Device-local tables never belong to this projection. */

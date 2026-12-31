@@ -19,7 +19,7 @@ import {
 } from "./asset-manifest.js";
 import type { ActionWorkspaceIdentity } from "./workspace-enrollment.js";
 import { migrations } from "../generated/migrations.js";
-import { ROW_ENCODING_VERSION } from "./row-codec.js";
+import { ROW_ENCODING_VERSION, type TaggedRow } from "./row-codec.js";
 
 export interface ActionWorkspaceBaseline {
   readonly version: 1;
@@ -92,6 +92,9 @@ export async function parseWorkspaceBaseline(input: unknown): Promise<ActionWork
     throw Error("Workspace baseline content or identity mismatch");
   return expected;
 }
+// Parsing and hashing are pure. Equal stored bytes decode to one immutable row, so a baseline
+// already verified for that row can be shared. The stored row is still read on every call.
+const verifiedBaselines = new WeakMap<TaggedRow, ActionWorkspaceBaseline>();
 export async function readWorkspaceBaseline(
   tx: Tx | ReadTx,
   epochId: string,
@@ -108,7 +111,9 @@ export async function readWorkspaceBaseline(
     row.descriptor[0] !== "text"
   )
     throw Error("Workspace baseline storage mismatch");
-  const baseline = await parseWorkspaceBaseline(JSON.parse(row.descriptor[1]));
+  const baseline =
+    verifiedBaselines.get(row) ?? (await parseWorkspaceBaseline(JSON.parse(row.descriptor[1])));
+  verifiedBaselines.set(row, baseline);
   if (baseline.identity.epochId !== epochId) throw Error("Workspace baseline epoch mismatch");
   return baseline;
 }

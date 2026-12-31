@@ -18,6 +18,7 @@ import {
 import { array, fields, id, integer, invocation } from "./recovery-action-data.js";
 import { actionBindingPath, type ActionBindingMap } from "./bindings.js";
 import { configureActionConnection, verifyActionConnection } from "./connection.js";
+import { createChangeLedger } from "./change-ledger.js";
 import { requireRecoveryDestinationSchema } from "./recovery-destination.js";
 import {
   recoveryEpochReceipt,
@@ -39,6 +40,7 @@ import {
   publishOriginActionHistory,
   publishLaterActionHistory,
   observeActionHistoryReceipt,
+  type ActionHistoryReceiptObservation,
   type OriginHistoryPublication,
 } from "./history-writer.js";
 
@@ -111,11 +113,10 @@ async function observeStableReceipt(tx: Tx) {
     );
   };
 }
-async function protectedReceipt(tx: Tx) {
+async function protectedReceipt(tx: Tx, matchesHistory: ActionHistoryReceiptObservation) {
   const sequence = await tx.values(
     sql`SELECT CAST(seq AS TEXT),typeof(seq) FROM main.sqlite_sequence WHERE name='action'`,
   );
-  const matchesHistory = await observeActionHistoryReceipt(tx);
   const expected = JSON.stringify(sequence.map((row) => [row[0], row[1]]));
   return async () => {
     const sequence = await tx.values(
@@ -236,6 +237,7 @@ export function createActionHistoryCaptureHooks(
     byId = new Map<string, Entry>(),
     stack: string[] = [];
   const ownership: { ord: number; actionId: string | null }[] = [];
+  const ledger = createChangeLedger();
   let owner: Tx | undefined,
     used = false,
     closed = false,
@@ -247,6 +249,7 @@ export function createActionHistoryCaptureHooks(
     workspaceReceipt = "",
     activated = false,
     rootId = "";
+  let retainedHistory: ActionHistoryReceiptObservation | undefined;
   let baseline: readonly ProjectionRow[] = [];
   let workspaceSelection: ActionHistoryCheckpointSelection | undefined;
   const scope = async (
@@ -277,8 +280,13 @@ export function createActionHistoryCaptureHooks(
     if (!owner || tx !== owner || closed)
       throw new ActionHistoryCaptureError("Capture hooks are not active in this transaction");
   };
-  const verifyProtected = async (tx: Tx) => {
+  // Handler boundaries skip the complete reads only when SQLite's change counters account
+  // for every write since the last one. Completion always reads everything again.
+  const verifyProtected = async (tx: Tx, force = false) => {
     await verifyActionConnection((query) => tx.values(sql.raw(query)));
+    await ledger.verify(tx, () => readProtected(tx), force);
+  };
+  const readProtected = async (tx: Tx) => {
     if (!(await stable()) || !(await protectedRows()))
       throw new ActionHistoryCaptureError("Capture changed protected history or schema");
     if ((await recoveryEpochReceipt(tx)) !== epochReceipt)
@@ -367,12 +375,15 @@ export function createActionHistoryCaptureHooks(
         );
         if (Number(clear[0]?.[0]) !== 1)
           throw new ActionHistoryCaptureError("Capture requires a clear history context");
+        await ledger.start(tx);
         stable = await observeStableReceipt(tx);
-        protectedRows = await protectedReceipt(tx);
+        retainedHistory = await observeActionHistoryReceipt(tx);
+        protectedRows = await protectedReceipt(tx, retainedHistory);
         epochReceipt = await recoveryEpochReceipt(tx);
         if (activated) workspaceSelection = await verifiedRecoveryMaterialization(tx);
         materializationReceipt = JSON.stringify(await recoveryMaterializationReceipt(tx));
         baseline = await baselineRows(tx);
+        ledger.count();
         await tx.run(
           sql`INSERT INTO action_capture_scope(singleton,root_id,action_id,effect_set_id,device_id,epoch_id,schema_ver,phase) VALUES(1,${rootId},NULL,${metadata.id},${metadata.deviceId},${metadata.epochId},${metadata.schemaVersion},'between')`,
         );
@@ -384,6 +395,7 @@ export function createActionHistoryCaptureHooks(
           ).length
         )
           throw new ActionHistoryCaptureError("Capture requires empty persistent buffers");
+        ledger.count();
         await tx.run(
           sql`INSERT INTO main.${sql.identifier(contextName)}(singleton,root_id,effect_set_id) VALUES(1,${entry.id},${metadata.id})`,
         );
@@ -401,9 +413,11 @@ export function createActionHistoryCaptureHooks(
       byId.set(entry.id, entry);
       stack.push(entry.id);
       ownership.push({ ord: nextOrd, actionId: entry.id });
+      ledger.count();
       await tx.run(
         sql`UPDATE main.${sql.identifier(contextName)} SET action_id=${entry.id},execution_ord=${entry.executionOrd},next_execution_ord=${entries.length} WHERE singleton=1`,
       );
+      ledger.count();
       await tx.run(
         sql`UPDATE action_capture_scope SET action_id=${entry.id},phase='handler' WHERE singleton=1`,
       );
@@ -416,9 +430,11 @@ export function createActionHistoryCaptureHooks(
         throw new ActionHistoryCaptureError("Capture leave differs from its handler");
       stack.pop();
       ownership.push({ ord: nextOrd, actionId: parentId });
+      ledger.count();
       await tx.run(
         sql`UPDATE main.${sql.identifier(contextName)} SET action_id=${parentId},execution_ord=${parentId === null ? null : byId.get(parentId)!.executionOrd} WHERE singleton=1`,
       );
+      ledger.count();
       await tx.run(
         sql`UPDATE action_capture_scope SET action_id=${parentId},phase=${parentId === null ? "between" : "handler"} WHERE singleton=1`,
       );
@@ -500,7 +516,7 @@ export function createActionHistoryCaptureHooks(
       });
       closed = true;
       const recordedBuffer = await bufferReceipt(tx);
-      await verifyProtected(tx);
+      await verifyProtected(tx, true);
       await scope(tx, "between", null);
       await tx.run(sql`UPDATE action_capture_scope SET phase='publication' WHERE singleton=1`);
       const publish = async (tx: Tx) => {
@@ -524,8 +540,15 @@ export function createActionHistoryCaptureHooks(
             "Local publication changed capture schema or migrations",
           );
       };
-      if (source === "origin") await publishOriginActionHistory(tx, publication, publish);
-      else await publishLaterActionHistory(tx, Object.freeze({ ...publication, source }), publish);
+      if (source === "origin")
+        await publishOriginActionHistory(tx, publication, publish, retainedHistory);
+      else
+        await publishLaterActionHistory(
+          tx,
+          Object.freeze({ ...publication, source }),
+          publish,
+          retainedHistory,
+        );
       await appendWorkspaceMaterialization(tx, rootId, metadata.id, workspaceSelection);
       workspaceReceipt = await workspaceCaptureAuthorityReceipt(tx);
       if (activated) {

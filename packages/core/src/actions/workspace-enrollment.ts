@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { withReadTx, withTx, type DB, type Tx, type ReadTx } from "../database.js";
+import { isDatabaseHandle } from "../database-handles.js";
 import { migrations } from "../generated/migrations.js";
 import { fields, id } from "./recovery-action-data.js";
 import { configureActionConnection } from "./connection.js";
@@ -116,8 +117,12 @@ export async function actionWorkspaceEnrollmentInTx(
   return expected;
 }
 /** Inspect authority without granting capture or changing the workspace. */
-export function readActionWorkspaceEnrollment(db: DB): Promise<ActionWorkspaceEnrollment | null> {
-  return withReadTx(db, actionWorkspaceEnrollmentInTx);
+export function readActionWorkspaceEnrollment(
+  db: DB | Tx | ReadTx,
+): Promise<ActionWorkspaceEnrollment | null> {
+  return isDatabaseHandle(db as DB | Tx)
+    ? withReadTx(db as DB, actionWorkspaceEnrollmentInTx)
+    : actionWorkspaceEnrollmentInTx(db as Tx | ReadTx);
 }
 /** Explicit opt-in for a canonical workspace with no shared rows or prior history. */
 export function enrollEmptyActionWorkspace(

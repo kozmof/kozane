@@ -10,14 +10,43 @@ import { populatedTables } from "./table-presence.js";
 import { LocalRecoveryError } from "./local-recovery.js";
 import type { LocalRecoveryIdentity } from "./local-recovery.js";
 import { migrations } from "../generated/migrations.js";
-export async function requireRecoveryDestinationSchema(tx: Tx | ReadTx) {
-  if ((await tx.values(sql`SELECT 1 FROM sqlite_temp_schema LIMIT 1`)).length)
-    throw new LocalRecoveryError("Recovery installation refuses temporary schema objects");
+type SchemaDefinition = readonly unknown[];
+// The manifest is a pure function of these stored definitions. Each transaction reads the
+// live definitions and reuses only the verdict for exactly equal contents.
+let canonicalDefinitions: readonly SchemaDefinition[] | undefined;
+// SQLite advances schema_version on every schema change and no other connection can change
+// this snapshot, so one transaction needs to read unchanged definitions only once.
+const canonicalVersions = new WeakMap<Tx | ReadTx, string>();
+async function requireCanonicalSchema(tx: Tx | ReadTx) {
+  const version = String(
+    (await tx.values(sql`SELECT CAST(schema_version AS TEXT) FROM pragma_schema_version`))[0]?.[0],
+  );
+  if (canonicalVersions.get(tx) === version) return;
+  canonicalVersions.delete(tx);
+  await requireCanonicalDefinitions(tx);
+  canonicalVersions.set(tx, version);
+}
+async function requireCanonicalDefinitions(tx: Tx | ReadTx) {
+  const stored = (
+    await tx.values(sql`SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name`)
+  ).map((row): SchemaDefinition => [row[0], row[1], row[2], row[3]]);
+  const known = canonicalDefinitions;
+  if (
+    known?.length === stored.length &&
+    stored.every((row, i) => row.every((field, j) => field === known[i][j]))
+  )
+    return;
   const actual = await readSchemaManifest(async (query) =>
     (await tx.values(sql.raw(query))).map((row) => Array.from(row)),
   );
   if (!compareSchemaManifests(actual).matches)
     throw new LocalRecoveryError("Recovery installation requires the canonical destination schema");
+  canonicalDefinitions = stored;
+}
+export async function requireRecoveryDestinationSchema(tx: Tx | ReadTx) {
+  if ((await tx.values(sql`SELECT 1 FROM sqlite_temp_schema LIMIT 1`)).length)
+    throw new LocalRecoveryError("Recovery installation refuses temporary schema objects");
+  await requireCanonicalSchema(tx);
   const history = await tx.values(
     sql`SELECT hash,typeof(created_at),CAST(created_at AS TEXT) FROM main.__drizzle_migrations ORDER BY created_at`,
   );

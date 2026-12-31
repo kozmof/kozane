@@ -91,14 +91,17 @@ function receiptObservations(tx: Tx | ReadTx) {
   );
 }
 
+export type ActionHistoryReceiptObservation = Awaited<ReturnType<typeof observeReceipt>>;
 /** Compare exact freshly observed bytes. The snapshot belongs only to this verifier. */
-export async function observeActionHistoryReceipt(tx: Tx | ReadTx) {
+export async function observeActionHistoryReceipt(
+  tx: Tx | ReadTx,
+): Promise<ActionHistoryReceiptObservation> {
   return observeReceipt(tx);
 }
 
 // Publication adds known rows. Compare retained bytes directly and canonicalize only
 // new rows, keeping separate multiplicities for each table and each observation.
-async function observeReceipt(tx: Tx | ReadTx, additions?: Map<string, Map<string, number>>) {
+async function observeReceipt(tx: Tx | ReadTx) {
   type Observation = { count: number; seen: number; generation?: symbol };
   const expected = new Map<string, Map<string, Observation>>();
   const initial = await receiptObservations(tx);
@@ -114,7 +117,7 @@ async function observeReceipt(tx: Tx | ReadTx, additions?: Map<string, Map<strin
     else entries.set(observed, { count: 1, seen: 0 });
     expected.set(name, entries);
   }
-  return async () => {
+  return async (additions?: Map<string, Map<string, number>>) => {
     const observed = await receiptObservations(tx);
     let remaining = count;
     const pending = new Map<string, Map<string, number>>();
@@ -303,8 +306,9 @@ export async function publishOriginActionHistory(
   tx: Tx,
   input: OriginHistoryPublication,
   publishLocal?: (tx: Tx) => Promise<void>,
+  retained?: ActionHistoryReceiptObservation,
 ): Promise<void> {
-  return publishActionHistory(tx, input, true, publishLocal);
+  return publishActionHistory(tx, input, true, publishLocal, retained);
 }
 
 /** Publish actual later executions without changing originals or allocating first-record sequences. */
@@ -312,8 +316,9 @@ export async function publishLaterActionHistory(
   tx: Tx,
   input: LaterHistoryPublication,
   publishLocal?: (tx: Tx) => Promise<void>,
+  retained?: ActionHistoryReceiptObservation,
 ): Promise<void> {
-  return publishActionHistory(tx, input, false, publishLocal);
+  return publishActionHistory(tx, input, false, publishLocal, retained);
 }
 
 async function publishActionHistory(
@@ -321,6 +326,9 @@ async function publishActionHistory(
   input: OriginHistoryPublication | LaterHistoryPublication,
   origin: boolean,
   publishLocal?: (tx: Tx) => Promise<void>,
+  // Capture supplies its own earlier observation of this transaction. Comparing against it
+  // also covers everything between that observation and publication.
+  retained?: ActionHistoryReceiptObservation,
 ): Promise<void> {
   if (isDatabaseHandle(tx))
     throw new ActionHistoryError("History publication requires an owning transaction");
@@ -336,7 +344,7 @@ async function publishActionHistory(
   if (!origin) await retainedOrigin(tx, publication);
   await verifyRows(tx, target);
   const additions = new Map<string, Map<string, number>>();
-  const matchesReceipt = await observeReceipt(tx, additions);
+  const matchesReceipt = retained ?? (await observeReceipt(tx));
   const sequenceBefore = await tx.values(
     sql`SELECT CAST(seq AS TEXT),typeof(seq) FROM sqlite_sequence WHERE name='action'`,
   );
@@ -450,7 +458,7 @@ async function publishActionHistory(
     await requireRecoveryDestinationSchema(tx);
     await clear(tx);
     await verifyRows(tx, target);
-    if (!(await matchesReceipt()))
+    if (!(await matchesReceipt(additions)))
       throw new ActionHistoryError("History publication changed its receipt or retained history");
     const sequence = await tx.values(
       sql`SELECT CAST(seq AS TEXT),typeof(seq) FROM sqlite_sequence WHERE name='action'`,

@@ -1,14 +1,10 @@
 /** Capture ordinary Node service calls after managed workspace enrollment. */
 import { lstat } from "node:fs/promises";
 import { sql } from "drizzle-orm";
-import {
-  readActionWorkspaceEnrollment,
-  type CompositionPersistence,
-  type ActionGroupResult,
-} from "@kozane/core/actions";
+import type { CompositionPersistence, ActionGroupResult } from "@kozane/core/actions";
 import { migrations, validateDatabaseSchema } from "@kozane/core/migrations";
 import { readRecoveryEpochActivation } from "@kozane/core/recovery";
-import { withReadTx, type DB, type Tx } from "../../db/database.js";
+import { withReadTx, type DB, type Tx, type ReadTx } from "../../db/database.js";
 import {
   bindServiceActionHost,
   type ServiceWorkspaceFile,
@@ -17,6 +13,7 @@ import {
 import { reserveAssetManifestInTx } from "../../db/api/asset-manifest.js";
 import { createDiscoveredActionHistoryImageCapture } from "./discovered-action-history-image-capture.js";
 import { retainImageManifestInTx } from "./image-manifest-retention.js";
+import { admitWorkspaceEnrollment, admittedWorkspaceEnrollment } from "./enrollment-admission.js";
 import { runWithCapturedActionImages } from "./captured-action-images.js";
 
 // Other callers' clock strings stay opaque. Only this host owns this versioned format.
@@ -71,46 +68,37 @@ export function bindEnrolledServiceActions(db: DB, workspace: ServiceWorkspaceFi
   bindServiceActionHost(
     db,
     async ({ id, execute, prepare, beforeLocal, completeLocal, publishImages }) => {
-      const hasEnrollment = await withReadTx(db, (tx) =>
-        tx.values(
-          sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_workspace_enrollment'`,
-        ),
-      );
-      if (!hasEnrollment.length)
-        throw Error("Managed service writes require workspace enrollment migrations");
-      const blocked = await withReadTx(db, async (tx) => {
+      const inspectAdmission = async (tx: ReadTx) => {
+        const exists = async (table: string) =>
+          (await tx.values(sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name=${table}`))
+            .length !== 0;
+        if (!(await exists("action_workspace_enrollment")))
+          throw Error("Managed service writes require workspace enrollment migrations");
         if (
-          !(
-            await tx.values(
-              sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_workspace_transition'`,
-            )
-          ).length
-        )
-          return false;
-        return (
+          (await exists("action_workspace_transition")) &&
           (
             await tx.values(
               sql`SELECT 1 FROM action_workspace_transition WHERE state<>'completed' LIMIT 1`,
             )
-          ).length !== 0
-        );
-      });
-      if (blocked) throw Error("Workspace writes are blocked by a transition");
-      const normal = await readActionWorkspaceEnrollment(db);
-      const enrollment = normal ?? (await readRecoveryEpochActivation(db))?.destinationIdentity;
-      if (!enrollment) {
+          ).length
+        )
+          throw Error("Workspace writes are blocked by a transition");
+        const identity =
+          (await admitWorkspaceEnrollment(db, tx)) ??
+          (await readRecoveryEpochActivation(tx))?.destinationIdentity;
+        if (identity) return identity;
         if (
           (
-            await withReadTx(db, (tx) =>
-              tx.values(
-                sql`SELECT 1 FROM recovery_write_block UNION ALL SELECT 1 FROM local_recovery_installation UNION ALL SELECT 1 FROM shared_recovery_installation UNION ALL SELECT 1 FROM shared_only_recovery_installation LIMIT 1`,
-              ),
+            await tx.values(
+              sql`SELECT 1 FROM recovery_write_block UNION ALL SELECT 1 FROM local_recovery_installation UNION ALL SELECT 1 FROM shared_recovery_installation UNION ALL SELECT 1 FROM shared_only_recovery_installation LIMIT 1`,
             )
           ).length
         )
           throw Error("Recovery writes are blocked");
         throw Error("Managed service writes require workspace enrollment");
-      }
+      };
+      const enrollment =
+        (await admittedWorkspaceEnrollment(db)) ?? (await withReadTx(db, inspectAdmission));
       await assertFiles();
       if (prepare) {
         try {

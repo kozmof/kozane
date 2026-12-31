@@ -52,8 +52,30 @@ export function captureRowSql(columns: readonly string[], source?: "OLD" | "NEW"
     SELECT json_group_object(cells.k,${capturedValue("cells.v")} ORDER BY cells.ord) FROM cells)`;
 }
 
+// Decoding is pure and its rows are deeply immutable, so equal captured text can share one
+// result. This never replaces a database read. Two generations bound the retained text and
+// keep recently used rows when history outgrows the budget.
+const DECODED_GENERATION_UNITS = 8 * 1024 * 1024;
+let recentRows = new Map<string, TaggedRow>(),
+  earlierRows = new Map<string, TaggedRow>(),
+  recentUnits = 0;
+
 /** Normalize provisional capture inside the write transaction before publishing effects. */
 export function decodeCapturedRow(json: string): TaggedRow {
+  const recent = recentRows.get(json);
+  if (recent) return recent;
+  const row = earlierRows.get(json) ?? decodeRow(json);
+  if (json.length > DECODED_GENERATION_UNITS) return row;
+  if (recentUnits + json.length > DECODED_GENERATION_UNITS) {
+    earlierRows = recentRows;
+    recentRows = new Map();
+    recentUnits = 0;
+  }
+  recentRows.set(json, row);
+  recentUnits += json.length;
+  return row;
+}
+function decodeRow(json: string): TaggedRow {
   const row = JSON.parse(json) as Record<string, unknown>;
   if (row === null || typeof row !== "object" || Array.isArray(row))
     throw new RowEncodingError("Captured row must be an object");

@@ -30,6 +30,7 @@ import {
   workspaceDigest,
 } from "./workspace-baseline.js";
 import { captureRowSql } from "./sql-codec.js";
+import { populatedTables } from "./table-presence.js";
 import { readRecoveryEpochActivation } from "./recovery-action-history.js";
 import { readActiveRecoveryMaterialization } from "./recovery-materialization.js";
 
@@ -62,21 +63,27 @@ async function read(tx: Tx | ReadTx, expected: ActionWorkspaceIdentity) {
   )
     throw new ActionWorkspaceEnrollmentError("Workspace materialization identity mismatch");
   const archivedRecovery = await requireWorkspaceRecoveryArchive(tx, enrolled);
-  for (const table of recoveryDestinationTableNames)
-    if (
+  const clearTables = recoveryDestinationTableNames.filter(
+    (table) =>
       ![
         "action_workspace_enrollment",
         "action_workspace_baseline",
         "action_workspace_selection",
         "action_workspace_transition",
         "action_workspace_run_context",
-      ].includes(table) &&
-      !(archivedRecovery && table !== "action_capture_scope") &&
-      (await tx.values(sql`SELECT 1 FROM ${sql.identifier(table)} LIMIT 1`)).length
-    )
-      throw new ActionWorkspaceEnrollmentError(
-        "Workspace materialization requires clear capture and recovery authority",
-      );
+      ].includes(table) && !(archivedRecovery && table !== "action_capture_scope"),
+  );
+  if (
+    (
+      await populatedTables(
+        tx,
+        clearTables.map((name) => ({ name })),
+      )
+    ).size
+  )
+    throw new ActionWorkspaceEnrollmentError(
+      "Workspace materialization requires clear capture and recovery authority",
+    );
   if (
     (
       await tx.values(
