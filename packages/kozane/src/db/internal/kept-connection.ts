@@ -7,6 +7,8 @@ export interface ConnectionSource {
   file(): string | null;
 }
 export interface KeptTransaction {
+  /** Stable while transactions share the connection. A replacement has another identity. */
+  readonly connection: object;
   execute(statement: InStatement): Promise<ResultSet>;
   batch(statements: InStatement[]): Promise<ResultSet[]>;
   commit(): Promise<void>;
@@ -90,6 +92,7 @@ export class KeptConnection {
         }
       });
     return {
+      connection: client,
       execute,
       // A client batch owns a transaction. These statements already have one.
       batch: async (statements) => {

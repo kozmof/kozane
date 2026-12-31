@@ -7,8 +7,8 @@ re-reads and verifies the whole action history. The server will remember the sta
 it last verified and check only the new action. The board will also show more edits
 before the server replies.
 
-Production code contains the connection contract. It does not reuse verified state yet.
-A prototype of that part met the performance limits. Track the work in the [operation latency tasks](operation-latency-tasks.md).
+Production code contains the connection contract and reuses verified state. The board does not
+show every edit early yet. Track the work in the [operation latency tasks](operation-latency-tasks.md).
 
 ### Goals
 
@@ -79,7 +79,8 @@ the values that capture compares today.
 - The change mark described below
 - The canonical schema and migration history verdict
 - The enrollment, recovery epoch, workspace and materialization receipts
-- The retained history needed to detect duplicate identities and verify the next publication
+- The row counts of retained history and the last allocated sequence
+- The selected effect sets, in order, and the last stored digest
 - The current shared rows, used as the baseline for the next action
 
 Never write verified state to disk or share it between processes, handles or database files.
@@ -133,18 +134,25 @@ These checks run for every captured write, including writes that reuse verified 
 - Final live rows for every key touched by the action
 - Published rows read back and compared with the prepared publication
 - Unchanged buffer, workspace and epoch receipts around the local publication callback
-- A change count that accounts for every row written in the transaction
+- The protected state described below
 
-### Change count
+### Protected state
 
-The count alone does not prove that protected rows are unchanged. An ignored insert can
-record an effect without writing its row. A hidden write could then use the spare count.
-An existing test covers this case.
+A write that reuses verified state still reads the protected state before publication, after
+publication and before commit. Reject the operation when it differs from the remembered state by
+anything except the rows of the new action. Do not fall back to a complete verification here,
+because no captured write may change these values.
 
-Exact effect checks must close this gap. A matching before image and matching final rows
-prove that each recorded effect wrote its row. Only then may the count replace the complete
-read before commit. If any write is not accounted for, run the complete verification in the
-same transaction. Reject the operation if that verification fails.
+- Contents — The schema version, temporary objects, migration history, enrollment, open transitions, recovery blocks and baseline image manifests are compared exactly.
+- Row counts — Completed history, workspace selection and recovery records are compared by row count. Database triggers refuse to update, delete or replace these rows. A test fails if a counted table loses that protection.
+- Sequence — The last allocated action sequence must match the new action.
+
+The change count alone does not prove that protected rows are unchanged. An ignored insert can
+record an effect without writing its row. A hidden write could then use the spare count. The
+count is therefore used only to skip repeated reads between handlers. The reads above always run.
+
+Exact effect checks cover the shared rows. Each effect must match its remembered before image, and
+the final row must match its after image. The size of every shared table must match too.
 
 ### When complete verification still runs
 
@@ -191,7 +199,8 @@ connection makes the result worse, because it keeps writing to the deleted log.
 
 ### Other adapters
 
-The adapter reports whether its writer connection is persistent. Node WASM, browser and
+The adapter reports whether its writer connection is persistent. It passes a `PersistentWriter` to
+the write operation, which names the connection and runs callbacks after a commit. Node WASM, browser and
 custom adapters without that support keep the complete verification. Do not add a required
 method to the public adapter hooks.
 
@@ -251,6 +260,29 @@ Each row needs a test. Rejected operations must leave the database unchanged.
 | Read during or inside a write                              | No uncommitted rows                          |
 | Process ends before commit                                 | Next open verifies completely and continues  |
 | Histories created with and without reuse                   | Identical stored history for the same input  |
+
+## Reuse result
+
+Reuse was measured on 2026-12-31 against `fcc779ed`. Both builds ran in the same session. Ranges
+show the medians of two rounds of 20 samples. The 1,000-action value for the earlier build comes from
+the prototype session.
+
+| Measurement              | Before          | After              | Limit                 | Met |
+| ------------------------ | --------------- | ------------------ | --------------------- | --- |
+| Add card, 121 actions    | 110.3–110.5 ms  | 28.7–31.1 ms       | 25 ms                 | No  |
+| Move card, 121 actions   | 112.1–113.9 ms  | 20.1–20.6 ms       | 25 ms                 | Yes |
+| Add card, 1,000 actions  | 352.4 ms        | 29.7–32.2 ms       | 1.5 times 121 actions | Yes |
+| Move card, 1,000 actions | 366.7 ms        | 26.7–30.3 ms       | 1.5 times 121 actions | Yes |
+| Change check             | 11.4–11.5 ms    | 0.7–0.8 ms         | 2 ms                  | Yes |
+| First write              | 212.4–217.6 ms  | 186.1–187.2 ms     | Before                | Yes |
+| Two overlapping adds     | 5.1 s, 1 failed | 40–52 ms, 0 failed | Both succeed          | Yes |
+
+Adding a card misses its limit by 4 to 6 ms. The disk sync at commit took 4 to 9 ms for adds and
+about 2 ms for moves in this session. The rest of the work is about the same for both.
+
+A test makes 19 kinds of hidden change at three points in a write. SQLite refuses some of them itself.
+Reuse refused every change that complete verification refused. It also refused two changes after
+publication that complete verification accepted.
 
 ## Connection result
 

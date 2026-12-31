@@ -4,8 +4,8 @@ import { withTx, type DB, type Tx } from "../../db/database.js";
 import { lockImageAssetWork } from "../../db/api/image-upload.js";
 import { readAssetManifestReceipt } from "../../db/api/asset-manifest-state.js";
 import {
-  readImageProtectionStateInTx,
-  assertImageProtectionStateInTx,
+  imageWriteCountInTx,
+  assertImageWriteCountInTx,
 } from "../../db/api/image-protection-state.js";
 import {
   assertImageAssetIdentityInTx,
@@ -21,13 +21,13 @@ export async function retainImageManifestInTx(tx: Tx, root: string, input: Asset
   await lockImageAssetWork(tx);
   const current = await readAssetManifest(tx, key);
   if (current.record.state === "released") throw new Error("Asset manifest was released");
-  const protection = await readImageProtectionStateInTx(tx, key);
+  const start = await imageWriteCountInTx(tx);
   await verifyImageBytes(tx, root, current.manifest);
   await readAssetManifestReceipt(tx, current.record);
   const result = await confirmVerifiedAssetManifestInTx(tx, key, current.record.manifest);
   if (result.changed) await verifyImageBytes(tx, root, current.manifest);
   const record = await readAssetManifestReceipt(tx, result.record);
-  await assertImageProtectionStateInTx(tx, key, protection);
+  await assertImageWriteCountInTx(tx, start, result.changed ? 1 : 0);
   return { ...result, record };
 }
 
@@ -65,9 +65,9 @@ export async function verifyRetainedImageManifestInTx(
     )
   )
     throw new Error("Asset manifest timestamps cannot be represented safely");
-  const protection = await readImageProtectionStateInTx(tx, key);
+  const start = await imageWriteCountInTx(tx);
   await verifyImageBytes(tx, root, current.manifest);
   await readAssetManifestReceipt(tx, current.record);
-  await assertImageProtectionStateInTx(tx, key, protection);
+  await assertImageWriteCountInTx(tx, start, 0);
   return { ...current, changed: false };
 }

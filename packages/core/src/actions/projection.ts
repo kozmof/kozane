@@ -21,6 +21,9 @@ export class ProjectionError extends Error {
   override readonly name = "ProjectionError";
 }
 
+/** Immutable shared rows. Each apply returns a new projection. */
+export type RowProjection = ReturnType<typeof createRowProjection>;
+
 /** Intermediate images have no constraints, triggers or cascades. Each apply returns a new projection. */
 export function createRowProjection(
   schema: readonly ProjectionTable[],
@@ -83,6 +86,15 @@ export function createRowProjection(
       rows(name: string): readonly TaggedRow[] {
         table(name);
         return Object.freeze([...state.get(name)!.values()]);
+      },
+      size(name: string): number {
+        table(name);
+        return state.get(name)!.size;
+      },
+      /** Find one row by its complete primary key. */
+      find(name: string, identity: TaggedRow): TaggedRow | undefined {
+        table(name);
+        return state.get(name)!.get(taggedRowKey(parseTaggedRow(identity)));
       },
       verifyInstalledRows(name: string, installed: readonly TaggedRow[]): void {
         table(name);

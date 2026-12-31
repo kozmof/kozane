@@ -3,7 +3,7 @@ import { KeptConnection, type ConnectionSource } from "./internal/kept-connectio
 import { WriteQueue } from "./internal/write-queue.js";
 import { runNodeTransaction, type TransactionLifecycle } from "./internal/transaction.js";
 import { UnavailableError } from "../services/errors.js";
-import type { DatabaseHandle } from "./database.js";
+import type { DatabaseHandle, PersistentWriter } from "./database.js";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import type { Client } from "@libsql/client";
 import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
@@ -61,27 +61,38 @@ export function brandDb(
   let invalid = false;
   const begin = async (mode: "write" | "deferred") => {
     // Overlapping reads and closed handles use a connection of their own.
-    if (!kept?.[mode].available) return db.$client.transaction(mode);
+    if (!kept?.[mode].available) return { transaction: await db.$client.transaction(mode) };
     const transaction = await kept[mode].begin(
       mode === "write" ? "BEGIN IMMEDIATE" : "BEGIN DEFERRED",
     );
-    if (mode === "deferred") return transaction;
+    if (mode === "deferred") return { transaction };
+    const committed: (() => void)[] = [];
+    const writer: PersistentWriter = {
+      connection: transaction.connection,
+      afterCommit: (callback) => void committed.push(callback),
+    };
     return {
-      ...transaction,
-      commit: async () => {
-        await transaction.commit();
-        state.revision++;
+      writer,
+      transaction: {
+        ...transaction,
+        commit: async () => {
+          await transaction.commit();
+          state.revision++;
+          for (const callback of committed) callback();
+        },
       },
     };
   };
   const run = <T>(
     mode: "write" | "deferred",
-    operation: (handle: DatabaseHandle) => Promise<T>,
+    operation: (handle: DatabaseHandle, writer?: PersistentWriter) => Promise<T>,
   ) => {
     if (invalid) return Promise.reject(new UnavailableError("Database connection is unavailable"));
     return runNodeTransaction(
-      async (): Promise<TransactionLifecycle<DatabaseHandle>> => {
-        const transaction = await begin(mode);
+      async (): Promise<
+        TransactionLifecycle<{ db: DatabaseHandle; writer?: PersistentWriter }>
+      > => {
+        const { transaction, writer } = await begin(mode);
         const client = new Proxy(db.$client, {
           get(target, prop) {
             if (prop === "execute" || prop === "batch") return transaction[prop].bind(transaction);
@@ -90,13 +101,13 @@ export function brandDb(
           },
         });
         return {
-          handle: drizzle({ client, schema }),
+          handle: { db: drizzle({ client, schema }), writer },
           commit: () => transaction.commit(),
           rollback: () => transaction.rollback(),
           close: () => transaction.close(),
         };
       },
-      operation,
+      (handle) => operation(handle.db, handle.writer),
       () => {
         invalid = true;
         close();

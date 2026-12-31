@@ -9,10 +9,7 @@ import {
   readAssetManifestReceipt,
   type AssetManifestRecord,
 } from "./asset-manifest-state.js";
-import {
-  readImageProtectionStateInTx,
-  assertImageProtectionStateInTx,
-} from "./image-protection-state.js";
+import { imageWriteCountInTx, assertImageWriteCountInTx } from "./image-protection-state.js";
 
 type Row = typeof localAssetManifestTable.$inferSelect;
 export type AssetManifestOwner = Readonly<{ kind: Row["ownerKind"]; id: string }>;
@@ -52,8 +49,28 @@ export async function assertImageAssetIdentityInTx(
   return manifest;
 }
 
+// Keep the parsed identities only while SQLite reports no write in the same transaction.
+const recordedAssets = new WeakMap<Tx | ReadTx, { count: bigint; assets: AssetManifest }>();
+
 /** Released owners and completed or abandoned uploads still identify immutable filenames. */
 export async function recordedImageAssetsInTx(tx: Tx | ReadTx): Promise<AssetManifest> {
+  const count = await imageWriteCountInTx(tx);
+  const known = recordedAssets.get(tx);
+  if (known?.count === count) return known.assets;
+  const assets = await readRecordedImageAssets(tx);
+  recordedAssets.set(tx, { count, assets });
+  return assets;
+}
+/** Extend the identities after one counted manifest write whose exact row was read back. */
+function rememberRecordedManifest(tx: Tx, start: bigint, manifest: AssetManifest) {
+  const known = recordedAssets.get(tx);
+  if (known?.count !== start) return;
+  recordedAssets.set(tx, {
+    count: start + 1n,
+    assets: mergeAssetManifests([known.assets, manifest]),
+  });
+}
+async function readRecordedImageAssets(tx: Tx | ReadTx): Promise<AssetManifest> {
   const uploads = await tx
     .select({
       filename: localImageUploadTable.filename,
@@ -61,8 +78,9 @@ export async function recordedImageAssetsInTx(tx: Tx | ReadTx): Promise<AssetMan
       sha256: localImageUploadTable.sha256,
     })
     .from(localImageUploadTable);
+  // Many owners share one manifest text, and equal manifests merge to the same identities.
   const retained = await tx
-    .select({ manifest: localAssetManifestTable.manifest })
+    .selectDistinct({ manifest: localAssetManifestTable.manifest })
     .from(localAssetManifestTable);
   // Released owners and completed/abandoned uploads still record immutable name identity.
   return mergeAssetManifests([
@@ -102,10 +120,11 @@ export async function reserveAssetManifestInTx(tx: Tx, input: AssetManifestOwner
     releasedAt: null,
     releaseReason: null,
   };
-  const protection = await readImageProtectionStateInTx(tx, key);
+  const start = await imageWriteCountInTx(tx);
   await tx.insert(localAssetManifestTable).values(expected);
   const record = await readAssetManifestReceipt(tx, expected);
-  await assertImageProtectionStateInTx(tx, key, protection);
+  await assertImageWriteCountInTx(tx, start, 1);
+  rememberRecordedManifest(tx, start, manifest);
   return { record, manifest, changed: true };
 }
 
@@ -146,7 +165,7 @@ export async function confirmVerifiedAssetManifestInTx(
     throw new Error("Asset manifest changed during verification");
   if (current.record.state === "released") throw new Error("Asset manifest was released");
   if (current.record.state === "retained") return { ...current, changed: false };
-  const protection = await readImageProtectionStateInTx(tx, key);
+  const start = await imageWriteCountInTx(tx);
   const expectedRecord: AssetManifestRecord = {
     ...current.record,
     state: "retained",
@@ -159,7 +178,8 @@ export async function confirmVerifiedAssetManifestInTx(
     .returning({ ownerId: localAssetManifestTable.ownerId });
   if (!changed) throw new Error("Asset manifest changed or is missing");
   const record = await readAssetManifestReceipt(tx, expectedRecord);
-  await assertImageProtectionStateInTx(tx, key, protection);
+  await assertImageWriteCountInTx(tx, start, 1);
+  rememberRecordedManifest(tx, start, current.manifest);
   return { record, manifest: current.manifest, changed: true };
 }
 
@@ -178,7 +198,7 @@ export async function releaseAssetManifestInTx(
       throw new Error("Asset manifest was released with another reason");
     return { ...current, changed: false };
   }
-  const protection = await readImageProtectionStateInTx(tx, key);
+  const start = await imageWriteCountInTx(tx);
   const expected: AssetManifestRecord = {
     ...current.record,
     state: "released",
@@ -192,7 +212,8 @@ export async function releaseAssetManifestInTx(
     .returning({ ownerId: localAssetManifestTable.ownerId });
   if (!changed) throw new Error("Asset manifest changed or is missing");
   const record = await readAssetManifestReceipt(tx, expected);
-  await assertImageProtectionStateInTx(tx, key, protection);
+  await assertImageWriteCountInTx(tx, start, 1);
+  rememberRecordedManifest(tx, start, current.manifest);
   return { record, manifest: current.manifest, changed: true };
 }
 

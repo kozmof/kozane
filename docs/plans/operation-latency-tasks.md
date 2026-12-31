@@ -42,22 +42,26 @@ Tests for this section are in `kept-connection.test.ts` and `live-database-file.
 
 ## Verified state
 
-- [ ] OL-08 Extend `change-ledger.ts` with `data_version` and a mark that lasts across transactions.
+- [x] OL-08 Extend `change-ledger.ts` with `data_version` and a mark that lasts across transactions.
       Test every event listed in the specification.
-- [ ] OL-09 Add an optional adapter capability for a persistent writer connection. Adapters without
+- [x] OL-09 Add an optional adapter capability for a persistent writer connection. Adapters without
       it must keep complete verification.
-- [ ] OL-10 Verify each effect against the remembered shared rows and final live rows. Keep the
+- [x] OL-10 Verify each effect against the remembered shared rows and final live rows. Keep the
       ignored-insert test passing without a complete read.
-- [ ] OL-11 Reuse verified state at capture entry, and store the next state only after commit.
+- [x] OL-11 Reuse verified state at capture entry, and store the next state only after commit.
       Discard it after every error, rollback or replacement.
-- [ ] OL-12 Verify only new rows during publication and materialization when state is reused. Run the
-      complete verification when a write is not accounted for.
-- [ ] OL-25 Replace the inner image protection reads with an exact count of written rows. Keep the
+- [x] OL-12 Verify only new rows during publication and materialization when state is reused. Reject the
+      action when [protected state](operation-latency-specification.md#protected-state) changes.
+- [x] OL-25 Replace the inner image protection reads with an exact count of written rows. Keep the
       complete comparisons around handlers and publication.
-- [ ] OL-13 Compare stored history from reused and complete verification for the same inputs. Cover
+- [x] OL-13 Compare stored history from reused and complete verification for the same inputs. Cover
       single, nested, batch, image and local-publication actions.
-- [ ] OL-14 Test changes from another connection and a real CLI command between server writes. Include
+- [x] OL-14 Test changes from another connection and a real CLI command between server writes. Include
       altered history, schema, enrollment and materialization.
+
+Tests for this section are in `verified-state-reuse.test.ts` and `persistent-writer.test.ts`. See the
+[reuse result](operation-latency-specification.md#reuse-result) for measurements. Adding a card still
+misses its 25 ms limit.
 
 ## Board updates
 

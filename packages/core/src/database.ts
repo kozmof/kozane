@@ -1,6 +1,7 @@
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import type * as schema from "./schema.js";
 import { registerDatabaseHandle } from "./database-handles.js";
+import { registerPersistentWriter, type PersistentWriter } from "./persistent-writer.js";
 
 declare const databaseBrand: unique symbol;
 declare const transactionBrand: unique symbol;
@@ -31,7 +32,13 @@ export type MigrationPreparation = (
  * Never retry callbacks automatically because they may perform external effects.
  */
 export interface DatabaseAdapterHooks {
-  write<T>(operation: (handle: DatabaseHandle) => Promise<T>): Promise<T>;
+  /**
+   * Pass a writer only when consecutive writes keep the same connection. Captured writes then
+   * verify their retained history once per connection instead of in every transaction.
+   */
+  write<T>(
+    operation: (handle: DatabaseHandle, writer?: PersistentWriter) => Promise<T>,
+  ): Promise<T>;
   read<T>(operation: (handle: DatabaseHandle) => Promise<T>): Promise<T>;
   /** Prepare outside the batch, then atomically execute with foreign keys disabled. */
   migrate?(prepare: MigrationPreparation): Promise<void>;
@@ -71,7 +78,7 @@ function adapter(db: DB): DatabaseAdapterHooks {
   return hooks;
 }
 export function withTx<T>(db: DB, operation: (tx: Tx) => Promise<T>): Promise<T> {
-  return adapter(db).write((handle) => {
+  return adapter(db).write(async (handle, writer) => {
     assertHandle(handle);
     // Some adapters reuse the database object for their transaction connection.
     // Give the caller a distinct handle so DB-or-Tx record wrappers can reuse the
@@ -82,6 +89,7 @@ export function withTx<T>(db: DB, operation: (tx: Tx) => Promise<T>): Promise<T>
         return typeof value === "function" ? value.bind(target) : value;
       },
     }) as Tx;
+    if (writer) await registerPersistentWriter(tx, writer);
     return operation(tx);
   });
 }
@@ -107,6 +115,7 @@ export async function withMigration(db: DB, prepare: MigrationPreparation): Prom
   await hooks.migrate(prepare);
 }
 
+export type { PersistentWriter } from "./persistent-writer.js";
 export { createServiceContext, type ServiceContext } from "./services/context.js";
 
 export {

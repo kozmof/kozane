@@ -8,6 +8,7 @@ import { recoveryDestinationTableNames } from "./local-tables.js";
 import {
   actionWorkspaceEnrollmentInTx,
   ActionWorkspaceEnrollmentError,
+  type ActionWorkspaceEnrollment,
   type ActionWorkspaceIdentity,
   requireWorkspaceRecoveryArchive,
 } from "./workspace-enrollment.js";
@@ -242,13 +243,23 @@ export async function workspaceCaptureAuthorityReceipt(tx: Tx | ReadTx) {
   for (const rows of result) rows.sort();
   return JSON.stringify(result);
 }
+interface MaterializationDigest {
+  readonly version: number;
+  readonly sha256: string;
+}
+/** Return the digest stored with this effect set, so the next publication can link to it. */
 export async function appendWorkspaceMaterialization(
   tx: Tx,
   rootId: string,
   effectSetId: string,
   previous?: ActionHistoryCheckpointSelection,
-) {
-  const enrolled = await actionWorkspaceEnrollmentInTx(tx);
+  /** Enrollment and last stored digest that this transaction already verified. */
+  verified?: {
+    readonly enrolled: ActionWorkspaceEnrollment;
+    readonly digest: MaterializationDigest | undefined;
+  },
+): Promise<MaterializationDigest | undefined> {
+  const enrolled = verified ? verified.enrolled : await actionWorkspaceEnrollmentInTx(tx);
   const restored = enrolled ? null : await readRecoveryEpochActivation(tx),
     identity = enrolled
       ? {
@@ -263,7 +274,7 @@ export async function appendWorkspaceMaterialization(
             epochId: restored.destinationIdentity.epochId,
           }
         : null;
-  if (!identity) return;
+  if (!identity) return undefined;
   if (!previous) throw Error("Workspace publication requires its original materialization context");
   // Link only to an earlier root whose own before-state is exactly our prefix.
   // Reordered restorations and imported explicit baselines start new full anchors.
@@ -279,14 +290,16 @@ export async function appendWorkspaceMaterialization(
       if (
         (prior.version === 1 || prior.version === 3) &&
         prior.sha256 ===
-          (await workspaceDigest({
-            version: prior.version,
-            identity,
-            selection: {
-              baseline: previous.baseline,
-              effectSets: previous.effectSets.slice(0, -1),
-            },
-          }))
+          (verified?.digest?.version === prior.version
+            ? verified!.digest!.sha256
+            : await workspaceDigest({
+                version: prior.version,
+                identity,
+                selection: {
+                  baseline: previous.baseline,
+                  effectSets: previous.effectSets.slice(0, -1),
+                },
+              }))
       )
         parent = last.id;
     }
@@ -298,14 +311,25 @@ export async function appendWorkspaceMaterialization(
     parent === undefined
       ? { version, identity, selection: previous, sha256 }
       : { version, identity, parent, sha256 };
+  const descriptor = JSON.stringify(context);
   await tx.run(
-    sql`INSERT INTO action_workspace_run_context(effect_set_id,descriptor) VALUES(${effectSetId},${JSON.stringify(context)})`,
+    sql`INSERT INTO action_workspace_run_context(effect_set_id,descriptor) VALUES(${effectSetId},${descriptor})`,
   );
-  if (!enrolled) return;
+  if (!enrolled) return { version, sha256 };
   const rows = await tx.values(sql`SELECT count(*) FROM action_workspace_selection`);
+  const position = Number(rows[0][0]);
   await tx.run(
-    sql`INSERT INTO action_workspace_selection(position,root_id,effect_set_id) VALUES(${Number(rows[0][0])},${rootId},${effectSetId})`,
+    sql`INSERT INTO action_workspace_selection(position,root_id,effect_set_id) VALUES(${position},${rootId},${effectSetId})`,
   );
+  const stored = await tx.values(
+    sql`SELECT 1 FROM action_workspace_selection s JOIN action_workspace_run_context c ON c.effect_set_id=s.effect_set_id
+      WHERE s.effect_set_id=${effectSetId} AND s.root_id=${rootId} AND typeof(s.position)='integer' AND s.position=${position} AND c.descriptor=${descriptor}`,
+  );
+  if (stored.length !== 1)
+    throw new ActionWorkspaceEnrollmentError(
+      "Workspace publication changed its selected effect set",
+    );
+  return { version, sha256 };
 }
 
 /** Read and verify the enrolled baseline and all committed origin sets in one snapshot. */

@@ -11,7 +11,13 @@ import { sharedRecoveryPlan } from "./shared-recovery.js";
 import { populatedTables } from "./table-presence.js";
 import { requireRecoveryDestinationSchema } from "./recovery-destination.js";
 import { verifyActionConnection } from "./connection.js";
-import { createRowProjection, type ProjectionEffect, type ProjectionRow } from "./projection.js";
+import {
+  createRowProjection,
+  type ProjectionEffect,
+  type ProjectionRow,
+  type RowProjection,
+} from "./projection.js";
+import type { ProtectedAdditions } from "./verified-state.js";
 import { parseTaggedRow, taggedRowKey } from "./row-codec.js";
 import { captureRowSql, decodeCapturedRow } from "./sql-codec.js";
 import { actionHistoryTableNames } from "./history-tables.js";
@@ -91,6 +97,18 @@ function receiptObservations(tx: Tx | ReadTx) {
   );
 }
 
+/** State from an earlier write that replaces every read of retained history. */
+export interface RetainedVerification {
+  /** The shared rows before this action. */
+  readonly projection: RowProjection;
+  /** Refuse any change to protected state other than these additions. */
+  readonly verify: (tx: Tx, added?: ProtectedAdditions) => Promise<void>;
+}
+export interface PublishedHistory {
+  /** The shared rows after this action. */
+  readonly projection: RowProjection;
+  readonly added: ProtectedAdditions;
+}
 export type ActionHistoryReceiptObservation = Awaited<ReturnType<typeof observeReceipt>>;
 /** Compare exact freshly observed bytes. The snapshot belongs only to this verifier. */
 export async function observeActionHistoryReceipt(
@@ -159,7 +177,11 @@ export async function readActionHistoryReceipt(tx: Tx | ReadTx): Promise<Receipt
   for (const entries of Object.values(result)) entries.sort();
   return result;
 }
-function own(input: OriginHistoryPublication | LaterHistoryPublication, origin: boolean) {
+function own(
+  input: OriginHistoryPublication | LaterHistoryPublication,
+  origin: boolean,
+  prior?: RowProjection,
+) {
   const value = fields(input, [
     "id",
     "deviceId",
@@ -229,11 +251,15 @@ function own(input: OriginHistoryPublication | LaterHistoryPublication, origin: 
     { id: metadata.id, rootId: root.id, executionCount: executions.length },
     effects.length,
   );
-  const baseline = array(value.baseline).map((input) => {
-    const row = fields(input, ["table", "row"]);
-    return Object.freeze({ table: id(row.table), row: parseTaggedRow(row.row) });
-  });
-  const target = createRowProjection(sharedRecoveryPlan.loadOrder, baseline).apply(effects);
+  const baseline = () =>
+    createRowProjection(
+      sharedRecoveryPlan.loadOrder,
+      array(value.baseline).map((input) => {
+        const row = fields(input, ["table", "row"]);
+        return Object.freeze({ table: id(row.table), row: parseTaggedRow(row.row) });
+      }),
+    );
+  const target = (prior ?? baseline()).apply(effects);
   return { metadata, set, effects, target };
 }
 async function clear(tx: Tx) {
@@ -257,6 +283,83 @@ async function verifyRows(tx: Tx, target: ReturnType<typeof createRowProjection>
       table.name,
       rows.map((row) => decodeCapturedRow(String(row[0]))),
     );
+  }
+}
+/**
+ * Compare every row that an effect touched, and the size of every shared table. Each effect was
+ * already applied to the remembered rows with its exact before image. An effect whose write was
+ * ignored therefore differs here. Database triggers record every other change as an effect.
+ */
+async function verifyTouchedRows(
+  tx: Tx,
+  target: RowProjection,
+  effects: ReturnType<typeof own>["effects"],
+) {
+  const sizes = (
+    await tx.values(
+      sql`SELECT ${sql.join(
+        sharedRecoveryPlan.loadOrder.map(
+          ({ name }) => sql`(SELECT count(*) FROM main.${sql.identifier(name)})`,
+        ),
+        sql`,`,
+      )}`,
+    )
+  )[0];
+  for (const [n, { name }] of sharedRecoveryPlan.loadOrder.entries())
+    if (Number(sizes?.[n]) !== target.size(name))
+      throw new ActionHistoryError(`Captured rows differ from their effects: ${name}`);
+  const tables = new Map(sharedRecoveryPlan.loadOrder.map((table) => [table.name, table]));
+  const seen = new Set<string>();
+  for (const { table: name, key } of effects) {
+    const identity = JSON.stringify([name, taggedRowKey(key)]);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    const table = tables.get(name)!;
+    const rows = await tx.values(
+      sql`SELECT ${sql.raw(captureRowSql(table.columns))} FROM main.${sql.identifier(name)} WHERE ${sql.join(
+        table.primaryKey.map((column) => {
+          const value = key[column];
+          if (value?.[0] !== "text") throw new ActionHistoryError("Shared keys require text");
+          return sql`${sql.identifier(column)}=${value[1]}`;
+        }),
+        sql` AND `,
+      )}`,
+    );
+    const expected = target.find(name, key);
+    if (
+      rows.length !== (expected ? 1 : 0) ||
+      (expected && taggedRowKey(decodeCapturedRow(String(rows[0][0]))) !== taggedRowKey(expected))
+    )
+      throw new ActionHistoryError(`Captured rows differ from their effects: ${name}`);
+  }
+}
+/** Read back exactly the rows that this origin publication added. */
+async function verifyAddedRows(
+  tx: Tx,
+  rootId: string,
+  effectSetId: string,
+  additions: ReadonlyMap<string, ReadonlyMap<string, number>>,
+) {
+  for (const table of tables) {
+    const expected = additions.get(table.name);
+    if (!expected) continue;
+    const owner =
+      table.name === "action"
+        ? sql`root_id=${rootId}`
+        : table.name === "action_effect_set"
+          ? sql`id=${effectSetId}`
+          : sql`effect_set_id=${effectSetId}`;
+    const remaining = new Map(expected);
+    for (const row of await tx.values(
+      sql`SELECT ${sql.raw(captureRowSql(table.columns!.map((column) => String(column[1]))))} FROM main.${sql.identifier(table.name)} WHERE ${owner}`,
+    )) {
+      const key = receiptRow(tx, String(row[0]));
+      const left = remaining.get(key);
+      if (!left) throw new ActionHistoryError("History publication changed its receipt");
+      if (left === 1) remaining.delete(key);
+      else remaining.set(key, left - 1);
+    }
+    if (remaining.size) throw new ActionHistoryError("History publication changed its receipt");
   }
 }
 
@@ -306,8 +409,8 @@ export async function publishOriginActionHistory(
   tx: Tx,
   input: OriginHistoryPublication,
   publishLocal?: (tx: Tx) => Promise<void>,
-  retained?: ActionHistoryReceiptObservation,
-): Promise<void> {
+  retained?: ActionHistoryReceiptObservation | RetainedVerification,
+): Promise<PublishedHistory> {
   return publishActionHistory(tx, input, true, publishLocal, retained);
 }
 
@@ -317,7 +420,7 @@ export async function publishLaterActionHistory(
   input: LaterHistoryPublication,
   publishLocal?: (tx: Tx) => Promise<void>,
   retained?: ActionHistoryReceiptObservation,
-): Promise<void> {
+): Promise<PublishedHistory> {
   return publishActionHistory(tx, input, false, publishLocal, retained);
 }
 
@@ -327,24 +430,29 @@ async function publishActionHistory(
   origin: boolean,
   publishLocal?: (tx: Tx) => Promise<void>,
   // Capture supplies its own earlier observation of this transaction. Comparing against it
-  // also covers everything between that observation and publication.
-  retained?: ActionHistoryReceiptObservation,
-): Promise<void> {
+  // also covers everything between that observation and publication. A capture that reuses
+  // verified state supplies that state instead.
+  retained?: ActionHistoryReceiptObservation | RetainedVerification,
+): Promise<PublishedHistory> {
   if (isDatabaseHandle(tx))
     throw new ActionHistoryError("History publication requires an owning transaction");
   if (publishLocal !== undefined && typeof publishLocal !== "function")
     throw new ActionHistoryError("Local history publication requires a callback");
   // Own all data before SQL or a trusted publication callback can yield.
-  const publication = own(input, origin);
+  const prior = typeof retained === "object" ? retained : undefined;
+  const publication = own(input, origin, prior?.projection);
   const { metadata, set, effects, target } = publication;
   const connection = (query: string) => tx.values(sql.raw(query));
   await verifyActionConnection(connection);
-  await requireRecoveryDestinationSchema(tx);
+  if (prior) await prior.verify(tx);
+  else await requireRecoveryDestinationSchema(tx);
   await clear(tx);
   if (!origin) await retainedOrigin(tx, publication);
-  await verifyRows(tx, target);
+  if (prior) await verifyTouchedRows(tx, target, effects);
+  else await verifyRows(tx, target);
   const additions = new Map<string, Map<string, number>>();
-  const matchesReceipt = retained ?? (await observeReceipt(tx));
+  const matchesReceipt =
+    typeof retained === "function" ? retained : prior ? null : await observeReceipt(tx);
   const sequenceBefore = await tx.values(
     sql`SELECT CAST(seq AS TEXT),typeof(seq) FROM sqlite_sequence WHERE name='action'`,
   );
@@ -453,8 +561,23 @@ async function publishActionHistory(
     source: metadata.source,
     complete: 1,
   });
+  const added: ProtectedAdditions = Object.freeze({
+    rows: Object.freeze(
+      Object.fromEntries(
+        [...additions].map(([name, rows]) => [name, [...rows.values()].reduce((a, n) => a + n, 0)]),
+      ),
+    ),
+    sequence: lastSeq,
+  });
   const verify = async () => {
     await verifyActionConnection(connection);
+    if (!matchesReceipt) {
+      await prior!.verify(tx, added);
+      await clear(tx);
+      await verifyTouchedRows(tx, target, effects);
+      await verifyAddedRows(tx, set.invocation.id, metadata.id, additions);
+      return;
+    }
     await requireRecoveryDestinationSchema(tx);
     await clear(tx);
     await verifyRows(tx, target);
@@ -469,4 +592,5 @@ async function publishActionHistory(
   await verify();
   await publishLocal?.(tx);
   await verify();
+  return Object.freeze({ projection: target, added });
 }
