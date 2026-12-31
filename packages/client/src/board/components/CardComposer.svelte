@@ -22,7 +22,14 @@
     layers: Layer[];
     otherNamespaces: { id: string; name: string }[];
     onUploadImage?: KozaneClient["uploadImage"];
-    onSubmit: (id: string | null, content: string, partitionId: string) => void;
+    /** Resolves to false when the save failed, so the text can go back to the composer. */
+    onSubmit: (
+      id: string | null,
+      content: string,
+      partitionId: string,
+    ) => void | Promise<boolean>;
+    /** Opens a card for editing again after its save failed. */
+    onReopen?: (cardId: string) => void;
     onCancel: () => void;
     onPartitionChange?: (partitionId: string) => void;
     onSelectionPartitionChange?: (cardIds: string[], partitionId: string) => void;
@@ -62,6 +69,7 @@
     otherNamespaces,
     onUploadImage,
     onSubmit,
+    onReopen,
     onCancel,
     onPartitionChange,
     onSelectionPartitionChange,
@@ -150,6 +158,11 @@
   let textareaEl: HTMLTextAreaElement = $state()!;
   let suppressNextAutoFocus = false;
   let loadedComposerContext: string | null = null;
+  /**
+   * Text of new cards that could not be saved. It waits here until the composer writes new cards
+   * again. Typing replaces it with another draft.
+   */
+  let returnedDraft = "";
 
   export function focusInput() {
     textareaEl?.focus();
@@ -173,7 +186,7 @@
     // Do not focus on initial page load, when the board should receive single-key shortcuts.
     const opening = loadedComposerContext === null;
     loadedComposerContext = context;
-    content = editingCard?.content ?? "";
+    content = editingCard?.content ?? (context === "create" ? returnedDraft : "");
     cardType = content.startsWith("kozane-image:") ? "image" : "text";
     partitionId = context === "create" ? createPartitionId : composerPartitionId();
     const shouldFocus = !opening && !suppressNextAutoFocus;
@@ -249,14 +262,49 @@
     if (handled) e.preventDefault();
   }
 
-  function handleSubmit() {
-    if (!content.trim()) return;
-    onSubmit(editingCard?.id ?? null, content.trim(), partitionId);
+  async function handleSubmit() {
+    const draft = content.trim();
+    if (!draft) return;
+    const cardId = editingCard?.id ?? null;
+    const draftPartitionId = partitionId;
     content = "";
+    if (cardId === null) returnedDraft = "";
     if (textareaEl) {
       textareaEl.style.height = "auto";
       textareaEl.focus();
     }
+    const saved = await onSubmit(cardId, draft, draftPartitionId);
+    if (saved !== false) return;
+    if (cardId === null) returnNewCard(draft);
+    else await returnEdit(cardId, draft, draftPartitionId);
+  }
+
+  /** Give the text of a failed new card back, after any other failed text, unless a draft is open. */
+  function returnNewCard(draft: string) {
+    const writing = mode === "create" && cardType === "text";
+    if (writing && content !== "" && content !== returnedDraft) return;
+    returnedDraft = returnedDraft ? `${returnedDraft}\n${draft}` : draft;
+    if (!writing) return;
+    content = returnedDraft;
+    void resizeInput();
+  }
+
+  /** Open a card whose edit failed again, unless the user has moved on to something else. */
+  async function returnEdit(cardId: string, draft: string, draftPartitionId: string) {
+    const stillThere =
+      mode === "selection" ? selectedCards.length === 1 && selectedCards[0].id === cardId : content === "";
+    if (mode === "edit" || !stillThere) return;
+    onReopen?.(cardId);
+    await tick();
+    if (editingCard?.id !== cardId) return;
+    content = draft;
+    partitionId = draftPartitionId;
+    await resizeInput();
+  }
+
+  async function resizeInput() {
+    await tick();
+    if (textareaEl) autoResize(textareaEl);
   }
 
   // Pick the mode. Editing takes priority, then a selection of one or more cards, then create.
@@ -370,7 +418,10 @@
         class={css({ flex: "1", resize: "none", border: "none", background: "transparent", padding: "2px 0", fontSize: "12.5px", lineHeight: "1.65", fontFamily: "mono", color: "ink.black", minHeight: "24px" })}
         bind:this={textareaEl}
         bind:value={content}
-        oninput={(e) => autoResize(e.currentTarget)}
+        oninput={(e) => {
+          if (mode === "create") returnedDraft = "";
+          autoResize(e.currentTarget);
+        }}
         onkeydown={handleKeyDown}
         aria-label={mode === "edit" ? "Edit card" : "Write a card"}
         placeholder={mode !== "edit" && newCardTarget ? `Add to ${newCardTarget}` : undefined}

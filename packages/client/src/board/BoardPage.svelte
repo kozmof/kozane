@@ -122,6 +122,8 @@
       bind:this={canvasComponent}
       bind:cards={s.cards}
       visibleCards={view.visibleCards}
+      pendingCardIds={view.pendingCardIds}
+      drawKey={s.drawKey}
       glueRels={s.glueRels}
       layers={s.layers}
       activeLayerId={s.activeLayerId}

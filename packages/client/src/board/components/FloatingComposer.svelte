@@ -15,7 +15,14 @@
     layers: Layer[];
     otherNamespaces: { id: string; name: string }[];
     onUploadImage?: KozaneClient["uploadImage"];
-    onSubmit: (id: string | null, content: string, partitionId: string) => void;
+    /** Resolves to false when the save failed, so the text can go back to the composer. */
+    onSubmit: (
+      id: string | null,
+      content: string,
+      partitionId: string,
+    ) => void | Promise<boolean>;
+    /** Opens a card for editing again after its save failed. */
+    onReopen?: (cardId: string) => void;
     onCancel: () => void;
     onPartitionChange?: (partitionId: string) => void;
     onSelectionPartitionChange?: (cardIds: string[], partitionId: string) => void;
@@ -46,6 +53,7 @@
     otherNamespaces,
     onUploadImage,
     onSubmit,
+    onReopen,
     onCancel,
     onPartitionChange,
     onSelectionPartitionChange,
@@ -96,6 +104,7 @@
     {otherNamespaces}
     {onUploadImage}
     {onSubmit}
+    {onReopen}
     {onCancel}
     {onPartitionChange}
     {onSelectionPartitionChange}

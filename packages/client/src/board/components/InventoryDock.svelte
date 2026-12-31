@@ -48,7 +48,7 @@
 
   const cardsByInventory = $derived.by(() => {
     const grouped = new Map<string, typeof s.cards>();
-    for (const card of s.cards) {
+    for (const card of [...s.cards, ...s.pendingCards.map((pending) => pending.card)]) {
       const id = card.inventory?.id;
       if (!id || !s.openInventoryIds.has(id)) continue;
       const group = grouped.get(id);
@@ -57,6 +57,8 @@
     }
     return grouped;
   });
+
+  const pendingCardIds = $derived(new Set(s.pendingCards.map(({ card }) => card.id)));
 
   /** The open inventories, in creation order, each with the cards it holds. */
   let openInventories = $derived(
@@ -101,6 +103,8 @@
         {inventory}
         label={inventoryLabel(inventory)}
         {cards}
+        {pendingCardIds}
+        drawKey={s.drawKey}
         selectedCards={s.selection.selectedCards}
         draggingCardId={inventoryDrag.pointer ? inventoryDrag.cardId : null}
         dropTarget={inventoryDrag.target}

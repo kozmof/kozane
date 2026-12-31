@@ -6,18 +6,14 @@ import { readPlacements } from "../../client/decoders/placements.js";
 import type { BoardRect } from "../../constants/index.js";
 import type { BoardPoint } from "./canvas-viewport.js";
 import type { CardPositionPatch } from "./namespace-page.js";
-import type { CardWithGlue } from "@kozane/core";
+import { cardSpan, inventoryFootprints, planStow, type CardWithGlue } from "@kozane/core";
+import { nextZIndex } from "./card-rules.js";
 
 /** Optimistic UI persistence through transport-free resource methods. */
 export function createClientBoardPersistence(
   s: NamespaceState,
   client: Pick<KozaneClient, "cards" | "warps" | "scopes">,
 ) {
-  const captureSession = () => {
-    const namespaceId = s.namespaceId,
-      version = s.sessionVersion;
-    return () => s.namespaceId === namespaceId && s.sessionVersion === version;
-  };
   const placements = (cards: CardWithGlue[], value: unknown) => {
     const changes = new Map((readPlacements(value) ?? []).map((row) => [row.cardId, row]));
     return cards.map((card) => {
@@ -46,7 +42,7 @@ export function createClientBoardPersistence(
     }
   }
   async function persistWarpPosition(id: string, position: BoardPoint): Promise<boolean> {
-    const current = captureSession();
+    const current = s.captureSession();
     try {
       return await s.mutations.track(async () => {
         const stored = readWarp(await client.warps.update(s.namespaceId, id, position));
@@ -62,7 +58,7 @@ export function createClientBoardPersistence(
     areaId: string,
     rect: BoardRect,
   ): Promise<boolean> {
-    const current = captureSession();
+    const current = s.captureSession();
     try {
       return await s.mutations.track(async () => {
         const stored = readScopeArea(
@@ -76,59 +72,129 @@ export function createClientBoardPersistence(
       return false;
     }
   }
-  async function submitComposer(
+  const failureMessage = (error: unknown, fallback: string) =>
+    error instanceof ClientError ? error.message : fallback;
+
+  /** Show the edit and close the composer, then save. */
+  async function saveCard(id: string, content: string, partitionId: string): Promise<boolean> {
+    const current = s.captureSession();
+    const text = s.edits.begin("content", new Map([[id, content.trim()]]));
+    const partition = s.edits.begin("partitionId", new Map([[id, partitionId]]));
+    if (s.selection.composerCard?.id === id) s.selection.composerCard = null;
+    try {
+      const body = await client.cards.update(s.namespaceId, id, { content, partitionId });
+      if (!current()) return true;
+      s.cards = placements(s.cards, body);
+      text.confirm(typeof body.content === "string" ? new Map([[id, body.content]]) : undefined);
+      partition.confirm();
+      return true;
+    } catch (error) {
+      if (!current()) return true;
+      text.undo();
+      partition.undo();
+      s.setError(failureMessage(error, "Failed to save card"));
+      return false;
+    }
+  }
+
+  /**
+   * Draw a new card where the server is expected to put it. Returns null when its inventory has
+   * no room, which the server then reports.
+   */
+  function drawPending(
+    content: string,
+    partitionId: string,
+    position: BoardPoint,
+    target: { scopeId: string | null; layerId: string | null; inventoryId: string | null },
+  ): string | null {
+    const drawn = [...s.cards, ...s.pendingCards.map(({ card }) => card)];
+    let inventory: CardWithGlue["inventory"] = null;
+    if (target.inventoryId) {
+      const [place] = planStow(
+        inventoryFootprints(drawn, target.inventoryId),
+        [{ cardId: "new", span: cardSpan(content) }],
+        null,
+      );
+      if (!place) return null;
+      inventory = { id: target.inventoryId, slot: place.slot };
+    }
+    const layerId = target.layerId ?? "";
+    return s.addPendingCard(
+      {
+        content,
+        partitionId,
+        layerId,
+        ...position,
+        zIndex: nextZIndex(drawn, layerId),
+        width: null,
+        glueId: null,
+        taskspaceId: null,
+        inventory,
+      },
+      target.scopeId,
+    );
+  }
+
+  /** Show the new card, then create it. The stored card replaces the shown one in one update. */
+  async function createCard(
+    content: string,
+    partitionId: string,
+    position: BoardPoint,
+  ): Promise<boolean> {
+    const current = s.captureSession();
+    const scopeId = s.sidebar.activeScope,
+      layerId = s.activeLayerId,
+      inventoryId = s.receivingInventoryId;
+    const pending = drawPending(content.trim(), partitionId, position, {
+      scopeId,
+      layerId,
+      inventoryId,
+    });
+    try {
+      const body = await client.cards.create(s.namespaceId, {
+        partitionId,
+        content,
+        ...position,
+        ...(scopeId ? { scopeId } : {}),
+        ...(layerId ? { layerId } : {}),
+        ...(inventoryId ? { inventoryId } : {}),
+      });
+      if (!current()) return true;
+      const created = readCard(body);
+      if (pending) s.removePendingCard(pending, created?.id);
+      if (!created) {
+        // The server accepted the card, so its text must not be offered for another try.
+        s.setError("Failed to create card");
+        return true;
+      }
+      s.cards = [...placements(s.cards, body).filter((card) => card.id !== created.id), created];
+      if (
+        scopeId &&
+        !s.scopeRels.some((rel) => rel.scopeId === scopeId && rel.cardId === created.id)
+      )
+        s.scopeRels = [...s.scopeRels, { scopeId, cardId: created.id }];
+      return true;
+    } catch (error) {
+      if (!current()) return true;
+      if (pending) s.removePendingCard(pending);
+      s.setError(failureMessage(error, "Failed to create card"));
+      return false;
+    }
+  }
+
+  /**
+   * Show the composer's card at once and save it. Returns false when the save failed and the text
+   * should go back to the composer.
+   */
+  function submitComposer(
     id: string | null,
     content: string,
     partitionId: string,
     placeNew: () => BoardPoint,
-  ): Promise<void> {
-    const current = captureSession();
-    await s.mutations.track(async () => {
-      try {
-        if (id) {
-          const body = await client.cards.update(s.namespaceId, id, { content, partitionId });
-          if (!current()) return;
-          const stored = typeof body.content === "string" ? body.content : content.trim();
-          s.cards = placements(s.cards, body).map((card) =>
-            card.id === id ? { ...card, content: stored, partitionId } : card,
-          );
-          s.selection.composerCard = null;
-          return;
-        }
-        const scopeId = s.sidebar.activeScope,
-          layerId = s.activeLayerId,
-          inventoryId = s.receivingInventoryId;
-        const body = await client.cards.create(s.namespaceId, {
-          partitionId,
-          content,
-          ...placeNew(),
-          ...(scopeId ? { scopeId } : {}),
-          ...(layerId ? { layerId } : {}),
-          ...(inventoryId ? { inventoryId } : {}),
-        });
-        if (!current()) return;
-        const created = readCard(body);
-        if (!created) {
-          s.setError("Failed to create card");
-          return;
-        }
-        s.cards = [...placements(s.cards, body).filter((card) => card.id !== created.id), created];
-        if (
-          scopeId &&
-          !s.scopeRels.some((rel) => rel.scopeId === scopeId && rel.cardId === created.id)
-        )
-          s.scopeRels = [...s.scopeRels, { scopeId, cardId: created.id }];
-      } catch (error) {
-        if (!current()) return;
-        s.setError(
-          error instanceof ClientError
-            ? error.message
-            : id
-              ? "Failed to save card"
-              : "Failed to create card",
-        );
-      }
-    });
+  ): Promise<boolean> {
+    return s.mutations.track(() =>
+      id ? saveCard(id, content, partitionId) : createCard(content, partitionId, placeNew()),
+    );
   }
   return { persistPositions, persistWidth, persistWarpPosition, persistScopeArea, submitComposer };
 }

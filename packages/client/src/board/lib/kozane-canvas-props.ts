@@ -19,6 +19,10 @@ import type { CardPositionPatch } from "./namespace-page.js";
 export type KozaneCanvasProps = {
   cards: CardWithGlue[];
   visibleCards: CardWithGlue[];
+  /** Members of `visibleCards` the server has not created yet. Gestures leave them alone. */
+  pendingCardIds?: ReadonlySet<string>;
+  /** The key to draw a card under. Defaults to its ID. */
+  drawKey?: (cardId: string) => string;
   glueRels: GlueRel[];
   layers: Layer[];
   activeLayerId: string | null;

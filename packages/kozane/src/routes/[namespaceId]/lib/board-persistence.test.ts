@@ -255,15 +255,47 @@ describe("createClientBoardPersistence", () => {
       expect(s.cards[0].content).toBe("longer text");
       expect(s.cards[2]).toBe(untouched);
     });
-    it("reports the client reason and retains the composer when an edit is refused", async () => {
+    it("shows an edit and closes the composer before the answer arrives", async () => {
+      const s = state();
+      s.cards = [card("c1"), card("c2")];
+      s.selection.composerCard = s.cards[0];
+      const answer = Promise.withResolvers<Awaited<ReturnType<KozaneClient["cards"]["update"]>>>();
+      client.cards.update.mockReturnValueOnce(answer.promise);
+      const pending = persistence(s).submitComposer("c1", " new text ", "p2", vi.fn());
+      expect(s.cards[0]).toMatchObject({ content: "new text", partitionId: "p2" });
+      expect(s.selection.composerCard).toBeNull();
+      // The user opens another card while the request is out.
+      s.selection.composerCard = s.cards[1];
+      answer.resolve({ ...succeeded, content: "new text" });
+      await expect(pending).resolves.toBe(true);
+      expect(s.selection.composerCard).toEqual(s.cards[1]);
+    });
+    it("keeps a later edit when the earlier one is refused, and undoes both when both are", async () => {
+      for (const both of [false, true]) {
+        const s = state();
+        s.cards = [card("c1")];
+        const persist = persistence(s);
+        client.cards.update.mockRejectedValueOnce(refused);
+        if (both) client.cards.update.mockRejectedValueOnce(refused);
+        else client.cards.update.mockResolvedValueOnce({ ...succeeded, content: "two" });
+        const first = persist.submitComposer("c1", "one", "p2", vi.fn());
+        const second = persist.submitComposer("c1", "two", "p1", vi.fn());
+        expect(s.cards[0].content).toBe("two");
+        await expect(first).resolves.toBe(false);
+        await second;
+        expect(s.cards[0]).toMatchObject({ content: both ? "c1" : "two", partitionId: "p1" });
+      }
+    });
+    it("reports the client reason and undoes the edit when it is refused", async () => {
       const s = state();
       s.cards = [card("c1")];
       s.selection.composerCard = s.cards[0];
       client.cards.update.mockRejectedValueOnce(new ClientError("validation", "Too long"));
-      await persistence(s).submitComposer("c1", "x", "p1", () => ({ posX: 0, posY: 0 }));
+      await expect(
+        persistence(s).submitComposer("c1", "x", "p2", () => ({ posX: 0, posY: 0 })),
+      ).resolves.toBe(false);
       expect(s.lastError).toBe("Too long");
-      expect(s.cards[0].content).toBe("c1");
-      expect(s.selection.composerCard).toEqual(s.cards[0]);
+      expect(s.cards[0]).toMatchObject({ content: "c1", partitionId: "p1" });
       expect(s.mutations.idle).toBe(true);
     });
     it("creates a card in the active scope from the stored row, leaving stacking to the client", async () => {
@@ -285,6 +317,72 @@ describe("createClientBoardPersistence", () => {
       expect(s.cards.at(-1)).toEqual(created);
       expect(s.scopeRels).toContainEqual({ scopeId: "s1", cardId: "c3" });
     });
+    it("shows new cards at once, in order, and replaces each with its stored card", async () => {
+      const s = state();
+      s.cards = [card("c1", { zIndex: 4 })];
+      s.activeLayerId = "l1";
+      s.sidebar.activeScope = "s1";
+      const answers = [
+        Promise.withResolvers<CardCreateResult>(),
+        Promise.withResolvers<CardCreateResult>(),
+      ];
+      for (const { promise } of answers) client.cards.create.mockReturnValueOnce(promise);
+      const persist = persistence(s);
+      const at = (posX: number) => () => ({ posX, posY: 0 });
+      const pending = [
+        persist.submitComposer(null, " one ", "p1", at(10)),
+        persist.submitComposer(null, "two", "p1", at(20)),
+      ];
+      expect(s.pendingCards).toMatchObject([
+        { scopeId: "s1", card: { content: "one", posX: 10, zIndex: 5, layerId: "l1" } },
+        { scopeId: "s1", card: { content: "two", posX: 20, zIndex: 6, layerId: "l1" } },
+      ]);
+      // No action can name a pending card, because it is not on the board's list.
+      expect(s.cards.map(({ id }) => id)).toEqual(["c1"]);
+      const drawnAs = s.pendingCards[0].card.id;
+      answers[0].resolve(creationResult(card("c2", { content: "one", posX: 10, zIndex: 5 })));
+      await pending[0];
+      expect(s.cards.map(({ id }) => id)).toEqual(["c1", "c2"]);
+      expect(s.drawKey("c2")).toBe(drawnAs);
+      expect(s.pendingCards.map((p) => p.card.content)).toEqual(["two"]);
+      expect(s.mutations.idle).toBe(false);
+      answers[1].reject(refused);
+      await expect(pending[1]).resolves.toBe(false);
+      expect(s.pendingCards).toEqual([]);
+      expect(s.cards.map(({ id }) => id)).toEqual(["c1", "c2"]);
+      expect(s.lastError).toBe("Refused");
+      expect(s.mutations.idle).toBe(true);
+    });
+    it("drops a pending card when the board shows another namespace", async () => {
+      const s = state();
+      const answer = Promise.withResolvers<CardCreateResult>();
+      client.cards.create.mockReturnValueOnce(answer.promise);
+      const pending = persistence(s).submitComposer(null, "one", "p1", () => ({
+        posX: 0,
+        posY: 0,
+      }));
+      expect(s.pendingCards).toHaveLength(1);
+      navigate(s, "ns-2");
+      expect(s.pendingCards).toEqual([]);
+      answer.reject(refused);
+      // The text belongs to the earlier board, so it is not offered here.
+      await expect(pending).resolves.toBe(true);
+      expect(s.lastError).toBeNull();
+    });
+    it("shows a new card in the first free slots of the open inventory", async () => {
+      const s = state();
+      s.inventories = [{ id: "i1", namespaceId: "ns-1", name: "", posX: 0, posY: 0 }];
+      s.openInventoryIds = new Set(["i1"]);
+      s.cards = [card("c1", { inventory: { id: "i1", slot: 0 } })];
+      client.cards.create.mockReturnValue(new Promise(() => {}));
+      const persist = persistence(s);
+      void persist.submitComposer(null, "one", "p1", () => ({ posX: 0, posY: 0 }));
+      void persist.submitComposer(null, "two", "p1", () => ({ posX: 0, posY: 0 }));
+      expect(s.pendingCards.map((p) => p.card.inventory)).toEqual([
+        { id: "i1", slot: 1 },
+        { id: "i1", slot: 2 },
+      ]);
+    });
     it("lists a created card once when a snapshot poll already brought it in", async () => {
       const s = state();
       s.sidebar.activeScope = "s1";
@@ -304,9 +402,13 @@ describe("createClientBoardPersistence", () => {
       const s = state();
       // @ts-expect-error Exercise a noncompliant custom client's malformed result.
       client.cards.create.mockResolvedValueOnce({});
-      await persistence(s).submitComposer(null, "x", "p1", () => ({ posX: 0, posY: 0 }));
+      // The server did create it, so the text is not offered for another try.
+      await expect(
+        persistence(s).submitComposer(null, "x", "p1", () => ({ posX: 0, posY: 0 })),
+      ).resolves.toBe(true);
       expect(s.lastError).toBe("Failed to create card");
       expect(s.cards).toEqual([]);
+      expect(s.pendingCards).toEqual([]);
     });
     it("holds mutation activity until the save and local reconciliation finish", async () => {
       const s = state();

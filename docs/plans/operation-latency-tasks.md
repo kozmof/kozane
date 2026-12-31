@@ -65,13 +65,17 @@ misses its 25 ms limit.
 
 ## Board updates
 
-- [ ] OL-15 Show a new card immediately with a pending state. Cover success, failure, draft recovery,
+- [x] OL-15 Show a new card immediately with a pending state. Cover success, failure, draft recovery,
       namespace changes and several quick additions.
-- [ ] OL-16 Show edited text and partition changes immediately. Preserve later edits when an earlier
+- [x] OL-16 Show edited text and partition changes immediately. Preserve later edits when an earlier
       request fails.
-- [ ] OL-17 Show gluing, ungluing and restacking immediately. Match server rules for stored cards,
+- [x] OL-17 Show gluing, ungluing and restacking immediately. Match server rules for stored cards,
       leftover group members and stacking order.
-- [ ] OL-18 Send requests for the same card in order, and keep polling paused until they finish.
+- [x] OL-18 Send requests for the same card in order, and keep polling paused until they finish.
+
+Tests for this section are in `pending-edits.test.ts`, `write-order.test.ts`,
+`board-card-rules.test.ts`, `board-persistence.test.ts`, `client-card-actions.test.ts`,
+`CardComposer.test.ts` and `page.test.ts`. They run without a real browser. OL-21 covers that check.
 
 ## Verification and release
 

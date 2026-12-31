@@ -31,6 +31,22 @@ function makeProps(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function makeCard(id: string, content: string) {
+  return {
+    id,
+    content,
+    partitionId: "b1",
+    layerId: "l1",
+    posX: 0,
+    posY: 0,
+    zIndex: 0,
+    glueId: null,
+    taskspaceId: null,
+    inventory: null,
+    width: null,
+  };
+}
+
 describe("CardComposer — create mode", () => {
   it("shows create-mode label", () => {
     render(CardComposer, { props: makeProps() });
@@ -155,6 +171,78 @@ describe("CardComposer — create mode", () => {
     await rerender(makeProps());
 
     expect(screen.getByText("Research")).toBeInTheDocument();
+  });
+});
+
+describe("CardComposer — failed saves", () => {
+  const input = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+  /** Submissions that wait until the test settles them, oldest first. */
+  function heldSubmit() {
+    const answers: ((saved: boolean) => void)[] = [];
+    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => void answers.push(resolve)));
+    const answer = async (saved: boolean) => {
+      answers.shift()!(saved);
+      await tick();
+      await tick();
+    };
+    return { onSubmit, answer };
+  }
+
+  it("returns the text of failed new cards in the order they were written", async () => {
+    const { onSubmit, answer } = heldSubmit();
+    render(CardComposer, { props: makeProps({ onSubmit }) });
+    await userEvent.type(input(), "one{Enter}two{Enter}three{Enter}");
+    expect(input().value).toBe("");
+    await answer(false);
+    expect(input().value).toBe("one");
+    await answer(true);
+    await answer(false);
+    expect(input().value).toBe("one\nthree");
+  });
+
+  it("leaves another draft alone", async () => {
+    const { onSubmit, answer } = heldSubmit();
+    render(CardComposer, { props: makeProps({ onSubmit }) });
+    await userEvent.type(input(), "one{Enter}next");
+    await answer(false);
+    expect(input().value).toBe("next");
+  });
+
+  it("holds the text while cards are selected and gives it back afterwards", async () => {
+    const { onSubmit, answer } = heldSubmit();
+    const view = render(CardComposer, { props: makeProps({ onSubmit }) });
+    await userEvent.type(input(), "one{Enter}");
+    await view.rerender({ selectedCards: [makeCard("c1", "Alpha")] });
+    await answer(false);
+    await view.rerender({ selectedCards: [] });
+    expect(input().value).toBe("one");
+    await userEvent.type(input(), "{Enter}");
+    expect(onSubmit).toHaveBeenLastCalledWith(null, "one", "b1");
+  });
+
+  it("opens a card again with the text its save lost", async () => {
+    const { onSubmit, answer } = heldSubmit();
+    const editingCard = makeCard("c1", "Alpha");
+    const onReopen = vi.fn(() => void view.rerender({ editingCard }));
+    const view = render(CardComposer, { props: makeProps({ onSubmit, onReopen, editingCard }) });
+    await userEvent.type(input(), " and more{Enter}");
+    await view.rerender({ editingCard: null });
+    await answer(false);
+    expect(onReopen).toHaveBeenCalledWith("c1");
+    await vi.waitFor(() => expect(input().value).toBe("Alpha and more"));
+  });
+
+  it("does not open the card again over another draft", async () => {
+    const { onSubmit, answer } = heldSubmit();
+    const onReopen = vi.fn();
+    const editingCard = makeCard("c1", "Alpha");
+    const view = render(CardComposer, { props: makeProps({ onSubmit, onReopen, editingCard }) });
+    await userEvent.type(input(), "!{Enter}");
+    await view.rerender({ editingCard: null });
+    await userEvent.type(input(), "next");
+    await answer(false);
+    expect(onReopen).not.toHaveBeenCalled();
+    expect(input().value).toBe("next");
   });
 });
 

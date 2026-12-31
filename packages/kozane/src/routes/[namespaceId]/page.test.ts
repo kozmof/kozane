@@ -455,6 +455,52 @@ describe("Composer failures", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Create card" }));
   }
 
+  it("draws a new card at once and keeps its element when the server answers", async () => {
+    const answer = Promise.withResolvers<Response>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_input: unknown, init?: RequestInit) =>
+        init?.method === "POST" ? answer.promise : new Promise(() => {}),
+      ),
+    );
+    render(NamespacePage, { props: { data, params: { namespaceId: "namespace-1" }, form: null } });
+
+    await compose("a new card");
+    const drawn = screen.getByRole("button", { name: "Card: a new card" });
+    expect(drawn).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByLabelText("Write a card")).toHaveValue("");
+
+    // It cannot be selected or edited before the server knows it.
+    await fireEvent.mouseDown(drawn);
+    await fireEvent.click(drawn);
+    await fireEvent.dblClick(drawn);
+    expect(drawn).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByLabelText("Edit card")).toBeNull();
+
+    answer.resolve(
+      Response.json({ ...data.cards[0], id: "card-3", content: "a new card", placements: [] }),
+    );
+    await vi.waitFor(() => expect(drawn).toHaveAttribute("data-card-id", "card-3"));
+    expect(drawn).toBeInTheDocument();
+    expect(drawn).not.toHaveAttribute("aria-busy");
+    await fireEvent.click(drawn);
+    expect(drawn).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("removes a refused card and returns its text", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(Response.json({ message: "No room" }, { status: 400 })),
+    );
+    render(NamespacePage, { props: { data, params: { namespaceId: "namespace-1" }, form: null } });
+
+    await compose("a new card");
+
+    expect(await screen.findByText("No room")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Card: a new card" })).toBeNull();
+    await vi.waitFor(() => expect(screen.getByLabelText("Write a card")).toHaveValue("a new card"));
+  });
+
   // The limit the browser cannot foresee. Refusing with a fixed "Failed to create card"
   // left the writer retyping the same card to find out what was wrong with it, while the
   // CLI printed the reason for the same refusal.

@@ -34,17 +34,32 @@ export class BoardView {
   /** A stored card lives in its inventory's grid and is not drawn on the canvas. */
   readonly canvasCards = $derived.by(() => this.#s.cards.filter((c) => c.inventory === null));
 
-  /** Canvas cards in the partition the sidebar filters by, or all of them. */
+  /** New cards the server has not created yet. */
+  readonly pendingCardIds = $derived.by(
+    () => new Set(this.#s.pendingCards.map(({ card }) => card.id)),
+  );
+
+  /**
+   * Canvas cards in the partition the sidebar filters by, or all of them. Pending cards are
+   * drawn after the others, where the server's card will take their place.
+   */
   readonly visibleCards = $derived.by(() => {
     const active = this.#s.sidebar.activePartition;
-    return active ? this.canvasCards.filter((c) => c.partitionId === active) : this.canvasCards;
+    const pending = this.#s.pendingCards.flatMap(({ card }) =>
+      card.inventory === null ? [card] : [],
+    );
+    const drawn = pending.length > 0 ? [...this.canvasCards, ...pending] : this.canvasCards;
+    return active ? drawn.filter((c) => c.partitionId === active) : drawn;
   });
 
   /** Members of the scope the sidebar filters by, or null when none is chosen. */
   readonly scopeCardIds = $derived.by(() => {
     const active = this.#s.sidebar.activeScope;
     if (!active) return null;
-    return new Set(this.#s.scopeRels.filter((r) => r.scopeId === active).map((r) => r.cardId));
+    return new Set([
+      ...this.#s.scopeRels.filter((r) => r.scopeId === active).map((r) => r.cardId),
+      ...this.#s.pendingCards.filter((p) => p.scopeId === active).map(({ card }) => card.id),
+    ]);
   });
 
   /** What each frame writes on its tab. Built from the scopes this board draws. */

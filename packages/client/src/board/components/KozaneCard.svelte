@@ -22,6 +22,8 @@
     fontFamily: string;
     /** Show the right-edge resize handle when the resize shortcut is active. */
     isResizing?: boolean;
+    /** The server has not created this card yet, so it cannot be used. */
+    pending?: boolean;
     /**
      * Optional tag-link builder supplied by the caller that knows the current namespace.
      * Without it, mark tags without making them links.
@@ -47,6 +49,7 @@
     fontSize,
     fontFamily,
     isResizing = false,
+    pending = false,
     tagHref,
     onCardMouseDown,
     onCardClick,
@@ -83,13 +86,20 @@
   role="button"
   aria-label={card.content ? `Card: ${card.content}` : "Empty card"}
   aria-pressed={isSelected}
+  aria-busy={pending || undefined}
+  aria-disabled={pending || undefined}
   tabindex="0"
-  data-card-id={card.id}
-  onmousedown={onCardMouseDown}
-  onclick={(event) => { if (!isLinkEvent(event)) onCardClick(event); }}
-  ondblclick={(event) => { if (!isLinkEvent(event)) onCardDblClick(); }}
+  data-card-id={pending ? undefined : card.id}
+  data-pending-card-id={pending ? card.id : undefined}
+  onmousedown={(event) => {
+    // A press on a pending card must not start a gesture on the canvas behind it either.
+    if (pending) event.stopPropagation();
+    else onCardMouseDown(event);
+  }}
+  onclick={(event) => { if (!pending && !isLinkEvent(event)) onCardClick(event); }}
+  ondblclick={(event) => { if (!pending && !isLinkEvent(event)) onCardDblClick(); }}
   onkeydown={(e) => {
-    if (isLinkEvent(e)) return;
+    if (pending || isLinkEvent(e)) return;
     if (e.key !== "Enter" && e.key !== " ") return;
     e.preventDefault();
     onCardDblClick();
@@ -104,7 +114,7 @@
   style:box-shadow={isDragging
     ? "0 1px 2px rgba(0,0,0,0.07)"
     : "none"}
-  style:cursor={isDragging ? "grabbing" : "grab"}
+  style:cursor={pending ? "progress" : isDragging ? "grabbing" : "grab"}
   style:user-select="none"
   style:pointer-events="auto"
   style:opacity={dimmed ? 0.3 : 1}

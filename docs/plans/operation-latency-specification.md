@@ -7,8 +7,8 @@ re-reads and verifies the whole action history. The server will remember the sta
 it last verified and check only the new action. The board will also show more edits
 before the server replies.
 
-Production code contains the connection contract and reuses verified state. The board does not
-show every edit early yet. Track the work in the [operation latency tasks](operation-latency-tasks.md).
+Production code contains the connection contract, reuses verified state and shows card changes on
+the board early. The final measurements and browser checks are still open. Track the work in the [operation latency tasks](operation-latency-tasks.md).
 
 ### Goals
 
@@ -16,7 +16,7 @@ show every edit early yet. Track the work in the [operation latency tasks](opera
 2. The time stays nearly flat as history grows to 1,000 actions and beyond.
 3. A failed history check still cancels the operation before commit.
 4. Added, edited, glued and stacked cards change on the board immediately.
-5. Database files, migrations, public package exports and HTTP contracts stay unchanged.
+5. Database files, migrations and HTTP contracts stay unchanged. The only new public export is the optional `PersistentWriter` adapter capability.
 
 ### Non-goals
 
@@ -212,7 +212,7 @@ because the server chooses its new cards and inventory.
 - Show the change before sending the request.
 - Replace the local value with the server response when it arrives.
 - On failure, undo only this change and show the existing error message. Keep later edits to the same card.
-- Send requests for the same card in the order they were made.
+- Send requests for the same card in the order they were made. New cards, stacking changes and glue changes each keep their order too, because they can affect cards the request does not name.
 - Ignore results that belong to an earlier board session.
 - Keep polling paused while requests are pending, as it is today.
 
@@ -221,7 +221,13 @@ and mark it as pending. Do not allow selection, dragging, editing or gluing whil
 Replace the temporary identity in one update so the card does not flicker. On failure, remove
 the pending card and return its text to the composer unless the user has started another draft.
 
+When several new cards fail, return their texts in the order they were written. Hold the text while
+cards are selected. When an edit fails, open the card again with the lost text unless the user has
+moved on to something else.
+
 Restacking computes a local order that matches the server rule. Use the returned order as final.
+Gluing shows a temporary group until the server names it. A test compares the local stacking and
+glue rules with the server's results.
 
 ## Acceptance criteria
 

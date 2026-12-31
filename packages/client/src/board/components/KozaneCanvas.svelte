@@ -31,6 +31,8 @@
   let {
     cards = $bindable(),
     visibleCards,
+    pendingCardIds = new Set(),
+    drawKey = (cardId) => cardId,
     glueRels,
     layers,
     activeLayerId,
@@ -96,7 +98,7 @@
   /** Where new cards go, and the run of them the last one belongs to. */
   const placement = new CardPlacement();
 
-  /** All rendered card elements used to test rectangle coverage. */
+  /** Rendered card elements used to test rectangle coverage. Pending cards are not among them. */
   function cardElements(): HTMLElement[] {
     return [...canvasEl.querySelectorAll<HTMLElement>("[data-card-id]")];
   }
@@ -220,9 +222,12 @@
    * fall back to configured width before layout is available.
    */
   function measureCardsAt(at: { x: number; y: number }): PositionedCardSize[] {
-    return cardElements().flatMap((el) => {
-      const cardId = el.dataset.cardId;
-      const card = cardId ? cardById.get(cardId) : undefined;
+    // Include pending cards, so cards added in quick succession do not cover each other.
+    const drawnById = new Map(visibleCards.map((card) => [card.id, card]));
+    const pending = canvasEl.querySelectorAll<HTMLElement>("[data-pending-card-id]");
+    return [...cardElements(), ...pending].flatMap((el) => {
+      const cardId = el.dataset.cardId ?? el.dataset.pendingCardId;
+      const card = cardId ? (cardById.get(cardId) ?? drawnById.get(cardId)) : undefined;
       if (card?.posX !== at.x || card.posY !== at.y) return [];
       return [{
         posX: card.posX,
@@ -455,7 +460,7 @@
           style:transition="opacity 0.18s"
         >
           <!-- Apply scope dimming only to fully opaque layers so multiplying opacities does not make cards unreadable. -->
-          {#each group.cards as card (card.id)}
+          {#each group.cards as card (drawKey(card.id))}
             {@const color = partitionColorById.get(card.partitionId) ?? {
               id: "",
               namespaceId: "",
@@ -480,6 +485,7 @@
               {fontSize}
               {fontFamily}
               isResizing={selection.resizingCardId === card.id}
+              pending={pendingCardIds.has(card.id)}
               {tagHref}
               onCardMouseDown={(e) => gestures.pressCard(e, card.id)}
               onCardClick={(e) => gestures.clickCard(e, card.id)}

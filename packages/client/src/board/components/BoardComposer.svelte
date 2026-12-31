@@ -74,6 +74,11 @@
     s.selection.primarySelectedId ? (cardById.get(s.selection.primarySelectedId) ?? null) : null,
   );
 
+  /** Edit a card again after its save failed. */
+  function reopen(cardId: string) {
+    s.selection.composerCard = cardById.get(cardId) ?? null;
+  }
+
   function clearSelection() {
     s.selection.composerCard = null;
     s.selection.selectedCards = new Set();
@@ -101,6 +106,7 @@
     layers={s.layers}
     {onUploadImage}
     {onSubmit}
+    onReopen={reopen}
     onCancel={clearSelection}
     onPartitionChange={actions.handleCardPartitionChange}
     onSelectionPartitionChange={actions.handleSelectionPartitionChange}
