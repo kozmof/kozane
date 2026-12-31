@@ -28,10 +28,10 @@ export async function admitWorkspaceEnrollment(db: DB, tx: ReadTx): Promise<Enro
 /**
  * Return the enrollment this handle verified earlier if the stored record is unchanged and
  * no transition is pending. Null requires complete validation. Capture still verifies the
- * enrollment and its baseline inside every write transaction.
+ * enrollment inside every write transaction, or compares it with the state it verified earlier
+ * on the same connection.
  *
- * The statement runs outside a transaction because libsql replaces its connection after
- * each one, and every new connection has to parse the complete schema.
+ * One statement already reads a consistent snapshot, so it needs no transaction.
  */
 export async function admittedWorkspaceEnrollment(db: DB): Promise<Enrollment | null> {
   const known = admitted.get(db);

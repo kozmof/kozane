@@ -459,6 +459,26 @@ An unavailable setting raises `ActionConnectionError` with its `pragma` and
 setup on their transaction connection and verify settings after completion.
 Production action capture remains gated on adapter verification and write coverage.
 
+### Reuse verified history
+
+A captured write normally verifies the complete action history. Pass a `PersistentWriter` as the
+second argument of the `write` operation when consecutive writes keep the same connection. Later
+captured writes on that connection then verify only the new action and the rows it touched.
+
+```ts
+write: (operation) =>
+  transaction((handle, committed) =>
+    operation(handle, { connection, afterCommit: (callback) => committed.push(callback) }),
+  ),
+```
+
+- `connection` — An object that identifies the open connection. Pass another object after replacing it.
+- `afterCommit` — Runs synchronous callbacks after a successful commit. Never run them after a failure.
+
+Replace the connection after any failed write. Omit the writer when writes can move between
+connections. Each write then verifies the complete history. Any other change to the database also
+causes a complete verification.
+
 ### Migration hook
 
 Migration application requires a separate `migrate(prepare)` hook. Ordinary write

@@ -60,8 +60,9 @@ Tests for this section are in `kept-connection.test.ts` and `live-database-file.
       altered history, schema, enrollment and materialization.
 
 Tests for this section are in `verified-state-reuse.test.ts` and `persistent-writer.test.ts`. See the
-[reuse result](operation-latency-specification.md#reuse-result) for measurements. Adding a card still
-misses its 25 ms limit.
+[reuse result](operation-latency-specification.md#reuse-result) for measurements. Adding a card missed
+its 25 ms limit in that session and met it in the
+[final measurements](../performance/operation-latency-performance.md).
 
 ## Board updates
 
@@ -79,15 +80,23 @@ Tests for this section are in `pending-edits.test.ts`, `write-order.test.ts`,
 
 ## Verification and release
 
-- [ ] OL-19 Run source, type, lint and format checks. Limit local tests to the available CPU and keep
+- [x] OL-19 Run source, type, lint and format checks. Limit local tests to the available CPU and keep
       temporary files from filling `/tmp`.
 - [ ] OL-20 Run the native, WASM and browser capture suites, package checks and the end-to-end tests.
 - [ ] OL-21 Measure the final build against the baseline and add a report under `docs/performance/`.
       Confirm adding, editing and moving cards in a browser.
-- [ ] OL-22 Update the verification rule in the
+- [x] OL-22 Update the verification rule in the
       [merge plan](action-stamping-merge-plan.en.md#84-persistent-recording-replacement) and affected
       performance reports. Add changesets for each changed package.
-- [ ] OL-23 Review the final diff for unused paths from the prototype and the earlier ledger.
+- [x] OL-23 Review the final diff for unused paths from the prototype and the earlier ledger.
+
+Every source test file passed on `d116ae30`. Some files needed a second run after the test machine ran out
+of processes and temporary space. The native and WASM capture suites, the installed package check and the
+release script tests also passed. The [final measurements](../performance/operation-latency-performance.md)
+met every limit.
+
+OL-20 still needs the browser capture suite and the end-to-end tests. OL-21 still needs the browser
+confirmation. Neither can run on the machine used for this work because it has no browser.
 
 ## Later work
 

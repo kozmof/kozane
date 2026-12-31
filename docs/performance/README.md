@@ -16,6 +16,9 @@ and summed runner time do not establish complete CI elapsed time.
 [Captured edits and run context storage](captured-edits.md) compares full edits
 at 10, 100 and 200 roots. It also covers the tag and board benchmarks.
 
+[Operation latency](operation-latency-performance.md) measures complete add and move requests in a
+running server.
+
 [Projection replay and client updates](projection-replay-performance.md) describes
 the grouped replay benchmark and current client performance changes.
 

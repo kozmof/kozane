@@ -346,6 +346,7 @@ These costs matter when applied to every write all the time, so this approach is
   - Triggers match the buffer context to `action_capture_scope` and append tagged row images only for the active record handler. Trusted restore and migration modes retain their separate authority checks.
   - Buffer identity and effects remain protected during handlers. Cleanup requires completed canonical publication. Exact buffer receipts also detect publication callback changes. Buffers clear in the same transaction as history publication and remain empty between roots.
 - Retain the full `baselineRows` read. Removing it requires independent correctness evidence.
+  - Consecutive writes on one kept connection now reuse the rows an earlier write verified. The [operation latency specification](operation-latency-specification.md#verified-state) defines the conditions and the evidence. Every other write keeps the full read.
 - How to include them in migrations:
   - Migrations are not squashed, so the persistent guards stay in 0047.
   - Migration 0049 updates current enrollment admission and restore guards without editing migrations 0020 through 0048. Append a schema-49 corpus cohort while preserving existing producer bytes.

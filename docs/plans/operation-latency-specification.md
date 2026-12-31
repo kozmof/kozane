@@ -8,7 +8,7 @@ it last verified and check only the new action. The board will also show more ed
 before the server replies.
 
 Production code contains the connection contract, reuses verified state and shows card changes on
-the board early. The final measurements and browser checks are still open. Track the work in the [operation latency tasks](operation-latency-tasks.md).
+the board early. The browser checks are still open. Track the work in the [operation latency tasks](operation-latency-tasks.md).
 
 ### Goals
 
@@ -283,7 +283,9 @@ the prototype session.
 | First write              | 212.4–217.6 ms  | 186.1–187.2 ms     | Before                | Yes |
 | Two overlapping adds     | 5.1 s, 1 failed | 40–52 ms, 0 failed | Both succeed          | Yes |
 
-Adding a card misses its limit by 4 to 6 ms. The disk sync at commit took 4 to 9 ms for adds and
+Adding a card missed its limit by 4 to 6 ms in this session. The
+[final measurements](../performance/operation-latency-performance.md) on an idle machine met every limit.
+They added a card in 21.9 to 22.3 ms. The disk sync at commit took 4 to 9 ms for adds and
 about 2 ms for moves in this session. The rest of the work is about the same for both.
 
 A test makes 19 kinds of hidden change at three points in a write. SQLite refuses some of them itself.

@@ -5,6 +5,9 @@ verification loads retained roots and their execution sets in bounded batches.
 Each call checks the live schema and record context and parses every loaded root.
 Capture keeps its checks before and after handlers and publication.
 
+Later work lets consecutive writes on one connection reuse verified history. See
+[operation latency](operation-latency-performance.md) for current request times.
+
 ## Local measurements
 
 The baseline uses production code from `fb6b59fe`. The optimized measurements use
