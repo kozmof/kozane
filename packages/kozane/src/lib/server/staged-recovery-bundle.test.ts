@@ -665,7 +665,7 @@ it("refuses protection released by another connection during SQL validation", as
 });
 it("serializes artifact publication with competing cleanup and owner release", async () => {
   const images = await prepare("shared-only");
-  const second = await openDb(`file:${join(root, "destination.sqlite")}`);
+  const second = await openDb(`file:${join(root, "destination.sqlite")}`, 1);
   validationDatabases.push(second);
   const entered = Promise.withResolvers<void>(),
     proceed = Promise.withResolvers<void>();
@@ -695,7 +695,6 @@ it("serializes artifact publication with competing cleanup and owner release", a
       }),
     ]);
     expect(await fs.readdir(destinationDirectory())).toHaveLength(9);
-    await second.db.values(sql`PRAGMA busy_timeout=1`);
     await expect(
       releaseAssetManifest(second.db, images.owner, "Concurrent release"),
     ).rejects.toThrow();

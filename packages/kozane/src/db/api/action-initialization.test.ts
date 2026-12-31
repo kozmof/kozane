@@ -18,6 +18,7 @@ import {
   exactState,
   failedCommit,
 } from "../../test-utils/workspace-maintenance-fixture.js";
+import { createTestDB } from "../../test-utils/db.js";
 import { openCapturedWorkspace } from "../../test-utils/captured-workspace.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -123,7 +124,10 @@ it.each([
   const validate = async () => {
     if (fault === "missing validator") throw Error("Validation unavailable");
     if (fault === "live validator") return db;
-    const fresh = await database();
+    // Preparation must see the temporary table planted below.
+    const fresh = (await createTestDB(undefined, {
+      sharedConnection: true,
+    })) as unknown as Awaited<ReturnType<typeof database>>;
     if (fault === "populated validator")
       await fresh.run(sql`INSERT INTO namespace VALUES('extra','Extra',0)`);
     if (fault === "temporary schema") await fresh.run(sql`CREATE TEMP TABLE extra(id)`);

@@ -407,8 +407,7 @@ it("preserves even old unreferenced uploads until their pin is resolved", async 
 });
 
 it("refuses cleanup on another connection while installation owns the writer lock", async () => {
-  const connection = await openDb(`file:${join(root, "db.sqlite")}`);
-  await connection.db.values(sql`PRAGMA busy_timeout=1`);
+  const connection = await openDb(`file:${join(root, "db.sqlite")}`, 1);
   const link = fs.link;
   let entered!: () => void;
   let release!: () => void;
@@ -461,8 +460,7 @@ it("keeps the pin when cleanup conflicts with a card transaction that later roll
   const url = await store();
   const [installed] = await uploads();
   await queueDeletion(installed.filename);
-  const connection = await openDb(`file:${join(root, "db.sqlite")}`);
-  await connection.db.values(sql`PRAGMA busy_timeout=1`);
+  const connection = await openDb(`file:${join(root, "db.sqlite")}`, 1);
   let entered!: () => void;
   let release!: () => void;
   const started = new Promise<void>((resolve) => {

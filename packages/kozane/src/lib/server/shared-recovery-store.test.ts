@@ -47,8 +47,7 @@ it("serializes shared registration and local removal across connections and reop
     sha256: "b".repeat(64),
   };
   await rememberLocalRecoveryCheckpoint(db, local);
-  const other = await openDb(`file:${path}`);
-  await other.db.values(sql`PRAGMA busy_timeout=1`);
+  const other = await openDb(`file:${path}`, 1);
   const entered = Promise.withResolvers<void>();
   const proceed = Promise.withResolvers<void>();
   const registering = withTx(db, async (tx) => {
@@ -60,12 +59,9 @@ it("serializes shared registration and local removal across connections and reop
   try {
     await entered.promise;
     expect(await inspectSharedRecoveryCheckpoint(other.db, key)).toBeNull();
-    // libsql replaces its idle connection after each transaction, resetting connection-local pragmas.
-    await other.db.values(sql`PRAGMA busy_timeout=1`);
     await expect(
       rememberSharedRecoveryCheckpoint(other.db, { ...shared, sha256: "c".repeat(64) }),
     ).rejects.toThrow();
-    await other.db.values(sql`PRAGMA busy_timeout=1`);
     await expect(
       withTx(other.db, (tx) => tx.run(sql`DELETE FROM local_recovery_checkpoint`)),
     ).rejects.toThrow();

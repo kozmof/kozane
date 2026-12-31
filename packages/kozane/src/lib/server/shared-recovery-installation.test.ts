@@ -43,7 +43,7 @@ it.each(["same", "different", "rollback"] as const)(
       const first = await openDb(`file:${join(root, "db.sqlite")}`);
       opened.push(first);
       await migrateNodeDatabase(first.db, { migrationsFolder: resolve("drizzle") });
-      const second = await openDb(`file:${join(root, "db.sqlite")}`);
+      const second = await openDb(`file:${join(root, "db.sqlite")}`, 1);
       opened.push(second);
       await recovery.installLocalRecoverySnapshot(
         first.db,
@@ -76,7 +76,6 @@ it.each(["same", "different", "rollback"] as const)(
         await entered.promise;
         expect(await recovery.inspectSharedRecoveryInstallation(second.db)).toBeNull();
         expect(await second.db.values(sql`SELECT 1 FROM namespace`)).toEqual([]);
-        await second.db.values(sql`PRAGMA busy_timeout=1`);
         const competing =
           mode === "different"
             ? { ...bundle.checkpoint, sha256: "b".repeat(64) }

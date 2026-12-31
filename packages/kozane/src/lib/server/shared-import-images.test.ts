@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { createTestDB } from "../../test-utils/db.js";
 import { openDb } from "../../db/client.js";
-import { withTx, databaseFailureKind } from "../../db/database.js";
+import { withTx } from "../../db/database.js";
 import { localAssetManifestTable } from "../../db/schema.js";
 import * as manifests from "../../db/api/asset-manifest.js";
 import * as evidence from "./image-upload-evidence.js";
@@ -346,8 +346,7 @@ it("serializes cleanup before discovered names have durable protection", async (
     return describe(...args);
   });
   await fs.utimes(join(imageDirectory(root), filename), new Date(0), new Date(0));
-  const other = await openDb(`file:${join(parent, "db.sqlite")}`);
-  await other.db.values(sql`PRAGMA busy_timeout=1`);
+  const other = await openDb(`file:${join(parent, "db.sqlite")}`, 1);
   const running = stage({ catalog: undefined });
   void running.catch(() => {});
   try {
@@ -364,7 +363,7 @@ it("serializes cleanup before discovered names have durable protection", async (
   expect(await fs.readFile(join(imageDirectory(root), filename), "utf8")).toBe(source);
 });
 
-it("refuses a competing discovery and reuses the committed metadata on explicit retry", async () => {
+it("runs a competing discovery after the first one and reuses its committed metadata", async () => {
   const entered = Promise.withResolvers<void>(),
     proceed = Promise.withResolvers<void>();
   const read = discovery.describeRetainedImage;
@@ -377,16 +376,14 @@ it("refuses a competing discovery and reuses the committed metadata on explicit 
     });
   const running = stage({ catalog: undefined });
   void running.catch(() => {});
-  let first: Awaited<ReturnType<typeof stage>>;
-  try {
-    await entered.promise;
-    const failure = await stage({ catalog: undefined }).catch((cause: unknown) => cause);
-    expect(databaseFailureKind(failure)).toBe("transient");
-  } finally {
-    proceed.resolve();
-    first = await running;
-  }
-  const second = await stage({ catalog: undefined });
+  await entered.promise;
+  let settled = false;
+  const competing = stage({ catalog: undefined }).finally(() => (settled = true));
+  void competing.catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(settled).toBe(false);
+  proceed.resolve();
+  const [first, second] = await Promise.all([running, competing]);
   expect(first.owner).toEqual(second.owner);
   expect(first.manifest).toEqual(second.manifest);
   expect(await owners()).toHaveLength(1);

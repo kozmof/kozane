@@ -1041,7 +1041,7 @@ it.each(["publication", "verification"])(
   async (phase) => {
     await registerAssets();
     if (phase === "verification") await save();
-    const other = await openDb(`file:${join(root, "db.sqlite")}`),
+    const other = await openDb(`file:${join(root, "db.sqlite")}`, 1),
       entered = Promise.withResolvers<void>(),
       proceed = Promise.withResolvers<void>();
     if (phase === "publication") {
@@ -1069,17 +1069,14 @@ it.each(["publication", "verification"])(
         "local_recovery_shared_history",
         "local_recovery_checkpoint",
       ]) {
-        await other.db.values(sql`PRAGMA busy_timeout=1`);
         await expect(
           withTx(other.db, (tx) => tx.run(sql.raw(`DELETE FROM ${table}`))),
         ).rejects.toThrow();
       }
       if (phase === "verification") {
-        await other.db.values(sql`PRAGMA busy_timeout=1`);
         await expect(
           releaseAssetManifest(other.db, owner(), "Competing release"),
         ).rejects.toThrow();
-        await other.db.values(sql`PRAGMA busy_timeout=1`);
         await expect(collectUnusedImages(root, other.db)).rejects.toThrow();
       }
       proceed.resolve();

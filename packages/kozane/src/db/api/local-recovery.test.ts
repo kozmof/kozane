@@ -31,9 +31,10 @@ const keys: LocalRecoveryIdentity = {
   schemaId: migrations.at(-1)!.id,
 };
 const selected = { baselineId: "baseline", effectSetIds: ["origin-a", "origin-b"] };
-const database = async () => (await createTestDB()) as unknown as DB;
-async function seeded() {
-  const db = await database();
+const database = async (sharedConnection = false) =>
+  (await createTestDB(undefined, { sharedConnection })) as unknown as DB;
+async function seeded(sharedConnection = false) {
+  const db = await database(sharedConnection);
   await db.run(
     sql`INSERT INTO taskspace_local VALUES('absent','local/🪁' || char(0) || 'file','workspace_relative',9223372036854775807)`,
   );
@@ -281,7 +282,7 @@ it.each([
 ] as const)(
   "refuses a temporary source %s before calling the checkpoint reader",
   async (_kind, create, drop) => {
-    const db = await seeded();
+    const db = await seeded(true);
     const before = await capture(db);
     await db.run(sql.raw(create));
     const reader = vi.fn(async () => selected);
@@ -295,7 +296,7 @@ it.each([
 );
 
 it("refuses a temporary local table shadow without capturing its rows", async () => {
-  const db = await seeded();
+  const db = await seeded(true);
   const before = await capture(db);
   const definition = (
     await db.values(sql`SELECT sql FROM main.sqlite_schema WHERE name='taskspace_local'`)

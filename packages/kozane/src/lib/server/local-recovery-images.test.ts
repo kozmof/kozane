@@ -386,8 +386,7 @@ it.each(["reservation", "verification"])(
 );
 
 it("serializes competing release and catalog removal during image verification", async () => {
-  const connection = await openDb(`file:${join(root, "db.sqlite")}`);
-  await connection.db.values(sql`PRAGMA busy_timeout=1`);
+  const connection = await openDb(`file:${join(root, "db.sqlite")}`, 1);
   const entered = Promise.withResolvers<void>();
   const proceed = Promise.withResolvers<void>();
   const read = evidence.inspectRetainedImage;

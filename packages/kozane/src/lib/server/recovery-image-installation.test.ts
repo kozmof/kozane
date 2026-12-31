@@ -778,7 +778,7 @@ it("owns source and destination options before validation callbacks yield", asyn
 });
 it("serializes image completion with cleanup while the earlier committed pin remains visible", async () => {
   await stageDestination("shared-only");
-  const second = await openDb(`file:${join(root, "destination.sqlite")}`);
+  const second = await openDb(`file:${join(root, "destination.sqlite")}`, 1);
   validationDatabases.push(second);
   const entered = Promise.withResolvers<void>(),
     proceed = Promise.withResolvers<void>();
@@ -814,7 +814,6 @@ it("serializes image completion with cleanup while the earlier committed pin rem
     const key = await destinationOwner("shared-only");
     expect((await inspectAssetManifest(second.db, key)).record.state).toBe("pending");
     expect(await fs.readdir(imageDirectory(destinationRoot))).toHaveLength(imageCount());
-    await second.db.values(sql`PRAGMA busy_timeout=1`);
     await expect(
       collectUnusedImages(destinationRoot, second.db, Date.now() + 3 * 86400000),
     ).rejects.toThrow();

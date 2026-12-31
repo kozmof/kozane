@@ -526,8 +526,7 @@ it("lists unfinished records and bounds startup diagnostics without changing evi
 });
 
 it("refuses abandonment on another connection while installation owns the writer lock", async () => {
-  const connection = await openDb(`file:${join(root, "db.sqlite")}`);
-  await connection.db.values(sql`PRAGMA busy_timeout=1`);
+  const connection = await openDb(`file:${join(root, "db.sqlite")}`, 1);
   let entered!: () => void;
   let release!: () => void;
   const started = new Promise<void>((resolve) => {
@@ -550,7 +549,6 @@ it("refuses abandonment on another connection while installation owns the writer
     expect(
       (await abandonImageUpload(connection.db, filename, "Reviewed", false)).upload.state,
     ).toBe("pending");
-    await connection.db.values(sql`PRAGMA busy_timeout=1`);
     await expect(abandonImageUpload(connection.db, filename, "Reviewed", true)).rejects.toThrow();
     release();
     await installation;

@@ -12,7 +12,8 @@ import { namespaceTable } from "../../../../core/src/schema.js";
 import { captureLocalRecoverySnapshot } from "../../../../core/src/actions/local-recovery.js";
 import { validateLocalRecoverySnapshot } from "../../../../core/src/actions/local-recovery-validation.js";
 
-const database = async () => (await createTestDB()) as unknown as DB;
+const database = async (sharedConnection = false) =>
+  (await createTestDB(undefined, { sharedConnection })) as unknown as DB;
 const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 async function state(db: DB) {
   const schema = (
@@ -64,7 +65,8 @@ async function fixture(kind: "prototype" | "shared" | "local") {
       rows: rows.filter((row) => row.table === name).map((row) => row.row),
     })),
   };
-  const validation = await database();
+  // Tests plant temporary objects that the validation transaction must refuse.
+  const validation = await database(true);
   const validate = () =>
     kind === "prototype"
       ? validateApplicationProjection(async () => validation, target)

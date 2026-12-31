@@ -218,7 +218,7 @@ it.each(["save", "load"])(
   },
 );
 it("serializes all seven catalog removals across manifest publication", async () => {
-  const other = await openDb(`file:${join(root, "db.sqlite")}`),
+  const other = await openDb(`file:${join(root, "db.sqlite")}`, 1),
     entered = Promise.withResolvers<void>(),
     proceed = Promise.withResolvers<void>(),
     link = fs.link;
@@ -231,7 +231,6 @@ it("serializes all seven catalog removals across manifest publication", async ()
   try {
     await entered.promise;
     for (const table of Object.values(tables)) {
-      await other.db.values(sql`PRAGMA busy_timeout=1`);
       await expect(
         withTx(other.db, (tx) => tx.run(sql.raw(`DELETE FROM ${table}`))),
       ).rejects.toThrow();

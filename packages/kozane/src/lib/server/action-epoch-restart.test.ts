@@ -26,8 +26,8 @@ import {
 
 let root: string | undefined;
 const handles: Awaited<ReturnType<typeof openDb>>[] = [];
-async function open() {
-  const handle = await openDb(`file:${join(root!, "epoch.sqlite")}`);
+async function open(busyTimeoutMs?: number) {
+  const handle = await openDb(`file:${join(root!, "epoch.sqlite")}`, busyTimeoutMs);
   handles.push(handle);
   // The source fixtures and packed application database expose distinct TypeScript brands.
   return { db: handle.db as unknown as DB, close: handle.close };
@@ -139,8 +139,7 @@ it("resumes a failed activation read-back without repeating committed migration 
 
 it("serializes competing batch callbacks and preserves committed progress after waiting writers retry", async () => {
   const { handle, request } = await fixture();
-  const second = await open();
-  await second.db.values(sql`PRAGMA busy_timeout=1`);
+  const second = await open(1);
   const entered = Promise.withResolvers<void>(),
     proceed = Promise.withResolvers<void>();
   const wrapped = createDatabaseAdapter(new Proxy(handle.db, {}), {

@@ -917,7 +917,7 @@ it.each(["save", "load"])(
   },
 );
 it("serializes all source catalog removals across execution publication", async () => {
-  const other = await openDb(`file:${join(root, "db.sqlite")}`),
+  const other = await openDb(`file:${join(root, "db.sqlite")}`, 1),
     entered = Promise.withResolvers<void>(),
     proceed = Promise.withResolvers<void>();
   const link = fs.link;
@@ -934,7 +934,6 @@ it("serializes all source catalog removals across execution publication", async 
       "local_recovery_shared_history",
       "local_recovery_checkpoint",
     ]) {
-      await other.db.values(sql`PRAGMA busy_timeout=1`);
       await expect(
         withTx(other.db, (tx) => tx.run(sql.raw(`DELETE FROM ${table}`))),
       ).rejects.toThrow();

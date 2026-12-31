@@ -504,7 +504,7 @@ it.each(["reservation", "verification"])(
 );
 
 it("serializes cleanup and owner release throughout image verification", async () => {
-  const other = await openDb(`file:${join(root, "db.sqlite")}`);
+  const other = await openDb(`file:${join(root, "db.sqlite")}`, 1);
   const entered = Promise.withResolvers<void>();
   const proceed = Promise.withResolvers<void>();
   const read = evidence.inspectRetainedImage;
@@ -516,9 +516,7 @@ it("serializes cleanup and owner release throughout image verification", async (
   const verifying = retainRegisteredRecoveryCheckpointImages(options());
   try {
     await entered.promise;
-    await other.db.values(sql`PRAGMA busy_timeout=1`);
     await expect(releaseAssetManifest(other.db, owner(), "Competing release")).rejects.toThrow();
-    await other.db.values(sql`PRAGMA busy_timeout=1`);
     await expect(collectUnusedImages(root, other.db)).rejects.toThrow();
     proceed.resolve();
     expect((await verifying).state).toBe("retained");
@@ -827,7 +825,7 @@ it.each(["reservation", "verification"])(
 );
 
 it("serializes catalog changes, owner release and cleanup while saved images are verified", async () => {
-  const other = await openDb(`file:${join(root, "db.sqlite")}`);
+  const other = await openDb(`file:${join(root, "db.sqlite")}`, 1);
   const entered = Promise.withResolvers<void>(),
     proceed = Promise.withResolvers<void>();
   const read = evidence.inspectRetainedImage;
@@ -844,14 +842,11 @@ it("serializes catalog changes, owner release and cleanup while saved images are
       "local_recovery_shared_history",
       "local_recovery_checkpoint",
     ]) {
-      await other.db.values(sql`PRAGMA busy_timeout=1`);
       await expect(
         withTx(other.db, (tx) => tx.run(sql.raw(`DELETE FROM ${table}`))),
       ).rejects.toThrow();
     }
-    await other.db.values(sql`PRAGMA busy_timeout=1`);
     await expect(releaseAssetManifest(other.db, owner(), "Competing release")).rejects.toThrow();
-    await other.db.values(sql`PRAGMA busy_timeout=1`);
     await expect(collectUnusedImages(root, other.db)).rejects.toThrow();
     proceed.resolve();
     expect((await verifying).state).toBe("retained");

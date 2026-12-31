@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Client, InStatement, Transaction } from "@libsql/client";
 import { configureActionConnection } from "../database.js";
+import { WriteQueue } from "./write-queue.js";
 import { classifyLibsqlFailure } from "./classify-failure.js";
 export interface CommitRevision {
   readonly nonce: string;
@@ -14,30 +15,47 @@ export function commitRevision(identity?: string): CommitRevision {
   if (identity) identities.set(identity, new WeakRef(state));
   return state;
 }
-function writes(statement: InStatement): boolean {
-  const sql = typeof statement === "string" ? statement : statement.sql;
-  const first = sql
+const text = (statement: InStatement) =>
+  typeof statement === "string" ? statement : statement.sql;
+const firstWord = (statement: InStatement) =>
+  text(statement)
     .replace(/^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)+/g, "")
     .match(/^[A-Za-z]+/)?.[0]
     .toUpperCase();
+function writes(statement: InStatement): boolean {
+  const first = firstWord(statement);
   return first !== undefined && !["SELECT", "EXPLAIN", "VALUES", "PRAGMA"].includes(first);
 }
-/** Track standalone statements and outer driver commits without counting transaction queries. */
-export function trackedClient(client: Client, state: CommitRevision): Client {
+/** A read that starts with WITH must stay outside the queue, because a write may contain it. */
+const locks = (statement: InStatement) =>
+  writes(statement) &&
+  (firstWord(statement) !== "WITH" ||
+    /\b(?:INSERT|UPDATE|DELETE|REPLACE)\b(?!\s*\()/i.test(text(statement)));
+
+/**
+ * Track standalone statements and outer driver commits without counting transaction queries.
+ * Standalone writes take their turn in the queue. The caller queues its own transactions.
+ */
+export function trackedClient(
+  client: Client,
+  state: CommitRevision,
+  queue: WriteQueue = new WriteQueue(),
+): Client {
+  const inTurn = <T>(write: boolean, operation: () => Promise<T>) =>
+    write ? queue.run(operation) : operation();
   return new Proxy(client, {
     get(target, key) {
       if (key === "execute")
         return async (statement: InStatement) => {
-          const result = await target.execute(statement);
+          const result = await inTurn(locks(statement), () => target.execute(statement));
           if (writes(statement)) state.revision++;
           return result;
         };
       if (key === "batch" || key === "migrate")
         return async (statements: InStatement[], mode?: "write" | "read" | "deferred") => {
-          const result =
-            key === "migrate"
-              ? await target.migrate(statements)
-              : await target.batch(statements, mode);
+          const result = await inTurn(key === "migrate" || statements.some(locks), () =>
+            key === "migrate" ? target.migrate(statements) : target.batch(statements, mode),
+          );
           if (statements.some(writes)) state.revision++;
           return result;
         };

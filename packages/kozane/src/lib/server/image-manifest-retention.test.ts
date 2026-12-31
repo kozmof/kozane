@@ -265,8 +265,7 @@ it("refuses upload-name collisions with released manifest identity before touchi
 it("does not release an owner on another connection while verification holds the writer lock", async () => {
   const f = await uploaded(false);
   await reserveAssetManifest(db, owner, f.manifest);
-  const connection = await openDb(`file:${join(root, "db.sqlite")}`);
-  await connection.db.values(sql`PRAGMA busy_timeout=1`);
+  const connection = await openDb(`file:${join(root, "db.sqlite")}`, 1);
   let entered!: () => void;
   let release!: () => void;
   const started = new Promise<void>((resolve) => {

@@ -285,8 +285,7 @@ it("keeps published bytes and the original descriptor after an outer commit fail
 });
 
 it("holds the catalog writer lock across publication and refuses competing removal", async () => {
-  const other = await openDb(`file:${join(root, "db.sqlite")}`);
-  await other.db.values(sql`PRAGMA busy_timeout=1`);
+  const other = await openDb(`file:${join(root, "db.sqlite")}`, 1);
   const entered = Promise.withResolvers<void>();
   const proceed = Promise.withResolvers<void>();
   const link = fs.link;

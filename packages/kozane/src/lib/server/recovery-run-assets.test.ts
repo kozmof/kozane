@@ -603,11 +603,10 @@ it.each(["reservation", "verification"])(
   },
 );
 it("holds the image lock across all eight catalog bindings during image verification", async () => {
-  const other = await openDb(`file:${join(root, "db.sqlite")}`),
+  const other = await openDb(`file:${join(root, "db.sqlite")}`, 1),
     read = imageEvidence.inspectRetainedImage;
   vi.spyOn(imageEvidence, "inspectRetainedImage").mockImplementationOnce(async (...args) => {
     for (const table of [...Object.values(tables), "local_asset_manifest"]) {
-      await other.db.values(sql`PRAGMA busy_timeout=1`);
       await expect(
         withTx(other.db, (tx) => tx.run(sql.raw(`DELETE FROM ${table}`))),
       ).rejects.toThrow();

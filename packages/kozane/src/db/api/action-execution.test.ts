@@ -42,9 +42,10 @@ async function fixture(
   handlers: Partial<Handlers> = {},
   completionFailure?: Error,
   afterComplete?: (tx: Tx) => Promise<void>,
+  sharedConnection = false,
 ) {
   // Both Vitest configs resolve the package-typed fixture to the core source adapter.
-  const db = (await createTestDB()) as unknown as DB;
+  const db = (await createTestDB(undefined, { sharedConnection })) as unknown as DB;
   await db.run(sql`CREATE TABLE execution_value (id TEXT PRIMARY KEY,value INTEGER)`);
   await db.run(sql`CREATE TABLE execution_marker (singleton INTEGER PRIMARY KEY,action_id TEXT)`);
   await db.run(sql`INSERT INTO execution_marker VALUES(1,NULL)`);
@@ -1162,7 +1163,7 @@ it("reenables recursive triggers on every action transaction, including recycled
 
 it("refuses disabled foreign keys before entering handlers or writing execution records", async () => {
   const handler = vi.fn(async () => "must not run");
-  const f = await fixture({ root: handler });
+  const f = await fixture({ root: handler }, undefined, undefined, true);
   await f.db.run(sql`PRAGMA foreign_keys=OFF`);
   await expect(f.execute()).rejects.toMatchObject({
     code: "action-connection-required",

@@ -1,5 +1,7 @@
 import { commitRevision, trackedClient, type CommitRevision } from "./internal/commit-revision.js";
-import { runNodeTransaction } from "./internal/transaction.js";
+import { KeptConnection, type ConnectionSource } from "./internal/kept-connection.js";
+import { WriteQueue } from "./internal/write-queue.js";
+import { runNodeTransaction, type TransactionLifecycle } from "./internal/transaction.js";
 import { UnavailableError } from "../services/errors.js";
 import type { DatabaseHandle } from "./database.js";
 import { migrate } from "drizzle-orm/libsql/migrator";
@@ -24,22 +26,62 @@ export function migrateNodeDatabase(db: DB, config: Parameters<typeof migrate>[1
   return migrate(handle, config);
 }
 
-/** Preserve libsql immediate writes and deferred snapshot reads. */
+const closers = new WeakMap<DB, () => void>();
+/** Close every connection of a handle. A running transaction keeps its connection until it ends. */
+export function closeNodeDatabase(db: DB): void {
+  const close = closers.get(db);
+  if (!close) throw new Error("Expected Node database");
+  close();
+}
+
+/**
+ * Preserve libsql immediate writes and deferred snapshot reads. Give a connection source to keep
+ * one connection for writes and one for read transactions.
+ */
 export function brandDb(
   original: LibSQLDatabase<typeof schema> & { $client: Client },
   identity?: string,
+  source?: ConnectionSource,
 ): DB {
   const state = commitRevision(identity);
-  const db = drizzle({ client: trackedClient(original.$client, state), schema });
+  const queue = new WriteQueue();
+  const db = drizzle({ client: trackedClient(original.$client, state, queue), schema });
+  const kept = source && {
+    write: new KeptConnection(source),
+    deferred: new KeptConnection(source),
+  };
+  const close = () => {
+    try {
+      kept?.write.close();
+      kept?.deferred.close();
+    } finally {
+      db.$client.close();
+    }
+  };
   let invalid = false;
+  const begin = async (mode: "write" | "deferred") => {
+    // Overlapping reads and closed handles use a connection of their own.
+    if (!kept?.[mode].available) return db.$client.transaction(mode);
+    const transaction = await kept[mode].begin(
+      mode === "write" ? "BEGIN IMMEDIATE" : "BEGIN DEFERRED",
+    );
+    if (mode === "deferred") return transaction;
+    return {
+      ...transaction,
+      commit: async () => {
+        await transaction.commit();
+        state.revision++;
+      },
+    };
+  };
   const run = <T>(
     mode: "write" | "deferred",
     operation: (handle: DatabaseHandle) => Promise<T>,
   ) => {
     if (invalid) return Promise.reject(new UnavailableError("Database connection is unavailable"));
     return runNodeTransaction(
-      async () => {
-        const transaction = await db.$client.transaction(mode);
+      async (): Promise<TransactionLifecycle<DatabaseHandle>> => {
+        const transaction = await begin(mode);
         const client = new Proxy(db.$client, {
           get(target, prop) {
             if (prop === "execute" || prop === "batch") return transaction[prop].bind(transaction);
@@ -57,12 +99,12 @@ export function brandDb(
       operation,
       () => {
         invalid = true;
-        db.$client.close();
+        close();
       },
     );
   };
   const branded = createDatabaseAdapter(db, {
-    write: (operation) => run("write", operation),
+    write: (operation) => queue.run(() => run("write", operation)),
     read: (operation) => run("deferred", operation),
     migrate: async (prepare) => {
       if (invalid) throw new UnavailableError("Database connection is unavailable");
@@ -72,5 +114,6 @@ export function brandDb(
   });
   nodeHandles.set(branded, db);
   revisions.set(branded, state);
+  closers.set(branded, close);
   return branded;
 }

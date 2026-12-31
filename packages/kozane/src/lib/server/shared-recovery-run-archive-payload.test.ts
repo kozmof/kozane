@@ -427,7 +427,7 @@ it("saves and reopens a detached child input larger than the verification buffer
 });
 
 it("serializes all six catalog removals across archive publication", async () => {
-  const other = await openDb(`file:${join(root, "db.sqlite")}`),
+  const other = await openDb(`file:${join(root, "db.sqlite")}`, 1),
     entered = Promise.withResolvers<void>(),
     proceed = Promise.withResolvers<void>(),
     link = fs.link;
@@ -447,7 +447,6 @@ it("serializes all six catalog removals across archive publication", async () =>
       "local_recovery_shared_history",
       "local_recovery_checkpoint",
     ]) {
-      await other.db.values(sql`PRAGMA busy_timeout=1`);
       await expect(
         withTx(other.db, (tx) => tx.run(sql.raw(`DELETE FROM ${table}`))),
       ).rejects.toThrow();

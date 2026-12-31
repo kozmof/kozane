@@ -45,8 +45,8 @@ import {
 const handles: Awaited<ReturnType<typeof openDb>>[] = [];
 const roots: string[] = [];
 const sourceOwner: AssetManifestOwner = { kind: "baseline", id: "source-epoch-baseline" };
-async function open(path: string) {
-  const handle = await openDb(path);
+async function open(path: string, busyTimeoutMs?: number) {
+  const handle = await openDb(path, busyTimeoutMs);
   handles.push(handle);
   return handle;
 }
@@ -324,7 +324,7 @@ it.each(["candidate", "activation"] as const)(
   "serializes %s publication with image cleanup and owner release",
   async (phase) => {
     const f = await fixture(),
-      second = await open(f.path);
+      second = await open(f.path, 1);
     if (phase === "activation") await f.prepare();
     const entered = Promise.withResolvers<void>(),
       proceed = Promise.withResolvers<void>();
@@ -361,7 +361,6 @@ it.each(["candidate", "activation"] as const)(
           throw value.error ?? Error("Publication finished early");
         }),
       ]);
-      await second.db.values(sql`PRAGMA busy_timeout=1`);
       const rows = await second.db.values(
         sql`SELECT owner_id,state FROM local_asset_manifest WHERE owner_id<>${sourceOwner.id} AND owner_id<>${f.initialOwner} AND owner_id<>${f.provisionalOwner}`,
       );

@@ -2,7 +2,6 @@ import { afterEach, expect, it } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sql } from "drizzle-orm";
 import { withTx } from "@kozane/core/database";
 import { migrations } from "@kozane/core/migrations";
 import {
@@ -24,7 +23,7 @@ it.each(["same", "different", "rollback"])(
     root = await mkdtemp(join(tmpdir(), "kozane-asset-catalog-"));
     const path = join(root, "db.sqlite");
     const db = await createTestDB(path);
-    const other = await openDb(`file:${path}`);
+    const other = await openDb(`file:${path}`, 1);
     const identity = {
       workspaceId: "workspace",
       deviceId: "device",
@@ -74,7 +73,6 @@ it.each(["same", "different", "rollback"])(
     try {
       await entered.promise;
       expect(await inspectRecoveryAssetCheckpoint(other.db, key)).toBeNull();
-      await other.db.values(sql`PRAGMA busy_timeout=1`);
       await expect(rememberRecoveryAssetCheckpoint(other.db, competing)).rejects.toThrow();
       proceed.resolve();
       const failure = await finished;

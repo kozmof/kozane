@@ -910,11 +910,10 @@ it("preserves a retained owner and final bytes if a verification read commit fai
   expect((await load()).index).toEqual(bundle.index);
 });
 it("serializes all catalog and owner removals across publication", async () => {
-  const other = await openDb(`file:${join(root, "db.sqlite")}`),
+  const other = await openDb(`file:${join(root, "db.sqlite")}`, 1),
     link = fs.link;
   vi.spyOn(fs, "link").mockImplementationOnce(async (...args) => {
     for (const table of [...Object.values(tables), "local_asset_manifest"]) {
-      await other.db.values(sql`PRAGMA busy_timeout=1`);
       await expect(
         withTx(other.db, (tx) => tx.run(sql.raw(`DELETE FROM ${table}`))),
       ).rejects.toThrow();

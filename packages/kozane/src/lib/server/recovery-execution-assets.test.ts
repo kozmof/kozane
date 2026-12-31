@@ -842,7 +842,7 @@ it("preserves an earlier retained owner when saved execution evidence disappears
 it("serializes all four catalog changes, owner release and cleanup during image verification", async () => {
   await registerAssets();
   await save();
-  const other = await openDb(`file:${join(root, "db.sqlite")}`),
+  const other = await openDb(`file:${join(root, "db.sqlite")}`, 1),
     entered = Promise.withResolvers<void>(),
     proceed = Promise.withResolvers<void>();
   const original = imageEvidence.inspectRetainedImage;
@@ -860,14 +860,11 @@ it("serializes all four catalog changes, owner release and cleanup during image 
       "local_recovery_shared_history",
       "local_recovery_checkpoint",
     ]) {
-      await other.db.values(sql`PRAGMA busy_timeout=1`);
       await expect(
         withTx(other.db, (tx) => tx.run(sql.raw(`DELETE FROM ${table}`))),
       ).rejects.toThrow();
     }
-    await other.db.values(sql`PRAGMA busy_timeout=1`);
     await expect(releaseAssetManifest(other.db, owner(), "Competing release")).rejects.toThrow();
-    await other.db.values(sql`PRAGMA busy_timeout=1`);
     await expect(collectUnusedImages(root, other.db)).rejects.toThrow();
     proceed.resolve();
     expect((await verifying).state).toBe("retained");
@@ -935,7 +932,7 @@ it.each(["reservation", "verification"])(
 
 it("serializes all four catalog changes during execution-covered manifest publication", async () => {
   await registerAssets();
-  const other = await openDb(`file:${join(root, "db.sqlite")}`),
+  const other = await openDb(`file:${join(root, "db.sqlite")}`, 1),
     entered = Promise.withResolvers<void>(),
     proceed = Promise.withResolvers<void>();
   const original = fs.link;
@@ -953,7 +950,6 @@ it("serializes all four catalog changes during execution-covered manifest public
       "local_recovery_shared_history",
       "local_recovery_checkpoint",
     ]) {
-      await other.db.values(sql`PRAGMA busy_timeout=1`);
       await expect(
         withTx(other.db, (tx) => tx.run(sql.raw(`DELETE FROM ${table}`))),
       ).rejects.toThrow();

@@ -405,7 +405,7 @@ it("keeps original bindings and published bytes after an outer commit failure", 
 });
 
 it("serializes shared and local catalog deletion across publication", async () => {
-  const other = await openDb(`file:${join(root, "db.sqlite")}`);
+  const other = await openDb(`file:${join(root, "db.sqlite")}`, 1);
   const entered = Promise.withResolvers<void>();
   const proceed = Promise.withResolvers<void>();
   const link = fs.link;
@@ -418,7 +418,6 @@ it("serializes shared and local catalog deletion across publication", async () =
   try {
     await entered.promise;
     for (const table of ["local_recovery_shared_history", "local_recovery_checkpoint"]) {
-      await other.db.values(sql`PRAGMA busy_timeout=1`);
       await expect(
         withTx(other.db, (tx) => tx.run(sql.raw(`DELETE FROM ${table}`))),
       ).rejects.toThrow();

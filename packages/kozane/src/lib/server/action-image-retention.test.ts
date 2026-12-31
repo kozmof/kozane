@@ -337,8 +337,7 @@ it.each([false, true])(
     });
     const capture = await f.install();
     await f.queue();
-    const other = await openDb(`file:${join(f.root, "db.sqlite")}`);
-    await other.db.values(sql`PRAGMA busy_timeout=1`);
+    const other = await openDb(`file:${join(f.root, "db.sqlite")}`, 1);
     const running = f.run(capture);
     void running.catch(() => {});
     try {

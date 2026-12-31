@@ -40,7 +40,7 @@ it("serializes catalog registration across connections and reopens the committed
   roots.push(root);
   const path = join(root, "db.sqlite");
   const db = await createTestDB(path);
-  const other = await openDb(`file:${path}`);
+  const other = await openDb(`file:${path}`, 1);
   const descriptor = {
     version: 1,
     identity: {
@@ -66,7 +66,6 @@ it("serializes catalog registration across connections and reopens the committed
   try {
     await entered.promise;
     expect(await inspectLocalRecoveryCheckpoint(other.db as unknown as DB, key)).toBeNull();
-    await other.db.values(sql`PRAGMA busy_timeout=1`);
     await expect(
       rememberLocalRecoveryCheckpoint(other.db as unknown as DB, {
         ...descriptor,

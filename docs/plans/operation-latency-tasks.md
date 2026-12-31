@@ -1,0 +1,87 @@
+# Operation latency tasks
+
+Use this checklist to restore fast card operations. The
+[operation latency specification](operation-latency-specification.md) defines the
+contracts, limits and acceptance cases.
+
+Follow the order below. Keep task IDs stable and add evidence links when closing a
+task. OL-03 is a gate. Do not start OL-04 until its limits are met.
+
+## Completed groundwork
+
+- [x] OL-00 Remove redundant complete reads within one write, reuse decoded rows and confirm
+      enrollment with one statement per request. Commit `fcc779ed` contains this work. Adding a card
+      still takes about 110 ms at 121 actions.
+
+## Prototype and gate
+
+- [x] OL-01 Add a repeatable latency benchmark for complete add, move and change-check requests.
+      Cover 121 and 1,000 prior actions on a local disk. Report the median, slowest sample and peak memory,
+      and never write to the source workspace. Run
+      [`scripts/benchmark-operation-latency.mjs`](../../scripts/benchmark-operation-latency.mjs).
+- [x] OL-02 Prototype the persistent writer connection and verified state on a copy of a workspace.
+      Keep it out of production routes.
+- [x] OL-03 Compare the prototype with the performance limits. Record the result and decide whether
+      to continue. Revisit the alternatives if either card limit is missed. All limits were met. See the
+      [prototype result](operation-latency-specification.md#prototype-result).
+
+## Connections
+
+- [x] OL-04 Keep one writer connection per Node handle and run whole write transactions in order.
+      Preserve commit, rollback, revision and failure handling.
+- [x] OL-05 Reject a write nested in a write immediately. Audit current callers for this pattern first.
+- [x] OL-06 Keep one connection for read transactions, with a temporary connection when it is busy.
+      Verify that reads never see uncommitted rows.
+- [x] OL-07 Test overlapping writes, busy databases, failed rollback, connection replacement, close
+      during a queued write and file replacement during restoration.
+- [x] OL-26 Stop the change check from releasing SQLite locks. See the
+      [file lock rule](operation-latency-specification.md#file-locks).
+
+Tests for this section are in `kept-connection.test.ts` and `live-database-file.test.ts`. See the
+[connection result](operation-latency-specification.md#connection-result) for measurements.
+
+## Verified state
+
+- [ ] OL-08 Extend `change-ledger.ts` with `data_version` and a mark that lasts across transactions.
+      Test every event listed in the specification.
+- [ ] OL-09 Add an optional adapter capability for a persistent writer connection. Adapters without
+      it must keep complete verification.
+- [ ] OL-10 Verify each effect against the remembered shared rows and final live rows. Keep the
+      ignored-insert test passing without a complete read.
+- [ ] OL-11 Reuse verified state at capture entry, and store the next state only after commit.
+      Discard it after every error, rollback or replacement.
+- [ ] OL-12 Verify only new rows during publication and materialization when state is reused. Run the
+      complete verification when a write is not accounted for.
+- [ ] OL-25 Replace the inner image protection reads with an exact count of written rows. Keep the
+      complete comparisons around handlers and publication.
+- [ ] OL-13 Compare stored history from reused and complete verification for the same inputs. Cover
+      single, nested, batch, image and local-publication actions.
+- [ ] OL-14 Test changes from another connection and a real CLI command between server writes. Include
+      altered history, schema, enrollment and materialization.
+
+## Board updates
+
+- [ ] OL-15 Show a new card immediately with a pending state. Cover success, failure, draft recovery,
+      namespace changes and several quick additions.
+- [ ] OL-16 Show edited text and partition changes immediately. Preserve later edits when an earlier
+      request fails.
+- [ ] OL-17 Show gluing, ungluing and restacking immediately. Match server rules for stored cards,
+      leftover group members and stacking order.
+- [ ] OL-18 Send requests for the same card in order, and keep polling paused until they finish.
+
+## Verification and release
+
+- [ ] OL-19 Run source, type, lint and format checks. Limit local tests to the available CPU and keep
+      temporary files from filling `/tmp`.
+- [ ] OL-20 Run the native, WASM and browser capture suites, package checks and the end-to-end tests.
+- [ ] OL-21 Measure the final build against the baseline and add a report under `docs/performance/`.
+      Confirm adding, editing and moving cards in a browser.
+- [ ] OL-22 Update the verification rule in the
+      [merge plan](action-stamping-merge-plan.en.md#84-persistent-recording-replacement) and affected
+      performance reports. Add changesets for each changed package.
+- [ ] OL-23 Review the final diff for unused paths from the prototype and the earlier ledger.
+
+## Later work
+
+- [ ] OL-24 Decide whether stored checkpoints are worth adding for CLI commands and server restarts.
+      Use measurements from OL-21.
