@@ -37,6 +37,7 @@ export { ActionWriteError } from "./actions/write-policy.js";
 export { effectAssetNames, selectAssetManifest } from "./actions/asset-manifest.js";
 export {
   createActionHistoryCaptureHooks,
+  prepareActionHistoryCapture,
   ActionHistoryCaptureError,
   type ActionHistoryCaptureOptions,
   type ActionHistoryCaptureReceipt,

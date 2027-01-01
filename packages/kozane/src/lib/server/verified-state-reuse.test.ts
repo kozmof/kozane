@@ -20,6 +20,9 @@ import * as namespaces from "../../services/namespaces.js";
 import * as partitions from "../../services/partitions.js";
 import { fileDbUrl } from "../db-url.js";
 import { bindEnrolledServiceActions } from "./enrolled-service-actions.js";
+import { inBackground } from "../../db/internal/background-work.js";
+import { nodeCommitRevision } from "../../db/tx.js";
+import { prepareHistory } from "./history-warmup.js";
 import { storeImage } from "./image-assets.js";
 import { openServiceDb } from "./service-database.js";
 import { ensureManagedWorkspaceEnrollment } from "./workspace-startup.js";
@@ -192,6 +195,79 @@ it.each(interruptions)("verifies completely after %s", async (_name, interrupt) 
   await interrupt(f);
   expect(await reuses(() => f.add("c"))).toBe(false);
   expect(await reuses(() => f.add("d"))).toBe(true);
+});
+
+it("keeps verified state across an image upload", async () => {
+  const f = await fixture();
+  await f.add("a");
+  for (const name of ["b", "c"]) {
+    await storeImage(f.root, f.db, "drawing.svg", Buffer.from("<svg/>"));
+    expect(await reuses(() => f.add(name))).toBe(true);
+  }
+  expect(await count(f.db, "local_image_upload")).toBe(2);
+});
+
+it.each([
+  ["reserves its name", /insert into "local_image_upload"/i],
+  ["records its file", /update "local_image_upload" set "state"/i],
+])("verifies completely when another row changes while an upload %s", async (_step, statement) => {
+  const f = await fixture();
+  await f.add("a");
+  // The row keeps its value, so only the change count can show this write.
+  const hidden = inject(statement, "UPDATE sqlite_sequence SET seq=seq WHERE name='action'");
+  await storeImage(f.root, f.db, "drawing.svg", Buffer.from("<svg/>"));
+  expect(hidden).toEqual({ fired: 1, applied: true });
+  driver.execute = execute;
+  expect(await reuses(() => f.add("b"))).toBe(false);
+  expect(await reuses(() => f.add("c"))).toBe(true);
+});
+
+it("compares every image manifest once in each later write", async () => {
+  const f = await fixture();
+  await f.add("a");
+  const reads: string[] = [];
+  driver.execute = function (this: Executor, statement) {
+    // These two reads cover the whole table. All others name their owner.
+    if (/FROM local_asset_manifest (?:NOT INDEXED|WHERE 1)/.test(text(statement)))
+      reads.push(text(statement));
+    return execute.call(this, statement);
+  };
+  await f.add("b");
+  expect(reads).toHaveLength(1);
+  await f.disturb();
+  await f.add("c");
+  // Three comparisons and one read for the next write, which has nothing to compare with yet.
+  expect(reads.length).toBeGreaterThan(3);
+});
+
+it("prepares a handle so that its first write reuses verified state", async () => {
+  const f = await fixture();
+  const rows = await count(f.db, "action");
+  const revision = nodeCommitRevision(f.db);
+  expect(await reuses(() => inBackground(() => prepareHistory(f.db)))).toBe(false);
+  // Open boards load their data again only after a real change.
+  expect(nodeCommitRevision(f.db)).toEqual(revision);
+  expect(await count(f.db, "action")).toBe(rows);
+  expect(await reuses(() => prepareHistory(f.db))).toBe(true);
+  expect(await reuses(() => f.add("a"))).toBe(true);
+  expect(await reuses(() => f.add("b"))).toBe(true);
+});
+
+it("does not trust a preparation after another change or with altered history", async () => {
+  const f = await fixture();
+  await prepareHistory(f.db);
+  await f.disturb();
+  expect(await reuses(() => f.add("a"))).toBe(false);
+
+  const definition = (
+    await f.other.values(sql`SELECT sql FROM sqlite_schema WHERE name='action_effect_update'`)
+  )[0][0];
+  await f.other.run(sql`DROP TRIGGER action_effect_update`);
+  await f.other.run(sql`UPDATE action_effect SET after_image=replace(after_image,'"a"','"x"')`);
+  await f.other.run(sql.raw(String(definition)));
+  await expect(prepareHistory(f.db)).rejects.toThrow();
+  await expect(f.add("b")).rejects.toThrow();
+  expect(await count(f.db, "action")).toBe(2);
 });
 
 it("refuses history that another connection altered between writes", async () => {
@@ -400,7 +476,7 @@ it("stores the same history with and without reuse", async () => {
     );
     await run(() => cards.squash(f.db, context, namespace.id, { cardId: made[0].id }));
     await run(() => cards.removeOne(f.db, context, namespace.id, made[2].id));
-    // Storing the image writes local rows, so the next action verifies completely.
+    // Storing the image writes only its own confirmed rows, so the next action reuses the state.
     const image = await storeImage(f.root, f.db, "drawing.svg", Buffer.from("<svg/>"));
     await run(() => f.add("after upload"));
     const drawing = await run(() =>
@@ -453,7 +529,7 @@ it("stores the same history with and without reuse", async () => {
   const reused = await record(true);
   expect(complete.seen.every((value) => !value)).toBe(true);
   expect(reused.seen).toHaveLength(14);
-  expect(reused.seen.flatMap((value, n) => (value ? [] : [n]))).toEqual([0, 10]);
+  expect(reused.seen.flatMap((value, n) => (value ? [] : [n]))).toEqual([0]);
   expect(reused.stored).toBe(complete.stored);
 });
 

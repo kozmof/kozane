@@ -27,6 +27,15 @@ it("recovers from deferred commit failures without advancing the revision or ret
     { id: "committed" },
   ]);
 });
+it("keeps the revision after a commit that changed nothing", async () => {
+  const db = await createTestDB();
+  const before = nodeCommitRevision(db);
+  await withTx(db, (tx) => tx.select().from(namespaceTable));
+  await withTx(db, (tx) => tx.run(sql`UPDATE namespace SET name='x' WHERE 0`));
+  expect(nodeCommitRevision(db)).toEqual(before);
+  await withTx(db, (tx) => tx.run(sql`CREATE TABLE extra(a)`));
+  expect(nodeCommitRevision(db).revision).toBe(before.revision + 1);
+});
 it("advances once per outer commit and for standalone writes, preserving read/rollback stamps", async () => {
   const db = await createTestDB();
   const initial = nodeCommitRevision(db);

@@ -150,6 +150,8 @@ export function bindEnrolledServiceActions(db: DB, workspace: ServiceWorkspaceFi
             await assertFiles();
           },
         }),
+        // Only an import publishes other manifests together with its own.
+        ownManifestOnly: !publishImages,
         commitImages: async (tx, publication) => {
           if (!completing) throw Error("Service image publication requires completion");
           await assertFiles();

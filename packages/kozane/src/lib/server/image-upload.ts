@@ -4,7 +4,7 @@ import { constants, type BigIntStats } from "node:fs";
 import * as crypto from "node:crypto";
 import { dirname, join } from "node:path";
 import { IMAGE_MAX_BYTES } from "@kozane/core";
-import { withTx, type DB } from "../../db/database.js";
+import { keepCommitted, withTx, type DB } from "../../db/database.js";
 import { localImageUploadTable } from "../../db/schema.js";
 import { lockImageAssetWork } from "../../db/api/image-upload.js";
 import { assertImageAssetIdentityInTx } from "../../db/api/asset-manifest.js";
@@ -145,6 +145,8 @@ export async function installImageUpload(
     await tx.insert(localImageUploadTable).values(record);
     await readImageUploadReceipt(tx, record);
     await assertImageProtectionStateInTx(tx, null, protection, [filename]);
+    // The reservation is the only row written, so the next edit need not verify history again.
+    await keepCommitted(tx, 1);
   });
   let attempted = false;
   let diskComplete = false;
@@ -199,6 +201,7 @@ export async function installImageUpload(
         throw new Error("Image upload temporary file remains after installation");
       await readImageUploadReceipt(tx, expected);
       await assertImageProtectionStateInTx(tx, null, protection, [filename]);
+      await keepCommitted(tx, 1);
     });
   } catch (cause) {
     if (attempted && !diskComplete) {

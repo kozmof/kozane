@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { Tx, ReadTx } from "../database.js";
+import { recallCommitted, rememberCommitted, type Tx, type ReadTx } from "../database.js";
 import type { AssetManifestOwner } from "./asset-manifest.js";
 
 /** Exact contents of both protection tables, and the write count when they were read. */
@@ -12,16 +12,15 @@ export interface ImageProtectionState {
  * Encode rows without loss. JSON rounds REAL values and refuses blobs, so quote() writes both.
  * The type names tell those apart from text. hex() keeps bytes that are not valid UTF-8.
  */
+const rowText = (columns: readonly string[]) =>
+  `json_array(${columns.map((name) => `typeof(${name})`).join("||")},${columns
+    .map(
+      (name) => `CASE WHEN typeof(${name}) IN ('real','blob') THEN quote(${name}) ELSE ${name} END`,
+    )
+    .join(",")})`;
 const exactRows = (columns: readonly string[]) =>
-  sql.raw(
-    `hex(json_group_array(json_array(${columns.map((name) => `typeof(${name})`).join("||")},${columns
-      .map(
-        (name) =>
-          `CASE WHEN typeof(${name}) IN ('real','blob') THEN quote(${name}) ELSE ${name} END`,
-      )
-      .join(",")})))`,
-  );
-const manifestColumns = exactRows([
+  sql.raw(`hex(json_group_array(${rowText(columns)}))`);
+const manifestNames = [
   "owner_kind",
   "owner_id",
   "manifest",
@@ -30,7 +29,8 @@ const manifestColumns = exactRows([
   "verified_at",
   "released_at",
   "release_reason",
-]);
+];
+const manifestColumns = exactRows(manifestNames);
 const uploadColumns = exactRows([
   "filename",
   "byte_length",
@@ -110,6 +110,45 @@ export async function assertImageProtectionStateInTx(
   const actual = await readImageProtectionStateInTx(tx, except, exceptUploads);
   if (actual.contents !== expected.contents) throw new ImageProtectionChangedError();
 }
+
+/**
+ * Exact manifests in row order, without the one that the current publication owns. `NOT INDEXED`
+ * makes SQLite scan the table itself, and a new row always follows the existing ones. Joining both
+ * parts therefore gives the same text as reading every row.
+ */
+export async function readManifestContentsInTx(tx: Tx, own: AssetManifestOwner | null = null) {
+  const rows = sql.raw(`coalesce(hex(group_concat(${rowText(manifestNames)},char(10))),'')`);
+  const owned = own ? sql`owner_kind=${own.kind} AND owner_id=${own.id}` : sql`0`;
+  const row = (
+    await tx.values(sql`SELECT
+      (SELECT ${rows} FROM local_asset_manifest NOT INDEXED WHERE NOT(${owned})),
+      (SELECT ${rows} FROM local_asset_manifest WHERE ${owned})`)
+  )[0];
+  const [others, published] = Array.from(row ?? []);
+  if (typeof others !== "string" || typeof published !== "string")
+    throw new Error("Image protection snapshot is unreadable");
+  return { others, all: [others, published].filter(Boolean).join("0A") };
+}
+/** Exact uploads, and the write count when they were read. */
+export async function readUploadContentsInTx(tx: Tx) {
+  const row = (
+    await tx.values(
+      sql`SELECT (SELECT ${uploadColumns} FROM local_image_upload),CAST(total_changes() AS TEXT)`,
+    )
+  )[0];
+  if (typeof row?.[0] !== "string") throw new Error("Image protection snapshot is unreadable");
+  return Object.freeze({ contents: row[0], count: parseCount(row[1]) });
+}
+const manifests = Object.freeze({});
+/** Keep the manifests for the next write on this connection, when it has one. */
+export const rememberManifestContents = (tx: Tx, contents?: string) =>
+  rememberCommitted(
+    tx,
+    manifests,
+    async () => contents ?? (await readManifestContentsInTx(tx)).all,
+  );
+/** The manifests as an earlier write left them, if nothing was written since. */
+export const recallManifestContents = (tx: Tx) => recallCommitted<string>(tx, manifests);
 
 /** Count every row this connection has written, including rows written by triggers. */
 export async function imageWriteCountInTx(tx: Tx | ReadTx): Promise<bigint> {

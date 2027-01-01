@@ -16,6 +16,9 @@ vi.mock("./lib/server/local-claim-startup", () => ({
   reportPendingLocalClaims: vi.fn(async () => undefined),
 }));
 
+const scheduleHistoryWarmup = vi.hoisted(() => vi.fn());
+vi.mock("./lib/server/history-warmup", () => ({ scheduleHistoryWarmup }));
+
 import { handle } from "./hooks.server";
 import { AUTH_FAILURE_LIMIT, _resetAuthFailuresForTest } from "./lib/server/security";
 import { SERVER_STATE_FILE } from "./lib/server/runtime-state";
@@ -55,6 +58,20 @@ describe("production request hook", () => {
     delete process.env.KOZANE_LOG_REQUESTS;
     state.root = workspace();
     _resetAuthFailuresForTest();
+  });
+
+  it("prepares history only after an admitted request has its response", async () => {
+    scheduleHistoryWarmup.mockClear();
+    const resolve = vi.fn(async () => {
+      expect(scheduleHistoryWarmup).not.toHaveBeenCalled();
+      return new Response("ok");
+    });
+    await handle({ event: event() as never, resolve: resolve as never });
+    expect(scheduleHistoryWarmup).toHaveBeenCalledOnce();
+
+    state.root = workspace("secret");
+    await handle({ event: event("http://localhost/api") as never, resolve: resolve as never });
+    expect(scheduleHistoryWarmup).toHaveBeenCalledOnce();
   });
 
   it("does not log successful requests by default", async () => {

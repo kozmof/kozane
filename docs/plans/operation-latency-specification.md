@@ -16,7 +16,7 @@ the board early. The browser checks are still open. Track the work in the [opera
 2. The time stays nearly flat as history grows to 1,000 actions and beyond.
 3. A failed history check still cancels the operation before commit.
 4. Added, edited, glued and stacked cards change on the board immediately.
-5. Database files, migrations and HTTP contracts stay unchanged. The only new public export is the optional `PersistentWriter` adapter capability.
+5. Database files, migrations and HTTP contracts stay unchanged. New public exports are limited to the optional `PersistentWriter` adapter capability and the functions that use it.
 
 ### Non-goals
 
@@ -123,6 +123,31 @@ safe. Never treat a mismatch as a failure by itself.
 Discard the verified state after any error, rollback, failed commit, connection replacement
 or close.
 
+### Image uploads
+
+An upload changes one row in each of its two transactions, and reads that row back. Verified state
+does not describe this row. The upload therefore keeps the verified state when SQLite's change count
+moved by exactly one and nothing else in the change mark moved. Any other count discards the state.
+Every other uncaptured write still causes a complete verification.
+
+### Image manifests
+
+Every action adds one image manifest, so reading all of them takes longer as history grows. A write
+keeps their exact contents in memory after its commit, under the same change mark. The next write
+compares all other manifests with those contents once, after publication. It compares uploads around
+every step, because there are few of them. Writes without remembered contents, and imports that
+publish other manifests, keep the complete comparisons around handlers and publication.
+
+### Preparation after a start
+
+The server verifies history in the background one second after its first response. It uses a write
+transaction that changes nothing, so the verified state has the same origin as after an edit. Other
+requests run between its statements. An edit that arrives earlier verifies history itself. A failed
+preparation is ignored, and the first edit then repeats the check and reports the error.
+
+A commit that changes nothing does not move the workspace change token, so open boards do not load
+their data again.
+
 ### New action checks
 
 These checks run for every captured write, including writes that reuse verified state.
@@ -156,7 +181,7 @@ the final row must match its after image. The size of every shared table must ma
 
 ### When complete verification still runs
 
-- The first captured write after a handle opens
+- The first captured write after a handle opens, unless the server already prepared the handle
 - The first captured write after any mismatch or discarded state
 - Every write through an adapter that does not provide a persistent writer connection
 - Recovery, checkpoint, export, enrollment and transition paths that verify today
@@ -257,6 +282,10 @@ Each row needs a test. Rejected operations must leave the database unchanged.
 | Consecutive captured writes                                | No complete history read after the first     |
 | Commit from another connection or a CLI command            | Complete verification                        |
 | Uncaptured write on the writer connection                  | Complete verification                        |
+| Image upload that changes only its own row                 | Verified state kept                          |
+| Image upload with any other change                         | Complete verification                        |
+| First write after the background preparation               | No complete history read                     |
+| Altered history found by the background preparation        | First write rejected                         |
 | Schema change, migration, restoration or enrollment change | Complete verification or the current refusal |
 | Rollback, handler error or failed commit                   | Verified state discarded                     |
 | Protected history changed through another connection       | Complete verification rejects the next write |

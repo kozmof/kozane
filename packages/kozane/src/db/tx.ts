@@ -1,11 +1,12 @@
 import { commitRevision, trackedClient, type CommitRevision } from "./internal/commit-revision.js";
 import { KeptConnection, type ConnectionSource } from "./internal/kept-connection.js";
 import { WriteQueue } from "./internal/write-queue.js";
+import { yieldInBackground } from "./internal/background-work.js";
 import { runNodeTransaction, type TransactionLifecycle } from "./internal/transaction.js";
 import { UnavailableError } from "../services/errors.js";
 import type { DatabaseHandle, PersistentWriter } from "./database.js";
 import { migrate } from "drizzle-orm/libsql/migrator";
-import type { Client } from "@libsql/client";
+import type { Client, InStatement } from "@libsql/client";
 import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
 import * as schema from "./schema.js";
 import { createDatabaseAdapter, type DB } from "./database.js";
@@ -67,6 +68,20 @@ export function brandDb(
     );
     if (mode === "deferred") return { transaction };
     const committed: (() => void)[] = [];
+    // A commit without changes must not make every open board load its data again.
+    const changes = async () => {
+      const { rows } = await transaction.execute(
+        "SELECT total_changes()||':'||(SELECT schema_version FROM pragma_schema_version) AS mark",
+      );
+      return rows[0].mark;
+    };
+    let before: unknown;
+    try {
+      before = await changes();
+    } catch (cause) {
+      await transaction.rollback().finally(() => transaction.close());
+      throw cause;
+    }
     const writer: PersistentWriter = {
       connection: transaction.connection,
       afterCommit: (callback) => void committed.push(callback),
@@ -76,8 +91,9 @@ export function brandDb(
       transaction: {
         ...transaction,
         commit: async () => {
+          const changed = (await changes()) !== before;
           await transaction.commit();
-          state.revision++;
+          if (changed) state.revision++;
           for (const callback of committed) callback();
         },
       },
@@ -95,7 +111,12 @@ export function brandDb(
         const { transaction, writer } = await begin(mode);
         const client = new Proxy(db.$client, {
           get(target, prop) {
-            if (prop === "execute" || prop === "batch") return transaction[prop].bind(transaction);
+            if (prop === "execute")
+              return async (statement: InStatement) => {
+                await yieldInBackground();
+                return transaction.execute(statement);
+              };
+            if (prop === "batch") return transaction.batch.bind(transaction);
             const value = Reflect.get(target, prop, target);
             return typeof value === "function" ? value.bind(target) : value;
           },

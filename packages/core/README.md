@@ -479,6 +479,13 @@ Replace the connection after any failed write. Omit the writer when writes can m
 connections. Each write then verifies the complete history. Any other change to the database also
 causes a complete verification.
 
+These functions work only with a `PersistentWriter`. Without one they do nothing.
+
+- `prepareActionHistoryCapture(tx, identity)` — Verifies an enrolled workspace before its first captured write. It writes nothing. Import it from `@kozane/core/actions`.
+- `keepCommitted(tx, rows)` — Keeps the verified history across a transaction that changed only local rows, such as an upload record. Call it last, after reading those rows back. Pass the exact number of changed rows.
+- `rememberCommitted(tx, key, read)` — Keeps your own value that describes committed contents.
+- `recallCommitted(tx, key)` — Returns that value while nothing else was written, or `undefined`.
+
 ### Migration hook
 
 Migration application requires a separate `migrate(prepare)` hook. Ordinary write

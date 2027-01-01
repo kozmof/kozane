@@ -115,7 +115,12 @@ export async function withMigration(db: DB, prepare: MigrationPreparation): Prom
   await hooks.migrate(prepare);
 }
 
-export type { PersistentWriter } from "./persistent-writer.js";
+export {
+  keepCommitted,
+  recallCommitted,
+  rememberCommitted,
+  type PersistentWriter,
+} from "./persistent-writer.js";
 export { createServiceContext, type ServiceContext } from "./services/context.js";
 
 export {

@@ -1,7 +1,7 @@
 /** Remembers what a captured write verified, so the next write on that connection can reuse it. */
 import { sql } from "drizzle-orm";
 import type { Tx } from "../database.js";
-import { persistentWriter, readConnectionMark } from "../persistent-writer.js";
+import { rememberCommitted, remembersCommitted, takeCommitted } from "../persistent-writer.js";
 import type { ActionHistoryCheckpointSelection } from "./action-history-checkpoint.js";
 import { actionHistoryTableNames } from "./history-tables.js";
 import { recoveryDestinationTableNames } from "./local-tables.js";
@@ -106,31 +106,24 @@ export interface VerifiedState {
   /** The current shared rows. */
   readonly projection: RowProjection;
 }
-const states = new WeakMap<object, { readonly mark: string; readonly state: VerifiedState }>();
+const key = Object.freeze({});
 
 /**
  * Take the state of this connection when nothing was written since it was verified. The caller
  * owns it from here, so a write that fails or stops early cannot leave it behind.
  */
 export async function takeVerifiedState(tx: Tx): Promise<VerifiedState | undefined> {
-  const writer = persistentWriter(tx);
-  const known = writer && states.get(writer.connection);
-  if (!known) return undefined;
-  states.delete(writer.connection);
-  if (known.mark !== writer.mark) return undefined;
+  const state = takeCommitted<VerifiedState>(tx, key);
   // The transaction may already have written local rows before the capture started.
-  return matchesProtectedState(known.state.protected, await readProtectedState(tx))
-    ? known.state
+  return state && matchesProtectedState(state.protected, await readProtectedState(tx))
+    ? state
     : undefined;
+}
+/** Whether the next write on this connection can reuse verified state. */
+export function hasVerifiedState(tx: Tx): boolean {
+  return remembersCommitted(tx, key);
 }
 /** Offer state for the next write. It becomes available only after this transaction commits. */
 export async function rememberVerifiedState(tx: Tx, state: VerifiedState): Promise<void> {
-  const writer = persistentWriter(tx);
-  if (!writer) return;
-  const entry = Object.freeze({
-    state: Object.freeze(state),
-    // A later statement in this transaction moves the mark, and the next write then ignores this.
-    mark: await readConnectionMark(tx),
-  });
-  writer.afterCommit(() => states.set(writer.connection, entry));
+  await rememberCommitted(tx, key, () => Object.freeze(state));
 }

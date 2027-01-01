@@ -2,12 +2,14 @@
 import { sql } from "drizzle-orm";
 import type { Tx } from "../database.js";
 import { isDatabaseHandle } from "../database-handles.js";
+import { persistentWriter } from "../persistent-writer.js";
 import { migrations } from "../generated/migrations.js";
 import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
 import { requireCaptureTriggerPolicy } from "./trigger-policy.js";
 import {
   actionWorkspaceEnrollmentInTx,
   requireActionWorkspaceCaptureAdmission,
+  type ActionWorkspaceIdentity,
 } from "./workspace-enrollment.js";
 import { normalizeSchemaSql } from "../migrations/schema-reader.js";
 import {
@@ -20,6 +22,7 @@ import { actionBindingPath, type ActionBindingMap } from "./bindings.js";
 import { configureActionConnection, verifyActionConnection } from "./connection.js";
 import { createChangeLedger } from "./change-ledger.js";
 import {
+  hasVerifiedState,
   matchesProtectedState,
   readProtectedState,
   rememberVerifiedState,
@@ -41,7 +44,7 @@ import {
 } from "./recovery-materialization.js";
 import { parseRecoveryExecutionSet } from "./shared-recovery-executions.js";
 import { captureRowSql, decodeCapturedRow } from "./sql-codec.js";
-import type { ProjectionRow, RowProjection } from "./projection.js";
+import { createRowProjection, type ProjectionRow, type RowProjection } from "./projection.js";
 import type { ActionExecutionRecord, ActionGroupResult } from "./execution.js";
 import type { ActionHistoryCheckpointSelection } from "./action-history-checkpoint.js";
 import {
@@ -218,6 +221,50 @@ function finalizedCompositionEntry(
       );
   }
   return Object.freeze({ ...entered, input });
+}
+
+/**
+ * Verify an enrolled workspace completely before its first captured write, without writing. The
+ * next write on this connection can then reuse the result. Return false when there is nothing to
+ * prepare, because the adapter keeps no connection or the workspace is not enrolled.
+ */
+export async function prepareActionHistoryCapture(
+  tx: Tx,
+  input: ActionWorkspaceIdentity,
+): Promise<boolean> {
+  if (isDatabaseHandle(tx))
+    throw new ActionHistoryCaptureError("Capture preparation requires a write transaction");
+  const value = fields(input, ["workspaceId", "deviceId", "epochId"]);
+  const identity = Object.freeze({
+    workspaceId: id(value.workspaceId),
+    deviceId: id(value.deviceId),
+    epochId: id(value.epochId),
+  });
+  if (!persistentWriter(tx)) return false;
+  if (hasVerifiedState(tx)) return true;
+  await verifyActionConnection((query) => tx.values(sql.raw(query)));
+  await requireRecoveryDestinationSchema(tx);
+  requireCaptureTriggerPolicy(
+    canonicalSchemaManifest,
+    sharedRecoveryPlan.loadOrder.map((table) => table.name),
+  );
+  const enrolled = await requireActionWorkspaceCaptureAdmission(
+    tx,
+    { ...identity, schemaVersion: migrations.at(-1)!.idx },
+    "origin",
+  );
+  if (!enrolled) return false;
+  const selection = await readActionWorkspaceMaterialization(tx, identity);
+  // Decode every retained row. The selection does not have to cover all of them.
+  await observeActionHistoryReceipt(tx);
+  await rememberVerifiedState(tx, {
+    enrolled,
+    protected: await readProtectedState(tx),
+    selection,
+    digest: undefined,
+    projection: createRowProjection(sharedRecoveryPlan.loadOrder, await baselineRows(tx)),
+  });
+  return true;
 }
 
 /** Fresh hooks for one recording or replay attempt. The caller must propagate errors and own commit. */

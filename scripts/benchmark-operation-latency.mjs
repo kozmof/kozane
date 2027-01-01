@@ -89,8 +89,13 @@ async function serve(workspace) {
     const response = await server.respond(
       new Request(origin + path, {
         method,
-        headers: { "content-type": "application/json", origin, host: "127.0.0.1:5173" },
-        body: body && JSON.stringify(body),
+        headers: {
+          origin,
+          host: "127.0.0.1:5173",
+          // A form sets its own type with a boundary.
+          ...(!(body instanceof FormData) && { "content-type": "application/json" }),
+        },
+        body: body instanceof FormData ? body : body && JSON.stringify(body),
       }),
       { getClientAddress: () => "127.0.0.1" },
     );
@@ -111,6 +116,11 @@ async function serve(workspace) {
     move: (cardId, n) =>
       request("PATCH", cards, { positions: [{ cardId, posX: 7, posY: n % 500 }] }),
     changes: () => request("GET", "/api/changes"),
+    upload: () => {
+      const form = new FormData();
+      form.set("image", new File(["<svg/>"], "benchmark.svg", { type: "image/svg+xml" }));
+      return request("POST", "/api/images", form);
+    },
   };
 }
 
@@ -123,9 +133,17 @@ if (child?.task === "seed") {
     await server.move(card, n);
   process.exit(0);
 }
+if (child?.task === "warm") {
+  const server = await serve(child.workspace);
+  await server.changes();
+  // The server verifies history in the background soon after its first request.
+  await new Promise((resolve) => setTimeout(resolve, 5000));
+  writeFileSync(child.result, JSON.stringify((await server.add(0)).elapsed));
+  process.exit(0);
+}
 if (child?.task === "measure") {
   const server = await serve(child.workspace);
-  const result = { firstWrite: 0, add: [], move: [], changes: [] };
+  const result = { firstWrite: 0, add: [], move: [], changes: [], upload: [], afterUpload: [] };
   await server.changes();
   const first = await server.add(0);
   result.firstWrite = first.elapsed;
@@ -139,6 +157,12 @@ if (child?.task === "measure") {
     result.add.push(added.elapsed);
     result.move.push(moved.elapsed);
     result.changes.push(changes.elapsed);
+  }
+  // An upload writes local rows that no action records.
+  for (let n = 0; n < Math.min(samples, 10); n++) {
+    globalThis.gc?.();
+    result.upload.push((await server.upload()).elapsed);
+    result.afterUpload.push((await server.add(n)).elapsed);
   }
   result.peakRssKiB = process.resourceUsage().maxRSS;
   // A second edit can arrive before the first one commits.
@@ -203,6 +227,13 @@ try {
     const prior = await actionCount(workspace);
     run({ task: "measure", workspace, result });
     const observed = createRequire(import.meta.url)(result);
+    const idle = join(temporary, `idle-${actions}`);
+    copyWorkspace(seed, idle);
+    run({ task: "warm", workspace: idle, result: result.replace("result-", "warm-") });
+    observed.firstWriteAfterIdle = createRequire(import.meta.url)(
+      result.replace("result-", "warm-"),
+    );
+    rmSync(idle, { recursive: true });
     results.push({ priorActions: prior, ...observed });
     const show = (values) =>
       `${median(values).toFixed(1)} ms (max ${Math.max(...values).toFixed(1)})`;
@@ -212,7 +243,10 @@ try {
         `  add card          ${show(observed.add)}`,
         `  move card         ${show(observed.move)}`,
         `  change check      ${show(observed.changes)}`,
+        `  upload image      ${show(observed.upload)}`,
+        `  add after upload  ${show(observed.afterUpload)}`,
         `  first write       ${observed.firstWrite.toFixed(1)} ms`,
+        `  after 5 s idle    ${observed.firstWriteAfterIdle.toFixed(1)} ms`,
         `  overlapping pair  ${observed.overlapping.elapsed.toFixed(1)} ms, ${observed.overlapping.failed} failed`,
         `  peak memory       ${(observed.peakRssKiB / 1024).toFixed(0)} MiB`,
       ].join("\n"),

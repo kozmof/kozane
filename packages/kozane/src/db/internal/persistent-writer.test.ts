@@ -12,7 +12,12 @@ import {
   type PersistentWriter,
   type Tx,
 } from "../../../../core/src/database.js";
-import { persistentWriter } from "../../../../core/src/persistent-writer.js";
+import {
+  keepCommitted,
+  persistentWriter,
+  recallCommitted,
+  rememberCommitted,
+} from "../../../../core/src/persistent-writer.js";
 import { openDb } from "../client.js";
 
 async function fixture() {
@@ -96,4 +101,74 @@ it("offers no writer by default and refuses an incomplete one", async () => {
   await withTx(adapter(), async (tx) => expect(persistentWriter(tx)).toBeUndefined());
   for (const writer of [{}, { connection: {} }, { connection: null, afterCommit: () => {} }])
     await expect(withTx(adapter(writer), async () => {})).rejects.toThrow("persistent writer");
+});
+
+const key = {};
+/** Remember a value, run one write, and return what the next transaction can recall. */
+async function recalled(f: Fixture, change: (tx: Tx) => Promise<unknown>) {
+  await withTx(f.db, (tx) => rememberCommitted(tx, key, () => "value"));
+  await withTx(f.db, change);
+  return withTx(f.db, (tx) => recallCommitted<string>(tx, key));
+}
+
+it("recalls a value only while nothing else is written", async () => {
+  const f = await fixture();
+  expect(await recalled(f, async () => {})).toBe("value");
+  expect(await recalled(f, insert)).toBeUndefined();
+  await insert(f.other);
+  expect(await withTx(f.db, (tx) => recallCommitted(tx, key))).toBeUndefined();
+  await withTx(f.db, async (tx) => {
+    await rememberCommitted(tx, key, () => "value");
+    // The value belongs to this transaction until it commits.
+    expect(await recallCommitted(tx, key)).toBeUndefined();
+  });
+  await withTx(f.db, async (tx) => {
+    await insert(tx);
+    expect(await recallCommitted(tx, key)).toBeUndefined();
+  });
+});
+
+it("ignores a value when a write follows or interrupts its read", async () => {
+  const f = await fixture();
+  for (const remember of [
+    async (tx: Tx) => {
+      await rememberCommitted(tx, key, () => "value");
+      await insert(tx);
+    },
+    (tx: Tx) =>
+      rememberCommitted(tx, key, async () => {
+        await insert(tx);
+        return "value";
+      }),
+  ]) {
+    await withTx(f.db, remember);
+    expect(await withTx(f.db, (tx) => recallCommitted(tx, key))).toBeUndefined();
+  }
+});
+
+it("keeps a value only when the declared rows are the whole change", async () => {
+  const f = await fixture();
+  const keep = (rows: number) => async (tx: Tx) => {
+    await insert(tx);
+    await keepCommitted(tx, rows);
+  };
+  expect(await recalled(f, keep(2))).toBe("value");
+  for (const rows of [0, 1, 3]) expect(await recalled(f, keep(rows))).toBeUndefined();
+  expect(
+    await recalled(f, async (tx) => {
+      await keep(2)(tx);
+      await insert(tx);
+    }),
+  ).toBeUndefined();
+  expect(
+    await recalled(f, async (tx) => {
+      await tx.run(sql`CREATE TABLE extra(a)`);
+      await keep(2)(tx);
+    }),
+  ).toBeUndefined();
+  // A value that was already out of date stays unusable.
+  await withTx(f.db, (tx) => rememberCommitted(tx, key, () => "value"));
+  await withTx(f.db, insert);
+  await withTx(f.db, keep(2));
+  expect(await withTx(f.db, (tx) => recallCommitted(tx, key))).toBeUndefined();
 });

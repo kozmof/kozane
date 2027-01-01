@@ -10,8 +10,14 @@ import {
   type AssetManifestRecord,
 } from "../../db/api/asset-manifest-state.js";
 import {
+  ImageProtectionChangedError,
   readImageProtectionStateInTx,
   assertImageProtectionStateInTx,
+  imageWriteCountInTx,
+  readManifestContentsInTx,
+  readUploadContentsInTx,
+  recallManifestContents,
+  rememberManifestContents,
   type ImageProtectionState,
 } from "../../db/api/image-protection-state.js";
 
@@ -33,13 +39,16 @@ export async function runWithCapturedActionImages(options: {
   readonly effectSetId: string;
   readonly capture: ActionCaptureFactory;
   readonly beforeEnter?: (tx: Tx) => Promise<void>;
+  /** `commitImages` writes no manifest except the one of this effect set. */
+  readonly ownManifestOnly?: boolean;
   readonly commitImages: (
     tx: Tx,
     publication: { readonly id: string; readonly manifest: AssetManifest },
   ) => Promise<readonly AssetManifestRecord[]>;
   readonly execute: (persistence: Required<CompositionPersistence>) => Promise<ActionGroupResult>;
 }): Promise<ActionGroupResult> {
-  const { root, effectSetId, capture, beforeEnter, commitImages, execute } = options;
+  const { root, effectSetId, capture, beforeEnter, ownManifestOnly, commitImages, execute } =
+    options;
   if (typeof root !== "string" || !root || root.includes("\0"))
     throw Error("Action capture requires a workspace root");
   if (
@@ -75,6 +84,15 @@ export async function runWithCapturedActionImages(options: {
   let completionTx: Tx | null = null;
   let before: ImageProtectionState | null = null,
     after: ImageProtectionState | null = null;
+  // With manifests remembered from the last commit, one comparison at the end covers the whole
+  // operation. Uploads are few, so they are still compared around every step.
+  let remembered: string | undefined;
+  let uploads: Awaited<ReturnType<typeof readUploadContentsInTx>> | null = null;
+  const assertUploads = async (tx: Tx) => {
+    if ((await imageWriteCountInTx(tx)) === uploads!.count) return;
+    if ((await readUploadContentsInTx(tx)).contents !== uploads!.contents)
+      throw new ImageProtectionChangedError();
+  };
   let receipts: readonly AssetManifestRecord[] | null = null;
   let pending: Promise<void> | null = null;
   let admitted = false,
@@ -105,10 +123,12 @@ export async function runWithCapturedActionImages(options: {
       pending = Promise.resolve().then(async () => {
         check();
         await assertRoot();
-        await assertImageProtectionStateInTx(tx, null, before!);
+        if (uploads) await assertUploads(tx);
+        else await assertImageProtectionStateInTx(tx, null, before!);
         receipts = await commitImages(tx, copied);
         await assertRoot();
-        after = await readImageProtectionStateInTx(tx, null);
+        if (uploads) uploads = await readUploadContentsInTx(tx);
+        else after = await readImageProtectionStateInTx(tx, null);
         published = true;
       });
       void pending.catch(fail);
@@ -133,7 +153,9 @@ export async function runWithCapturedActionImages(options: {
           await assertRoot();
           await lockImageAssetWork(tx);
           await beforeEnter?.(tx);
-          before = await readImageProtectionStateInTx(tx, null);
+          remembered = ownManifestOnly ? await recallManifestContents(tx) : undefined;
+          if (remembered !== undefined) uploads = await readUploadContentsInTx(tx);
+          else before = await readImageProtectionStateInTx(tx, null);
         }
         await enter(tx, entry);
         check();
@@ -158,8 +180,18 @@ export async function runWithCapturedActionImages(options: {
         }
         check();
         await assertRoot();
-        await assertImageProtectionStateInTx(tx, null, after!);
+        let manifests: string | undefined;
+        if (uploads) {
+          await assertUploads(tx);
+          const actual = await readManifestContentsInTx(tx, {
+            kind: "effect-set",
+            id: effectSetId,
+          });
+          if (actual.others !== remembered) throw new ImageProtectionChangedError();
+          manifests = actual.all;
+        } else await assertImageProtectionStateInTx(tx, null, after!);
         for (const receipt of receipts!) await readAssetManifestReceipt(tx, receipt);
+        await rememberManifestContents(tx, manifests);
       },
     });
   } finally {
