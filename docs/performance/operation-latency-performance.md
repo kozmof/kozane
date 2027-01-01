@@ -37,19 +37,19 @@ stored image records once in each edit. The baseline is `f1ad6943` and the final
 were measured on 2027-01-01 on the same machine. The ranges show two runs of each build. Edit after upload
 is the median of 10 requests.
 
-| Measurement                  | Actions | Before          | After        |
-| ---------------------------- | ------- | --------------- | ------------ |
-| Add card after an upload     | 121     | 87.8–105.1 ms   | 21.0–25.6 ms |
-| Add card after an upload     | 1,000   | 305.6–343.2 ms  | 25.1–30.4 ms |
-| Add card after an upload     | 2,500   | 1,284–1,352 ms  | 25.9–32.5 ms |
-| First write, 5 s after start | 121     | 163.4–192.0 ms  | 42.2–53.1 ms |
-| First write, 5 s after start | 1,000   | 537.2–626.3 ms  | 41.1–52.3 ms |
-| First write, 5 s after start | 2,500   | 1,457–1,477 ms  | 42.0–48.7 ms |
-| Move card                    | 121     | 18.4–26.9 ms    | 19.1–20.0 ms |
-| Move card                    | 1,000   | 28.5–37.7 ms    | 19.8–21.1 ms |
-| Move card                    | 2,500   | 40.0–42.3 ms    | 25.6–30.6 ms |
-| Add card                     | 121     | 22.0–31.7 ms    | 25.6–30.6 ms |
-| Add card                     | 2,500   | 39.6–45.3 ms    | 29.7–32.9 ms |
+| Measurement                  | Actions | Before         | After        |
+| ---------------------------- | ------- | -------------- | ------------ |
+| Add card after an upload     | 121     | 87.8–105.1 ms  | 21.0–25.6 ms |
+| Add card after an upload     | 1,000   | 305.6–343.2 ms | 25.1–30.4 ms |
+| Add card after an upload     | 2,500   | 1,284–1,352 ms | 25.9–32.5 ms |
+| First write, 5 s after start | 121     | 163.4–192.0 ms | 42.2–53.1 ms |
+| First write, 5 s after start | 1,000   | 537.2–626.3 ms | 41.1–52.3 ms |
+| First write, 5 s after start | 2,500   | 1,457–1,477 ms | 42.0–48.7 ms |
+| Move card                    | 121     | 18.4–26.9 ms   | 19.1–20.0 ms |
+| Move card                    | 1,000   | 28.5–37.7 ms   | 19.8–21.1 ms |
+| Move card                    | 2,500   | 40.0–42.3 ms   | 25.6–30.6 ms |
+| Add card                     | 121     | 22.0–31.7 ms   | 25.6–30.6 ms |
+| Add card                     | 2,500   | 39.6–45.3 ms   | 29.7–32.9 ms |
 
 Adding a card with 121 actions did not become faster. It also exceeded the 25 ms limit in this session, as
 did one of the two baseline runs. Each first write is a single sample per run.
@@ -66,12 +66,12 @@ A first write used to read the whole history several times. It now reads the his
 the same steps as later writes. The baseline is `da5214bd`. Both builds were measured in one session on
 2027-01-01 with Node 26.15.1 on the same machine.
 
-| Measurement                       | Actions | Before   | After    |
-| --------------------------------- | ------- | -------- | -------- |
-| First write on a connection       | 121     | 156.4 ms | 143.0 ms |
-| First write on a connection       | 1,000   | 523.5 ms | 339.6 ms |
-| Whole `kozane namespace create`   | 121     | 553 ms   | 573 ms   |
-| Whole `kozane namespace create`   | 1,000   | 981 ms   | 758 ms   |
+| Measurement                     | Actions | Before   | After    |
+| ------------------------------- | ------- | -------- | -------- |
+| First write on a connection     | 121     | 156.4 ms | 143.0 ms |
+| First write on a connection     | 1,000   | 523.5 ms | 339.6 ms |
+| Whole `kozane namespace create` | 121     | 553 ms   | 573 ms   |
+| Whole `kozane namespace create` | 1,000   | 981 ms   | 758 ms   |
 
 The gain grows with the history. A whole command did not become faster with 121 actions. About 300 ms of
 each command is spent starting Node and loading modules, which this change does not affect.
