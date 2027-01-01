@@ -30,10 +30,40 @@ with 1,000 actions.
 The margin for adding a card is small. An earlier session on the same machine measured 28.7 to 31.1 ms
 for an earlier commit with the same reuse design. Its baseline was also slower, at about 110 ms.
 
+## Uploads, server starts and long histories
+
+A later change keeps verified history across image uploads, prepares it after a server start and compares
+stored image records once in each edit. The baseline is `f1ad6943` and the final build is `27f645f9`. Both
+were measured on 2027-01-01 on the same machine. The ranges show two runs of each build. Edit after upload
+is the median of 10 requests.
+
+| Measurement                  | Actions | Before          | After        |
+| ---------------------------- | ------- | --------------- | ------------ |
+| Add card after an upload     | 121     | 87.8–105.1 ms   | 21.0–25.6 ms |
+| Add card after an upload     | 1,000   | 305.6–343.2 ms  | 25.1–30.4 ms |
+| Add card after an upload     | 2,500   | 1,284–1,352 ms  | 25.9–32.5 ms |
+| First write, 5 s after start | 121     | 163.4–192.0 ms  | 42.2–53.1 ms |
+| First write, 5 s after start | 1,000   | 537.2–626.3 ms  | 41.1–52.3 ms |
+| First write, 5 s after start | 2,500   | 1,457–1,477 ms  | 42.0–48.7 ms |
+| Move card                    | 121     | 18.4–26.9 ms    | 19.1–20.0 ms |
+| Move card                    | 1,000   | 28.5–37.7 ms    | 19.8–21.1 ms |
+| Move card                    | 2,500   | 40.0–42.3 ms    | 25.6–30.6 ms |
+| Add card                     | 121     | 22.0–31.7 ms    | 25.6–30.6 ms |
+| Add card                     | 2,500   | 39.6–45.3 ms    | 29.7–32.9 ms |
+
+Adding a card with 121 actions did not become faster. It also exceeded the 25 ms limit in this session, as
+did one of the two baseline runs. Each first write is a single sample per run.
+
+The preparation runs between other requests. It held them up for at most 138 ms at a time with 1,000 or
+2,500 actions.
+
+Another test process was probably still stopping during the first pair of runs. The ranges leave that pair
+out. The [raw samples](benchmarks/operation-latency-2027-01-01.json) include it and mark it as disturbed.
+
 ## Remaining costs
 
-The first write after a server start still verifies the complete history. It took 163 to 176 ms with 121
-actions and 535 to 540 ms with 1,000 actions. Any change from another connection also causes one complete
+A write in the first seconds after a server start still verifies the complete history. It took about
+0.17 s with 121 actions and 1.5 s with 2,500 actions. Any change from another connection also causes one complete
 verification. In one check, the first server write after a CLI command took 82 ms with 126 actions, and the
 next took 19 ms. Each CLI command opens its own connection, so its first write pays the same cost.
 
@@ -57,7 +87,7 @@ Build each revision, keep other work idle and run the same script against each p
 
 ```sh
 pnpm build
-node --expose-gc scripts/benchmark-operation-latency.mjs --actions=121,1000 --output=tmp/latency.json
+node --expose-gc scripts/benchmark-operation-latency.mjs --actions=121,1000,2500 --output=tmp/latency.json
 ```
 
 Pass `--package` to measure another built checkout and `--workspace` to measure a copy of your own workspace.
