@@ -163,6 +163,18 @@ export default class SourceWorkerDiagnostics {
   onInit(context) {
     this.output = process.env.KOZANE_SOURCE_DIAGNOSTICS;
     this.root = context.config.root;
+    this.completed = 0;
+    // The controller can report progress even when a fork blocks its own event loop.
+    if (this.output)
+      this.progressTimer = setInterval(() => {
+        const progress = {
+          event: "shard-progress",
+          completed: this.completed,
+          pending: [...this.pending.values()],
+        };
+        record(this.output, progress);
+        console.log(`[source-shard] ${JSON.stringify(progress)}`);
+      }, 60_000).unref();
   }
 
   onTestModuleQueued(module) {
@@ -185,6 +197,12 @@ export default class SourceWorkerDiagnostics {
       file: relative(this.root, test.module.moduleId),
       test: test.fullName,
     });
+  }
+
+  onTestCaseResult(test) {
+    // A blocked synchronous test can delay its own ready event. Don't blame the prior case.
+    const current = this.pending.get(test.module.moduleId);
+    if (current?.test === test.fullName) delete current.test;
   }
 
   onHookStart({ entity, name }) {
@@ -212,6 +230,7 @@ export default class SourceWorkerDiagnostics {
   }
 
   onTestModuleEnd(module) {
+    this.completed++;
     this.pending.delete(module.moduleId);
     record(this.output, {
       event: "suite-end",
@@ -220,7 +239,13 @@ export default class SourceWorkerDiagnostics {
     });
   }
 
+  onCoverage() {
+    if (this.output)
+      console.log(`[source-shard] Coverage collected after ${this.completed} suites`);
+  }
+
   onTestRunEnd(_modules, errors, reason) {
+    clearInterval(this.progressTimer);
     const pending = [...this.pending.values()];
     record(this.output, {
       event: "run-end",

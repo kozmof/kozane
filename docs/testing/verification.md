@@ -156,6 +156,18 @@ signal, slow hook intervals and available memory, process and temporary storage
 statistics. Coverage blobs retain the data for merging. Shard JSON reports
 retain individual test results and timings.
 
+If a source shard stops printing results, check the `[source-shard]` lines in
+GitHub Actions. The first line gives the selected suite count. Each minute the
+Vitest controller reports how many suites finished and which files are loading
+or running. Vitest batches events, so a blocked worker can leave the test name
+or hook unavailable. Once every suite finishes, look for the coverage message.
+
+CI stops the shard command after 45 minutes and allows 30 seconds for shutdown.
+After a timeout, check `shard-3/worker-events.jsonl` in `source-24-3` for Node 24
+shard 3. Substitute the job's Node label and shard number for other jobs.
+To reproduce the same assignment, extract the matching `source-timing-input-24`
+artifact into `tmp` and use the Node version in `tmp/source-node-version.txt`.
+
 Run-asset retention checks prepare their saved sources once, then copy the
 checkpointed database and published files into a new directory for each case.
 Each case keeps independent database and file identities while exercising its

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import SourceWorkerDiagnostics from "./source-worker-diagnostics.mjs";
 import {
   balanceSourceSuites,
   forecastSourceShard,
@@ -333,6 +334,56 @@ test("merge requires all source suites and compatible shard evidence before invo
   }
 });
 
+test("shard progress shows unfinished work during a stall and stops after the run", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "kozane-shard-progress-"));
+  const output = join(directory, "worker-events.jsonl");
+  const previous = process.env.KOZANE_SOURCE_DIAGNOSTICS;
+  t.after(() => {
+    if (previous === undefined) delete process.env.KOZANE_SOURCE_DIAGNOSTICS;
+    else process.env.KOZANE_SOURCE_DIAGNOSTICS = previous;
+    rmSync(directory, { recursive: true, force: true });
+  });
+  process.env.KOZANE_SOURCE_DIAGNOSTICS = output;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const log = t.mock.method(console, "log", () => {});
+  const reporter = new SourceWorkerDiagnostics();
+  reporter.onInit({ config: { root: directory } });
+  const first = { moduleId: join(directory, "first.test.ts"), state: () => "passed" };
+  const second = { moduleId: join(directory, "second.test.ts") };
+  const active = { module: first, fullName: "slow case" };
+  reporter.onTestModuleStart(first);
+  reporter.onTestModuleQueued(second);
+  reporter.onTestCaseReady(active);
+  reporter.onHookStart({ entity: active, name: "beforeEach" });
+  t.mock.timers.tick(60_000);
+  reporter.onHookEnd({ entity: active, name: "beforeEach" });
+  reporter.onTestCaseResult(active);
+  t.mock.timers.tick(60_000);
+  reporter.onTestModuleEnd(first);
+  t.mock.timers.tick(60_000);
+  reporter.onTestModuleStart(second);
+  reporter.onTestModuleEnd({ ...second, state: () => "passed" });
+  reporter.onTestRunEnd([], [], "passed");
+  t.mock.timers.tick(60_000);
+  const snapshots = readFileSync(output, "utf8")
+    .trim()
+    .split("\n")
+    .map(JSON.parse)
+    .filter((event) => event.event === "shard-progress");
+  assert.equal(log.mock.callCount(), 3);
+  assert.match(log.mock.calls[0].arguments[0], /slow case/);
+  const loading = { file: "second.test.ts", phase: "loading" };
+  const running = { file: "first.test.ts", phase: "running" };
+  assert.deepEqual(
+    snapshots.map(({ completed, pending }) => [completed, pending]),
+    [
+      [0, [{ ...running, test: "slow case", hook: "beforeEach" }, loading]],
+      [0, [running, loading]],
+      [1, [loading]],
+    ],
+  );
+});
+
 test("CI runs ten source shards per Node version and requires every parallel check before merging", () => {
   const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
   const section = (name, next) =>
@@ -342,7 +393,10 @@ test("CI runs ten source shards per Node version and requires every parallel che
   assert.equal(sourceShardCount, 10);
   assert.match(source, /shard: \[1, 2, 3, 4, 5, 6, 7, 8, 9, 10\]/);
   assert.match(source, /needs: source-plan/);
-  assert.match(source, /pnpm test:coverage:shard \$\{\{ matrix.shard \}\} tmp\/source-shards/);
+  assert.match(
+    source,
+    /timeout --verbose --kill-after=30s 45m pnpm test:coverage:shard \$\{\{ matrix.shard \}\} tmp\/source-shards/,
+  );
   assert.match(source, /name: source-timing-input-\$\{\{ matrix.node \}\}/);
   assert.match(source, /if-no-files-found: error/);
   assert.match(source, /if: \$\{\{ !cancelled\(\) \}\}/);

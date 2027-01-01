@@ -82,6 +82,8 @@ export default class SourceTestSequencer extends BaseSequencer {
         index - 1
       ],
     );
+    if (process.env.KOZANE_SOURCE_DIAGNOSTICS)
+      console.log(`[source-shard] Shard ${index}/${count} selected ${assigned.size} suites`);
     return specifications.filter((spec) => assigned.has(relative(root, spec.moduleId)));
   }
 
