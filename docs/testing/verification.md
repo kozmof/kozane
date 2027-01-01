@@ -115,7 +115,7 @@ complete-inventory checks. For local retention, set
 target is at most 15 minutes from workflow start through all required checks.
 Confirm it with complete passing runs and include queue, setup and coverage
 merge time. Failed runs can stop tests early and do not establish the full
-runtime. The last reported passing run took 23 minutes 21 seconds on 2027-01-01
+runtime. The last reported passing run took 19 minutes 33 seconds on 2027-01-01
 with ten shards per Node version. The 15-minute target remains unmet. Collect
 per-job execution and queue timings from several complete passing runs to guide
 further changes. Parallel jobs can use more total CI minutes.

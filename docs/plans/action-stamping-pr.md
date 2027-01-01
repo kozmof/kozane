@@ -110,7 +110,9 @@ The operation latency work passed its local source, native and WASM capture, pac
 checks. Some source files needed a second run after the test machine ran out of processes and
 temporary space. The [task list](operation-latency-tasks.md#verification-and-release) records the
 details. On 2027-01-01, the user confirmed that all CI tests passed after `27f645f9`, including
-every browser check. The run took 23 minutes 21 seconds.
+every browser check. The run took 23 minutes 21 seconds. The user confirmed another passing run the
+same day after `841d6d31`. It took 19 minutes 33 seconds and included the new browser test for
+editing and moving a card.
 
 The [required workflow](../../.github/workflows/ci.yml) includes package checks,
 production audit, native source tests and coverage merging on both configured
@@ -157,7 +159,7 @@ rules do not establish a deletion deadline or complete erasure. The
 Network transport, hub acceptance, spoke reconciliation, conflict handling,
 cross-device compaction and coordinated purge remain in
 [phases 6–9](action-sync-tasks.md). Begin those after this PR is reviewed and
-merged. The last reported CI run took 23 minutes 21 seconds, so the 15-minute
+merged. The last reported CI run took 19 minutes 33 seconds, so the 15-minute
 target remains unmet.
 
 ## PR state

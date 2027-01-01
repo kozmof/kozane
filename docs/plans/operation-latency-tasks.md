@@ -101,7 +101,9 @@ this work has no browser. On 2027-01-01, the user confirmed that all CI tests pa
 reloads the page.
 
 The user accepted the performance on 2027-01-01 as enough for a first step, which closes OL-21. No
-separate record of editing and moving cards in a browser was kept.
+separate record of editing and moving cards in a browser was kept at that time. An end-to-end test now
+edits and moves a card and checks both changes after a reload. It passed in the CI run that the user
+confirmed after `841d6d31`.
 
 ## Later work
 

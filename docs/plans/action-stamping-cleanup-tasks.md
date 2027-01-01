@@ -2138,10 +2138,14 @@ CL-08's local retention policy is complete.
   `recovery-bundle-installation` and `staged-recovery-bundle` also publish their
   source data once per file instead of once per case. In local runs the last two
   went from 619 s to 131 s and from 365 s to 194 s. Other tests were running at
-  the same time, so these times are approximate. No CI run has measured these
-  changes. Keeping temporary test files in memory was not adopted. It
-  showed little difference on a quiet local machine, with 28.3 s against 29.2 s
-  for the same 16 cases, and four workers filled a 1 GB folder.
+  the same time, so these times are approximate. The user confirmed a passing CI
+  run with these changes after `841d6d31` on the same day. It took 19m 33s, which
+  is 3m 48s shorter and still exceeds the 15-minute target. This compares one run
+  with one run, and its job times were not recorded.
+
+  Keeping temporary test files in memory was not adopted. It showed little
+  difference on a quiet local machine, with 28.3 s against 29.2 s for the same 16
+  cases, and four workers filled a 1 GB folder.
 
 - [ ] CI-04 Evaluate a smaller PR Node matrix. Record the coverage tradeoff and
       define pre-merge verification for both supported Node versions before adopting
