@@ -83,7 +83,7 @@ Tests for this section are in `pending-edits.test.ts`, `write-order.test.ts`,
 - [x] OL-19 Run source, type, lint and format checks. Limit local tests to the available CPU and keep
       temporary files from filling `/tmp`.
 - [ ] OL-20 Run the native, WASM and browser capture suites, package checks and the end-to-end tests.
-- [ ] OL-21 Measure the final build against the baseline and add a report under `docs/performance/`.
+- [x] OL-21 Measure the final build against the baseline and add a report under `docs/performance/`.
       Confirm adding, editing and moving cards in a browser.
 - [x] OL-22 Update the verification rule in the
       [merge plan](action-stamping-merge-plan.en.md#84-persistent-recording-replacement) and affected
@@ -95,10 +95,18 @@ of processes and temporary space. The native and WASM capture suites, the instal
 release script tests also passed. The [final measurements](../performance/operation-latency-performance.md)
 met every limit.
 
-OL-20 still needs the browser capture suite and the end-to-end tests. OL-21 still needs the browser
-confirmation. Neither can run on the machine used for this work because it has no browser.
+OL-20 still needs the browser capture suite and the end-to-end tests. CI runs both. They cannot run on
+the machine used for this work because it has no browser. The end-to-end card test now waits for the
+saved card before it reloads the page.
+
+The user accepted the performance on 2027-01-01 as enough for a first step, which closes OL-21. No
+separate record of editing and moving cards in a browser was kept.
 
 ## Later work
 
-- [ ] OL-24 Decide whether stored checkpoints are worth adding for CLI commands and server restarts.
+- [x] OL-24 Decide whether stored checkpoints are worth adding for CLI commands and server restarts.
       Use measurements from OL-21.
+
+Stored checkpoints are not part of this work. The first write on a connection takes 163 to 176 ms at 121
+actions and 535 to 540 ms at 1,000 actions. Consider checkpoints again if that pause becomes a problem
+as history grows.

@@ -333,8 +333,9 @@ The prototype changed three parts of this design.
 - Remaining growth — The four image comparisons still grow with the number of actions. History itself adds almost nothing.
 
 Thirty-two cases made a hidden change during a write, with and without reuse. Reuse refused every
-change that complete verification refused. The boundary and migration hash cases changed no rows,
-so they still need a useful test.
+change that complete verification refused. The boundary and migration hash cases changed no rows in
+the prototype. Both change rows in the
+[final tests](../../packages/kozane/src/lib/server/verified-state-reuse.test.ts).
 
 ## Alternatives considered
 

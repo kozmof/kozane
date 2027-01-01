@@ -36,6 +36,13 @@ Validation fixtures use independent database copies, and production schema and
 receipt processing reduce repeated allocation. Worker failures remain failures
 with retained diagnostics. The 15-minute CI target remains open.
 
+The server keeps its database connections open and runs writes in order. The first captured write on a
+connection verifies the complete history. Later writes reuse that result while the connection and
+protected state are unchanged. At 121 actions, adding a card takes about 22 ms instead of 100 ms. The
+board shows most card changes before the server answers and undoes a change that fails. The
+[operation latency report](../performance/operation-latency-performance.md) records the measurements and
+the remaining cost of a first write.
+
 Recovery publication tests prepare common source evidence once and copy independent
 databases, files and metadata for each case. The [documentation index](../README.md)
 groups current guides, recovery workflows, plans, performance reports and historical
@@ -75,6 +82,7 @@ recovery copies. Database upgrades have separate migration tests.
 | Baselines, recovery and upgrades   | [Workspace recovery](../actions/action-workspace-recovery.md), [enrollment checks](../../packages/kozane/src/db/api/action-workspace-enrollment.test.ts), [production recovery](../../packages/kozane/src/action-workspace-recovery.integration.test.ts) and [released-schema upgrades](../../packages/kozane/src/cli/lib/released-schema-upgrade.test.ts). |
 | Filesystem and image evidence      | [Filesystem inventory](../filesystem/action-filesystem-coverage.md), [manifest contract](../actions/action-asset-manifests.md), [managed services](../../packages/kozane/src/lib/server/enrolled-service-actions.test.ts) and [production crash checks](../../packages/kozane/src/lib/server/managed-image-crash.test.ts).                                  |
 | JSON compatibility                 | [Parser checks](../../packages/kozane/src/cli/lib/db-json/parse.test.ts), [conversion and round trips](../../packages/kozane/src/cli/lib/db-json.test.ts) and [shared import capture](../../packages/kozane/src/cli/lib/db-json/import-action.test.ts).                                                                                                     |
+| Write speed and board updates      | [Specification](operation-latency-specification.md), [reuse checks](../../packages/kozane/src/lib/server/verified-state-reuse.test.ts) and [measurements](../performance/operation-latency-performance.md).                                                                                                                                                 |
 | Retention and deletion             | [Local retention policy](../actions/action-data-retention.md), [independent image owners](../actions/asset-manifest-retention.md#release-only-the-owners-protection) and [retention evidence](../actions/action-data-retention.md#evidence).                                                                                                                |
 
 Production constructor and routing audits cover the managed entry points,
@@ -96,8 +104,12 @@ The subsequent documentation reorganization and fixture update passed 195 recove
 cases with coverage and 59 documentation and security checks locally. Type checking,
 lint, formatting, links and corpus retention also passed. The
 [fixture performance report](../performance/ci-bundle-fixtures.md) records measured
-comparisons and the complete local rerun. Full CI remains pending for these follow-up
-changes.
+comparisons and the complete local rerun.
+
+The operation latency work passed its local source, native and WASM capture, package and release checks.
+Some source files needed a second run after the test machine ran out of processes and temporary space.
+The [task list](operation-latency-tasks.md#verification-and-release) records the details. Full CI remains
+pending for both sets of follow-up changes, including every browser check.
 
 The [required workflow](../../.github/workflows/ci.yml) includes package checks,
 production audit, native source tests and coverage merging on both configured

@@ -77,10 +77,13 @@ test("authenticates, hydrates, creates, and persists a card", async ({ page }) =
   await expect(composer).not.toBeFocused();
   await composer.fill("Created in a real browser");
   await page.getByRole("button", { name: "Create card" }).click();
-  await expect(page.getByRole("button", { name: "Card: Created in a real browser" })).toBeVisible();
+  const card = page.getByRole("button", { name: "Card: Created in a real browser" });
+  await expect(card).toBeVisible();
 
+  // The card appears before the server saves it. Wait for the saved card before reloading.
+  await expect(card).toHaveAttribute("data-card-id", /.+/);
   await page.reload();
-  await expect(page.getByRole("button", { name: "Card: Created in a real browser" })).toBeVisible();
+  await expect(card).toBeVisible();
 });
 
 test("redirects an unauthenticated browser to the login page and logs in", async ({ browser }) => {
