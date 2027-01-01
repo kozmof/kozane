@@ -166,7 +166,7 @@ Tests that run the CLI through `spawnCli` stop a command after 60 seconds and
 report the command and its output. Vitest timeouts can't do this because
 `spawnSync` blocks the worker.
 
-CI stops the shard command after 45 minutes and allows 30 seconds for shutdown.
+CI stops the shard command after 30 minutes and allows 30 seconds for shutdown.
 After a timeout, check `shard-3/worker-events.jsonl` in `source-24-3` for Node 24
 shard 3. Substitute the job's Node label and shard number for other jobs.
 To reproduce the same assignment, extract the matching `source-timing-input-24`

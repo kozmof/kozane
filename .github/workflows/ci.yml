@@ -99,7 +99,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --prefer-offline
       # Bound the process group, including blocked workers and CLI subprocesses.
       # A timeout fails this step and still lets the artifact upload run.
-      - run: timeout --verbose --kill-after=30s 45m pnpm test:coverage:shard ${{ matrix.shard }} tmp/source-shards
+      - run: timeout --verbose --kill-after=30s 30m pnpm test:coverage:shard ${{ matrix.shard }} tmp/source-shards
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:

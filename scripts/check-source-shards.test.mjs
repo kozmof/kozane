@@ -395,7 +395,7 @@ test("CI runs ten source shards per Node version and requires every parallel che
   assert.match(source, /needs: source-plan/);
   assert.match(
     source,
-    /timeout --verbose --kill-after=30s 45m pnpm test:coverage:shard \$\{\{ matrix.shard \}\} tmp\/source-shards/,
+    /timeout --verbose --kill-after=30s 30m pnpm test:coverage:shard \$\{\{ matrix.shard \}\} tmp\/source-shards/,
   );
   assert.match(source, /name: source-timing-input-\$\{\{ matrix.node \}\}/);
   assert.match(source, /if-no-files-found: error/);
