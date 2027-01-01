@@ -134,3 +134,46 @@ test("creates a namespace from the list page and opens it", async ({ page }) => 
   await created.click();
   await expect(page.getByLabel("Write a card")).toBeVisible();
 });
+
+test("edits and moves a card, and keeps both changes after a reload", async ({ page }) => {
+  await page.goto(`${baseUrl}/?api_key=${encodeURIComponent(apiKey)}`);
+  // An empty board keeps other cards out of the way of the drag.
+  await page.getByLabel("New namespace name").fill("Edit and move");
+  await page.getByRole("button", { name: "Create namespace" }).click();
+  await page.getByRole("link", { name: "Edit and move" }).click();
+
+  await page.getByLabel("Write a card").fill("Before the edit");
+  await page.getByRole("button", { name: "Create card" }).click();
+  const created = page.getByRole("button", { name: "Card: Before the edit" });
+  await expect(created).toHaveAttribute("data-card-id", /.+/);
+  const id = await created.getAttribute("data-card-id");
+  const card = page.locator(`[data-card-id="${id}"]`);
+  const saved = () =>
+    page.waitForResponse((response) => response.request().method() === "PATCH" && response.ok());
+
+  await card.dblclick();
+  await page.getByLabel("Edit card", { exact: true }).fill("After the edit");
+  const edited = saved();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(card).toHaveAttribute("aria-label", "Card: After the edit");
+  await edited;
+
+  const position = () =>
+    card.evaluate((element) => [element.style.left, element.style.top] as const);
+  const before = await position();
+  const box = (await card.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  const moved = saved();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 96, y - 72, { steps: 8 });
+  await page.mouse.up();
+  await moved;
+  const after = await position();
+  expect(parseFloat(after[0])).toBeLessThan(parseFloat(before[0]));
+  expect(parseFloat(after[1])).toBeLessThan(parseFloat(before[1]));
+
+  await page.reload();
+  await expect(card).toHaveAttribute("aria-label", "Card: After the edit");
+  expect(await position()).toEqual(after);
+});
