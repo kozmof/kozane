@@ -104,14 +104,13 @@ independent coverage before preparing the combined manifest.
 ## Current scope
 
 These helpers cover roots named by the current selected execution checkpoint.
-Trusted descriptors can be retained in the local catalog described below.
-The Node host can also retain
-[saved payload files](shared-recovery-retained-payloads.md).
-The [image workflow](recovery-checkpoint-images.md#check-saved-retained-run-images)
-can protect requirements from the saved retained manifests. Roots outside that
-checkpoint and complete recovery
-bundle publication remain pending. The production log format and authority policy
-remain subject to the [adapter verification gate](../archive/prototypes/action-capture-prototype.md).
+Trusted descriptors can be retained in the local catalog described below. The
+Node host can also retain
+[saved payload files](shared-recovery-retained-payloads.md). The
+[image workflow](recovery-checkpoint-images.md#check-saved-retained-run-images)
+can protect requirements from the saved retained manifests. The
+[complete bundle workflow](action-history-recovery-bundles.md) publishes them
+with roots outside that checkpoint.
 
 [Action archives](shared-recovery-action-archives.md) prepare original records
 for additional roots. [Run archives](shared-recovery-run-archives.md) bind their

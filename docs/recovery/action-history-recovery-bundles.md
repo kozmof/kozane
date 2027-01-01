@@ -130,9 +130,9 @@ reused. Temporary evidence, conflicting bytes and unsafe paths still require
 review through the existing per-role inspection helpers. The workflow never
 retries callbacks, overwrites evidence or removes interruption files.
 
-Use [published bundle loading](recovery-bundles.md#reopen-a-complete-bundle) again
-when completeness must be established. Continue with
-[canonical destination staging](action-history-recovery-staging.md) to coordinate
-one-time rows, protected images and retained artifacts under an explicit mode.
-Baseline authority, workspace enrollment, production guards, bookkeeping and
-activation remain separate work.
+Use [published bundle loading](recovery-bundles.md#reopen-a-complete-bundle)
+again when completeness must be established. Continue with
+[canonical destination staging](action-history-recovery-staging.md) to
+coordinate one-time rows, protected images and retained artifacts under an
+explicit mode. Then use [epoch activation](recovery-epoch-activation.md) to
+record the initial bookkeeping and admit captured writes.

@@ -228,8 +228,8 @@ file contents and original file identities before returning the immutable
 Missing files, replaced files, new temporary evidence or changed bindings refuse
 the complete result. Newer files and independently committed catalog changes
 remain intact for explicit inspection or a fresh read. Reopening needs the
-registered catalogs and saved files. It does not query a prototype ledger or
-require the original captured arrays.
+registered catalogs and saved files. It does not require the original captured
+arrays.
 
 The payload formats and areas remain unchanged. Existing registered payload
 loaders can read these files. The workflow changes no application rows or
@@ -237,5 +237,6 @@ checkpoint registrations and invokes no pending file-operation handlers.
 
 Continue with [canonical checkpoint images](action-history-checkpoint-images.md)
 to derive manifests from these four verified sources and protect their bytes.
-Broader retained history, complete bundle publication and recovery activation
-remain separate steps. A successful four-file save is not a complete bundle receipt.
+Use the [complete bundle workflow](action-history-recovery-bundles.md) to add
+broader retained history and publish the index. A successful four-file save is
+not a complete bundle receipt.

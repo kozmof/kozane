@@ -5,7 +5,7 @@ boundary. Normal CLI and server startup establish
 [mandatory enrollment and capture](action-workspace-enrollment.md#normal-application-startup).
 Portable embeddings supply their own trusted capture and recovery host.
 
-## Use the public opt-in boundary
+## Use the public boundary
 
 `@kozane/core/actions` exposes contract 1 service execution through the package
 export map. Use `createServiceActionRegistry`, `createActionBindings`,
@@ -42,14 +42,12 @@ dispatch.
 Pass a registered adapter, service context and trusted capture hooks to the
 boundary. Allocate a fresh binding provider for each root attempt.
 
-Application layer services use prepared version 1 roots for the existing
-HTTP endpoints. The managed host owns capture and rejects optional recording
-overrides. Portable embeddings supply trusted hooks through `@kozane/core/actions`.
-Optional wrapper arguments remain temporarily for low-level fixtures while
-[CL-02](../plans/action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths)
-continues. Request body fields do not select the recording provider.
-See [HTTP layer writes](action-composition.md#http-layer-writes)
-for response compatibility, capture errors and replay behavior.
+Application layer services use prepared version 1 roots for the existing HTTP
+endpoints. The managed host owns capture and rejects optional recording
+overrides. Portable embeddings supply trusted hooks through
+`@kozane/core/actions`. Request body fields do not select the recording
+provider. See [HTTP layer writes](action-composition.md#http-layer-writes) for
+response compatibility, capture errors and replay behavior.
 
 Application partition services use the same prepared boundary for version 1
 creation, rename and removal roots. Creation binds its ID, while removal keeps
@@ -150,12 +148,11 @@ const group = await runActionGroup({
 The host supplies `rootId`, the supported `schemaVersion`, `context` and
 `captureHooks`. Use the numeric migration index for `schemaVersion`. For a
 database with complete bundled migration history, that index is
-`migrations.at(-1)!.idx` from `@kozane/core/migrations`.
-Hooks use the provided transaction for log, execution-context and
-local image-protection bookkeeping. A failed hook rolls back the action with
-its captured records. The entry does not install persistent capture tables or
-guards. Without persistence hooks it returns execution metadata without storing
-an action log.
+`migrations.at(-1)!.idx` from `@kozane/core/migrations`. Hooks use the provided
+transaction for log, execution-context and local image-protection bookkeeping. A
+failed hook rolls back the action with its captured records. Migrations install
+the capture tables and guards. Without persistence hooks it returns execution
+metadata without storing an action log.
 
 Replay sessions run roots sequentially with separate savepoints. Supply recorded
 bindings through `createActionBindings({mode: "replay", bindings})` for intent
@@ -276,13 +273,11 @@ and output behavior.
 
 ## Import shared rows inside an action
 
-`actions/import-shared.ts` provides the internal `importSharedRowsInTx` executor.
-It requires a live action handle and its owning binding provider.
-`createServiceActionRegistry` registers `system.import` on schemas 20–49 with
-the envelope `{args: {}, body: {tables}}`. The `tables` field is the complete map
-described below. Version 1 inherits the version 1 database handlers and requires
-the same five local recovery registrations. Versions 1 and 2 refuse imports as
-roots and serialized children. Managed imports use
+`actions/import-shared.ts` provides the internal `importSharedRowsInTx`
+executor. It requires a live action handle and its owning binding provider.
+`createServiceActionRegistry` registers `system.import` with the envelope
+`{args: {}, body: {tables}}`. The `tables` field is the complete map described
+below. Managed imports use
 [production capture](action-workspace-enrollment.md#capture-json-imports).
 
 `prepareSharedImportInput` from `@kozane/core` builds that envelope from decoded
@@ -294,13 +289,13 @@ zero values and boolean cells remain unchanged for action execution.
 The internal CLI `prepareDbJsonActionImport` helper validates supported dump
 versions, references and local path permissions before returning a plan. Its
 `input` field contains the version 1 shared envelope. Its `localTables` field
-contains separately owned local row groups, with counts for every portable table.
-Legacy inline taskspace paths are split into local rows. Only explicit permission
-allows absolute paths, and that permission is captured before dump validation.
-Preparation opens no database and performs no filesystem work. The live CLI
-now uses one version 1 root and replaces local rows in owned host completion.
-See [CLI JSON import](action-composition.md#cli-json-import) for the transaction
-and replay boundary.
+contains separately owned local row groups, with counts for every portable
+table. Legacy inline taskspace paths are split into local rows. Only explicit
+permission allows absolute paths, and that permission is captured before dump
+validation. Preparation opens no database and performs no filesystem work. The
+live CLI uses one version 1 root and preserves the destination's local rows. See
+[CLI JSON import](action-composition.md#cli-json-import) for the transaction and
+replay boundary.
 
 `sharedImportAssetNames` validates a version 1 input and returns sorted, unique
 managed image names for incoming shared references. The CLI plan exposes this
@@ -417,8 +412,8 @@ prior repair state, history and ownership for a fresh-process retry. Death after
 commit retains one complete execution, repaired placements and its image owner.
 Both cases preserve signed 64-bit card timestamps, opaque local observations,
 queued deletion requests and unchanged image files. Competing cleanup is refused
-while the writer is paused. Reusing the completed capture identity refuses another
-execution. Prototype outcome lookup remains pending.
+while the writer is paused. Reusing the completed capture identity refuses
+another execution.
 
 For canonical capture, match the original repair request through
 [`inspectActionHistoryOrigin`](action-history-storage.md#match-a-retained-origin-request).
@@ -426,9 +421,9 @@ Retain its trusted capture stamp and invocation independently before attempting
 repair. The original version 1 `system.repair` input targets `inventories` and
 requires an empty generated binding map. In a verified recovery destination,
 [CLI origin matching](../recovery/recovery-epoch-activation.md#match-an-original-request-from-the-cli)
-also reports the current selection without printing the request payload.
-These readers inspect canonical history and do not read prototype capture logs
-or recover handler replies. Keep automatic retry separate from inspection.
+also reports the current selection without printing the request payload. These
+readers inspect canonical history and do not recover handler replies. Keep
+automatic retry separate from inspection.
 
 Managed CLI repair uses [production capture](action-workspace-enrollment.md#capture-cli-action-roots).
 Browser runtime verification runs in CI.
@@ -508,10 +503,10 @@ cleanup attempted by another process while the writer lock is held. Files retain
 their bytes and filesystem identities.
 
 Death before the root commit leaves the original shared rows, local metadata and
-history intact. A fresh process resumes staging and executes with fresh bindings.
-Death after commit preserves one complete group, repaired rows, retained history
-images and released staging. Reusing that released staging owner is refused
-without adding another group. Durable outcome lookup remains pending.
+history intact. A fresh process resumes staging and executes with fresh
+bindings. Death after commit preserves one complete group, repaired rows,
+retained history images and released staging. Reusing that released staging
+owner is refused without adding another group.
 
 ### Verify import effects and rows
 
@@ -633,9 +628,10 @@ including operations that return without changing rows. See
 [record admission](action-workspace-enrollment.md#guard-shared-record-writers).
 
 Stacking, squash, layer and partition removal, board scope removal and namespace
-administration now expose service and record variants that reuse the caller's
-transaction. Their service wrappers share the current failure latch. The ordinary
-service entry points open one adapter transaction and call those same variants.
+administration have internal service and record variants that reuse the caller's
+transaction. Their service wrappers share the current failure latch. The
+ordinary service entry points open one adapter transaction and call those same
+variants.
 
 ## Guard ORM writes
 
@@ -818,36 +814,36 @@ preserves the old timestamp until the stored label changes, including during
 intent replay. Taskspaces have no SQL timestamp sentinel, so a representable
 recorded Unix epoch is valid.
 
-`records.taskspace.addTaskspaceInTx` accepts identity placement and a label without
-a local path. `updateTaskspaceNameInTx` changes only the label and its timestamp.
-`updateTaskspaceLocationInTx` changes only path and observation fields without
-allocating a shared clock. `deleteTaskspaceInTx` reuses the owning transaction.
-These APIs and the legacy record wrappers share the action failure latch, including
-pre-SQL validation failures. The legacy combined update still changes its requested
-fields in one statement, and path-only calls preserve both shared timestamps.
+Internal handlers create taskspace identity and placement without a local path,
+change only the label and its timestamp, or delete the record in the owning
+transaction. The public `records.taskspace.updateTaskspaceLocationInTx` changes
+only path and observation fields without allocating a shared clock. These
+handlers and the DB-level record methods share the action failure latch,
+including pre-SQL validation failures. `updateTaskspace` changes its requested
+fields in one transaction, and path-only calls preserve both shared timestamps.
 
 Migration 0020 moves paths, path kinds and observations into `taskspace_local`.
 That table has no foreign key to shared taskspaces. Deletion and restoration
 retain its rows, and ordinary readers hide attachments for absent identities.
 `getAllTaskspaceLocalMetadata` includes retained rows for local recovery. Shared
-capture and restoration exclude local metadata. Legacy combined writes now
-commit shared and local changes in one adapter transaction. Explicit `InTx`
-calls reuse their caller's handle, including on adapters that reuse a connection
-object. Core supplies a distinct transaction handle for each write callback.
+capture and restoration exclude local metadata. Combined writes commit shared
+and local changes in one adapter transaction. Calls inside a transaction reuse
+their caller's handle, including on adapters that reuse a connection object.
+Core supplies a distinct transaction handle for each write callback.
 
 Host creation now records a local directory claim before disk work and confirms
-the attachment in a second transaction. Migration 0021 keeps this journal outside
-the shared projection, without foreign keys to shared identities. See
-[local filesystem operation records](../filesystem/local-file-operations.md) for failure
-boundaries, `doctor` inspection and local recovery exports. Migration 0022 journals
-the five file mutation methods with affected paths and intended content hashes.
-These local operations leave shared application rows unchanged and retain pending
-evidence after statement and commit failures.
-Version 1 no longer declares taskspace lifecycle kinds. Versions 2–8 provide
-shared lifecycle routing. File operations remain local-only in every version. The
-[filesystem inventory](../filesystem/action-filesystem-coverage.md) accounts for production
-journals and image protection. Migration 0046 replaced migration 0019's timestamp
-fallback, and [normal startup](action-workspace-enrollment.md#normal-application-startup)
+the attachment in a second transaction. Migration 0021 keeps this journal
+outside the shared projection, without foreign keys to shared identities. See
+[local filesystem operation records](../filesystem/local-file-operations.md) for
+failure boundaries, `doctor` inspection and local recovery exports. Migration
+0022 journals the five file mutation methods with affected paths and intended
+content hashes. These local operations leave shared application rows unchanged
+and retain pending evidence after statement and commit failures. Contract 1
+provides shared taskspace lifecycle routing. File operations remain local-only.
+The [filesystem inventory](../filesystem/action-filesystem-coverage.md) accounts
+for production journals and image protection. Migration 0046 replaced migration
+0019's timestamp fallback, and
+[normal startup](action-workspace-enrollment.md#normal-application-startup)
 enables mandatory guards before production writes.
 
 ## Record roots inside one transaction
@@ -883,17 +879,17 @@ Reentrant or overlapping admission fails the outer transaction. An outstanding
 root is drained before rollback, and retained recording functions refuse calls
 after the callback ends. Connection flags are verified before outer commit.
 
-The transaction handle is trusted orchestration access for preflight and host-local
-bookkeeping. Captured roots still need their canonical hooks and owning image
-publication boundary. A recorded origin seen inside the callback remains subject
-to the outer commit. Default capture, enrollment, durable reply storage and sync
-policy remain separate work.
+The transaction handle is trusted orchestration access for preflight and
+host-local bookkeeping. Captured roots still need their canonical hooks and
+owning image publication boundary. A recorded origin seen inside the callback
+remains subject to the outer commit. The session does not enroll the workspace
+or store handler replies.
 
 ## Replay roots inside one transaction
 
-`@kozane/core/actions` provides the opt-in `withActionReplayTransaction` boundary.
-Its callback receives a trusted transaction handle and a `replay` function. Pass
-the selected registry, root invocation, recorded binding provider, context factory
+`@kozane/core/actions` provides the `withActionReplayTransaction` boundary. Its
+callback receives a trusted transaction handle and a `replay` function. Pass the
+selected registry, root invocation, recorded binding provider, context factory
 and persistence hooks to `replay`. Each call uses a root savepoint and a fresh
 execution scope. Recording bindings are refused.
 

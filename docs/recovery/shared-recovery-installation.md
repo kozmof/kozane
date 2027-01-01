@@ -77,10 +77,12 @@ reset operation in this API.
 
 The record acknowledges the initial projection installation. It does not assert
 that current rows still equal the recovered projection or that the workspace is
-ready for activation. Continue with [destination image installation](recovery-image-installation.md)
-to copy and verify required image bytes. Required history and bookkeeping still
-need installation and validation. Neither staging call activates a
-workspace or repeats pending filesystem operations.
+ready for activation. Continue with
+[destination image installation](recovery-image-installation.md) to copy and
+verify required image bytes. Then
+[restore the history](recovery-action-history.md) and record the
+[initial materialization](recovery-materialization-installation.md). Neither
+staging call activates a workspace or repeats pending filesystem operations.
 
 ## Inspect destination metadata
 
@@ -105,10 +107,11 @@ Import these helpers from `@kozane/core/recovery`.
 - `parseSharedRecoveryInstallationRecord(descriptor)` parses stored descriptor text without authorizing historical installation.
 
 The host must validate complete bundle contents and protected source image bytes
-before the first core call. The Node wrapper performs those checks for registered
-published bundles. These APIs install only the selected shared projection.
-Broader original actions, executions, deselected runs, retained history and
-materialization bookkeeping remain separate destination requirements.
+before the first core call. The Node wrapper performs those checks for
+registered published bundles. These APIs install only the selected shared
+projection. Install the broader original actions and runs with
+[canonical history restoration](recovery-action-history.md), then record the
+[initial materialization](recovery-materialization-installation.md).
 
 Continue with [destination image installation](recovery-image-installation.md)
 after the required row staging completes. It retains destination image protection

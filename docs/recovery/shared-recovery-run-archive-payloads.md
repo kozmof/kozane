@@ -101,10 +101,12 @@ with matching bytes. The immutable result contains `payload` and the original
 
 Saved run archives preserve broader execution and effect records.
 [Run archive asset checkpoints](run-archive-asset-checkpoints.md) prepare
-content-bound manifests for these runs and all archived original inputs. The Node
-host can retain [saved broader manifests](run-archive-asset-payloads.md) after
-validating all seven sources and can
+content-bound manifests for these runs and all archived original inputs. The
+Node host can retain [saved broader manifests](run-archive-asset-payloads.md)
+after validating all seven sources and can
 [protect their images](recovery-checkpoint-images.md#check-saved-broader-run-images).
-The host can also [publish registered bundles](recovery-bundles.md). Installation
-remains pending. These helpers do not select additional runs or invoke handlers. Startup does not automatically repeat
-filesystem work.
+The host can also [publish registered bundles](recovery-bundles.md). Continue
+with [canonical staging](action-history-recovery-staging.md) and
+[epoch activation](recovery-epoch-activation.md) in the receiving workspace.
+These helpers do not select additional runs or invoke handlers. Startup does not
+automatically repeat filesystem work.

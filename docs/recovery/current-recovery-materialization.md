@@ -79,9 +79,12 @@ The ordered list stays outside shared projections, portable local snapshots and
 version 26 JSON exports. Transport cannot install current materialization
 authority on another destination.
 
-This append-only workflow retains the initial baseline. Reconciliation that
-reorders or removes applied runs, baseline replacement, general epoch
-transitions and default application capture routing remain separate work.
+This append-only workflow retains the initial baseline. Managed services capture
+into the list automatically after activation. To replace the baseline, adopt the
+recovery through an
+[epoch transition](../actions/action-workspace-recovery.md#capture-and-publish-a-complete-bundle).
+Reconciliation that reorders or removes applied runs belongs to the
+[later sync work](../plans/action-sync-tasks.md).
 
 ## Check native crash recovery
 

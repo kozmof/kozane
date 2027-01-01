@@ -2,14 +2,13 @@
 
 ## Overview
 
-This work makes card operations feel instant again. Each captured write currently
-re-reads and verifies the whole action history. The server will remember the state
-it last verified and check only the new action. The board will also show more edits
-before the server replies.
+This work makes card operations feel instant again. Each captured write used to re-read and verify
+the whole action history. The server now remembers the state it last verified and checks only the
+new action. The board also shows more edits before the server replies.
 
-Production code contains the connection contract, reuses verified state and shows card changes on
-the board early. The browser checks are still open. Track the work in the [operation latency tasks](operation-latency-tasks.md).
-Start with [how card operations stay fast](../guides/operation-latency.md) for a shorter explanation.
+The work is complete, and the browser checks passed in CI on 2027-01-01. The
+[operation latency tasks](operation-latency-tasks.md) record the evidence. Start with
+[how card operations stay fast](../guides/operation-latency.md) for a shorter explanation.
 
 ### Goals
 
@@ -26,7 +25,7 @@ Start with [how card operations stay fast](../guides/operation-latency.md) for a
 - Removing verification from recovery, checkpoints, exports or enrollment.
 - Changing what the action history records.
 
-## Current behavior
+## Behavior before this work
 
 Measurements were taken on 2026-12-31 at `fcc779ed`. They use a production build,
 complete in-process requests and a database on a local disk. Each value is the median
@@ -40,8 +39,8 @@ of 20 samples, and two rounds agreed. They exclude the browser and network.
 
 The two workspaces differ in size, so treat the gap as approximate.
 
-One instrumented request shows where the time goes. Instrumentation slows the request,
-so use the shares rather than absolute times.
+One instrumented request showed where the time went. Instrumentation slows the request, so use the
+shares rather than absolute times.
 
 | Phase                                        | Share |
 | -------------------------------------------- | ----- |
@@ -50,23 +49,23 @@ so use the shares rather than absolute times.
 | Insert the card and capture its row images   | <1%   |
 | Verify, publish and verify again             | 73%   |
 
-Three causes matter.
+Three causes mattered.
 
-- Complete reads — Each write reads retained history several times. The cost grows with history.
-- Connection replacement — `@libsql/client` gives its connection to each transaction and opens another afterwards. Parsing the schema again makes an empty write transaction take 12.23 ms. The same transaction takes 0.04 ms on a kept connection.
-- Waiting in the UI — Moves, deletions, and layer or partition changes appear immediately. Adding, editing, gluing, ungluing, squashing and restacking wait for the server.
+- Complete reads — Each write read retained history several times. The cost grew with history.
+- Connection replacement — `@libsql/client` gives its connection to each transaction and opens another afterwards. Parsing the schema again made an empty write transaction take 12.23 ms. The same transaction took 0.04 ms on a kept connection.
+- Waiting in the UI — Moves, deletions, and layer or partition changes appeared immediately. Adding, editing, gluing, ungluing, squashing and restacking waited for the server.
 
-Overlapping writes on one handle are also unsafe today. The second `BEGIN IMMEDIATE`
-blocks the process until the 5-second busy timeout, then fails. This happens because the
-first transaction cannot continue while the process is blocked.
+Overlapping writes on one handle were also unsafe. The second `BEGIN IMMEDIATE` blocked the process
+until the 5-second busy timeout, then failed. The first transaction could not continue while the
+process was blocked.
 
 ## Verification contract
 
 ### Accepted change
 
-The current rule repeats every complete read in every write. The new rule permits a write
-to reuse state verified earlier by the same connection when SQLite reports no other change.
-The user accepted this change with the plan on 2026-12-31.
+The earlier rule repeated every complete read in every write. The new rule permits a write to reuse
+state verified earlier by the same connection when SQLite reports no other change. The user accepted
+this change with the plan on 2026-12-31.
 
 Changes that bypass SQLite are found later under the new rule. Examples are disk damage and
 direct edits to the database file. The next complete verification finds them. Any other change
@@ -74,8 +73,8 @@ made through SQLite still triggers a complete verification before the next captu
 
 ### Verified state
 
-Keep at most one verified state per open database handle. Hold it in memory only. It contains
-the values that capture compares today.
+Keep at most one verified state per open database handle. Hold it in memory only. It contains the
+values that capture compares.
 
 - The change mark described below
 - The canonical schema and migration history verdict
@@ -115,7 +114,7 @@ safe. Never treat a mismatch as a failure by itself.
 
 1. Take the writer connection and begin an immediate transaction.
 2. Read the change mark and compare it with the verified state.
-3. If they match, use the verified state. Otherwise discard it and run the complete verification that capture runs today.
+3. If they match, use the verified state. Otherwise discard it and run the complete verification.
 4. Run the handlers. Keep the current scope, ownership, ordering and buffer checks.
 5. Verify the new action as described below, then publish it.
 6. Read the change mark again and prepare the next verified state.
@@ -185,7 +184,7 @@ the final row must match its after image. The size of every shared table must ma
 - The first captured write after a handle opens, unless the server already prepared the handle
 - The first captured write after any mismatch or discarded state
 - Every write through an adapter that does not provide a persistent writer connection
-- Recovery, checkpoint, export, enrollment and transition paths that verify today
+- Recovery, checkpoint, export, enrollment and transition paths
 
 ## Connection contract
 
@@ -202,8 +201,8 @@ the final row must match its after image. The size of every shared table must ma
 - Close the connection with its handle, after a running write ends.
 - Run standalone writes in the same order as write transactions.
 
-A write that starts another write on the same handle would wait for itself. Detect this case
-and reject it immediately with a clear error. It fails today after five seconds.
+A write that starts another write on the same handle would wait for itself. Detect this case and
+reject it immediately with a clear error. Before this work it failed after five seconds.
 
 ### File locks
 
@@ -219,7 +218,7 @@ connection makes the result worse, because it keeps writing to the deleted log.
 ### Reads
 
 - Keep standalone reads off the writer connection so they never see uncommitted rows.
-- Keep one connection for read transactions, because they also replace their connection today.
+- Keep one connection for read transactions, because the client also replaces their connection.
 - Open a temporary connection when that connection is busy. Nested and overlapping reads must keep working.
 - A read nested in a write continues to see the last committed state.
 
@@ -241,7 +240,7 @@ because the server chooses its new cards and inventory.
 - Send requests for the same card in the order they were made. New cards, stacking changes and glue changes each keep their order too, because they can affect cards the request does not name.
 - Still send a waiting request after the user leaves the board or opens another namespace. Ask before the page unloads while a request waits.
 - Ignore results that belong to an earlier board session.
-- Keep polling paused while requests are pending, as it is today.
+- Keep polling paused while requests are pending.
 
 A new card has no server identity until the reply arrives. Give it a temporary local identity
 and mark it as pending. Do not allow selection, dragging, editing or gluing while it is pending.

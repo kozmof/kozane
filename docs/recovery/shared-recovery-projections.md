@@ -1,9 +1,9 @@
 # Shared recovery projections
 
-Core can validate reconstructed shared rows without installing a workspace.
-Use `reconstructSharedRecoveryProjection`, `parseSharedRecoveryProjection` and
+Core can validate reconstructed shared rows without installing a workspace. Use
+`reconstructSharedRecoveryProjection`, `parseSharedRecoveryProjection` and
 `validateSharedRecoveryProjection` from `@kozane/core/recovery` to prepare a
-complete target before a future installation boundary.
+complete target before [installation](shared-recovery-installation.md).
 
 ## Prepare complete target rows
 
@@ -60,8 +60,9 @@ immutable projection ready for isolated SQL validation.
 
 This preparation helper does not establish authenticity, authorize action
 eligibility or persist history. The host supplies the correct completed shared
-records from the matching workspace and epoch. Production log storage remains
-pending.
+records from the matching workspace and epoch. The
+[durable history tables](../actions/action-history-storage.md) store the
+production log.
 
 ## Bind history to a checkpoint
 
@@ -102,7 +103,6 @@ accessors are refused.
 The descriptor covers this shared row-history payload. Complete action and
 execution records, asset manifests and image bytes need their own retained
 bindings. Describing received data does not establish a trusted expectation.
-History retention, bundle publication and installation remain pending.
 
 ## Check shared image coverage
 
@@ -171,11 +171,12 @@ Only trusted host capture should register expectations. Receiving a descriptor
 with a payload does not make it trusted. Registration stores metadata and does
 not retain history files, pin images, enroll identities or publish a bundle.
 
-The Node host now provides
-[saved shared payloads](shared-recovery-payloads.md) with immutable file
-publication, read-only interruption inspection and bounded reads. Saving and
-loading preserve the original shared/local binding across SQL validation and
-filesystem work. Complete history and bundle publication remain pending.
+The Node host now provides [saved shared payloads](shared-recovery-payloads.md)
+with immutable file publication, read-only interruption inspection and bounded
+reads. Saving and loading preserve the original shared/local binding across SQL
+validation and filesystem work. The
+[complete bundle workflow](action-history-recovery-bundles.md) publishes this
+payload with the complete history.
 
 ## Validate in a separate database
 
@@ -220,14 +221,15 @@ remain unchanged.
 
 ## Continue recovery preparation
 
-[Shared recovery executions](shared-recovery-executions.md) retain selected scope
-inputs, generated bindings and row-effect attribution beside the shared payload.
-Their content descriptor covers no-op children and invocation-only image
-requirements. Durable execution storage and original action retention remain
-separate requirements.
+[Shared recovery executions](shared-recovery-executions.md) retain selected
+scope inputs, generated bindings and row-effect attribution beside the shared
+payload. Their content descriptor covers no-op children and invocation-only
+image requirements. [Original actions](shared-recovery-actions.md) use a
+separate descriptor.
 
 Complete recovery on the originating device also needs the matching
 [local recovery snapshot](local-recovery-snapshots.md). Shared-only restoration
-and joining another device omit those attachments. Both modes still need
-verified retained history, required image bytes and durable installation and
-activation boundaries. Those workflows remain pending.
+and joining another device omit those attachments. Both modes need verified
+retained history and required image bytes. Use
+[canonical staging](action-history-recovery-staging.md) to install either mode
+and [epoch activation](recovery-epoch-activation.md) to admit captured writes.

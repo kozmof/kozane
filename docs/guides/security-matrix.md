@@ -154,9 +154,12 @@ Files live under `.kozane/assets/images`. SVG responses use a sandboxed content
 security policy, and all image responses prevent content-type sniffing. See the
 [image API reference](../../spec/http.md#images) for validation and retention rules.
 
-Deleting the last card reference removes the stored image after the database
-change commits. This does not remove copies from browser caches or backups.
-Include image files in workspace backups and protect them like the database.
+Deleting the last card that uses an image does not guarantee that its file is
+removed. Recorded history keeps the images it needs. The file is removed only
+when no card, upload or history record needs it. See the
+[retention policy](../actions/action-data-retention.md). Removal does not reach
+copies in browser caches or backups. Include image files in workspace backups
+and protect them like the database.
 
 ## Config page
 

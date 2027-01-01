@@ -103,9 +103,11 @@ registration, image reservation, file publication or row installation.
 
 The [current checkpoint image producer](action-history-checkpoint-images.md)
 covers current selected effects and originals. Use the
-[archive image producer](action-history-archive-images.md) to derive both current
-and broader manifests from all six verified sources and an image catalog, then
-protect the complete requirements through the existing Node workflow.
-Continue with [complete bundle assembly](action-history-recovery-bundles.md)
-after preparing image requirements and registering the eight descriptors.
-Baseline activation, workspace enrollment and recovery activation remain separate work.
+[archive image producer](action-history-archive-images.md) to derive both
+current and broader manifests from all six verified sources and an image
+catalog, then protect the complete requirements through the existing Node
+workflow. Continue with
+[complete bundle assembly](action-history-recovery-bundles.md) after preparing
+image requirements and registering the eight descriptors. Then use
+[canonical staging](action-history-recovery-staging.md) and
+[epoch activation](recovery-epoch-activation.md) in the receiving workspace.

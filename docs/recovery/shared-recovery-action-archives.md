@@ -121,19 +121,20 @@ Baseline, full effect and resolved execution images remain separate requirements
 
 Archives prepare first-recorded actions for additional roots and retain trusted
 catalog expectations. The Node host can retain
-[saved archive payloads](shared-recovery-action-archive-payloads.md) after validating
-all four saved sources and all five original catalog expectations.
-[Run archives](shared-recovery-run-archives.md) prepare independent execution and
-effect contexts for these additional roots. Their
-[saved payloads](shared-recovery-run-archive-payloads.md) retain complete records
-after source and SQL validation. The host can
-[publish registered bundles](recovery-bundles.md) after validating all sources and
-protected images. Row installation remains pending. Existing saved original and retained-history formats still cover
-roots in the current selected checkpoint.
+[saved archive payloads](shared-recovery-action-archive-payloads.md) after
+validating all four saved sources and all five original catalog expectations.
+[Run archives](shared-recovery-run-archives.md) prepare independent execution
+and effect contexts for these additional roots. Their
+[saved payloads](shared-recovery-run-archive-payloads.md) retain complete
+records after source and SQL validation. The host can
+[publish registered bundles](recovery-bundles.md) after validating all sources
+and protected images.
+[Canonical history restoration](recovery-action-history.md) installs the
+archived actions. Existing saved original and retained-history formats still
+cover roots in the current selected checkpoint.
 [Run archive asset checkpoints](run-archive-asset-checkpoints.md) bind broader
 per-run and first-recorded input requirements to the exact source expectations.
-The Node host can retain [saved broader manifests](run-archive-asset-payloads.md)
-after validating all seven sources and can
+The Node host can retain
+[saved broader manifests](run-archive-asset-payloads.md) after validating all
+seven sources and can
 [protect their images](recovery-checkpoint-images.md#check-saved-broader-run-images).
-Production capture remains subject to the
-[adapter verification gate](../archive/prototypes/action-capture-prototype.md).

@@ -1,13 +1,14 @@
 # Local filesystem operation records
 
 Migration `0021_local_file_operation` adds a device-local journal. Its first
-supported operation is `taskspace.claim`, version 1, used by HTTP and CLI taskspace
-creation. Migration `0022_taskspace_file_operations` adds `taskspace.file`, version
-1, for the five file mutation methods. Migration `0023_taskspace_directory_operations`
-adds `taskspace.directory`, version 1, for managed directory removal and layout
-moves. CL-01 removed the former combined label-and-directory rename operation. Migration `0024_local_operation_abandonment` adds durable
-abandonment metadata. CLI layout moves now use directory intents that include
-all planned paths.
+supported operation is `taskspace.claim`, version 1, used by HTTP and CLI
+taskspace creation. Migration `0022_taskspace_file_operations` adds
+`taskspace.file`, version 1, for the five file mutation methods. Migration
+`0023_taskspace_directory_operations` adds `taskspace.directory`, version 1, for
+managed directory removal and layout moves. The former combined
+label-and-directory rename operation is removed. Migration
+`0024_local_operation_abandonment` adds durable abandonment metadata. CLI layout
+moves now use directory intents that include all planned paths.
 
 The [filesystem coverage inventory](action-filesystem-coverage.md) accounts for
 application writers and their durable boundaries. Namespace correction after
@@ -379,6 +380,7 @@ receive the same containment checks and explicit absolute-path opt-in as local
 attachments. Importing a journal does not run its operations.
 See [local image upload staging](image-upload-staging.md) for pin and cleanup behavior.
 
-The opt-in action registries accept schema 24 with their existing versioned
-semantics. Production action attribution and mandatory capture guards remain
-disabled; the journal does not activate them.
+The journal does not record shared actions.
+[Captured handlers](../actions/action-stamping-production-routing.md) record
+shared taskspace changes, and their local completion confirms the matching
+journal entry in the same transaction.

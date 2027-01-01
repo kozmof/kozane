@@ -1,9 +1,9 @@
 # Local recovery snapshots
 
-The internal `actions/local-recovery.ts` helper captures local database rows and a
-shared-history selection from one consistent read transaction. It provides a
-versioned transport format for future recovery bundles. It does not publish a
-bundle, install local rows or activate a workspace.
+The internal `actions/local-recovery.ts` helper captures local database rows and
+a shared-history selection from one consistent read transaction. It provides a
+versioned transport format for [recovery bundles](recovery-bundles.md). It does
+not publish a bundle, install local rows or activate a workspace.
 
 ## Capture one checkpoint
 
@@ -75,11 +75,11 @@ checkpoint. A different device, workspace, epoch, checkpoint or schema is refuse
 The current format accepts only the bundled schema. There is no implicit snapshot
 migration or device reassignment.
 
-Parsing validates transport shape and exact row encoding. SQL validation uses the
-separate isolated boundary below. Neither step validates operation intent or
-authorizes local path use. A future installation boundary must check those
-conditions before loading the snapshot once on its originating device.
-Shared-only restoration and joining another device must continue to omit source
+Parsing validates transport shape and exact row encoding. SQL validation uses
+the separate isolated boundary below. Neither step validates operation intent or
+authorizes local path use. [Local installation](local-recovery-installation.md)
+checks the schema, identity and receiving authority before it loads the snapshot
+once on its originating device. Shared-only restoration omits source
 attachments.
 
 ## Bind a checkpoint to snapshot contents
@@ -110,8 +110,8 @@ constraints or preserve their storage classes when loaded.
 
 These descriptors bind known contents. They are not signatures or durable
 installation receipts. Recomputing a descriptor from an untrusted snapshot does
-not establish authenticity. Bundle publication and one-time receipt integration
-remain pending.
+not establish authenticity. [Local installation](local-recovery-installation.md)
+writes the one-time receipt.
 
 ## Retain trusted descriptors
 
@@ -142,10 +142,13 @@ snapshot bytes, action history or publication state. A retry must use the saved
 payload and descriptor. A fresh capture needs a new checkpoint identity.
 
 The Node host now provides [saved snapshot payloads](local-recovery-payloads.md)
-with immutable filenames, committed catalog intent before disk work and read-only
-inspection of interrupted publication. Its bounded reader verifies published
-bytes against trusted identity and SQL constraints before returning a snapshot.
-Complete bundle publication and activation remain pending.
+with immutable filenames, committed catalog intent before disk work and
+read-only inspection of interrupted publication. Its bounded reader verifies
+published bytes against trusted identity and SQL constraints before returning a
+snapshot. The [complete bundle workflow](action-history-recovery-bundles.md)
+publishes them with the other payloads. Continue with
+[canonical staging](action-history-recovery-staging.md) and
+[epoch activation](recovery-epoch-activation.md) in the receiving workspace.
 
 Known historical schema descriptors remain readable as metadata. Loading their
 snapshot rows still requires explicit schema compatibility. Unknown schema IDs
@@ -258,8 +261,8 @@ mutation while catalog reads are pending. A matching stored descriptor still
 requires SQL constraint and exact read-back checks.
 
 This is a preparation boundary. It does not install local rows or record an
-installation receipt. Future activation must enforce its durable gate inside the
-installation transaction and preserve required history and image protection.
+installation receipt. Use [local installation](local-recovery-installation.md)
+for both.
 
 ## Validate rows in an isolated database
 
@@ -295,7 +298,7 @@ that existing validation rows are preserved when the destination is refused.
 
 SQL validation does not publish a recovery bundle or establish that image bytes
 are available. It does not replace the host's operation and path validation or
-the future one-time installation boundary.
+[one-time installation](local-recovery-installation.md).
 
 ## Collect and protect checkpoint images
 
@@ -343,7 +346,7 @@ recovery owner before image verification. The host remains responsible for
 obtaining manifests from complete retained history. Missing bytes or a failed
 verification commit leave the pending reservation protected.
 
-## Remaining recovery work
+## Combine with shared history
 
 Shared target rows can be prepared through the separate
 [shared projection validator](shared-recovery-projections.md). It excludes all
@@ -351,10 +354,13 @@ local tables and validates exact values without retaining temporary rows. The
 host must still reconstruct the correct selected history and bind both
 projections to the same trusted checkpoint before installation.
 
-Durable workspace and epoch enrollment, complete bundle assembly and installation
-remain pending. The current selection records a
-baseline and ordered effect sets. Sync queues and cursors still need a compatible
-checkpoint format when those stores are implemented.
+Save them together with the
+[complete bundle workflow](action-history-recovery-bundles.md). Then use
+[canonical staging](action-history-recovery-staging.md) and
+[epoch activation](recovery-epoch-activation.md) in the receiving workspace. The
+current selection records a baseline and ordered effect sets. Sync queues and
+cursors still need a compatible checkpoint format when those stores are
+implemented.
 
 The snapshot contains database records, not image, taskspace or config file bytes.
 Capturing manifest owners does not create new asset protection for a bundle.

@@ -171,9 +171,10 @@ through activation verification directly, preserving later captured history and
 current materialization. Every retry rechecks destination artifacts and images.
 
 The workflow grants only canonical capture admission at the final activation
-phase. Default application enrollment and transitions to another epoch remain
-separate work. The individual boundaries below remain available for hosts that
-coordinate phases themselves.
+phase. Managed services capture automatically afterward. An
+[epoch transition](../actions/action-workspace-recovery.md#capture-and-publish-a-complete-bundle)
+can then adopt the recovery into normal workspace enrollment. The individual
+boundaries below remain available for hosts that coordinate phases themselves.
 
 ## Inspect committed progress without writes
 
@@ -346,9 +347,9 @@ trusted `verify(tx)` for physical checks under the writer lock. The portable
 boundary authenticates the eight contents and SQL state. Use the Node helper
 for filesystem verification.
 
-Activation enables explicit canonical capture only. Default application capture
-routing, migration to another epoch, reconciliation and sync queues remain
-separate work. There is no general unblock API for raw writes.
+Activation admits canonical capture only. There is no general unblock API for
+raw writes. Reconciliation and sync queues belong to the
+[later sync work](../plans/action-sync-tasks.md).
 
 ## Check restart and concurrent inspection
 

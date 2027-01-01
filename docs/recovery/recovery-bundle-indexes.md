@@ -94,12 +94,15 @@ publishes the index and verifies the complete result before success.
 These helpers prepare and verify metadata. They perform no SQL validation,
 physical image reads, file publication, installation or activation.
 
-The Node host can validate [saved broader manifests](run-archive-asset-payloads.md)
-and their seven saved sources, including isolated SQL checks of exact source rows
-and every run endpoint. Use the
+The Node host can validate
+[saved broader manifests](run-archive-asset-payloads.md) and their seven saved
+sources, including isolated SQL checks of exact source rows and every run
+endpoint. Use the
 [broader image workflow](recovery-checkpoint-images.md#check-saved-broader-run-images)
 to commit image protection and verify physical bytes against all eight original
 bindings and saved files. Neither an index nor a retained image owner authorizes
 publication of an incomplete bundle. The Node host can
 [publish registered bundles](recovery-bundles.md) after validating all original
-sources and protected bytes. Durable installation remains pending.
+sources and protected bytes. Continue with
+[canonical staging](action-history-recovery-staging.md) to install the bundle in
+a receiving workspace.

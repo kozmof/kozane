@@ -102,7 +102,10 @@ original `checkpoint`. Loading performs no filesystem writes.
 These files retain metadata for roots in the selected recovery checkpoint.
 Saving and loading do not read image bytes or reserve images. Use the
 [retained image workflow](recovery-checkpoint-images.md#check-saved-retained-run-images)
-to reserve and verify their requirements against all seven original expectations.
-Use [saved run archive manifests](run-archive-asset-payloads.md) for additional
-roots. Complete bundle publication, installation and activation remain pending.
+to reserve and verify their requirements against all seven original
+expectations. Use [saved run archive manifests](run-archive-asset-payloads.md)
+for additional roots. The
+[complete bundle workflow](action-history-recovery-bundles.md) publishes both.
+Continue with [canonical staging](action-history-recovery-staging.md) and
+[epoch activation](recovery-epoch-activation.md) in the receiving workspace.
 Startup does not automatically repeat filesystem work.

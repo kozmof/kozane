@@ -43,9 +43,11 @@ for format restrictions.
 Resize an image card with the same right-edge handle as a text card. Its height
 follows the image’s aspect ratio. Double-click an image card to choose a replacement.
 
-Deleting the last card that references an image also removes the stored file.
-Memory sessions preserve workspace image files. Keep image files with your
-workspace backups.
+Deleting a card does not normally remove its image file. Recorded history keeps
+the images it needs, as the
+[retention policy](../actions/action-data-retention.md) explains. Memory
+sessions preserve workspace image files. Keep image files with your workspace
+backups.
 
 ## Editing a card
 

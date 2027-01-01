@@ -54,10 +54,10 @@ action. Selection alone does not establish that the files are available.
 
 ## Stage existing import images
 
-The internal Node helper `lib/server/shared-import-images.ts` prepares a version 3
-shared import and protects its incoming images. Pass the shared table map, root
-action ID and workspace root to `stageSharedImportImages`. Supply an image catalog
-when expected identities are already known. It owns the shared input and required
+The internal Node helper `lib/server/shared-import-images.ts` prepares a shared
+import and protects its incoming images. Pass the shared table map, root action
+ID and workspace root to `stageSharedImportImages`. Supply an image catalog when
+expected identities are already known. It owns the shared input and required
 names before yielding and selects only required entries from a supplied catalog.
 The immutable result includes the prepared input, selected manifest and owner.
 
@@ -139,21 +139,22 @@ staging evidence, release triggers or files refuse publication. A failed stateme
 later publication callback or commit rolls back the handoff with the import and
 history, preserving earlier staging protection and newer disk contents.
 
-Node tests exercise real version 3 imports, database reopen, cleanup and history
+Node tests exercise real imports, database reopen, cleanup and history
 restoration with actual files. Enrolled managed CLI imports publish these owners
 inside their captured root transaction.
 
-The opt-in [staged JSON runner](action-execution-scopes.md#run-staged-json-imports-through-capture)
+The internal
+[staged JSON runner](action-execution-scopes.md#run-staged-json-imports-through-capture)
 requires this handoff during its capture completion hook. It binds publication
 to the declared effect set and transaction, settles pending publication before
-rollback and verifies final protection receipts before commit.
-An explicitly requested inventory repair joins the import in one captured
-composition. Protection is checked against the root receipt across both children,
-and failed repair leaves the staging owner retained.
-Native process tests kill staged JSON imports across reservation, verification,
-child execution, handoff and commit. Reopened databases preserve pending or
-retained protection, exact local metadata and the committed history boundary.
-Queued deletion and cleanup preserve both incoming and replaced image files.
+rollback and verifies final protection receipts before commit. An explicitly
+requested inventory repair joins the import in one captured composition.
+Protection is checked against the root receipt across both children, and failed
+repair leaves the staging owner retained. Native process tests kill staged JSON
+imports across reservation, verification, child execution, handoff and commit.
+Reopened databases preserve pending or retained protection, exact local metadata
+and the committed history boundary. Queued deletion and cleanup preserve both
+incoming and replaced image files.
 
 ## Current integration
 
@@ -195,57 +196,12 @@ cover durable deletion requests, changed bytes and newer files. Shipping service
 constructors establish mandatory enrollment before returning. The
 [completion checklist](../plans/action-stamping-tasks.md) tracks the CI and PR gate.
 
-## Prototype checks
+## Trusted host responsibilities
 
-The capture prototype stores tagged baseline rows, their encoding version and
-their manifest together in `capture_baseline`. Action completion attaches a
-manifest to `capture_run` in the same transaction as the shared changes, finalized
-effects, invocations and materialization selection. A completed run requires a
-manifest, including an explicit empty manifest when no images are needed.
-
-Pass a staged catalog to `installCapturePrototype` or an individual `hooks` call.
-Completion chooses only the required entries and refuses missing metadata. It
-also rejects name collisions with the baseline or any retained completed run,
-including runs outside the current materialization selection. Statement and
-commit failures roll back the action and manifest together.
-
-`openCapturePrototype` reopens the stored baseline without reinstalling guards.
-Reconstruction reads the baseline and selected history from SQL. It independently
-collects required names and checks each attached manifest for exact coverage.
-Unsupported encodings and incomplete metadata prevent reconstruction.
-
-Restoration requires a host asset reader when selected data needs images. It
-checks all selected manifests and bytes before creating the validation database
-or replacing rows. Host reads run outside SQLite transactions. Before installing
-rows, it rechecks the stored baseline, history and current selection. Changes
-during asset preparation refuse installation and preserve the newer state.
-Assets used only by unselected history are not required for that restoration.
-
-Native and WASM tests retain an image updated and deleted in one action, plus an
-image referenced only by its invocation. Other tests cover reopening history,
-failed manifest commits, missing or corrupt bytes, changed catalogs and concurrent
-history changes. Failed verification preserves rows, local metadata and selection.
-
-The fixture's optional `CaptureAssetPublisher` hook publishes host bookkeeping
-inside baseline installation or action completion. It receives the exact attached
-manifest and the caller's transaction. The host integration tests reserve and
-verify a ledger owner before releasing the staging owner in that transaction.
-Failures roll back history, shared rows, upload completion and ownership transfer
-together. The earlier staging reservation remains available for review.
-
-Node tests use actual files and cleanup queues. They verify intermediate, deleted
-and invocation-only requirements after the last live reference disappears and
-after history is deselected. Native and WASM tests also cover atomic metadata
-publication and deferred commit failure. Deselection preserves ownership because
-the original history remains retained.
-
-These capture tables and guards exist only in test databases. The separate
-[local manifest ledger](asset-manifest-retention.md) now provides durable owner
-reservations and cleanup protection. The public core entry exports manifest
+The separate [local manifest ledger](asset-manifest-retention.md) provides durable
+owner reservations and cleanup protection. The public core entry exports manifest
 parsing and merging for host bookkeeping. Local upload reservation also uses
 [staging pins](../filesystem/image-upload-staging.md).
 
-Production hosts use the separate enrollment and history boundaries described
-above. The prototype remains an adapter verification fixture. Hosts must protect
-files across collection, reading and publication. Verification alone does not
-provide that protection.
+Hosts must protect files across collection, reading and publication. Verification
+alone does not provide that protection.

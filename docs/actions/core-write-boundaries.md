@@ -241,8 +241,6 @@ image journals and adapter APIs keep their explicit transaction boundaries.
 
 DB-level record helpers, read helpers and types remain public. They do not
 supply history capture. The complete core export removal is a breaking change.
-Prototype capture migration, historical contract consolidation and full CI remain
-separate cleanup tasks.
 
 ## Request inventory repair through an action
 
@@ -319,6 +317,6 @@ The unused server `withImageDeletion` wrapper is also removed. Managed deletion
 continues through captured card and namespace actions. Keep reference capture
 and local completion in the owning transaction, then run cleanup after commit.
 
-These export removals and boundary checks complete
-[CL-03](../plans/action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths).
-Prototype migration and final full CI remain in later cleanup tasks.
+The
+[cleanup checklist](../plans/action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths)
+records the evidence for these export removals.

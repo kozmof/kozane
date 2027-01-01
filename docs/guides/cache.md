@@ -17,8 +17,9 @@ Only workspace-wide tag scans remove cached taskspace directories that disappear
 ## How freshness is checked
 
 Database caches match the database file's inode, nanosecond modification time,
-and size. The signature includes the SQLite `-wal` file when present.
-File-tag cache entries use individual file identities.
+and size. The signature includes the SQLite `-wal` file and the index header in
+the `-shm` file when present. File-tag cache entries use individual file
+identities.
 
 Each request validates the cache's schema and signature. A mismatch triggers a
 fresh gather and replacement. The database signature is captured before gathering,

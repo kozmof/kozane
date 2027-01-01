@@ -91,17 +91,19 @@ The verifier checks that its prepared archive hashes remain unchanged. Pass `--a
 
 Each CI package job retains its candidate and passes those archives to package
 smoke checks. It audits production dependencies before package verification.
-Source coverage runs in six parallel shards per Node version, alongside package
+Source coverage runs in ten parallel shards per Node version, alongside package
 checks and the Node WASM capture gate. The final verification job requires every
 parallel job to pass and merges coverage with the original thresholds. It checks
-every source suite and the fixed native capture inventory without rerunning tests.
-See [parallel CI verification](../testing/verification.md#parallel-ci-verification).
+every source suite and the fixed native capture inventory without rerunning
+tests. See
+[parallel CI verification](../testing/verification.md#parallel-ci-verification).
 
-The browser job builds its own candidate once, compiles both harnesses from those
-archives and runs the suites without rebuilding packages.
-Before preparing that candidate, the browser job installs Chromium and runs the
-fixed persistent capture gate. A missing or skipped suite refuses the gate even
-if the test process reports success.
+One browser build job prepares a candidate and compiles both harnesses from
+those archives. Five browser test jobs reuse that build without rebuilding
+packages. Four more jobs run the
+[browser capture gate](../testing/verification.md#run-the-capture-gates)
+alongside it. A missing or skipped suite refuses the gate even if the test
+process reports success.
 
 Browser checks run alongside Node verification. These are test workflows.
 Publication continues through the local release flow.

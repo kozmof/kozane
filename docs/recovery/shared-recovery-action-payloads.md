@@ -94,9 +94,10 @@ original `binding`. Loading performs no filesystem writes or live row installati
 
 These files preserve first-recorded actions for the selected roots. They do not
 retain origin or deselected effect sets. Use
-[saved retained history](shared-recovery-retained-payloads.md) for those runs and
-their complete contexts. Complete history retention and bundle publication
-remain pending.
+[saved retained history](shared-recovery-retained-payloads.md) for those runs
+and their complete contexts. The
+[complete bundle workflow](action-history-recovery-bundles.md) publishes them
+together.
 
 Saving or loading originals does not read images or create image reservations.
 Original inputs can reference images absent from selected executions and shared
@@ -106,5 +107,6 @@ to check the combined manifest against those original inputs. The
 [saved checkpoint image workflow](recovery-checkpoint-images.md#check-saved-original-invocation-images)
 carries all five original catalog bindings and files through reservation and
 byte verification. Keep earlier image pins until the new reservation commits.
-Installation and activation remain pending.
+Continue with [canonical staging](action-history-recovery-staging.md) and
+[epoch activation](recovery-epoch-activation.md) in the receiving workspace.
 Startup does not automatically repeat file work.

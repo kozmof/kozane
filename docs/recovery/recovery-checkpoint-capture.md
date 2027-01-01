@@ -197,7 +197,9 @@ version remain unchanged. The result supplies no publication, installation or
 activation receipt.
 
 Continue with [saved local payloads](local-recovery-payloads.md),
-[saved shared history](shared-recovery-payloads.md) and their later bundle steps.
-This capture API does not publish a bundle, reserve images, install rows, replay
-pending file operations or activate a workspace. Production capture integration
-and browser runtime verification remain pending.
+[saved shared history](shared-recovery-payloads.md) and their later bundle
+steps. This capture API does not publish a bundle, reserve images, install rows,
+replay pending file operations or activate a workspace. For an enrolled
+workspace, use the
+[managed bundle workflow](../actions/action-workspace-recovery.md#capture-and-publish-a-complete-bundle)
+to capture and publish in order.

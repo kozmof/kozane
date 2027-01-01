@@ -51,8 +51,8 @@ when a fresh connection disables foreign keys or recursive triggers. Captured
 no-op roots check the block before entering their handlers.
 
 Reads, local taskspace observations and other local metadata remain available.
-The block does not freeze local image ownership or physical bytes. Future
-activation must verify those requirements again.
+The block does not freeze local image ownership or physical bytes. Activation
+verifies those requirements again.
 
 The writer requires matching initial bookkeeping, the exact restored ledger and
 sequence head and exact reconstructed shared rows. It inserts the block in the
@@ -92,5 +92,5 @@ available while blocked through `verifyRecoveryActivation` or the Node helper.
 
 The block alone grants no write authority. Continue with
 [captured recovery epoch activation](recovery-epoch-activation.md) to admit
-canonical handlers and publication while keeping direct writes blocked. There
-is no general unblock API. Default application capture routing remains separate.
+canonical handlers and publication while keeping direct writes blocked. There is
+no general unblock API.

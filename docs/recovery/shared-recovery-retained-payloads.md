@@ -95,9 +95,10 @@ with matching bytes. The immutable result contains `payload` and the original
 
 ## Continue bundle preparation
 
-These files preserve runs for roots in the current selected checkpoint. Roots
-outside that checkpoint, protected image integration and complete bundle
-publication remain pending.
+These files preserve runs for roots in the current selected checkpoint.
+[Run archives](shared-recovery-run-archives.md) cover roots outside that
+checkpoint. The [complete bundle workflow](action-history-recovery-bundles.md)
+publishes both with their images.
 
 Saving and loading retained history do not read images or reserve them. Use
 `sharedRecoveryRetainedAssetManifest` to collect per-run metadata requirements,
@@ -107,5 +108,6 @@ shared/local requirements remain separate inputs to the combined manifest.
 content-bound manifests for these sources. The Node host can retain
 [saved manifest files](retained-recovery-asset-payloads.md) and
 [protect their images](recovery-checkpoint-images.md#check-saved-retained-run-images).
-Installation and activation remain pending. Startup does not automatically
-repeat filesystem work.
+Continue with [canonical staging](action-history-recovery-staging.md) and
+[epoch activation](recovery-epoch-activation.md) in the receiving workspace.
+Startup does not automatically repeat filesystem work.

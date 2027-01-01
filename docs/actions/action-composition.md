@@ -7,10 +7,11 @@ owns local completion. Portable integrations use the explicit
 
 The composition API records a callback's direct action calls and replays the
 recorded list. CLI workspace commands automatically capture prepared roots after
-[explicit enrollment](action-workspace-enrollment.md#capture-cli-action-roots).
+[enrollment at startup](action-workspace-enrollment.md#capture-cli-action-roots).
 Programmatic compositions still require supplied capture hooks. The removed
-`composeWrite` alias is covered by the [write boundary migration guide](core-write-boundaries.md).
-Image maintenance uses explicit local transactions. The
+`composeWrite` alias is covered by the
+[write boundary migration guide](core-write-boundaries.md). Image maintenance
+uses explicit local transactions. The
 [production routing audit](action-stamping-production-routing.md) accounts for
 application callers and their captured boundaries.
 
@@ -106,11 +107,10 @@ All children use the root registry's contract version.
 
 ## Replay the frozen list
 
-`replayComposition` accepts the matching root invocation and recorded binding map.
-It supports all three registry versions without rerunning a callback.
-It supplies no callback or recording-time reader functions. The registered handler
-interprets the list sequentially and checks each bound child ID before entering
-that child's handler. New allocations remain forbidden during replay.
+`replayComposition` accepts the matching root invocation and recorded binding
+map. It supplies no callback or recording-time reader functions. The registered
+handler interprets the list sequentially and checks each bound child ID before
+entering that child's handler. New allocations remain forbidden during replay.
 
 Replay retains its selected session or database and checks the kind on its copied
 envelope. It owns and freezes input before preparing the recorded bindings.
@@ -132,9 +132,10 @@ commits all successful roots and orchestration bookkeeping together. See
 [replay transaction boundaries](action-execution-scopes.md#replay-roots-inside-one-transaction).
 
 Intent replay assumes that the caller has installed the intended starting state.
-It does not undo an origin's existing materialized rows. Authoritative and rebase
-history selection, baseline restoration and production reconciliation remain
-separate integration work.
+It does not undo an origin's existing materialized rows. Use
+[workspace recovery](action-workspace-recovery.md) to restore a baseline and its
+selected history. Reconciliation belongs to the
+[later sync work](../plans/action-sync-tasks.md).
 
 ## Shared service preparation
 
@@ -309,19 +310,18 @@ Fresh retries require new bindings. Capture-hook errors retain their identity
 through adapter normalization. Inventory failures do not use duplicate-name
 wording reserved for layers and partitions.
 
-Native and Node WASM tests cover all five operations, full-ID replay, destination
-context, owned nested inputs and hooks, getter reads, exact historical rows,
-local metadata, no-change history and rollback with fresh attempts. Allocation
-failure checks use the explicit portable action API. Portable and HTTP fixtures
-use production enrollment, durable capture and materialization verification.
-Native-host checks cover all five roots, card storage and release, clamping,
-retained timestamps and effect-set manifests. Separate endpoint tests verify
-captured requests, replies and HTTP errors. The portable suite is required in
-browser CI. Request bodies do not select recording hooks. Schema and contracts
-remain unchanged. Managed enrolled workspaces use
-[production capture](action-stamping-production-routing.md). Portable integrations
-supply trusted capture through `@kozane/core/actions`. Standalone inventory repair
-remains for CL-03.
+Native and Node WASM tests cover all five operations, full-ID replay,
+destination context, owned nested inputs and hooks, getter reads, exact
+historical rows, local metadata, no-change history and rollback with fresh
+attempts. Allocation failure checks use the explicit portable action API.
+Portable and HTTP fixtures use production enrollment, durable capture and
+materialization verification. Native-host checks cover all five roots, card
+storage and release, clamping, retained timestamps and effect-set manifests.
+Separate endpoint tests verify captured requests, replies and HTTP errors. The
+portable suite is required in browser CI. Request bodies do not select recording
+hooks. Schema and contracts remain unchanged. Managed enrolled workspaces use
+[production capture](action-stamping-production-routing.md). Portable
+integrations supply trusted capture through `@kozane/core/actions`.
 
 ## HTTP glue writes
 
@@ -572,21 +572,22 @@ completion hook and preserves callback errors through adapter normalization.
 SQL, local work, capture publication and commit failures roll back shared rows,
 pins and history together. Failed attempts require fresh bindings.
 
-Native and Node WASM tests cover exact replies and retained rows, scopes, storage,
-clamping, bound replay, local completion ordering, opaque pin timestamps, owned
-inputs and callbacks, getter reads and invalid clocks. Native endpoint tests
-separately verify captured requests, automatic storage, real pin completion and
-HTTP compatibility. Existing resource, creation and upload completion suites
-remain required. The portable suite is required in browser CI. Request bodies
-do not select recording hooks, local callbacks or clocks. Schema and contracts
-remain unchanged. Portable and HTTP creation fixtures use production enrollment,
-durable capture and materialization verification. Custom allocation and clock
-failure checks use the explicit portable action API. Native-host checks verify
-retained image manifests, upload completion and refusal when installed bytes
-change. Local storage and deletion fixtures seed cards in an explicit owning
-transaction through the existing `createInTx` boundary, which remains for CL-03.
-Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
-Portable integrations supply trusted capture through `@kozane/core/actions`.
+Native and Node WASM tests cover exact replies and retained rows, scopes,
+storage, clamping, bound replay, local completion ordering, opaque pin
+timestamps, owned inputs and callbacks, getter reads and invalid clocks. Native
+endpoint tests separately verify captured requests, automatic storage, real pin
+completion and HTTP compatibility. Existing resource, creation and upload
+completion suites remain required. The portable suite is required in browser CI.
+Request bodies do not select recording hooks, local callbacks or clocks. Schema
+and contracts remain unchanged. Portable and HTTP creation fixtures use
+production enrollment, durable capture and materialization verification. Custom
+allocation and clock failure checks use the explicit portable action API.
+Native-host checks verify retained image manifests, upload completion and
+refusal when installed bytes change. Local storage and deletion fixtures seed
+cards through a test-only helper that refuses managed and recorded databases.
+Managed enrolled workspaces use
+[production capture](action-stamping-production-routing.md). Portable
+integrations supply trusted capture through `@kozane/core/actions`.
 
 ## HTTP card deletions
 
@@ -609,19 +610,19 @@ these host callbacks or queues image cleanup.
 
 Portable native and Node WASM tests cover retained rows, local authorities,
 full-ID replay, owned inputs and callbacks, validation and rollback after SQL,
-entry, completion, publication and commit failures. Host tests cover
-shared image references, retained history, cleanup retries and replay without file
+entry, completion, publication and commit failures. Host tests cover shared
+image references, retained history, cleanup retries and replay without file
 work. Portable, HTTP and image-deletion fixtures use production enrollment,
 durable capture and materialization verification. Image fixtures supply their
 catalog and physical reader through baseline preparation and activation. Those
 baselines retain image protection after the final live reference is deleted.
 Native-host checks verify single and batch roots, queue-publication rollback and
-retained effect-set manifests. Local storage tests still cover physical cleanup
-without retained history through the existing `removeInTx` boundary until CL-03.
-Endpoint tests verify both recorded roots and HTTP replies. The portable suite is
-required in browser CI.
-Managed enrolled workspaces use [production capture](action-stamping-production-routing.md).
-Portable integrations supply trusted capture through `@kozane/core/actions`.
+retained effect-set manifests. Local storage tests cover physical cleanup
+without retained history through a test-only fixture. Endpoint tests verify both
+recorded roots and HTTP replies. The portable suite is required in browser CI.
+Managed enrolled workspaces use
+[production capture](action-stamping-production-routing.md). Portable
+integrations supply trusted capture through `@kozane/core/actions`.
 
 ## HTTP card updates
 
@@ -653,22 +654,22 @@ Shared replay leaves destination upload bookkeeping untouched. It uses recorded
 text clocks, current destination stacks and the executing context's limits.
 
 Native and Node WASM tests cover exact retained rows, complete replies, text and
-field clocks, no-change effects, no-effect layer history, storage refits, replay,
-owned inputs and callbacks, getter reads and validation. SQL refusals after an
-earlier restack or text update roll back partial work. Clock, local completion,
-publication and commit failures permit fresh attempts after rollback.
-Native endpoint tests separately verify captured requests, field edits, refit
-replies, real upload-pin completion and HTTP compatibility. The portable suite is
-required in browser CI. Request bodies do not select recording hooks, local
-callbacks or clocks. Schema and contracts remain unchanged. Portable and HTTP
-update fixtures use production enrollment, durable capture and materialization
-verification. Custom clock failure checks use the explicit portable action API.
-Native-host checks verify pending upload completion, retained image manifests,
-field-only no-effect roots and rollback after changed-byte refusal. Local upload
-storage tests use the existing `updateInTx` boundary in an explicit owning fixture
-transaction until CL-03 removes that boundary. Managed enrolled workspaces use
-[production capture](action-stamping-production-routing.md). Portable integrations
-supply trusted capture through `@kozane/core/actions`.
+field clocks, no-change effects, no-effect layer history, storage refits,
+replay, owned inputs and callbacks, getter reads and validation. SQL refusals
+after an earlier restack or text update roll back partial work. Clock, local
+completion, publication and commit failures permit fresh attempts after
+rollback. Native endpoint tests separately verify captured requests, field
+edits, refit replies, real upload-pin completion and HTTP compatibility. The
+portable suite is required in browser CI. Request bodies do not select recording
+hooks, local callbacks or clocks. Schema and contracts remain unchanged.
+Portable and HTTP update fixtures use production enrollment, durable capture and
+materialization verification. Custom clock failure checks use the explicit
+portable action API. Native-host checks verify pending upload completion,
+retained image manifests, field-only no-effect roots and rollback after
+changed-byte refusal. Local upload storage tests use a test-only fixture
+transaction. Managed enrolled workspaces use
+[production capture](action-stamping-production-routing.md). Portable
+integrations supply trusted capture through `@kozane/core/actions`.
 
 ## HTTP card splitting
 
@@ -1021,11 +1022,11 @@ pruning. Both changed and no-op executions record durable UUIDv7 roots.
 
 Each prune commits separately, preserving the scan's existing partial-progress
 behavior. A later failure leaves earlier cleanup commits in place. SQL, history
-publication, capture-hook and commit failures roll back the failed record and its
-card-link changes together with local edits and history. Capture-hook errors
-retain their identity after database error normalization.
-Scan observations and directory creation retain their existing host workflows
-and still need separate integration. Reattachment uses the boundary below.
+publication, capture-hook and commit failures roll back the failed record and
+its card-link changes together with local edits and history. Capture-hook errors
+retain their identity after database error normalization. Scan observations stay
+in device-local metadata and do not create shared actions. Reattachment uses the
+boundary below.
 
 Portable fixtures use production enrollment, durable capture and materialization
 verification. Native and Node WASM tests cover exact shared timestamps and local

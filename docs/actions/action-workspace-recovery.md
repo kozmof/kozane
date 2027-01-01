@@ -1,9 +1,10 @@
 # Recover an action workspace
 
 Production workspaces can stage a populated baseline, restore a selected history
-and resume an interrupted epoch change. Schema 48 stores baselines, ordered
-selections, run contexts and maintenance progress. Normal application startup uses
-these boundaries for initial enrollment. Restoration remains explicitly requested.
+and resume an interrupted epoch change. Migration 0048 adds the tables for
+baselines, ordered selections, run contexts and maintenance progress. Normal
+application startup uses these boundaries for initial enrollment. Restoration
+remains explicitly requested.
 
 Import the portable functions below from `@kozane/core/recovery`. The host owns
 workspace and device identities, image catalogs, physical image readers and the
@@ -129,8 +130,8 @@ For reconciliation that already owns a transaction, call
 preparation. It uses the same checks and a savepoint. Failure rolls back that
 replacement before rejecting. A later parent failure rolls back replacement,
 selection and progress together. Local work already owned by the parent remains
-part of its transaction. The synchronization protocol connects to this boundary
-in phase 9.
+part of its transaction. The [later sync work](../plans/action-sync-tasks.md)
+will connect to this boundary.
 
 ## Change epochs with restartable batches
 

@@ -166,17 +166,17 @@ contract. Unknown kinds and positive contract versions remain data for exact
 restoration and audit. Trusted capture establishes causal attribution and shared
 eligibility. Structural verification provides neither authorization.
 
-Core can prepare [original action records](shared-recovery-actions.md) with first
-inputs, binding maps, exact local sequence values and provenance. These records
-remain distinct from later execution inputs. The Node host can retain
-[saved originals](shared-recovery-action-payloads.md) with their trusted sources.
-Origin and deselected execution sets and retention policy remain requirements
-for complete history.
-The Node host can retain [saved execution payloads](shared-recovery-execution-payloads.md)
-with both saved sources and all three original catalog bindings. The
+Core can prepare [original action records](shared-recovery-actions.md) with
+first inputs, binding maps, exact local sequence values and provenance. These
+records remain distinct from later execution inputs. The Node host can retain
+[saved originals](shared-recovery-action-payloads.md) with their trusted
+sources. [Retained history](shared-recovery-retained-history.md) adds the origin
+and deselected execution sets. The Node host can retain
+[saved execution payloads](shared-recovery-execution-payloads.md) with both
+saved sources and all three original catalog bindings. The
 [saved asset workflow](recovery-asset-payloads.md#check-saved-execution-coverage)
 can check invocation image coverage and carry all four original expectations
 through image reservation and verification. Original coverage adds its fifth
-expectation and file through `actionMaxBytes`. Complete bundle publication and
-installation remain pending. Production capture remains subject to the
-[adapter verification gate](../archive/prototypes/action-capture-prototype.md).
+expectation and file through `actionMaxBytes`. The
+[complete bundle workflow](action-history-recovery-bundles.md) publishes these
+files with the other payloads.

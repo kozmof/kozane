@@ -85,8 +85,11 @@ recovery path. There is no overwrite or reset operation in these APIs.
 The record acknowledges initial shared-only staging. It does not establish that
 current rows still equal the original projection or authorize activation.
 Continue with [destination image installation](recovery-image-installation.md)
-to copy and verify required bytes. Required history, materialization bookkeeping
-and activation remain separate requirements. This workflow does not join a sync hub by itself.
+to copy and verify required bytes. Then
+[restore the history](recovery-action-history.md), record the
+[initial materialization](recovery-materialization-installation.md) and finish
+with [epoch activation](recovery-epoch-activation.md). This workflow does not
+join a sync hub.
 
 ## Inspect destination authority
 

@@ -96,9 +96,12 @@ deselected execution sets and retention policy remain requirements for complete 
 Saving or loading execution files does not read images or create image
 reservations. Supply `executionMaxBytes` to the
 [saved asset workflow](recovery-asset-payloads.md#check-saved-execution-coverage)
-to check each set's invocation image coverage against these trusted records.
-The [saved checkpoint image workflow](recovery-checkpoint-images.md#check-saved-execution-images)
+to check each set's invocation image coverage against these trusted records. The
+[saved checkpoint image workflow](recovery-checkpoint-images.md#check-saved-execution-images)
 carries the execution expectation and file through reservation and byte
-verification with the other three payloads. Complete bundle publication,
-one-time installation and activation remain pending. Startup does not
-automatically repeat file work.
+verification with the other three payloads. The
+[complete bundle workflow](action-history-recovery-bundles.md) publishes these
+files with the other payloads. Continue with
+[canonical staging](action-history-recovery-staging.md) and
+[epoch activation](recovery-epoch-activation.md) in the receiving workspace.
+Startup does not automatically repeat file work.

@@ -669,22 +669,24 @@ Archive publication never replaces an existing entry. Conflicting entries and
 unsafe paths remain available for manual review. Matching interrupted hard links
 can finish without copying or replacing image bytes.
 
-Deleting a card through the card endpoints or CLI removes its image from both
-directories when the last card reference is deleted. CLI namespace deletion uses
-the same cleanup. The database deletion commits before file removal. Unfinished
-upload pins prevent removal even when no card refers to the file. Installation,
-pin transfer and cleanup share the database writer lock. Upload pins have no
-automatic expiry. The [image recovery commands](cli.md#kozane-image-uploads)
-preview verification and explicit release of reviewed upload pins. Abandonment
-leaves files and card references unchanged. Unreferenced abandoned temporary
-files become eligible for normal cleanup after 24 hours.
-Deletion requests are synced before the card transaction commits. Cleanup checks
-managed directories and requires an empty regular request. It acknowledges the
-original request only after file removals and supported directory syncs finish.
-Unsafe or replaced requests remain in place.
-Pending and retained manifest owners also protect their images. Releasing an
-upload pin does not release independent history or recovery ownership. Cleanup
-refuses malformed active manifests before changing files.
+Deleting the last card that uses an image, through the card endpoints or CLI,
+requests removal of the image from both directories. CLI namespace deletion uses
+the same cleanup. The files are removed only when no card, upload pin or
+manifest owner needs them. Recorded history normally keeps its images, as the
+[retention policy](../docs/actions/action-data-retention.md) explains. The
+database deletion commits before file removal. Unfinished upload pins prevent
+removal even when no card refers to the file. Installation, pin transfer and
+cleanup share the database writer lock. Upload pins have no automatic expiry.
+The [image recovery commands](cli.md#kozane-image-uploads) preview verification
+and explicit release of reviewed upload pins. Abandonment leaves files and card
+references unchanged. Unreferenced abandoned temporary files become eligible for
+normal cleanup after 24 hours. Deletion requests are synced before the card
+transaction commits. Cleanup checks managed directories and requires an empty
+regular request. It acknowledges the original request only after file removals
+and supported directory syncs finish. Unsafe or replaced requests remain in
+place. Pending and retained manifest owners also protect their images. Releasing
+an upload pin does not release independent history or recovery ownership.
+Cleanup refuses malformed active manifests before changing files.
 
 Failed file removals are recorded in `.kozane/assets/images/.pending-delete`.
 Subsequent deletions and maintenance retry them. Maintenance failures do not fail

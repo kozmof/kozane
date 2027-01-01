@@ -103,13 +103,14 @@ protected bytes before the first call. The Node wrapper performs that source
 validation for registered published bundles.
 
 This step stages local data only. Continue with
-[shared projection staging](shared-recovery-installation.md) using the same bundle.
-Required history and bookkeeping still need destination installation before
-activation. Image bytes are not copied to the
-destination. [Inspect staged pending operations](recovery-file-operation-inspection.md) without
-repeating filesystem work or confirming journal entries. No
-local-only effects are replayed. Taskspace file bytes and configuration files are
-outside the local snapshot.
+[shared projection staging](shared-recovery-installation.md) using the same
+bundle. [Restore the history](recovery-action-history.md) and record the
+[initial materialization](recovery-materialization-installation.md) before
+activation. Image bytes are not copied to the destination.
+[Inspect staged pending operations](recovery-file-operation-inspection.md)
+without repeating filesystem work or confirming journal entries. No local-only
+effects are replayed. Taskspace file bytes and configuration files are outside
+the local snapshot.
 
 Continue with [destination image installation](recovery-image-installation.md)
 after the required row staging completes. It retains destination image protection

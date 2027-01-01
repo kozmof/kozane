@@ -181,12 +181,16 @@ do not read image bytes or create image reservations. Missing required images
 can remain in a saved manifest. Keep earlier pins until a recovery image owner
 has committed protection and verified its required bytes.
 
-The [saved checkpoint image workflow](recovery-checkpoint-images.md#use-registered-saved-manifests)
-accepts `assetMaxBytes` to load these manifests and commit their image protection
-before byte verification. Supplying `executionMaxBytes` also checks saved
-execution coverage and carries all four original catalog expectations and files
-through the image writer boundary. Adding `actionMaxBytes` also checks original
-inputs and carries all five original expectations and saved files through image
-protection. Complete history retention, complete bundle publication, one-time
-installation and activation remain pending. A saved manifest is not a bundle
-publication or installation receipt.
+The
+[saved checkpoint image workflow](recovery-checkpoint-images.md#use-registered-saved-manifests)
+accepts `assetMaxBytes` to load these manifests and commit their image
+protection before byte verification. Supplying `executionMaxBytes` also checks
+saved execution coverage and carries all four original catalog expectations and
+files through the image writer boundary. Adding `actionMaxBytes` also checks
+original inputs and carries all five original expectations and saved files
+through image protection. The
+[complete bundle workflow](action-history-recovery-bundles.md) saves these
+manifests with the complete history. Continue with
+[canonical staging](action-history-recovery-staging.md) and
+[epoch activation](recovery-epoch-activation.md) in the receiving workspace. A
+saved manifest is not a bundle publication or installation receipt.

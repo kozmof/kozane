@@ -95,8 +95,11 @@ with matching bytes. The immutable result contains `payload` and the original
 ## Continue bundle preparation
 
 Saved archives preserve broader original-action records.
-[Run archives](shared-recovery-run-archives.md) prepare independent executions and
-effects for additional roots. The Node host can retain
-[saved run payloads](shared-recovery-run-archive-payloads.md). Broader image
-protection, complete bundle publication and installation remain pending. These helpers do not select runs
-or invoke handlers. Startup does not automatically repeat filesystem work.
+[Run archives](shared-recovery-run-archives.md) prepare independent executions
+and effects for additional roots. The Node host can retain
+[saved run payloads](shared-recovery-run-archive-payloads.md). The
+[broader image workflow](recovery-checkpoint-images.md#check-saved-broader-run-images)
+protects their images, and the
+[complete bundle workflow](action-history-recovery-bundles.md) publishes all
+payloads together. These helpers do not select runs or invoke handlers. Startup
+does not automatically repeat filesystem work.

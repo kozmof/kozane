@@ -1,8 +1,9 @@
 # Track the owning capture scope
 
-Opt-in canonical capture now keeps handler ownership in the managed database as
-well as in its temporary effect-capture tables. Schema 43 adds
-`action_capture_scope`. Successful capture leaves this table empty.
+Canonical capture keeps handler ownership in the database. Schema 43 adds
+`action_capture_scope` for this marker. Schema 49 adds
+`kozane_action_capture_context` and `kozane_action_capture_effect`, which buffer
+the captured effects. Successful capture leaves all three tables empty.
 
 ## Follow handler and publication phases
 
@@ -12,16 +13,16 @@ handler enters. Handler entry selects `handler` phase and the entered action ID.
 Nested children replace that ID while they run, and leaving a child restores its
 parent. Leaving the root returns to `between` phase with no current action.
 
-The hook checks the persistent marker against its owned stack and metadata at
-every handler boundary. Temporary markers still enforce effect attribution,
-execution order and SQL image capture. An altered persistent marker refuses the
-attempt even if the temporary marker remains intact.
+The hook checks the marker against its owned stack and metadata at every handler
+boundary. The buffer context enforces effect attribution, execution order and
+SQL image capture. An altered marker refuses the attempt even if the buffer
+context remains intact.
 
-After validating the completed group and removing temporary capture objects,
-the hook switches to `publication` phase. The marker remains present while the
-canonical writer appends history and runs the trusted local publication callback.
-Checks before and after that callback require the original ownership fields and
-publication phase. Successful publication deletes the marker before returning.
+After validating the completed group, the hook switches to `publication` phase.
+The marker remains present while the canonical writer appends history and runs
+the trusted local publication callback. Checks before and after that callback
+require the original ownership fields and publication phase. Successful
+publication clears the buffers and deletes the marker before returning.
 
 ## Preserve transaction ownership
 
@@ -42,8 +43,11 @@ receiving database. Capture APIs and invocation contracts retain their signature
 ## Keep activation separate
 
 The marker provides transactional ownership for
-[captured recovery epoch activation](../recovery/recovery-epoch-activation.md). A marker
-alone does not grant authority. Existing [write blocks](../recovery/recovery-write-block.md)
-continue refusing capture until matching activation commits. After activation,
-guards admit handler and publication phases while blocking direct writes.
-Default application capture routing and general epoch transitions remain separate.
+[captured recovery epoch activation](../recovery/recovery-epoch-activation.md).
+A marker alone does not grant authority. Existing
+[write blocks](../recovery/recovery-write-block.md) continue refusing capture
+until matching activation commits. After activation, guards admit handler and
+publication phases while blocking direct writes.
+[Production routing](action-stamping-production-routing.md) covers default
+application capture, and [workspace recovery](action-workspace-recovery.md)
+covers epoch transitions.

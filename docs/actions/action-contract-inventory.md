@@ -113,44 +113,46 @@ preserves the host-selected name.
 Local recovery registration requires an independently retained journal operation
 ID in the trusted host context. Match routing and supplied body fields to the
 original invocation before confirmation. Bind the journal kind, generated
-identity, paths and intended outcome to independently retained host intent.
-An invocation path alone cannot identify an operation. Refuse recovery when the
+identity, paths and intended outcome to independently retained host intent. An
+invocation path alone cannot identify an operation. Refuse recovery when the
 original journal evidence is absent or different. The registered handler adapts
-the invocation to explicit journal inspection and confirmation, without repeating
-the filesystem callback. Installing these adapters remains part of P3-04.
+the invocation to explicit journal inspection and confirmation, without
+repeating the filesystem callback. The managed host routes
+`kozane taskspace recover` through the same journal checks.
 
 ## Host boundaries outside shared replay
 
 These are write boundaries, not additional registered action kinds. Keep local
 observations, files and recovery authority outside shared invocations.
 
-| Writer                                                                         | Shared boundary                                                      | Local boundary and remaining integration                                                                                                                                                                 |
-| ------------------------------------------------------------------------------ | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| HTTP and CLI database edits                                                    | Registered service kind or versioned composition above               | Production capture and write coverage in P3-01 and P3-05                                                                                                                                                 |
-| Direct record calls and composite helpers                                      | Owning service kind or named syncable handler with stable bindings   | Require the owning action scope in P3-01 and P3-03                                                                                                                                                       |
-| Namespace initialization                                                       | Contract 1 composition of namespace creation and default selection   | Restartable initial baseline activation in P4-02                                                                                                                                                         |
-| JSON import and explicit inventory repair                                      | `system.import` and `system.repair`, with separate exact restoration | Enrolled managed imports capture shared replacement, repair and staged image handoff together while preserving local authority. CI confirmation remains in P3-02                                         |
-| Taskspace directory claim, attach, rename, removal and recovery                | Versioned shared lifecycle intent where shared rows change           | `taskspace.claim` and `taskspace.directory` journals with explicit evidence inspection in [local file operations](../filesystem/local-file-operations.md). Host registration and routing remain in P3-04 |
-| Taskspace file and directory-entry mutations                                   | None                                                                 | `taskspace.file` journal and `taskspace-service/recover-file.ts`. Bind explicit host recovery to the recorded operation ID and intent. Never replay the original disk callback                           |
-| Taskspace paths, scan observations and layout moves                            | Prune or reattach only when shared identity changes                  | Device-local metadata, layout journal and explicit recovery. Preserve shared timestamps and destination attachments                                                                                      |
-| Config CLI, workspace config and config editor                                 | None                                                                 | Local-only atomic file replacement. The editor checks the original file signature. Implement the local config intent below under P5-01                                                                   |
-| Image upload, completion, abandonment and cleanup                              | Owning card edit for references                                      | Upload tracking, staging pins, manifest owners and image writer lock. Production coverage remains in P5-02 through P5-04                                                                                 |
-| Migration and repair during epoch transition                                   | Trusted migrate mode, separate from ordinary actions                 | Durable transition gate, atomic migration history and resumable activation in P4-07                                                                                                                      |
-| Backup, exact restoration and recovery activation                              | Baseline and complete effect-set selection, not intent replay        | Consistent local snapshot, staged installation, retained history, assets and destination authority in P4-03 through P4-08                                                                                |
-| Derived indexes, static output, generated API files and authentication cookies | None                                                                 | Rebuildable output or host session state. Keep outside shared action history                                                                                                                             |
+| Writer                                                                         | Shared boundary                                                      | Local boundary and evidence                                                                                                                                                    |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| HTTP and CLI database edits                                                    | Registered service kind or versioned composition above               | [Production routing](action-stamping-production-routing.md) captures every application write                                                                                   |
+| Direct record calls and composite helpers                                      | Owning service kind or named syncable handler with stable bindings   | Shared writers require the owning captured handler after enrollment                                                                                                            |
+| Namespace initialization                                                       | Contract 1 composition of namespace creation and default selection   | Restartable [baseline activation](action-workspace-enrollment.md#normal-application-startup) before the first write                                                            |
+| JSON import and explicit inventory repair                                      | `system.import` and `system.repair`, with separate exact restoration | Enrolled managed imports capture shared replacement, repair and staged image handoff together while preserving local authority                                                 |
+| Taskspace directory claim, attach, rename, removal and recovery                | Versioned shared lifecycle intent where shared rows change           | `taskspace.claim` and `taskspace.directory` journals with explicit evidence inspection in [local file operations](../filesystem/local-file-operations.md)                      |
+| Taskspace file and directory-entry mutations                                   | None                                                                 | `taskspace.file` journal and `taskspace-service/recover-file.ts`. Bind explicit host recovery to the recorded operation ID and intent. Never replay the original disk callback |
+| Taskspace paths, scan observations and layout moves                            | Prune or reattach only when shared identity changes                  | Device-local metadata, layout journal and explicit recovery. Preserve shared timestamps and destination attachments                                                            |
+| Config CLI, workspace config and config editor                                 | None                                                                 | Local-only atomic file replacement. The editor checks the original file signature. No journal record is kept                                                                   |
+| Image upload, completion, abandonment and cleanup                              | Owning card edit for references                                      | Upload tracking, staging pins, manifest owners and image writer lock                                                                                                           |
+| Migration and repair during epoch transition                                   | Trusted migrate mode, separate from ordinary actions                 | Durable transition gate, atomic migration history and resumable activation                                                                                                     |
+| Backup, exact restoration and recovery activation                              | Baseline and complete effect-set selection, not intent replay        | Consistent local snapshot, staged installation, retained history, assets and destination authority                                                                             |
+| Derived indexes, static output, generated API files and authentication cookies | None                                                                 | Rebuildable output or host session state. Keep outside shared action history                                                                                                   |
 
 ## Local config recovery contract
 
-Phase 5 must add a local `workspace.config` journal intent, version 1, before
-enrolling config writes. It is separate from shared action registry versions.
-The required envelope contains `args: {path}` and a body with `content`,
-`contentHash` and `expectedSource`. `path` is the workspace-relative config path.
-`content` contains the exact serialized replacement bytes as UTF-8 text and
-`contentHash` is their SHA-256 hash. `expectedSource` is either null for a missing
-file or `{identity, signature, contentHash}` for the original file. The identity
-contains device and inode numbers as decimal strings. The signature retains the
-original inode, nanosecond modification time and byte size. A metadata signature
-alone cannot prove unchanged contents.
+This contract is a design and is not implemented. Config writers use atomic
+replacement without a journal record. Follow it if config writes gain a local
+`workspace.config` journal intent, version 1. It is separate from shared action
+registry versions. The envelope contains `args: {path}` and a body with
+`content`, `contentHash` and `expectedSource`. `path` is the workspace-relative
+config path. `content` contains the exact serialized replacement bytes as UTF-8
+text and `contentHash` is their SHA-256 hash. `expectedSource` is either null
+for a missing file or `{identity, signature, contentHash}` for the original
+file. The identity contains device and inode numbers as decimal strings. The
+signature retains the original inode, nanosecond modification time and byte
+size. A metadata signature alone cannot prove unchanged contents.
 
 Bind the journal record to an operation ID and the resolved workspace root's
 physical identity. Validate and own the input and commit pending intent before
@@ -169,24 +171,24 @@ them to a syncable composition or replay them on another device.
 The current writers in
 [`cli/lib/config.ts`](../../packages/kozane/src/cli/lib/config.ts) and
 [`config-editor/handler.ts`](../../packages/kozane/src/cli/lib/config-editor/handler.ts)
-use atomic replacement but do not yet publish this journal. P5-01 covers that
-implementation and its interruption checks.
+use atomic replacement. The
+[filesystem inventory](../filesystem/action-filesystem-coverage.md) lists them
+under the configuration boundary.
 
-Initial config creation precedes database migration today. P4-02 must retain its
-setup intent before publishing the config and carry it into initialization
-recovery. Do not require an already active workspace journal for that first write.
-An interrupted setup must preserve its config and partial database for inspection
-instead of blindly recreating them.
+`kozane init` writes the config before it creates the database, so that first
+write cannot depend on a workspace journal. An interrupted setup keeps its
+config and partial database for inspection. A repeated `kozane init` refuses the
+existing `.kozane` directory.
 
 ## Local observation boundary
 
-Taskspace scan observations use `updateTaskspaceLocation` or its transaction-bound
-variant with `taskspaceId` and the supplied `path`, `pathKind` and `lastSeenAt`
-fields. Own those values before queueing. Write only `taskspace_local` and preserve
-the shared label and timestamps. Reattachment records shared identity separately
-and publishes the attachment in host completion. Path movement that performs disk
-work requires a directory journal. Ordinary observations do not rerun disk work
-or become shared action kinds. P3-04 and P5-01 cover enforcement and host coverage.
+Taskspace scan observations use `updateTaskspaceLocation` or its
+transaction-bound variant with `taskspaceId` and the supplied `path`, `pathKind`
+and `lastSeenAt` fields. Own those values before queueing. Write only
+`taskspace_local` and preserve the shared label and timestamps. Reattachment
+records shared identity separately and publishes the attachment in host
+completion. Path movement that performs disk work requires a directory journal.
+Ordinary observations do not rerun disk work or become shared action kinds.
 
 ## Coverage evidence
 
@@ -219,5 +221,7 @@ for registered import and composition replay. The
 [binding audit](action-execution-scopes.md#invocations-and-allocations) links
 allocation and later-version writer checks.
 
-These checks complete phase 1 contract verification. Production routing, local
-journal integration and restoration verification remain in phases 2–5.
+[Production routing](action-stamping-production-routing.md),
+[filesystem coverage](../filesystem/action-filesystem-coverage.md) and
+[workspace recovery](action-workspace-recovery.md) describe the checks for the
+other boundaries.

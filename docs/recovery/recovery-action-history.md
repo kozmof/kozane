@@ -149,4 +149,4 @@ staging metadata binds the bundle and receiving identity. Continue with
 [initial materialization bookkeeping](recovery-materialization-installation.md)
 to persist the verified baseline and selection under schema 41, then use
 [captured epoch activation](recovery-epoch-activation.md) for guarded writes.
-Default capture routing remains separate work.
+Managed services capture automatically after activation.

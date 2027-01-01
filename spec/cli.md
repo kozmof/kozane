@@ -526,8 +526,11 @@ Delete cards from one namespace, inferred from the first ID. Dissolve glue group
 fewer than two cards. Print the count and short IDs.
 
 When the last card reference to an image is deleted, remove the stored image and
-its archived copy. Failed file removals are queued for retry. Memory sessions
-preserve workspace image files. The original imported source file is unchanged.
+its archived copy only if no upload or recorded history needs them. Recorded
+history normally keeps its images. See the
+[retention policy](../docs/actions/action-data-retention.md). Failed file
+removals are queued for retry. Memory sessions preserve workspace image files.
+The original imported source file is unchanged.
 
 ```bash
 kozane card delete <cardIds...>

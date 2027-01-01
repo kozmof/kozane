@@ -76,8 +76,8 @@ refuse success.
 The result contains the immutable snapshot and trusted descriptor. Reading
 creates no directories and does not alter or remove files. Temporary validation
 rows are rolled back. The result provides no installation receipt or destination
-activation. Installation still needs a durable boundary that rechecks its
-requirements.
+activation. Use [local installation](local-recovery-installation.md) to recheck
+the requirements and install the rows.
 
 ## Protect checkpoint images
 
@@ -138,9 +138,11 @@ checkpoint image workflow to reserve and verify their registered requirements.
 ## Current scope
 
 This file stores only the local snapshot payload. It does not contain shared
-baseline or action history files, image bytes, taskspace file contents or config.
-Saving it alone does not pin images or retain history. The separate image
-workflow protects required local bytes. A complete bundle still needs retained
-history and a durable publication boundary. One-time installation,
-destination activation, payload retention policy and end-user recovery commands
-remain pending. Startup does not retry these writes.
+baseline or action history files, image bytes, taskspace file contents or
+config. Saving it alone does not pin images or retain history. The separate
+image workflow protects required local bytes. The
+[complete bundle workflow](action-history-recovery-bundles.md) publishes it with
+the retained history. Continue with
+[canonical staging](action-history-recovery-staging.md) and
+[epoch activation](recovery-epoch-activation.md) in the receiving workspace.
+Startup does not retry these writes.

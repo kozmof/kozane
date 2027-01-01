@@ -170,12 +170,11 @@ return without changing rows, such as removing a missing scope from a namespace.
 Admission runs before the writer validates input or returns early. Caught admission
 and validation failures still roll back the owning action and its earlier writes.
 
-Use resource services for ordinary application writes. Trusted handlers can call
-the transaction-bound methods exported through `records` in `@kozane/core/database`.
-Database convenience methods do not open a captured action automatically. Use their
-transaction-bound counterparts inside a captured handler, or use the managed Node
-resource services below. Unenrolled and historical databases keep ordinary record
-behavior.
+Use the managed Node resource services below for ordinary application writes.
+Portable hosts dispatch the matching action kind through a
+[captured composition](core-write-boundaries.md#compose-shared-writes). Database
+convenience methods do not open a captured action automatically. Unenrolled and
+historical databases keep ordinary record behavior.
 
 Layer, partition and inventory creation retain their allocation paths before admission yields.
 The [enrollment checks](../../packages/kozane/src/db/api/action-workspace-enrollment.test.ts)
@@ -253,10 +252,9 @@ failure rolls back shared rows, history, upload completion and the image handoff
 
 Enrolled imports preserve destination-local paths, pending file operations,
 recovery records and installation authority. Incoming local rows stay outside
-the recorded action and are reported as ignored. The low-level conversion primitive
-retains its legacy local replacement policy only for explicit unenrolled adapters.
-The legacy local-replacement helper checks enrollment under the root writer lock.
-It refuses enrolled destinations even when supplied with explicit recording hooks.
+the recorded action and are reported as ignored. No application path replaces
+local rows. Conversion tests use a test-only setup that refuses managed
+connections and enrolled databases.
 
 Successful capture retains a complete effect-set manifest, including images from
 deleted destination rows, before releasing the import staging owner. Failed

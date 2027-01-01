@@ -65,11 +65,12 @@ Creation and installation timestamps retain their SQL storage class and value,
 including integers outside JavaScript's safe range, exact REAL values, text and
 blobs. Completion changes no timestamp values on unrelated pins.
 
-Database completion and pin-name queries run on native SQLite and Node WASM.
-The [fixed capture gate](../archive/prototypes/action-capture-prototype.md#run-the-checks) requires upload
-migration, completion and manifest protection tests on every adapter. Completion
-tests cover both signed 64-bit timestamp limits, reference and pin rollback,
-changed references after triggers and imported pin sets larger than one query batch.
+Database completion and pin-name queries run on native SQLite and Node WASM. The
+[fixed capture gate](../testing/verification.md#run-the-capture-gates) requires
+upload migration, completion and manifest protection tests on every adapter.
+Completion tests cover both signed 64-bit timestamp limits, reference and pin
+rollback, changed references after triggers and imported pin sets larger than
+one query batch.
 
 Completed records retain metadata while live card references protect the bytes.
 Pending and installed records pin files even when no card refers to them. The
@@ -186,12 +187,13 @@ archives and committed deletion requests can finish without reinstalling bytes.
 Competing processes refuse cleanup while upload or card writers remain paused.
 These tests keep the operating system running and do not simulate a power loss.
 
-Prototype action tests also stop workers after the handler, retained-owner
+Captured action tests also stop workers after the handler, retained-owner
 publication and staging release, and immediately before and after commit. Fresh
 processes reconstruct captured history and verify retained bytes. Intermediate,
-deleted and invocation-only images remain protected after the last card disappears
-and staging protection is released. Interrupted database actions can run again
-using the existing files. File identities and modification times remain unchanged.
+deleted and invocation-only images remain protected after the last card
+disappears and staging protection is released. Interrupted database actions can
+run again using the existing files. File identities and modification times
+remain unchanged.
 
 `image uploads --all` includes completed and abandoned records. Startup and
 `doctor` report at most five unfinished filenames and their published and
@@ -199,10 +201,10 @@ temporary file observations. They never confirm, abandon or retry upload work.
 `doctor --fix` also leaves upload records unchanged.
 
 Shared capture, projection validation and restoration exclude upload records.
-Version 15 recovery exports retain all states, including errors and abandoned
-records. Older supported dumps import with an empty upload table when it is absent.
-Imports validate filenames and metadata and never install files. Image bytes still
-need a separate backup. Memory sessions keep their database ephemeral and skip
+JSON exports retain all states, including errors and abandoned records. Older
+supported dumps import with an empty upload table when it is absent. Imports
+validate filenames and metadata and never install files. Image bytes still need
+a separate backup. Memory sessions keep their database ephemeral and skip
 persistent image cleanup.
 
 Upload staging does not infer history or transfer references. The separate

@@ -70,8 +70,9 @@ Shared replacement has no foreign keys into history. Destination preservation
 receipts include these tables, and isolated validation requires empty history
 with one clear default context. Fresh local and shared-only staging also require
 this empty state before isolated validation. They accept the default context and
-refuse retained actions or another context mode. Shared and portable local coverage remains
-12 and 14 tables, with three separate destination authorities.
+refuse retained actions or another context mode. Shared coverage remains 12
+tables and portable local coverage 14. Workspace, capture and recovery authority
+tables stay outside both.
 
 The consolidated service registry uses contract 1 at schema 49. Stored original
 records keep their recorded contract and schema identities. The compatibility
@@ -110,13 +111,14 @@ file verification and capture completeness, including intermediate changes that
 cancel out before the final state.
 
 Propagate any publication error out of the owning transaction. A successful
-function return still requires the caller's commit to succeed. The writer accepts
-an existing transaction and refuses an ordinary database handle. It does not
-allocate identities or clocks, install capture triggers, enroll a workspace or
-track handler entry while handlers run. Use the public capture hooks below to
-collect effects during handler execution. Explicit empty-workspace enrollment is
-available. [Workspace recovery](action-workspace-recovery.md) supplies populated
-baseline enrollment and explicit restoration.
+function return still requires the caller's commit to succeed. The writer
+accepts an existing transaction and refuses an ordinary database handle. It does
+not allocate identities or clocks, install capture triggers, enroll a workspace
+or track handler entry while handlers run. Use the public capture hooks below to
+collect effects during handler execution.
+[Enrollment](action-workspace-enrollment.md) binds a workspace before its first
+captured write. [Workspace recovery](action-workspace-recovery.md) supplies
+populated baseline enrollment and explicit restoration.
 
 ## Publish later execution sets
 
@@ -161,13 +163,16 @@ recording metadata and an explicit origin, rebase or authoritative source. Pass
 the returned `enter`, `leave` and `complete` hooks to the existing action group
 boundary. Use fresh hooks and bindings for every attempt.
 
-At root entry, the hooks require the canonical schema, complete migration history,
-both action connection flags, a clear persistent context and no existing temporary
-objects on the owning connection. They retain complete shared rows and exact
-history, migration, schema and sequence receipts before opening the persistent
-buffers installed by migration 0049. Persistent `BEFORE` triggers cover all 12
-shared tables. Each root uses buffer rows inside its owning transaction and
-performs no schema DDL.
+At root entry, the hooks require the canonical schema, complete migration
+history, both action connection flags, a clear persistent context and no
+existing temporary objects on the owning connection. They retain complete shared
+rows and exact history, migration, schema and sequence receipts before opening
+the persistent buffers installed by migration 0049. Persistent `BEFORE` triggers
+cover all 12 shared tables. Each root uses buffer rows inside its owning
+transaction and performs no schema DDL. On a kept connection, an origin root can
+reuse the state that the previous write verified. See
+[how card operations stay fast](../guides/operation-latency.md) for the
+conditions.
 
 Every insert, update and delete records its full provisional key and row images
 before business triggers and FK actions run. Execution entry has its own counter,
@@ -203,11 +208,10 @@ are empty between committed roots, including after database reopen. A failed
 replay root can be retried with fresh
 hooks after its savepoint rolls back.
 
-These hooks are opt-in and require the migrated permanent schema. They do not
-enroll a workspace on their own. Explicit
-empty-workspace enrollment binds them to persistent write guards. Workspace and epoch
-authority, durable baseline activation and default application routing remain
-separate integration work. Browser execution of this path runs in CI.
+These hooks require the migrated schema and do not enroll a workspace on their
+own. Managed hosts [enroll the workspace](action-workspace-enrollment.md) and
+supply the hooks for every root. Portable hosts supply them explicitly. Browser
+execution of this path runs in CI.
 
 ## Retain images with canonical capture
 
@@ -234,8 +238,9 @@ back rows, history and new ownership together. Retained images remain protected
 from cleanup after their last live reference disappears.
 
 The supplied-catalog adapter requires independently trusted descriptors and
-workspace and epoch metadata. Initial baseline retention remains separate work.
-See [captured repair](action-execution-scopes.md#run-standalone-inventory-repair-through-capture)
+workspace and epoch metadata. [Enrollment](action-workspace-enrollment.md)
+retains the initial baseline images. See
+[captured repair](action-execution-scopes.md#run-standalone-inventory-repair-through-capture)
 for the owning host boundary.
 
 ### Discover existing image descriptors
@@ -268,10 +273,10 @@ commits roll back the capture without replacing files or releasing prior owners.
 A no-op without image requirements reads no image files and retains an empty
 manifest. Invocation-only and transient references still require retained bytes.
 
-Discovery reads existing live or archived files. Stage incoming image bytes before
-capture through the existing upload or import workflow. The filesystem factory
-stays in its Node module, and supplied-catalog capture remains portable. Production
-capture routing and initial baseline image authority remain separate work.
+Discovery reads existing live or archived files. Stage incoming image bytes
+before capture through the existing upload or import workflow. The filesystem
+factory stays in its Node module, and supplied-catalog capture remains portable.
+The managed service host uses the discovery factory for its captured roots.
 
 ## Read retained roots
 
@@ -341,7 +346,7 @@ const inspection = await inspectActionHistoryOrigin(db, {
   invocation: {
     id: trustedRootId,
     kind: "system.repair",
-    contractVersion: 3,
+    contractVersion: 1,
     input: { args: {}, body: { target: "inventories" } },
   },
   generated: {},
@@ -367,9 +372,9 @@ Absence can become stale after the snapshot ends. Retry coordination must still
 serialize execution and handle identity collisions.
 
 This inspection verifies retained canonical SQL history. It does not recover the
-original handler reply, verify image files, establish the current materialization
-selection or provide a hub acceptance receipt. Default capture enrollment and
-automatic retry remain separate work.
+original handler reply, verify image files, establish the current
+materialization selection or provide a hub acceptance receipt. It never retries
+the request.
 
 Native process checks retain a finalized request before history publication and
 inspect it from separate read-only processes while capture writers are paused.
@@ -397,12 +402,13 @@ The host can then register all four trusted descriptors atomically with
 `rememberActionHistoryCheckpoint`. Matching retries preserve existing metadata,
 and partial matching chains can be completed in one commit. See
 [complete checkpoint registration](../recovery/recovery-checkpoint-capture.md#register-a-complete-checkpoint).
-The Node [complete payload workflow](../recovery/action-history-checkpoint-payloads.md)
+The Node
+[complete payload workflow](../recovery/action-history-checkpoint-payloads.md)
 validates and saves all four registered files, preserves interruption evidence
 and reopens without captured arrays. The public
-[checkpoint image producer](../recovery/action-history-checkpoint-images.md) derives their
-baseline, selected-set, original-input and active local requirements for existing
-protected byte verification. Complete bundle publication remains separate work.
+[checkpoint image producer](../recovery/action-history-checkpoint-images.md)
+derives their baseline, selected-set, original-input and active local
+requirements for existing protected byte verification.
 
 Use [canonical archive capture](../recovery/action-history-archives.md) to read broader
 originals and requested independent run contexts on the same snapshot as the
@@ -429,14 +435,18 @@ writes. [Current materialization](../recovery/current-recovery-materialization.m
 every applied run in order and verifies subsequent checkpoint selections against
 the live shared projection.
 
-## Remaining integration
+## Managed integration
 
-Production integration must bind workspace and epoch authority and enroll capture.
-Initial baseline activation and image retention, default application routing,
-migration transitions, durable outcomes, materialization selection and sync
-bookkeeping remain separate work.
+[Managed startup](action-workspace-enrollment.md#normal-application-startup)
+binds workspace and epoch authority, activates the baseline and retains its
+images. [Production routing](action-stamping-production-routing.md) sends
+application writes through capture.
+[Workspace recovery](action-workspace-recovery.md) covers epoch transitions and
+materialization selection. Hub outcomes and sync bookkeeping belong to the
+[later sync work](../plans/action-sync-tasks.md).
 
 The fixed native, WASM and browser capture gates include storage constraints,
 publication, immutability, failed transaction and upgrade tests. Browser runtime
-verification runs in CI. See [capture checks](../archive/prototypes/action-capture-prototype.md#run-the-checks)
-and the [task list](../plans/action-stamping-tasks.md).
+verification runs in CI. See
+[capture checks](../testing/verification.md#run-the-capture-gates) and the
+[task list](../plans/action-stamping-tasks.md).

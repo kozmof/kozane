@@ -138,5 +138,8 @@ with immutable publication, read-only interruption inspection and bounded reads.
 Both source payloads are validated before saving or returning manifests. The
 image workflow accepts `assetMaxBytes` to load the registered saved manifests,
 reserve their requirements and verify protected bytes while rechecking all three
-bindings and files. Complete action and execution retention, complete bundle
-publication, one-time installation and activation remain pending.
+bindings and files. The
+[complete bundle workflow](action-history-recovery-bundles.md) saves these
+manifests with the matching actions, executions and broader history. Continue
+with [canonical staging](action-history-recovery-staging.md) and
+[epoch activation](recovery-epoch-activation.md) in the receiving workspace.

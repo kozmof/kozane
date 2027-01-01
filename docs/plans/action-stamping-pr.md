@@ -77,7 +77,7 @@ recovery copies. Database upgrades have separate migration tests.
 | Boundary                           | Implementation and acceptance evidence                                                                                                                                                                                                                                                                                                                      |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Contracts and captured writes      | [Contract inventory](../actions/action-contract-inventory.md), [execution scopes](../actions/action-execution-scopes.md), [production routing](../actions/action-stamping-production-routing.md) and [source audit](../../packages/kozane/src/action-production-routing.test.ts).                                                                           |
-| Exact row capture and installation | [Fixed adapter gate](../archive/prototypes/action-capture-prototype.md#run-the-checks), [codec checks](../../packages/kozane/src/db/api/action-codec-compatibility.test.ts) and [restoration plan checks](../../packages/kozane/src/services/action-restoration-plan.test.ts).                                                                              |
+| Exact row capture and installation | [Fixed adapter gate](../testing/verification.md#run-the-capture-gates), [codec checks](../../packages/kozane/src/db/api/action-codec-compatibility.test.ts) and [restoration plan checks](../../packages/kozane/src/services/action-restoration-plan.test.ts).                                                                                              |
 | Managed entry points               | [Startup contract](../actions/action-workspace-enrollment.md#normal-application-startup), [service constructors](../../packages/kozane/src/lib/server/service-database.ts) and [startup checks](../../packages/kozane/src/lib/server/workspace-startup.test.ts). Raw adapter embeddings supply trusted capture explicitly.                                  |
 | Baselines, recovery and upgrades   | [Workspace recovery](../actions/action-workspace-recovery.md), [enrollment checks](../../packages/kozane/src/db/api/action-workspace-enrollment.test.ts), [production recovery](../../packages/kozane/src/action-workspace-recovery.integration.test.ts) and [released-schema upgrades](../../packages/kozane/src/cli/lib/released-schema-upgrade.test.ts). |
 | Filesystem and image evidence      | [Filesystem inventory](../filesystem/action-filesystem-coverage.md), [manifest contract](../actions/action-asset-manifests.md), [managed services](../../packages/kozane/src/lib/server/enrolled-service-actions.test.ts) and [production crash checks](../../packages/kozane/src/lib/server/managed-image-crash.test.ts).                                  |
@@ -106,10 +106,11 @@ lint, formatting, links and corpus retention also passed. The
 [fixture performance report](../performance/ci-bundle-fixtures.md) records measured
 comparisons and the complete local rerun.
 
-The operation latency work passed its local source, native and WASM capture, package and release checks.
-Some source files needed a second run after the test machine ran out of processes and temporary space.
-The [task list](operation-latency-tasks.md#verification-and-release) records the details. Full CI remains
-pending for both sets of follow-up changes, including every browser check.
+The operation latency work passed its local source, native and WASM capture, package and release
+checks. Some source files needed a second run after the test machine ran out of processes and
+temporary space. The [task list](operation-latency-tasks.md#verification-and-release) records the
+details. On 2027-01-01, the user confirmed that all CI tests passed after `27f645f9`, including
+every browser check. The run took 23 minutes 21 seconds.
 
 The [required workflow](../../.github/workflows/ci.yml) includes package checks,
 production audit, native source tests and coverage merging on both configured
@@ -155,8 +156,9 @@ rules do not establish a deletion deadline or complete erasure. The
 
 Network transport, hub acceptance, spoke reconciliation, conflict handling,
 cross-device compaction and coordinated purge remain in
-[phases 6–9](action-sync-tasks.md). Begin those after this PR is reviewed and merged.
-A passing CI run without timing data does not establish the 15-minute target.
+[phases 6–9](action-sync-tasks.md). Begin those after this PR is reviewed and
+merged. The last reported CI run took 23 minutes 21 seconds, so the 15-minute
+target remains unmet.
 
 ## PR state
 

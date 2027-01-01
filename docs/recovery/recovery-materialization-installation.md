@@ -116,8 +116,10 @@ owner release can invalidate it.
 [Captured recovery activation](recovery-epoch-activation.md) repeats the checks
 inside the transaction that grants authority. Use
 [durable recovery write blocking](recovery-write-block.md) to hold a completed
-destination afterward. Default capture routing and general epoch transitions
-remain separate work.
+destination afterward. After activation, managed services capture automatically,
+and an
+[epoch transition](../actions/action-workspace-recovery.md#capture-and-publish-a-complete-bundle)
+can adopt the recovery.
 
 ## Use the portable boundary
 
@@ -136,5 +138,5 @@ not authenticate current rows, physical bytes or activation authority.
 The final Node file check can withhold success after a committed record if
 artifact identities change immediately afterward. A matching retry acknowledges
 that commit after fresh verification. No installer repairs files, releases image
-owners, repeats pending filesystem operations or activates writes. Production
-capture routing, epoch migration and mutable sync selections remain separate work.
+owners, repeats pending filesystem operations or activates writes. Mutable sync
+selections belong to the [later sync work](../plans/action-sync-tasks.md).

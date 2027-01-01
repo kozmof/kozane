@@ -182,8 +182,9 @@ archive and retry rules.
 This manifest covers the selected checkpoint and its original inputs. Row
 effects from unselected origin or superseded runs require the
 [archive image producer](action-history-archive-images.md) with all six sources
-and the broader history image workflow.
-Use a new checkpoint identity when changing immutable requirements. The producer
-does not read image bytes, create owners or install rows. Baseline authority,
-workspace enrollment, complete bundle publication and recovery activation remain
-separate work.
+and the broader history image workflow. Use a new checkpoint identity when
+changing immutable requirements. The producer does not read image bytes, create
+owners or install rows. Continue with the
+[complete bundle workflow](action-history-recovery-bundles.md) to publish the
+payloads and [epoch activation](recovery-epoch-activation.md) to admit writes in
+the receiving workspace.

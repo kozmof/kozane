@@ -84,17 +84,21 @@ both saved payloads and checks shared row-image coverage before reserving their
 combined image requirements. It commits protection before byte verification and
 rechecks both saved files and catalog bindings under the image writer lock.
 
-These files retain the baseline and selected row-effect reconstruction data.
-The Node host can also retain [saved asset manifests](recovery-asset-payloads.md)
+These files retain the baseline and selected row-effect reconstruction data. The
+Node host can also retain [saved asset manifests](recovery-asset-payloads.md)
 bound to both source payloads. Their image workflow can reserve those saved
 requirements and verify protected bytes. It can also retain
-[selected execution payloads](shared-recovery-execution-payloads.md) with trusted
-roots, counts and row-effect attribution. Supplying `executionMaxBytes` connects
-these records to saved manifest coverage and protected image verification.
-The host can also save [original action payloads](shared-recovery-action-payloads.md)
-with first-recorded inputs and provenance. Supplying `actionMaxBytes` with
+[selected execution payloads](shared-recovery-execution-payloads.md) with
+trusted roots, counts and row-effect attribution. Supplying `executionMaxBytes`
+connects these records to saved manifest coverage and protected image
+verification. The host can also save
+[original action payloads](shared-recovery-action-payloads.md) with
+first-recorded inputs and provenance. Supplying `actionMaxBytes` with
 `executionMaxBytes` checks their image requirements before protected byte
-verification. Complete history retention remains pending.
-A complete bundle also needs the matching local payload and a durable publication
-boundary.
-Installation and activation remain pending. Startup does not repeat file work.
+verification. A complete bundle also needs the matching local payload and the
+retained history. The
+[complete bundle workflow](action-history-recovery-bundles.md) saves and
+publishes all of them. Continue with
+[canonical staging](action-history-recovery-staging.md) and
+[epoch activation](recovery-epoch-activation.md) in the receiving workspace.
+Startup does not repeat file work.

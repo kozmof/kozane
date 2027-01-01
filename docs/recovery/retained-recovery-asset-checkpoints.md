@@ -90,14 +90,15 @@ schema. Unknown action kinds and positive contract versions remain data.
 
 ## Current scope
 
-Preparation helpers perform no SQL validation, file publication or physical image
-verification. They cover the retained roots in the selected checkpoint. Trusted
-descriptors can be registered in the catalog described below. The Node host can
-also retain [saved manifest files](retained-recovery-asset-payloads.md) and
+Preparation helpers perform no SQL validation, file publication or physical
+image verification. They cover the retained roots in the selected checkpoint.
+Trusted descriptors can be registered in the catalog described below. The Node
+host can also retain [saved manifest files](retained-recovery-asset-payloads.md)
+and
 [protect their images](recovery-checkpoint-images.md#check-saved-retained-run-images).
 [Run archive asset checkpoints](run-archive-asset-checkpoints.md) prepare
-requirements for additional roots in a separate format. Complete bundle
-publication remains pending.
+requirements for additional roots in a separate format. The
+[complete bundle workflow](action-history-recovery-bundles.md) publishes both.
 The existing current asset payload format stays at version 1.
 
 ## Retain trusted descriptors
@@ -139,5 +140,7 @@ import with an empty catalog when absent. Import validates metadata without
 loading manifest payloads or installing images.
 
 The catalog stores expectations. Manifest files use
-[separate host storage](retained-recovery-asset-payloads.md). Physical image
-verification, protection and complete bundle publication remain separate requirements.
+[separate host storage](retained-recovery-asset-payloads.md).
+[Image protection](recovery-checkpoint-images.md#check-saved-retained-run-images)
+verifies the physical bytes before the
+[complete bundle workflow](action-history-recovery-bundles.md) publishes them.

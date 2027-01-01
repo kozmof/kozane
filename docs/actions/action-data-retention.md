@@ -1,9 +1,9 @@
 # Retained action data
 
-The stamping and restoration release keeps recorded action data without automatic
-expiry. Editing or deleting a card changes its live state and records that change.
-It does not erase earlier content kept for restoration. This is the local
-retention policy selected for CL-08.
+The stamping and restoration release keeps recorded action data without
+automatic expiry. Editing or deleting a card changes its live state and records
+that change. It does not erase earlier content kept for restoration. This is the
+local retention policy.
 
 There is no supported command to purge all copies of a text value, remove a
 published root or compact away completed history. No fixed retention duration,
@@ -79,9 +79,9 @@ removal from every baseline, original input, effect, recovery file, export or
 backup. They also make no claim about SQLite free pages, WAL files or storage
 outside the workspace. Existing copies remain under their owners' control.
 
-The compatibility corpus has a separate append-only retention policy. CL-08
-does not remove cohorts or change their stored bytes, manifests or producer
-archives.
+The compatibility corpus has a separate append-only retention policy. This
+policy does not remove cohorts or change their stored bytes, manifests or
+producer archives.
 
 [Phase 6](../plans/action-sync-tasks.md#6-resolve-sync-policy-questions) must define any
 future compaction or purge protocol before implementation. It must identify

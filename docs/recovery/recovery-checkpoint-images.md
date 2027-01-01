@@ -321,7 +321,8 @@ Release an owner only through an explicit ledger retirement decision after the
 checkpoint is no longer needed. Earlier staging owners can be released after
 the new reservation commits.
 
-These operations protect image requirements for saved recovery payloads. Complete
-action and execution retention, complete bundle publication and one-time
-installation remain pending. A retained image owner
-does not serve as a bundle publication or activation receipt.
+These operations protect image requirements for saved recovery payloads. The
+[complete bundle workflow](action-history-recovery-bundles.md) publishes those
+payloads, and [canonical staging](action-history-recovery-staging.md) installs
+them. A retained image owner does not serve as a bundle publication or
+activation receipt.

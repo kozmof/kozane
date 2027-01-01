@@ -177,8 +177,7 @@ writes, image reservation or live installation.
 first-recorded roots and descendants against these exact current originals.
 They retain separate trusted inventories without selecting or executing those roots.
 
-[Retained recovery history](shared-recovery-retained-history.md) prepares origin,
-superseded rebase and authoritative runs for the same selected roots. Durable
-complete history retention and bundle publication remain pending. Production
-capture remains subject to the
-[adapter verification gate](../archive/prototypes/action-capture-prototype.md).
+[Retained recovery history](shared-recovery-retained-history.md) prepares
+origin, superseded rebase and authoritative runs for the same selected roots.
+The [complete bundle workflow](action-history-recovery-bundles.md) saves these
+records with the rest of the retained history.

@@ -17,7 +17,7 @@ production candidate, including package installation and browser behavior.
 | Core validation or services     | `pnpm test` and `pnpm check:core-browser`                                  |
 | Database adapters               | `pnpm check:core-package` and `pnpm test:db-wasm`                          |
 | Browser database adapters       | Also run `pnpm test:db-browser`                                            |
-| Capture and epoch prototypes    | `pnpm test:capture:native` and `pnpm test:capture:wasm`                    |
+| Capture, restoration and epochs | `pnpm test:capture:native` and `pnpm test:capture:wasm`                    |
 | Browser capture gate            | `pnpm test:capture:browser`                                                |
 | Public types or exports         | `pnpm check:core-package` and `pnpm check:client-package`                  |
 | Client contracts or adapters    | `pnpm test`, `pnpm check:client-contract`, and `pnpm check:client-browser` |
@@ -38,7 +38,23 @@ source coverage report, so those tests run once. It also runs the focused WASM
 capture gate. CI and full local release preparation run the browser capture gate.
 Each capture gate rejects skipped or missing checks. CI runs the production
 dependency audit before verification so dependency failures surface earlier.
-See the [capture prototype guide](../archive/prototypes/action-capture-prototype.md#run-the-checks).
+See [the capture gates](#run-the-capture-gates).
+
+## Run the capture gates
+
+The capture gates check action capture, restoration, composition and replay on
+each database adapter. Run one adapter at a time.
+
+```sh
+pnpm test:capture:native
+pnpm test:capture:wasm
+pnpm test:capture:browser
+```
+
+The browser gate needs Chromium installed for Playwright. All three commands use
+the fixed suite list in `scripts/check-action-capture.mjs`. The WASM and browser
+gates also run the adapter concurrency suite. A gate fails when a suite is
+missing or a test is skipped, even if the test process reports success.
 
 ## What coverage measures
 
@@ -87,22 +103,22 @@ and shutdown. Each successful sample contributes one third of the updated
 estimate. If two successive samples are both more than 25% above or below
 the estimate, the latest sample contributes two thirds instead.
 
-The `source-timings` job summary compares predicted and actual Vitest times
-per shard, excluding runner queues, checkout and installation. It shows how
-many suites had measured timings and marks incomplete shards. Merged results
-and timings remain available as CI artifacts.
-The WASM gate also retains its full JSON report for three days as
-`capture-wasm-24` or `capture-wasm-node`, including on runner failure. An invocation
-removes its previous report before starting. Report retention does not change
-the gate's exit status or complete-inventory checks. For local retention, set
-`KOZANE_CAPTURE_REPORT_DIRECTORY` when running `pnpm test:capture:wasm`.
-The target is at most 15 minutes from workflow start through all required checks.
-Confirm it with complete passing runs and include queue, setup and coverage merge
-time. Failed runs can stop tests early and do not establish the full runtime.
-The last reported passing run with eight shards per Node version took about
-31 minutes. The 15-minute target remains unmet. Collect per-job execution and queue timings from
-several complete passing runs to guide further changes. Parallel jobs can use
-more total CI minutes.
+The `source-timings` job summary compares predicted and actual Vitest times per
+shard, excluding runner queues, checkout and installation. It shows how many
+suites had measured timings and marks incomplete shards. Merged results and
+timings remain available as CI artifacts. The WASM gate also retains its full
+JSON report for three days as `capture-wasm-24` or `capture-wasm-node`,
+including on runner failure. An invocation removes its previous report before
+starting. Report retention does not change the gate's exit status or
+complete-inventory checks. For local retention, set
+`KOZANE_CAPTURE_REPORT_DIRECTORY` when running `pnpm test:capture:wasm`. The
+target is at most 15 minutes from workflow start through all required checks.
+Confirm it with complete passing runs and include queue, setup and coverage
+merge time. Failed runs can stop tests early and do not establish the full
+runtime. The last reported passing run took 23 minutes 21 seconds on 2027-01-01
+with ten shards per Node version. The 15-minute target remains unmet. Collect
+per-job execution and queue timings from several complete passing runs to guide
+further changes. Parallel jobs can use more total CI minutes.
 
 The [action history performance report](../performance/action-history-performance.md) records
 local production-code measurements and a repeatable benchmark. Those operation
@@ -189,10 +205,11 @@ Separate jobs run source coverage and WASM tests and build the browser harnesses
 Browser verification runs in four capture jobs plus independent application,
 restoration and client test jobs. The capture partitions cover every fixed suite
 exactly once and refuse missing or skipped tests. Each browser worker runs files
-sequentially, with two files running concurrently in each capture job. Restoration cases are split into three jobs with one browser worker
-per job. One build produces the application and both harnesses for all five test
-jobs. Browser capture runs alongside that build. The required `browser-e2e`
-status requires every capture partition, the build and every browser test job.
+sequentially, with two files running concurrently in each capture job.
+Restoration cases are split into three jobs with one browser worker per job. One
+build produces the application and both harnesses for all five test jobs.
+Browser capture runs alongside that build. The required `browser-e2e` status
+requires every capture partition, the build and every browser test job.
 
 To reproduce source shards, use a fresh output directory and run all ten before
 merging. The merge requires the same revision, Node version and timing snapshot

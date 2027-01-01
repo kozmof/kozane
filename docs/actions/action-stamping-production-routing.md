@@ -27,10 +27,10 @@ SQL in application modules and filesystem dependencies in portable handlers.
 Runtime admission remains necessary for arbitrary raw SQL and dynamic imports.
 Persistent guards reject unstamped shared row changes across connections.
 
-Database convenience methods do not invent a root invocation. Use the corresponding
-transaction-bound record method inside a captured handler, or use the managed
-resource services. Low-level historical and unenrolled adapters remain available
-for explicit integrations. Normal application service openers require current
+Database convenience methods do not invent a root invocation. Use the managed
+resource services, or dispatch the matching action kind through a captured
+composition. Low-level historical and unenrolled adapters remain available for
+explicit integrations. Normal application service openers require current
 migrations and validated enrollment.
 
 Managed hosts refuse writes when the enrollment migration or workspace identity
@@ -48,8 +48,8 @@ dispatch calls the shared repair kernel directly while retaining action-frame
 admission and failure latching. Managed CLI repair and import-requested repair
 use that same handler. The standalone Node runner is removed. Its filesystem,
 recording-session and process-interruption checks now dispatch repair through
-the public action API with the production image boundary. Test-only orchestration
-is excluded from shipping CLI code. Prototype capture fixtures remain for CL-04.
+the public action API with the production image boundary. Test-only
+orchestration is excluded from shipping CLI code.
 
 Namespace, layer, partition, scope, warp, inventory, glue and taskspace `*InTx` service
 exports and application aliases are removed. Their registry handlers are internal.
@@ -79,9 +79,9 @@ implementation and focused checks. See the
 
 The legacy application JSON replacement helper was removed in CL-02. Conversion
 fixtures use test-only setup that refuses managed connections and enrolled
-databases. Write-entry cleanup and its focused evidence are recorded under
-[CL-03](../plans/action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths).
-Prototype migration and final full CI remain in later cleanup tasks.
+databases. The
+[cleanup checklist](../plans/action-stamping-cleanup-tasks.md#remove-compatibility-and-duplicate-paths)
+records the evidence.
 
 Image uploads, cleanup, manifests, local journals and recovery catalogs also write
 SQL. Those writes maintain local evidence rather than shared application rows.
@@ -116,14 +116,15 @@ caller-owned recording sessions.
 
 ## Filesystem separation
 
-Versions 2–8 replay taskspace lifecycle intents through shared database services.
+Contract 1 replays taskspace lifecycle intents through shared database services.
 Those handlers refuse local paths and observation fields and do not import host
-filesystem code. Version 1 no longer declares taskspace lifecycle kinds.
-All versions keep file operations local-only. Generic roots, compositions and named
-child dispatch refuse those declarations before invoking their recovery handlers.
+filesystem code. File operations stay local-only. Generic roots, compositions
+and named child dispatch refuse those declarations before invoking their
+recovery handlers.
 
-The [contract compatibility checks](../../packages/kozane/src/db/api/action-contract-compatibility.test.ts)
-exercise every version. The
+The
+[contract compatibility checks](../../packages/kozane/src/db/api/action-contract-compatibility.test.ts)
+exercise every registered contract version. The
 [taskspace separation checks](../../packages/kozane/src/db/api/action-taskspace-v2.test.ts)
 verify shared lifecycle execution without local metadata tables and restoration
 that preserves destination-local evidence. The
@@ -143,8 +144,9 @@ P3-01 through P3-05 have production paths and local verification. The
 [contract inventory](action-contract-inventory.md) accounts for every registered
 kind. The source audit and portable record matrix account for shared record
 writers. Native host and CLI checks connect those contracts to the managed
-production boundary. The [fixed capture gate](../archive/prototypes/action-capture-prototype.md#run-the-checks)
-verifies capture, restoration, composition and replay across the declared suites.
+production boundary. The
+[fixed capture gate](../testing/verification.md#run-the-capture-gates) verifies
+capture, restoration, composition and replay across the declared suites.
 
 Required CI passed for `46d79087`. Preserve the full native, Node WASM and Chromium
 gate inventories for subsequent changes. The
