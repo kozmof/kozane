@@ -171,13 +171,17 @@ const interruptions: [string, (f: Fixture) => Promise<unknown>][] = [
     "another process writes a local row",
     async (f) => {
       const load = createRequire(import.meta.url).resolve("@libsql/client");
-      execFileSync(process.execPath, [
-        "-e",
-        `const {createClient}=require(process.argv[1]);const c=createClient({url:process.argv[2]});c.execute(process.argv[3]).then(()=>c.close())`,
-        load,
-        fileDbUrl(f.path),
-        upload(4),
-      ]);
+      execFileSync(
+        process.execPath,
+        [
+          "-e",
+          `const {createClient}=require(process.argv[1]);const c=createClient({url:process.argv[2]});c.execute(process.argv[3]).then(()=>c.close())`,
+          load,
+          fileDbUrl(f.path),
+          upload(4),
+        ],
+        { timeout: 30_000, killSignal: "SIGKILL" },
+      );
     },
   ],
 ];

@@ -1,17 +1,15 @@
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { createRequire } from "node:module";
+import { type SpawnSyncReturns } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { MIN_SHORT_ID_LENGTH } from "./lib/short-id.js";
 import { idMatches } from "../lib/short-id-key.js";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { capturedFixtureSql } from "../test-utils/captured-sql-fixture.js";
+import { spawnCli } from "../test-utils/cli-process.js";
 
-const cliEntry = resolve("packages/kozane/src/cli/index.ts");
-const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
 const tempRoots: string[] = [];
 
 function tempWorkspace(): string {
@@ -21,11 +19,7 @@ function tempWorkspace(): string {
 }
 
 function runCli(cwd: string, ...args: string[]): SpawnSyncReturns<string> {
-  return spawnSync(process.execPath, ["--import", tsxLoader, cliEntry, ...args], {
-    cwd,
-    encoding: "utf-8",
-    env: { ...process.env, TMPDIR: tmpdir(), NO_COLOR: "1" },
-  });
+  return spawnCli(cwd, args);
 }
 
 function cli(cwd: string, ...args: string[]): string {

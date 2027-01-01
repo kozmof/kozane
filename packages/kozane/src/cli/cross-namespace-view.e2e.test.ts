@@ -1,12 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { spawnCli } from "../test-utils/cli-process.js";
 
-const cliEntry = resolve("packages/kozane/src/cli/index.ts");
-const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
 const tempRoots: string[] = [];
 
 function tempWorkspace(): string {
@@ -16,11 +13,7 @@ function tempWorkspace(): string {
 }
 
 function cli(cwd: string, ...args: string[]): string {
-  const result = spawnSync(process.execPath, ["--import", tsxLoader, cliEntry, ...args], {
-    cwd,
-    encoding: "utf-8",
-    env: { ...process.env, TMPDIR: tmpdir() },
-  });
+  const result = spawnCli(cwd, args);
   if (result.status !== 0) {
     throw new Error(
       [`kozane ${args.join(" ")} failed (${result.status})`, result.stdout, result.stderr]

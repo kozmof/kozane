@@ -26,6 +26,8 @@ function otherProcess(path: string, statement: string): string {
     else d.exec(process.argv[3]);d.close()`;
   return execFileSync(process.execPath, ["-e", script, driver, path, statement], {
     encoding: "utf8",
+    timeout: 30_000,
+    killSignal: "SIGKILL",
   }).trim();
 }
 

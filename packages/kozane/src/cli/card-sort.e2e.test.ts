@@ -1,10 +1,10 @@
 import { writeFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { createRequire } from "node:module";
+import { type SpawnSyncReturns } from "node:child_process";
 import { createClient } from "@libsql/client";
 import { afterEach, describe, expect, it } from "vitest";
+import { spawnCli } from "../test-utils/cli-process.js";
 import { DROP_CARD_GUARDS_SQL } from "../test-utils/db.js";
 import { capturedFixtureSql } from "../test-utils/captured-sql-fixture.js";
 import { unloggedFixtureSql } from "../test-utils/unlogged-sql-fixture.js";
@@ -14,8 +14,6 @@ import { unloggedFixtureSql } from "../test-utils/unlogged-sql-fixture.js";
  * directly so ordering does not depend on whether consecutive writes cross a second boundary.
  */
 
-const cliEntry = resolve("packages/kozane/src/cli/index.ts");
-const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
 const tempRoots: string[] = [];
 
 /**
@@ -40,11 +38,7 @@ function tempWorkspace(): string {
 }
 
 function runCli(cwd: string, ...args: string[]): SpawnSyncReturns<string> {
-  const result = spawnSync(process.execPath, ["--import", tsxLoader, cliEntry, ...args], {
-    cwd,
-    encoding: "utf-8",
-    env: { ...process.env, TMPDIR: tmpdir(), NO_COLOR: "1" },
-  });
+  const result = spawnCli(cwd, args);
   if (args[0] === "init" && result.status === 0) {
     // These fixtures exercise database/layout checks, independent of local servers.
     const path = join(cwd, ".kozane", "config.json");

@@ -212,7 +212,7 @@ it("blocks staged recovery writes across fresh processes and retains receiving o
         script,
         `file:${join(f.destinationRoot, "destination.sqlite")}`,
       ],
-      { stdio: "pipe" },
+      { stdio: "pipe", timeout: 30_000, killSignal: "SIGKILL" },
     );
   expect((await blockStagedRecoveryWrites(options)).changed).toBe(false);
   expect((await verifyStagedRecoveryActivation(options)).mode).toBe("shared-only");
@@ -220,7 +220,7 @@ it("blocks staged recovery writes across fresh processes and retains receiving o
   execFileSync(
     process.execPath,
     ["--input-type=module", "-e", script, `file:${join(f.destinationRoot, "destination.sqlite")}`],
-    { stdio: "pipe" },
+    { stdio: "pipe", timeout: 30_000, killSignal: "SIGKILL" },
   );
   expect((await activateStagedRecoveryEpoch(options)).changed).toBe(false);
 }, 120_000);

@@ -162,6 +162,10 @@ Vitest controller reports how many suites finished and which files are loading
 or running. Vitest batches events, so a blocked worker can leave the test name
 or hook unavailable. Once every suite finishes, look for the coverage message.
 
+Tests that run the CLI through `spawnCli` stop a command after 60 seconds and
+report the command and its output. Vitest timeouts can't do this because
+`spawnSync` blocks the worker.
+
 CI stops the shard command after 45 minutes and allows 30 seconds for shutdown.
 After a timeout, check `shard-3/worker-events.jsonl` in `source-24-3` for Node 24
 shard 3. Substitute the job's Node label and shard number for other jobs.
