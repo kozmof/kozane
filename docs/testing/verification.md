@@ -118,11 +118,11 @@ merge time. Failed runs can stop tests early and do not establish the full
 runtime. The last reported passing run took 23 minutes 21 seconds on 2027-01-01
 with ten shards per Node version. The 15-minute target remains unmet. Collect
 per-job execution and queue timings from several complete passing runs to guide
-further changes.
+further changes. Parallel jobs can use more total CI minutes.
 
 One worker runs each test file, so the longest file limits how short its shard
 can be. Split a file when it takes much longer than the average worker. Keep
-the shared setup in `src/test-utils` and every case in one of the new files. Parallel jobs can use more total CI minutes.
+the shared setup in `src/test-utils` and every case in one of the new files.
 
 The [action history performance report](../performance/action-history-performance.md) records
 local production-code measurements and a repeatable benchmark. Those operation
