@@ -467,7 +467,8 @@ it.each([
       expect(await fs.readFile(original.path)).toEqual(original.bytes);
     }
   },
-  30000,
+  // One worker start and two resumes have limits of 20, 15 and 15 seconds. Let those end first.
+  60_000,
 );
 it("retains checkpoint bytes and rechecks physical files on matching retries", async () => {
   const f = await fixture("rebase", false);
