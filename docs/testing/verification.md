@@ -166,6 +166,11 @@ Tests that run the CLI through `spawnCli` stop a command after 60 seconds and
 report the command and its output. Vitest timeouts can't do this because
 `spawnSync` blocks the worker.
 
+A command that printed its complete output but never ended points to a Node bug:
+`process.exit()` can wait forever for a background compilation. Node 26.15.1 has the
+[fix](https://github.com/nodejs/node/pull/66171), but Node 24.24.0 doesn't. The CLI
+therefore turns off these background compilers in `src/cli/lib/foreground-compilation.ts`.
+
 CI stops the shard command after 30 minutes and allows 30 seconds for shutdown.
 After a timeout, check `shard-3/worker-events.jsonl` in `source-24-3` for Node 24
 shard 3. Substitute the job's Node label and shard number for other jobs.
