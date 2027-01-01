@@ -213,6 +213,7 @@ because the server chooses its new cards and inventory.
 - Replace the local value with the server response when it arrives.
 - On failure, undo only this change and show the existing error message. Keep later edits to the same card.
 - Send requests for the same card in the order they were made. New cards, stacking changes and glue changes each keep their order too, because they can affect cards the request does not name.
+- Still send a waiting request after the user leaves the board or opens another namespace. Ask before the page unloads while a request waits.
 - Ignore results that belong to an earlier board session.
 - Keep polling paused while requests are pending, as it is today.
 

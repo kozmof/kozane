@@ -1,6 +1,7 @@
 import { ClientError } from "../../src/client/contract.js";
 import { ClientSignals } from "../../src/client/signals.js";
 import type { KozaneClient, SnapshotResult } from "../../src/client/contract.js";
+import type { NavigationIntent } from "../../src/navigation.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { BoardView } from "../../src/ui.js";
@@ -56,8 +57,9 @@ it("isolates pending mutations and navigation guards when the client changes", a
   await fireEvent.click(screen.getByRole("button", { name: "Create card" }));
   await waitFor(() => expect(firstFetch).toHaveBeenCalledOnce());
   await view.rerender({ ...host, client: second });
-  expect(release).toHaveBeenCalledOnce();
-  expect(beforeNavigate).toHaveBeenCalledTimes(2);
+  // The board and its file editor each guard navigation.
+  expect(release).toHaveBeenCalledTimes(2);
+  expect(beforeNavigate).toHaveBeenCalledTimes(4);
   input = screen.getByRole("textbox", { name: "Write a card" });
   await fireEvent.input(input, { target: { value: "New draft" } });
   finish(Response.json({ message: "Old client refusal" }, { status: 400 }));
@@ -69,7 +71,51 @@ it("isolates pending mutations and navigation guards when the client changes", a
   expect(secondFetch).toHaveBeenCalledOnce();
   expect(firstFetch).toHaveBeenCalledOnce();
   view.unmount();
-  expect(release).toHaveBeenCalledTimes(2);
+  expect(release).toHaveBeenCalledTimes(4);
+});
+
+it("saves waiting cards after the board closes and asks before the page unloads", async () => {
+  const props = boardViewProps();
+  const requests: { body: string; answer: (response: Response) => void }[] = [];
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockImplementation((_input, init) =>
+      init?.method === "POST"
+        ? new Promise((answer) => requests.push({ body: String(init.body), answer }))
+        : new Promise(() => {}),
+    );
+  const guards: ((nav: NavigationIntent) => void)[] = [];
+  const view = render(BoardView, {
+    props: {
+      ...props,
+      client: new HttpClient({ capabilities, fetcher }),
+      initialDataApplied: true,
+      routing: { ...props.routing, beforeNavigate: (guard) => void guards.push(guard) },
+    },
+  });
+  const leave = (type: string, willUnload: boolean) => {
+    const cancel = vi.fn();
+    for (const guard of guards) guard({ type, willUnload, to: null, cancel });
+    return cancel.mock.calls.length;
+  };
+  const add = async (value: string) => {
+    await fireEvent.input(screen.getByRole("textbox", { name: "Write a card" }), {
+      target: { value },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Create card" }));
+  };
+  await add("First");
+  await waitFor(() => expect(requests).toHaveLength(1));
+  // The only write is already sent.
+  expect(leave("leave", true)).toBe(0);
+  await add("Second");
+  expect(requests).toHaveLength(1);
+  expect(leave("leave", true)).toBe(1);
+  expect(leave("link", false)).toBe(0);
+  view.unmount();
+  requests[0].answer(Response.json({ message: "No" }, { status: 400 }));
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[1].body).toContain("Second");
 });
 
 it("reuses the view for namespace navigation on the same client", async () => {

@@ -26,8 +26,10 @@ function held() {
     auth: false,
   };
   let ready = true;
-  const view = bindViewWrites(new HttpClient({ capabilities, fetcher }), () => ready);
-  return { requests, view, pause: () => (ready = false) };
+  const client = new HttpClient({ capabilities, fetcher });
+  const order = new WriteOrder();
+  const view = bindViewWrites(client, () => ready, order);
+  return { requests, view, client, order, pause: () => (ready = false) };
 }
 const ok = () => Response.json({ ok: true, stacking: [], content: "stored" });
 const refused = () => Response.json({ message: "Refused" }, { status: 400 });
@@ -81,16 +83,41 @@ it("keeps new cards and stacking changes in one order", async () => {
   }
 });
 
-it("checks readiness when a waiting write is finally sent", async () => {
-  const { requests, view, pause } = held();
+it("sends a waiting write after its view closes, and refuses new ones", async () => {
+  const { requests, view, order, pause } = held();
   const first = view.cards.update("n", "a", { content: "one" });
+  expect(order.waiting).toBe(false);
   const second = view.cards.update("n", "a", { content: "two" });
+  expect(order.waiting).toBe(true);
   await settle();
   pause();
+  await expect(view.cards.update("n", "a", { content: "late" })).rejects.toMatchObject({
+    code: "unavailable",
+  });
   requests[0].answer(ok());
   await first;
-  await expect(second).rejects.toMatchObject({ code: "unavailable" });
-  expect(requests).toHaveLength(1);
+  await settle();
+  expect(order.waiting).toBe(false);
+  expect(requests).toHaveLength(2);
+  expect(requests[1].body).toContain("two");
+  requests[1].answer(ok());
+  await expect(second).resolves.toMatchObject({ ok: true });
+});
+
+it("refuses a waiting write once its client is disposed or replaced", async () => {
+  for (const end of ["dispose", "replace"]) {
+    const { requests, view, client, order } = held();
+    const first = view.cards.update("n", "a", { content: "one" });
+    const second = view.cards.update("n", "a", { content: "two" });
+    await settle();
+    if (end === "dispose") client.dispose();
+    else vi.spyOn(client, "version", "get").mockReturnValue({ generation: 1, revision: 0 });
+    requests[0].answer(ok());
+    await first;
+    await expect(second).rejects.toMatchObject({ code: "unavailable" });
+    expect(requests).toHaveLength(1);
+    expect(order.waiting).toBe(false);
+  }
 });
 
 it("forgets settled writes, so the next one is sent at once", async () => {

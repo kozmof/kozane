@@ -58,11 +58,17 @@ export function writeKeysOf(resource: string, method: string, args: unknown[]): 
  */
 export class WriteOrder {
   readonly #last = new Map<string, Promise<void>>();
+  #waiting = 0;
+
+  /** Whether some write has not been sent yet. Closing the page would lose it. */
+  get waiting(): boolean {
+    return this.#waiting > 0;
+  }
 
   run<T>(keys: readonly string[], send: () => Promise<T>): Promise<T> {
     if (keys.length === 0) return send();
     const earlier = new Set(keys.flatMap((key) => this.#last.get(key) ?? []));
-    const result = earlier.size === 0 ? send() : Promise.all(earlier).then(send);
+    const result = earlier.size === 0 ? send() : this.#sendAfter(earlier, send);
     const settled = result
       .then(
         () => undefined,
@@ -73,5 +79,12 @@ export class WriteOrder {
       });
     for (const key of keys) this.#last.set(key, settled);
     return result;
+  }
+
+  async #sendAfter<T>(earlier: Iterable<Promise<void>>, send: () => Promise<T>): Promise<T> {
+    this.#waiting++;
+    await Promise.all(earlier);
+    this.#waiting--;
+    return send();
   }
 }
