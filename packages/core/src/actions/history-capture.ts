@@ -224,6 +224,41 @@ function finalizedCompositionEntry(
 }
 
 /**
+ * Read and verify everything retained in an enrolled workspace once. Return undefined when the
+ * workspace is not enrolled, because its recovery authority has separate checks.
+ */
+async function verifyRetainedState(
+  tx: Tx,
+  input: Omit<ActionWorkspaceIdentity, "workspaceId"> & { readonly workspaceId?: string },
+): Promise<VerifiedState | undefined> {
+  await requireRecoveryDestinationSchema(tx);
+  requireCaptureTriggerPolicy(
+    canonicalSchemaManifest,
+    sharedRecoveryPlan.loadOrder.map((table) => table.name),
+  );
+  const enrolled = await requireActionWorkspaceCaptureAdmission(
+    tx,
+    { ...input, schemaVersion: migrations.at(-1)!.idx },
+    "origin",
+  );
+  if (!enrolled) return undefined;
+  const selection = await readActionWorkspaceMaterialization(tx, {
+    workspaceId: enrolled.workspaceId,
+    deviceId: enrolled.deviceId,
+    epochId: enrolled.epochId,
+  });
+  // Decode every retained row. The selection does not have to cover all of them.
+  await observeActionHistoryReceipt(tx);
+  return {
+    enrolled,
+    protected: await readProtectedState(tx),
+    selection,
+    digest: undefined,
+    projection: createRowProjection(sharedRecoveryPlan.loadOrder, await baselineRows(tx)),
+  };
+}
+
+/**
  * Verify an enrolled workspace completely before its first captured write, without writing. The
  * next write on this connection can then reuse the result. Return false when there is nothing to
  * prepare, because the adapter keeps no connection or the workspace is not enrolled.
@@ -243,27 +278,9 @@ export async function prepareActionHistoryCapture(
   if (!persistentWriter(tx)) return false;
   if (hasVerifiedState(tx)) return true;
   await verifyActionConnection((query) => tx.values(sql.raw(query)));
-  await requireRecoveryDestinationSchema(tx);
-  requireCaptureTriggerPolicy(
-    canonicalSchemaManifest,
-    sharedRecoveryPlan.loadOrder.map((table) => table.name),
-  );
-  const enrolled = await requireActionWorkspaceCaptureAdmission(
-    tx,
-    { ...identity, schemaVersion: migrations.at(-1)!.idx },
-    "origin",
-  );
-  if (!enrolled) return false;
-  const selection = await readActionWorkspaceMaterialization(tx, identity);
-  // Decode every retained row. The selection does not have to cover all of them.
-  await observeActionHistoryReceipt(tx);
-  await rememberVerifiedState(tx, {
-    enrolled,
-    protected: await readProtectedState(tx),
-    selection,
-    digest: undefined,
-    projection: createRowProjection(sharedRecoveryPlan.loadOrder, await baselineRows(tx)),
-  });
+  const state = await verifyRetainedState(tx, identity);
+  if (!state) return false;
+  await rememberVerifiedState(tx, state);
   return true;
 }
 
@@ -313,7 +330,8 @@ export function createActionHistoryCaptureHooks(
     activated = false,
     rootId = "";
   let retainedHistory: ActionHistoryReceiptObservation | undefined;
-  // Set when an earlier write on this connection already verified everything retained.
+  // Set after everything retained was verified once, by an earlier write on this connection or at
+  // the start of this one. Later checks then compare the protected state.
   let reused: VerifiedState | undefined;
   let baseline: readonly ProjectionRow[] = [];
   let workspaceSelection: ActionHistoryCheckpointSelection | undefined;
@@ -367,12 +385,17 @@ export function createActionHistoryCaptureHooks(
   const reusable = async (tx: Tx) => {
     if (source !== "origin") return undefined;
     const state = await takeVerifiedState(tx);
-    return state &&
+    if (
+      state &&
       state.enrolled.workspaceId === workspaceId &&
       state.enrolled.deviceId === metadata.deviceId &&
       state.enrolled.epochId === metadata.epochId
-      ? state
-      : undefined;
+    )
+      return state;
+    // Without a kept connection, every check in this write stays complete.
+    if (!persistentWriter(tx)) return undefined;
+    const { deviceId, epochId } = metadata;
+    return verifyRetainedState(tx, { workspaceId, deviceId, epochId });
   };
   const readProtected = async (tx: Tx) => {
     if (!(await stable()) || !(await protectedRows()))

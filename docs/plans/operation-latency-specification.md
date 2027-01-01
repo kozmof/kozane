@@ -20,7 +20,7 @@ The work is complete, and the browser checks passed in CI on 2027-01-01. The
 
 ### Non-goals
 
-- Faster single CLI commands. Each command opens a new process and still runs one complete verification.
+- Avoiding the complete verification in single CLI commands. Each command opens a new process and still runs it once.
 - Moving verification or publication after commit.
 - Removing verification from recovery, checkpoints, exports or enrollment.
 - Changing what the action history records.
@@ -79,7 +79,7 @@ values that capture compares.
 - The change mark described below
 - The canonical schema and migration history verdict
 - The enrollment, recovery epoch, workspace and materialization receipts
-- The row counts of retained history and the last allocated sequence
+- The row counts of retained history and every stored value of the action sequence
 - The selected effect sets, in order, and the last stored digest
 - The current shared rows, used as the baseline for the next action
 
@@ -114,7 +114,7 @@ safe. Never treat a mismatch as a failure by itself.
 
 1. Take the writer connection and begin an immediate transaction.
 2. Read the change mark and compare it with the verified state.
-3. If they match, use the verified state. Otherwise discard it and run the complete verification.
+3. If they match, use the verified state. Otherwise discard it and run one complete verification, which gives the same state.
 4. Run the handlers. Keep the current scope, ownership, ordering and buffer checks.
 5. Verify the new action as described below, then publish it.
 6. Read the change mark again and prepare the next verified state.
@@ -178,6 +178,16 @@ count is therefore used only to skip repeated reads between handlers. The reads 
 
 Exact effect checks cover the shared rows. Each effect must match its remembered before image, and
 the final row must match its after image. The size of every shared table must match too.
+
+### First write on a connection
+
+A write without verified state reads and verifies everything retained once, inside its own write
+transaction and before its first handler. It then follows the same steps as a write that reuses state.
+The transaction already holds the write lock, so no other connection can change what it read. The
+protected state checks and the new action checks cover the rest of the operation.
+
+Writes that restore history, writes on an activated recovery and adapters without a persistent writer
+connection still repeat the complete reads around handlers and publication.
 
 ### When complete verification still runs
 
@@ -280,6 +290,7 @@ Each row needs a test. Rejected operations must leave the database unchanged.
 | Case                                                       | Required result                              |
 | ---------------------------------------------------------- | -------------------------------------------- |
 | Consecutive captured writes                                | No complete history read after the first     |
+| First write on a connection                                | One complete history read, same refusals     |
 | Commit from another connection or a CLI command            | Complete verification                        |
 | Uncaptured write on the writer connection                  | Complete verification                        |
 | Image upload that changes only its own row                 | Verified state kept                          |

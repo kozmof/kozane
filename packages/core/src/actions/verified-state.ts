@@ -48,6 +48,7 @@ const contents = (table: string, columns: readonly string[], where = "1") =>
       (name) => `CASE WHEN typeof(${name}) IN ('real','blob') THEN quote(${name}) ELSE ${name} END`,
     )
     .join(",")}))) FROM main."${table}" WHERE ${where})`;
+// SQLite accepts several sequence rows with one name, so read all of them.
 const query = sql.raw(`SELECT json_array(
   (SELECT CAST(schema_version AS TEXT) FROM pragma_schema_version),
   (SELECT count(*) FROM sqlite_temp_schema),
@@ -56,7 +57,7 @@ const query = sql.raw(`SELECT json_array(
     .map(([table, columns]) => contents(table, columns))
     .join(",")},
   ${contents("local_asset_manifest", baselineManifest, "owner_kind='baseline'")}),
-  (SELECT typeof(seq)||':'||CAST(seq AS TEXT) FROM main.sqlite_sequence WHERE name='action'),
+  (SELECT group_concat(typeof(seq)||':'||CAST(seq AS TEXT)) FROM main.sqlite_sequence WHERE name='action'),
   ${countedTableNames.map((name) => `(SELECT count(*) FROM main."${name}")`).join(",")}`);
 
 /** Everything outside the shared rows that one captured write must leave alone or account for. */

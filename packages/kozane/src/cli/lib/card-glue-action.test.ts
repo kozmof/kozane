@@ -79,8 +79,9 @@ async function fixture(
   captured = true,
   collision = false,
   beforeCapture?: (db: DB) => Promise<void>,
+  sharedConnection = false,
 ) {
-  const db = await createTestDB(),
+  const db = await createTestDB(undefined, { sharedConnection }),
     source = db as unknown as SourceDB;
   for (const [id, suffix, isDefault] of [
     [namespace, "a", 0],
@@ -700,7 +701,8 @@ it.each(["options", "metrics", "context"])("owns %s before root entry", async (f
 });
 
 it("reads list positions after the glue child and its triggers finish", async () => {
-  const f = await fixture();
+  // A write on a kept connection refuses every schema change, even one that is undone.
+  const f = await fixture(true, false, undefined, true);
   let child: string | undefined;
   f.history!.after.enter = async (tx, entry) => {
     if (entry.kind !== "glues.create") return;

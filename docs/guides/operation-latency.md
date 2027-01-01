@@ -99,8 +99,9 @@ them around each step.
 | Failed or cancelled edit                                              | Complete check   |
 | Another file takes the place of the database                          | Complete check   |
 
-Each CLI command opens its own connection, so its first write always runs the complete check. Adapters
-that do not keep a connection run it for every write.
+A complete check reads everything once, before the edit starts. The rest of the edit then compares the
+protected state, as described above. Each CLI command opens its own connection, so its first write always
+runs the complete check. Adapters that do not keep a connection run it several times in every write.
 
 A complete check after an unexpected event is safe. It costs time but never correctness.
 

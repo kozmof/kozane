@@ -56,7 +56,8 @@ async function expectSqlRefusal(attempt: Promise<unknown>, message: string) {
   expect(messages.join("\n")).toContain(message);
 }
 async function fixture(captured = true, mode: "dirty" | "consistent" | "empty" | "half" = "dirty") {
-  const db = await createTestDB(),
+  // A write on a kept connection refuses every schema change, even one that is undone.
+  const db = await createTestDB(undefined, { sharedConnection: mode === "half" }),
     source = db as unknown as SourceDB;
   if (mode !== "empty") {
     await db.run(

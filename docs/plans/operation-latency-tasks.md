@@ -112,5 +112,7 @@ Stored checkpoints are not part of this work. The first write on a connection to
 121 actions and 535 to 540 ms at 1,000 actions in the OL-21 measurements. The server now runs that
 check in the
 [background after a start](operation-latency-specification.md#preparation-after-a-start), so the
-first edit usually avoids it. CLI commands still run it. Consider checkpoints again if that pause
-becomes a problem as history grows.
+first edit usually avoids it. CLI commands still run it. A later change reads the history once in
+that check, which reduced it from 524 ms to 340 ms at 1,000 actions. See the
+[measurements](../performance/operation-latency-performance.md#first-writes-and-cli-commands).
+Consider checkpoints again if that pause becomes a problem as history grows.

@@ -60,10 +60,26 @@ The preparation runs between other requests. It held them up for at most 138 ms 
 Another test process was probably still stopping during the first pair of runs. The ranges leave that pair
 out. The [raw samples](benchmarks/operation-latency-2027-01-01.json) include it and mark it as disturbed.
 
+## First writes and CLI commands
+
+A first write used to read the whole history several times. It now reads the history once and then follows
+the same steps as later writes. The baseline is `da5214bd`. Both builds were measured in one session on
+2027-01-01 with Node 26.15.1 on the same machine.
+
+| Measurement                       | Actions | Before   | After    |
+| --------------------------------- | ------- | -------- | -------- |
+| First write on a connection       | 121     | 156.4 ms | 143.0 ms |
+| First write on a connection       | 1,000   | 523.5 ms | 339.6 ms |
+| Whole `kozane namespace create`   | 121     | 553 ms   | 573 ms   |
+| Whole `kozane namespace create`   | 1,000   | 981 ms   | 758 ms   |
+
+The gain grows with the history. A whole command did not become faster with 121 actions. About 300 ms of
+each command is spent starting Node and loading modules, which this change does not affect.
+
 ## Remaining costs
 
 A write in the first seconds after a server start still verifies the complete history. It took about
-0.17 s with 121 actions and 1.5 s with 2,500 actions. Any change from another connection also causes one complete
+0.14 s with 121 actions and 0.34 s with 1,000 actions. Any change from another connection also causes one complete
 verification. In one check, the first server write after a CLI command took 82 ms with 126 actions, and the
 next took 19 ms. Each CLI command opens its own connection, so its first write pays the same cost.
 

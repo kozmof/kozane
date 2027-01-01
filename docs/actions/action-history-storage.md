@@ -169,10 +169,10 @@ existing temporary objects on the owning connection. They retain complete shared
 rows and exact history, migration, schema and sequence receipts before opening
 the persistent buffers installed by migration 0049. Persistent `BEFORE` triggers
 cover all 12 shared tables. Each root uses buffer rows inside its owning
-transaction and performs no schema DDL. On a kept connection, an origin root can
-reuse the state that the previous write verified. See
-[how card operations stay fast](../guides/operation-latency.md) for the
-conditions.
+transaction and performs no schema DDL. On a kept connection, an origin root
+verifies everything retained once, or reuses the state that the previous write
+verified. See [how card operations stay fast](../guides/operation-latency.md)
+for the conditions.
 
 Every insert, update and delete records its full provisional key and row images
 before business triggers and FK actions run. Execution entry has its own counter,

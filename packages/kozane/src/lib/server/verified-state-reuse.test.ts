@@ -86,17 +86,26 @@ async function fixture() {
     await other.db.run(sql`CREATE TABLE disturbance(a)`);
     await other.db.run(sql`DROP TABLE disturbance`);
   };
-  return { root, db: service.db, other: other.db, path, add, disturb };
+  /** Another handle that opens a connection for every transaction, so it verifies every step. */
+  const unkept = () => {
+    const db = brandDb(drizzle(createClient({ url: fileDbUrl(path) }), { schema }));
+    opened.push({ db, close: () => closeNodeDatabase(db) });
+    bindEnrolledServiceActions(db, serviceWorkspaceFile(service.db)!);
+    return db;
+  };
+  return { root, db: service.db, other: other.db, path, add, disturb, unkept };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-/** Whether an operation avoided every complete read of the schema and retained history. */
-async function reuses(operation: () => Promise<unknown>): Promise<boolean> {
+/** Count the reads of the complete schema or retained history during an operation. */
+async function completeReads(
+  operation: () => Promise<unknown>,
+  match = /FROM main\.sqlite_schema ORDER BY|FROM "action_effect" UNION ALL/,
+): Promise<number> {
   let complete = 0;
   const observe = (original: Executor["execute"]): Executor["execute"] =>
     function (this: Executor, statement) {
-      if (/FROM main\.sqlite_schema ORDER BY|FROM "action_effect" UNION ALL/.test(text(statement)))
-        complete++;
+      if (match.test(text(statement))) complete++;
       return original.call(this, statement);
     };
   driver.execute = observe(execute);
@@ -107,20 +116,22 @@ async function reuses(operation: () => Promise<unknown>): Promise<boolean> {
     driver.execute = execute;
     transactions.execute = executeTransaction;
   }
-  return complete === 0;
+  return complete;
 }
+const reuses = async (operation: () => Promise<unknown>) => (await completeReads(operation)) === 0;
 /** Run a hidden statement on the writer connection right after the first matching statement. */
-function inject(match: RegExp, hidden: string) {
+function inject(match: RegExp, hidden: string, target = driver) {
   const outcome = { fired: 0, applied: false };
-  const observed = driver.execute;
-  driver.execute = async function (this: Executor, statement) {
+  const observed = target.execute;
+  const direct = target === driver ? execute : executeTransaction;
+  target.execute = async function (this: Executor, statement) {
     const result = await observed.call(this, statement);
     if (!outcome.fired && match.test(text(statement))) {
       outcome.fired++;
       const observe = async () =>
         Object.values(
           (
-            await execute.call(
+            await direct.call(
               this,
               "SELECT total_changes()||':'||(SELECT schema_version FROM pragma_schema_version)||':'||(SELECT count(*) FROM sqlite_temp_schema)",
             )
@@ -128,7 +139,7 @@ function inject(match: RegExp, hidden: string) {
         )[0];
       const before = await observe();
       // SQLite refuses some changes itself. The operation then continues unchanged.
-      await execute.call(this, hidden).catch(() => {});
+      await direct.call(this, hidden).catch(() => {});
       outcome.applied = (await observe()) !== before;
     }
     return result;
@@ -148,6 +159,29 @@ it("reads complete history only for the first of consecutive writes", async () =
   // A write that changes nothing leaves the verified state usable.
   await withTx(f.db, (tx) => tx.run(sql`UPDATE local_image_upload SET state=state WHERE 0`));
   expect(await reuses(() => f.add("e"))).toBe(true);
+});
+
+it("reads retained history once in a first write", async () => {
+  const f = await fixture();
+  const reads = (db: Fixture["db"], name: string) =>
+    completeReads(() => namespaces.create(db, context, { name }), /FROM "action_effect" UNION ALL/);
+  expect(await reads(f.unkept(), "a")).toBeGreaterThan(2);
+  expect(await reads(f.db, "b")).toBe(1);
+  expect(await reads(f.db, "c")).toBe(0);
+  await f.disturb();
+  expect(await reads(f.db, "d")).toBe(1);
+});
+
+it("refuses history that was altered before the first write", async () => {
+  const f = await fixture();
+  const definition = (
+    await f.other.values(sql`SELECT sql FROM sqlite_schema WHERE name='action_effect_update'`)
+  )[0][0];
+  await f.other.run(sql`DROP TRIGGER action_effect_update`);
+  await f.other.run(sql`UPDATE action_effect SET after_image=replace(after_image,'first','x')`);
+  await f.other.run(sql.raw(String(definition)));
+  await expect(f.add("a")).rejects.toThrow();
+  expect(await count(f.db, "action")).toBe(1);
 });
 
 const interruptions: [string, (f: Fixture) => Promise<unknown>][] = [
@@ -317,10 +351,7 @@ it("discards verified state after a failed operation and a failed commit", async
 
 it("verifies every write through an adapter without a persistent writer", async () => {
   const f = await fixture();
-  // Without a connection source, every transaction uses another connection.
-  const db = brandDb(drizzle(createClient({ url: fileDbUrl(f.path) }), { schema }));
-  opened.push({ db, close: () => closeNodeDatabase(db) });
-  bindEnrolledServiceActions(db, serviceWorkspaceFile(f.db)!);
+  const db = f.unkept();
   for (const name of ["a", "b", "c"])
     expect(await reuses(() => namespaces.create(db, context, { name }))).toBe(false);
   expect(await count(f.db, "action")).toBe(4);
@@ -339,6 +370,7 @@ const hidden: [string, string][] = [
   ["dropped trigger", "DROP TRIGGER action_effect_update"],
   ["temporary object", "CREATE TEMP TABLE hidden(a)"],
   ["sequence", "UPDATE sqlite_sequence SET seq=seq+5 WHERE name='action'"],
+  ["second sequence row", "INSERT INTO sqlite_sequence VALUES('action',9007199254740993)"],
   ["enrollment", "UPDATE action_workspace_enrollment SET descriptor='{}'"],
   ["history row", "UPDATE action SET input='{}' WHERE seq=1"],
   ["history deletion", "DELETE FROM action_effect"],
@@ -377,27 +409,31 @@ it.each(
 )(
   "treats a hidden %s change %s as complete verification does",
   async (what, where, match, statement) => {
-    const outcome = async (reuse: boolean) => {
+    const outcome = async (mode: "complete" | "first" | "reused") => {
       const f = await fixture();
       await f.add("a");
-      if (!reuse) await f.disturb();
+      if (mode === "first") await f.disturb();
+      const db = mode === "complete" ? f.unkept() : f.db;
       const before = await count(f.db, "action");
       let refused = false;
       let injected!: ReturnType<typeof inject>;
       const reused = await reuses(async () => {
-        injected = inject(match, statement);
-        await f.add("target").catch(() => (refused = true));
+        injected = inject(match, statement, mode === "complete" ? transactions : driver);
+        await namespaces.create(db, context, { name: "target" }).catch(() => (refused = true));
       });
       expect(injected.fired).toBe(1);
-      expect(reused).toBe(reuse);
+      expect(reused).toBe(mode === "reused");
       expect(await count(f.db, "action")).toBe(refused ? before : before + 1);
       return { refused, applied: injected.applied };
     };
-    const complete = await outcome(false);
-    // Complete verification does not read these two again after publication. Reuse does.
+    const complete = await outcome("complete");
+    // Complete verification does not read these again after publication. The others do.
     const stricter =
-      where === "after publication" && (what === "migration row" || what === "sequence");
-    expect(await outcome(true)).toEqual({ ...complete, refused: complete.refused || stricter });
+      where === "after publication" &&
+      ["migration row", "sequence", "second sequence row"].includes(what);
+    const expected = { ...complete, refused: complete.refused || stricter };
+    expect(await outcome("first")).toEqual(expected);
+    expect(await outcome("reused")).toEqual(expected);
   },
 );
 
@@ -435,11 +471,17 @@ it("refuses an ignored insert that hides another write in the change count", asy
 });
 
 it("stores the same history with and without reuse", async () => {
-  const record = async (reuse: boolean) => {
+  const record = async (mode: "complete" | "first" | "reused") => {
     vi.useFakeTimers({ toFake: ["Date"], now: 1_800_000_000_000 });
-    const f = await fixture();
+    const kept = await fixture();
+    const db = mode === "complete" ? kept.unkept() : kept.db;
+    const f = {
+      ...kept,
+      db,
+      add: (name: string) => namespaces.create(db, context, { name }),
+    };
     const step = async <T>(operation: () => Promise<T>) => {
-      if (!reuse) await f.disturb();
+      if (mode === "first") await f.disturb();
       let result!: T;
       const reused = await reuses(async () => (result = await operation()));
       return { result, reused };
@@ -525,11 +567,13 @@ it("stores the same history with and without reuse", async () => {
       ),
     };
   };
-  const complete = await record(false);
-  const reused = await record(true);
-  expect(complete.seen.every((value) => !value)).toBe(true);
+  const complete = await record("complete");
+  const first = await record("first");
+  const reused = await record("reused");
+  for (const { seen } of [complete, first]) expect(seen.every((value) => !value)).toBe(true);
   expect(reused.seen).toHaveLength(14);
   expect(reused.seen.flatMap((value, n) => (value ? [] : [n]))).toEqual([0]);
+  expect(first.stored).toBe(complete.stored);
   expect(reused.stored).toBe(complete.stored);
 });
 
