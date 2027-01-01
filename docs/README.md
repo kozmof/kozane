@@ -20,6 +20,7 @@ The [project README](../README.md) covers installation and the main workflows.
 Start with [composition](actions/action-composition.md),
 [execution scopes](actions/action-execution-scopes.md) and
 [capture ownership](actions/action-capture-scope.md).
+[How card operations stay fast](guides/operation-latency.md) explains which checks an edit can skip and why.
 [History storage](actions/action-history-storage.md) describes the SQL ledger.
 [Enrollment](actions/action-workspace-enrollment.md) and
 [workspace recovery](actions/action-workspace-recovery.md) describe its lifecycle.

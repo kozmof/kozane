@@ -9,6 +9,7 @@ before the server replies.
 
 Production code contains the connection contract, reuses verified state and shows card changes on
 the board early. The browser checks are still open. Track the work in the [operation latency tasks](operation-latency-tasks.md).
+Start with [how card operations stay fast](../guides/operation-latency.md) for a shorter explanation.
 
 ### Goals
 
