@@ -98,6 +98,25 @@ it("restacks at once, then follows the server or returns to the old order", asyn
   expect(order()).toEqual([3, 0]);
   expect(state.lastError).toBe("Busy");
 });
+it.each([
+  ["accepted", { glueId: "joined", clearedCardIds: [] }, 200, "joined"],
+  ["refused", { message: "no" }, 409, null],
+] as const)(
+  "returns a card to its group when glue is %s during a deletion that fails",
+  async (_name, body, status, glueId) => {
+    const { state, actions, ids, answer, groups } = waiting();
+    const gluing = actions.handleGlueSelected(ids);
+    const deleting = actions.handleDeleteSelected([ids[0]]);
+    await answer(body, status);
+    await gluing;
+    await answer({ message: "no" }, 409);
+    await deleting;
+    expect(groups()).toEqual([glueId, glueId]);
+    expect(state.glueRels.map((rel) => [rel.cardId, rel.glueId]).sort()).toEqual(
+      glueId === null ? [] : ids.map((id) => [id, glueId]),
+    );
+  },
+);
 it("ignores results that arrive after the board was reset", async () => {
   const { state, actions, ids, answer, groups } = waiting();
   const gluing = actions.handleGlueSelected(ids);

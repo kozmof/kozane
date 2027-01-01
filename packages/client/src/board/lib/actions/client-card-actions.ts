@@ -151,8 +151,15 @@ export function createClientCardActions(
     );
     if (wasPrimary) state.selection.primarySelectedId = null;
     return () => {
-      state.cards = reinsert(state.cards, state.edits.rejoin(removedCards));
-      state.glueRels = reinsertGlueRels(state.glueRels, removedGlueRels);
+      const returned = state.edits.rejoin(removedCards);
+      state.cards = reinsert(state.cards, returned);
+      // A glue request can settle during the removal and change the group of a returned card.
+      const regrouped = returned.filter(({ glueId }, n) => glueId !== removedCards[n].glueId);
+      const regroupedIds = new Set(regrouped.map(({ id }) => id));
+      state.glueRels = reinsertGlueRels(state.glueRels, [
+        ...removedGlueRels.filter(({ cardId }) => !regroupedIds.has(cardId)),
+        ...regrouped.flatMap(({ id, glueId }) => (glueId === null ? [] : [{ glueId, cardId: id }])),
+      ]);
       state.selection.selectedCards = new Set([...state.selection.selectedCards, ...wasSelected]);
       // Restore selection only if the user has not selected another card during the request.
       if (wasPrimary && state.selection.primarySelectedId === null)
