@@ -2129,6 +2129,20 @@ CL-08's local retention policy is complete.
   The later user-confirmed CI pass covers browser runtime and both CI Node
   versions. Its 35m 48s runtime exceeds the 15-minute target.
 
+  The run reported on 2027-01-01 took 23m 21s. Its slowest source shards took
+  16m 59s and 14m 24s, while most others took 7 to 11 minutes. Shards 1 and 2
+  receive the longest files, and one worker must run each file. The next change
+  therefore splits `recovery-bundle`, `recovery-run-assets` and
+  `run-archive-asset-payload` into two files each. All 328 cases remain.
+  `run-archive-asset-payload`, `recovery-image-installation`,
+  `recovery-bundle-installation` and `staged-recovery-bundle` also publish their
+  source data once per file instead of once per case. In local runs the last two
+  went from 619 s to 131 s and from 365 s to 194 s. Other tests were running at
+  the same time, so these times are approximate. No CI run has measured these
+  changes. Keeping temporary test files in memory was not adopted. It
+  showed little difference on a quiet local machine, with 28.3 s against 29.2 s
+  for the same 16 cases, and four workers filled a 1 GB folder.
+
 - [ ] CI-04 Evaluate a smaller PR Node matrix. Record the coverage tradeoff and
       define pre-merge verification for both supported Node versions before adopting
       it. Keep full newest-Node coverage on main or a schedule if PR coverage changes.
@@ -2139,8 +2153,9 @@ CL-08's local retention policy is complete.
 - [ ] CI-07 Evaluate sharing package build artifacts between package checks and
       browser builds. Preserve exact Node-version expectations and isolated consumer
       verification.
-- [ ] CI-08 Use shallow history only in jobs that do not run corpus retention or
+- [x] CI-08 Use shallow history only in jobs that do not run corpus retention or
       another full-history check. Preserve complete history for all retention checks.
+      Only `package-checks` and `browser-build` fetch the complete history.
 - [ ] CI-09 Validate selected optimizations over several runs. Compare execution
       and queue times, require every source suite exactly once per retained Node
       configuration, enforce merged coverage thresholds and preserve complete native,

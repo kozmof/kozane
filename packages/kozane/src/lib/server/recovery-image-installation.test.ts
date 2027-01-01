@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { constants } from "node:fs";
 import { join, resolve } from "node:path";
-import { tmpdir } from "node:os";
 import { sql } from "drizzle-orm";
 import {
   withTx,
@@ -19,6 +18,7 @@ import {
   recoveryTestTimeouts,
 } from "../../test-utils/recovery-validation-database.js";
 import { localImageUploadTable } from "../../db/schema.js";
+import { recoveryWorkspace } from "../../test-utils/recovery-workspace.js";
 import { identity, filename } from "../../test-utils/retained-recovery-assets.js";
 import { collectUnusedImages, storeImage, imageDirectory } from "./image-assets.js";
 import {
@@ -63,8 +63,10 @@ let bundle: Awaited<ReturnType<typeof recovery.describeRecoveryBundleIndex>>;
 let uploads: (typeof localImageUploadTable.$inferSelect)[];
 const stage = { kind: "transfer" as const, id: "stage" };
 const owner = () => registeredLocalRecoveryImageOwner(identity);
-let mainDatabase: Awaited<ReturnType<typeof openDb>> | undefined;
 const validationDatabases: Awaited<ReturnType<typeof openDb>>[] = [];
+const closeValidationDatabases = () => {
+  for (const opened of validationDatabases.splice(0)) opened.close();
+};
 const openValidationDb = createRecoveryValidationFactory();
 const factory = async () => {
   const opened = await openValidationDb();
@@ -139,12 +141,9 @@ const catalogs = () =>
       db.values(sql.raw("SELECT descriptor,CAST(created_at AS TEXT) FROM " + table)),
     ),
   );
-beforeEach(async () => {
-  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
-  root = await fs.mkdtemp(join(tmpdir(), "kozane-bundle-publication-"));
-  mainDatabase = await openDb(`file:${join(root, "db.sqlite")}`);
-  db = mainDatabase.db;
-  await migrateNodeDatabase(db, { migrationsFolder: resolve("drizzle") });
+// Publish the source bundle once. Each case changes its own copy of the files and database.
+const prepareWorkspace = recoveryWorkspace("kozane-bundle-publication-", async (...workspace) => {
+  [root, db] = workspace;
   uploads = [];
   for (let n = 0; n < 32; n++) {
     const url = await storeImage(
@@ -287,20 +286,24 @@ beforeEach(async () => {
   await reserveAssetManifest(db, stage, assets.payload.manifest);
   bundle = await recovery.describeRecoveryBundleIndex(assets.checkpoint, contents());
   await save();
+  closeValidationDatabases();
+  return { source, assets, bundle, uploads };
+});
+beforeEach(async () => {
+  if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", (await import("node:crypto")).webcrypto);
+  ({ root, db, source, assets, bundle, uploads } = await prepareWorkspace());
   const target = await openDb(`file:${join(root, "destination.sqlite")}`);
   validationDatabases.push(target);
   destination = target.db;
   destinationRoot = join(root, "receiving");
   await fs.mkdir(destinationRoot);
   await migrateNodeDatabase(destination, { migrationsFolder: resolve("drizzle") });
-});
+  // The first case also publishes the source bundle.
+}, 120_000);
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  mainDatabase?.close();
-  mainDatabase = undefined;
-  for (const opened of validationDatabases.splice(0)) opened.close();
-  await fs.rm(root, { recursive: true, force: true });
+  closeValidationDatabases();
 });
 
 const requiredIndex = (index: number) =>
