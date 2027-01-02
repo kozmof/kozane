@@ -28,7 +28,7 @@ Version 1 entries contain these fields.
 | Field        | Meaning                                                       |
 | ------------ | ------------------------------------------------------------- |
 | `name`       | Workspace-relative image path                                 |
-| `byteLength` | Integer length from 1 byte through `IMAGE_MAX_BYTES`, or 0   |
+| `byteLength` | Integer length from 1 byte through `IMAGE_MAX_BYTES`, or 0    |
 | `sha256`     | SHA-256 digest of the bytes, encoded as lowercase hexadecimal |
 
 A length of 0 records an image whose file was already gone. It is valid only with
