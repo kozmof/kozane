@@ -443,7 +443,9 @@ describe("EditorSurface", () => {
     Object.defineProperty(surface, "clientHeight", { value: 200, configurable: true });
     Object.defineProperty(surface, "scrollTop", {
       get: () => scrolled,
-      set: (value: number) => (scrolled = value),
+      set(value: number) {
+        scrolled = value;
+      },
       configurable: true,
     });
 

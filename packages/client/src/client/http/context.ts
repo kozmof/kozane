@@ -1,4 +1,9 @@
-import type { ClientCapabilities, MutationOptions, ReadOptions } from "../contract.js";
+import type {
+  ClientCapabilities,
+  ClientDataset,
+  MutationOptions,
+  ReadOptions,
+} from "../contract.js";
 /** Resource wiring borrows one transport and lifetime from HttpClient. */
 export interface HttpResourceContext {
   capabilities(): ClientCapabilities;
@@ -23,5 +28,6 @@ export interface HttpResourceContext {
     input: Input,
     decode: (value: unknown, input: Input) => T | null,
     options?: MutationOptions,
+    datasets?: readonly ClientDataset[],
   ): Promise<T>;
 }

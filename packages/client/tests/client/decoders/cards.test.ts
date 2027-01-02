@@ -103,6 +103,8 @@ it("normalizes squash wire timestamps to the declared Date results and rejects i
 });
 it("accepts actual service results through card editing, inventory refit, glue and squash", async () => {
   const { createTestDB } = await import("../../../../kozane/src/test-utils/db.js");
+  const { bindCapturedServiceFixture } =
+    await import("../../../../kozane/src/test-utils/service-action-capture.js");
   const { createServiceContext } = await import("../../../../kozane/src/services/context.js");
   const namespaces = await import("../../../../kozane/src/services/namespaces.js");
   const cards = await import("../../../../kozane/src/services/cards.js");
@@ -111,6 +113,7 @@ it("accepts actual service results through card editing, inventory refit, glue a
   const inventories = await import("../../../../kozane/src/services/inventories.js");
   const { get } = await import("../../../../kozane/src/services/snapshot.js");
   const db = await createTestDB();
+  const history = bindCapturedServiceFixture(db);
   const context = createServiceContext();
   const namespace = await namespaces.create(db, context, { name: "Board" });
   const partitionId = (await get(db, context, namespace.id))!.snapshot.partitions[0].id;
@@ -156,4 +159,5 @@ it("accepts actual service results through card editing, inventory refit, glue a
   expect(
     squash.cards.every((row) => row.inventory?.id === squash.inventory.id && row.glueId === null),
   ).toBe(true);
-});
+  await history.verify();
+}, 30_000);

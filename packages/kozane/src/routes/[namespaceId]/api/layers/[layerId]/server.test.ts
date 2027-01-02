@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../../test-utils/service-action-capture.js";
 import { addPartition } from "$db/api/partition.js";
 import { addCard, getCard } from "$db/api/card.js";
 import { addLayer, getAllLayers } from "$db/api/layer.js";
@@ -6,6 +8,8 @@ import { addNamespace } from "$db/api/namespace.js";
 import type { DB } from "$db/tx.js";
 import { createTestDB } from "../../../../../test-utils/db.js";
 import { DELETE, PATCH } from "./+server.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 function jsonRequest(body: unknown): Request {
   return new Request("http://localhost/namespace-1/api/layers/layer-1", {
@@ -34,8 +38,40 @@ async function setup() {
   });
   const { id: layerId } = await addLayer({ db, namespaceId, name: "Draft" });
   const partitionId = await addPartition({ db, namespaceId, name: "General", isDefault: true });
-  return { db, namespaceId, defaultLayerId, layerId, partitionId };
+  const history = bindCapturedServiceFixture(db);
+  return { db, namespaceId, defaultLayerId, layerId, partitionId, history };
 }
+
+it.each(["rename", "remove"] as const)(
+  "records the actual HTTP %s request through the bound host",
+  async (operation) => {
+    const { db, namespaceId, layerId, defaultLayerId, partitionId, history } = await setup();
+    const cardId = await addCard({ db, partitionId, layerId, content: "Keep me" });
+    const response = await (operation === "rename" ? PATCH : DELETE)(
+      event(db, namespaceId, layerId, jsonRequest({ name: "  Recorded  " })),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(
+      operation === "rename"
+        ? { ok: true }
+        : { ok: true, defaultLayerId, stacking: [{ cardId, zIndex: 1 }] },
+    );
+    expect(history.groups).toHaveLength(1);
+    const group = history.groups[0];
+    expect(group.invocation).toEqual({
+      id: group.invocation.id,
+      kind: `layers.${operation}`,
+      contractVersion: 1,
+      input:
+        operation === "rename"
+          ? { args: { namespaceId, layerId }, body: { name: "  Recorded  " } }
+          : { args: { namespaceId, layerId } },
+    });
+    expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+    expect(group.generated).toEqual({});
+    await history.verify();
+  },
+);
 
 describe("PATCH /[namespaceId]/api/layers/[layerId]", () => {
   it("renames a layer", async () => {
@@ -55,7 +91,7 @@ describe("PATCH /[namespaceId]/api/layers/[layerId]", () => {
 
     await expectHttpRejection(
       PATCH(event(db, namespaceId, layerId, jsonRequest({ name: "Base" }))),
-      400,
+      409,
       'A layer named "Base" already exists',
     );
   });

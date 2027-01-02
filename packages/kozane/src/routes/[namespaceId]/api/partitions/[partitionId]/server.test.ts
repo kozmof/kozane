@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../../test-utils/service-action-capture.js";
 import { addPartition, getAllPartitions } from "$db/api/partition.js";
 import { addCard, getAllCards } from "$db/api/card.js";
 import { addNamespace } from "$db/api/namespace.js";
@@ -6,6 +8,8 @@ import type { DB } from "$db/tx.js";
 import { createTestDB } from "../../../../../test-utils/db.js";
 import { DELETE, PATCH } from "./+server.js";
 import { addLayer } from "$db/api/layer.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 function jsonRequest(body: unknown): Request {
   return new Request("http://localhost/namespace-1/api/partitions/partition-1", {
@@ -34,8 +38,38 @@ async function setup() {
     isDefault: true,
   });
   const partitionId = await addPartition({ db, namespaceId, name: "Extra" });
-  return { db, namespaceId, defaultPartitionId, partitionId };
+  const history = bindCapturedServiceFixture(db);
+  return { db, namespaceId, defaultPartitionId, partitionId, history };
 }
+
+it.each(["rename", "remove"] as const)(
+  "records the actual HTTP %s request through the bound host",
+  async (operation) => {
+    const { db, namespaceId, partitionId, defaultPartitionId, history } = await setup();
+    await addCard({ db, partitionId, content: "Retained" });
+    const response = await (operation === "rename" ? PATCH : DELETE)(
+      event(db, namespaceId, partitionId, jsonRequest({ name: "  Recorded  " })),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(
+      operation === "rename" ? { ok: true } : { ok: true, defaultPartitionId },
+    );
+    expect(history.groups).toHaveLength(1);
+    const group = history.groups[0];
+    expect(group.invocation).toEqual({
+      id: group.invocation.id,
+      kind: `partitions.${operation}`,
+      contractVersion: 1,
+      input:
+        operation === "rename"
+          ? { args: { namespaceId, partitionId }, body: { name: "  Recorded  " } }
+          : { args: { namespaceId, partitionId } },
+    });
+    expect(group.generated).toEqual({});
+    expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+    await history.verify();
+  },
+);
 
 describe("PATCH /[namespaceId]/api/partitions/[partitionId]", () => {
   it("renames a partition", async () => {
@@ -66,7 +100,7 @@ describe("PATCH /[namespaceId]/api/partitions/[partitionId]", () => {
 
     await expectHttpRejection(
       PATCH(event(db, namespaceId, partitionId, jsonRequest({ name: "General" }))),
-      400,
+      409,
       'A partition named "General" already exists',
     );
   });

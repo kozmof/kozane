@@ -4,8 +4,13 @@
   import CardComposer from "./CardComposer.svelte";
   import type { CardWithGlue, PartitionWithColor, GlueRel, Layer } from "@kozane/core";
   import type { UiConfig } from "../../ui-config.js";
+  import type { UnsavedCards } from "../lib/unsaved-cards.svelte.js";
 
   interface Props {
+    /** The namespace the board shows. Failed cards are only put back in their own. */
+    namespaceId: string;
+    /** Failed cards that are not in the composer. Owned outside it, so they outlive it. */
+    unsaved: UnsavedCards;
     editingCard: CardWithGlue | null;
     selectedCards: CardWithGlue[];
     selectionGlueRels: GlueRel[];
@@ -15,7 +20,16 @@
     layers: Layer[];
     otherNamespaces: { id: string; name: string }[];
     onUploadImage?: KozaneClient["uploadImage"];
-    onSubmit: (id: string | null, content: string, partitionId: string) => void;
+    /** Resolves to false when the save failed, so the text can go back to the composer. */
+    onSubmit: (
+      id: string | null,
+      content: string,
+      partitionId: string,
+    ) => void | Promise<boolean>;
+    /** Opens a card for editing again after its save failed. */
+    onReopen?: (cardId: string) => void;
+    /** Whether the card is still in this namespace. */
+    hasCard?: (cardId: string) => boolean;
     onCancel: () => void;
     onPartitionChange?: (partitionId: string) => void;
     onSelectionPartitionChange?: (cardIds: string[], partitionId: string) => void;
@@ -36,6 +50,8 @@
   }
 
   let {
+    namespaceId,
+    unsaved,
     editingCard,
     selectedCards,
     selectionGlueRels,
@@ -46,6 +62,8 @@
     otherNamespaces,
     onUploadImage,
     onSubmit,
+    onReopen,
+    hasCard,
     onCancel,
     onPartitionChange,
     onSelectionPartitionChange,
@@ -86,6 +104,8 @@
 >
   <CardComposer
     bind:this={composerComponent}
+    {namespaceId}
+    {unsaved}
     {editingCard}
     {selectedCards}
     {selectionGlueRels}
@@ -96,6 +116,8 @@
     {otherNamespaces}
     {onUploadImage}
     {onSubmit}
+    {onReopen}
+    {hasCard}
     {onCancel}
     {onPartitionChange}
     {onSelectionPartitionChange}

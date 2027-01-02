@@ -1,7 +1,7 @@
 import { getContext, setContext, onDestroy, untrack } from "svelte";
 import { browser } from "$app/environment";
 import { base } from "$app/paths";
-import type { ManagedClient, StaticClientData } from "@kozane/client";
+import type { ManagedClient } from "@kozane/client";
 import type { PageClientSelection } from "$lib/client-session.js";
 import { WorkspaceClientSession } from "$lib/client-session.js";
 
@@ -26,20 +26,10 @@ export function useWorkspaceClientSession(): WorkspaceClientSession {
   return getContext<WorkspaceClientSession | undefined>(sessionKey) ?? createOwnedSession();
 }
 
-export function selectWorkspaceClient(
-  session: WorkspaceClientSession,
-  data: PageClientSelection,
-  fallback: () => StaticClientData,
-): ManagedClient;
-export function selectWorkspaceClient(
-  session: WorkspaceClientSession,
-  data: PageClientSelection,
-): ManagedClient | undefined;
 /** The data argument remains reactive; resource notifications run outside derived evaluation. */
 export function selectWorkspaceClient(
   session: WorkspaceClientSession,
   data: PageClientSelection,
-  fallback?: () => StaticClientData,
 ): ManagedClient | undefined {
-  return untrack(() => (fallback ? session.select(data, fallback) : session.select(data)));
+  return untrack(() => session.select(data));
 }

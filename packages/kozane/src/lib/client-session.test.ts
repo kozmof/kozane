@@ -93,19 +93,19 @@ it("reuses equivalent static data but replaces changed content", async () => {
   expect((await next.namespaces.list())[0].name).toBe("Updated");
   session.dispose();
 });
-it("prefers embedded data over capabilities and limits readonly fallback", () => {
+it("requires explicit transport metadata and prefers embedded data over capabilities", () => {
   const session = new WorkspaceClientSession({ base: "" });
-  const fallback = vi.fn(() => ({ namespaces: [] }));
   expect(session.select({})).toBeUndefined();
-  expect(session.select({ readonly: true }, fallback).kind).toBe("static");
-  expect(fallback).toHaveBeenCalledTimes(1);
-  expect(session.select({ readonly: true, clientCapabilities: capabilities }, fallback).kind).toBe(
-    "http",
-  );
-  expect(fallback).toHaveBeenCalledTimes(1);
-  expect(
-    session.select({ clientCapabilities: capabilities, staticClientData: { namespaces: [] } })!
-      .kind,
-  ).toBe("static");
+  // A readonly flag from older page data cannot create a transport.
+  const legacy = { readonly: true, clientCapabilities: undefined };
+  expect(session.select(legacy)).toBeUndefined();
+  const http = session.select({ clientCapabilities: capabilities })!;
+  expect(http.kind).toBe("http");
+  const exported = session.select({
+    clientCapabilities: capabilities,
+    staticClientData: { namespaces: [] },
+  })!;
+  expect(exported.kind).toBe("static");
+  expect(http.state.status).toBe("unavailable");
   session.dispose();
 });

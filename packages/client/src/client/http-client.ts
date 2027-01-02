@@ -28,6 +28,8 @@ import { createTags, createMap, createWarpDirectory } from "./http/datasets.js";
 import { createTaskspaces } from "./http/taskspaces.js";
 export type { MutationOptions } from "./contract.js";
 const ALL: readonly ClientDataset[] = ["snapshot", "tags", "map", "namespaces", "warpDirectory"];
+// Domain edits do not change namespace names, identities or the default selection.
+const DOMAIN: readonly ClientDataset[] = ["snapshot", "tags", "map", "warpDirectory"];
 /** HTTP implementation of the shared client data and lifecycle contract. */
 export class HttpClient implements ManagedClient {
   resolveImageUrl = (path: string): string => this.imageBase + path;
@@ -190,14 +192,27 @@ export class HttpClient implements ManagedClient {
     method: string,
     input?: unknown,
     options?: MutationOptions,
+    datasets: readonly ClientDataset[] = ALL,
   ): Promise<T> {
     this.assertActive();
     if (!this.capabilities.writable) throw new ClientError("read_only", "This client is read-only");
-    const response = await this.transport.request(path, method, input, {
-      keepalive: options?.keepalive,
-    });
+    let response: Response;
+    try {
+      response = await this.transport.request(path, method, input, {
+        keepalive: options?.keepalive,
+      });
+    } catch (error) {
+      // A lost response or server failure may follow a committed write. Revalidate
+      // cached data without replaying the mutation or claiming it rolled back.
+      if (
+        error instanceof ClientError &&
+        (error.code === "network" || error.code === "unavailable")
+      )
+        this.invalidateAll();
+      throw error;
+    }
     // The HTTP mutation committed even if its response body cannot be decoded.
-    this.invalidateAll();
+    this.invalidate(datasets);
     try {
       return (await response.json()) as T;
     } catch (cause) {
@@ -205,11 +220,14 @@ export class HttpClient implements ManagedClient {
     }
   }
   private invalidateAll(): void {
+    this.invalidate(ALL);
+  }
+  private invalidate(datasets: readonly ClientDataset[]): void {
     // Conservative tokens and committed writes must force a server read, rather
     // than reuse a metadata-only conditional-response cache entry.
     if (this.disposed) return;
     this.validators.clear();
-    this.signals.publish(ALL);
+    this.signals.publish(datasets);
   }
   private checked<T>(
     value: unknown,
@@ -260,10 +278,11 @@ export class HttpClient implements ManagedClient {
     input: Input,
     decode: (value: unknown, input: Input) => T | null,
     options?: MutationOptions,
+    datasets: readonly ClientDataset[] = DOMAIN,
   ): Promise<T> {
     const prepared = this.prepareMutation(input);
     return this.checked(
-      await this.write<unknown>(path, method, prepared, options),
+      await this.write<unknown>(path, method, prepared, options, datasets),
       (value) => decode(value, prepared),
       "Invalid mutation response",
     );

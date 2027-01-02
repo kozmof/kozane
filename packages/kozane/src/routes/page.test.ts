@@ -5,7 +5,13 @@ import WorkspacePage from "./+page.svelte";
 function renderWorkspace(workspaceName: string | null) {
   render(WorkspacePage, {
     props: {
-      data: { namespaces: [], workspaceRoot: null, workspaceName, readonly: true },
+      data: {
+        namespaces: [],
+        staticClientData: { namespaces: [] },
+        workspaceRoot: null,
+        workspaceName,
+        readonly: true,
+      },
       form: null,
     } as never,
   });
@@ -105,6 +111,7 @@ it("uses supplied navigation for namespace discovery and workspace views", async
     props: {
       data: {
         namespaces: [{ id: "p1", name: "Research", isDefault: false }],
+        staticClientData: { namespaces: [{ id: "p1", name: "Research", isDefault: false }] },
         workspaceRoot: null,
         workspaceName: "Demo",
         readonly: true,

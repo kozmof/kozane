@@ -1,14 +1,24 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { createRequire } from "node:module";
+import { join } from "node:path";
+import { type SpawnSyncReturns } from "node:child_process";
 import { createClient } from "@libsql/client";
+import { capturedFixtureSql } from "../test-utils/captured-sql-fixture.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { writeServerState } from "../lib/server/runtime-state.js";
+import { UNDO_TASKSPACE_LOCAL_SQL } from "../test-utils/legacy-migrations.js";
+import { spawnCli } from "../test-utils/cli-process.js";
 
-const cliEntry = resolve("packages/kozane/src/cli/index.ts");
-const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
 const tempRoots: string[] = [];
 
 function tempWorkspace(): string {
@@ -18,11 +28,7 @@ function tempWorkspace(): string {
 }
 
 function runCli(cwd: string, ...args: string[]): SpawnSyncReturns<string> {
-  return spawnSync(process.execPath, ["--import", tsxLoader, cliEntry, ...args], {
-    cwd,
-    encoding: "utf-8",
-    env: { ...process.env, TMPDIR: tmpdir(), NO_COLOR: "1" },
-  });
+  return spawnCli(cwd, args);
 }
 
 function cli(cwd: string, ...args: string[]): string {
@@ -51,6 +57,7 @@ function outputId(output: string): string {
  * names migration 0014 expects to remove.
  */
 const ROLLBACK_TO_0004 = [
+  ...UNDO_TASKSPACE_LOCAL_SQL,
   "ALTER TABLE `namespace` RENAME TO `project`",
   "ALTER TABLE `partition` RENAME TO `bundle`",
   "ALTER TABLE `bundle` RENAME COLUMN `namespace_id` TO `project_id`",
@@ -131,6 +138,31 @@ describe("additional database CLI branches", () => {
     expect(output).toContain("Status  : current");
   }, 30_000);
 
+  it("refuses a symlinked database before backing up or migrating", async () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const dbPath = join(root, ".kozane", "kozane.db");
+    const client = createClient({ url: `file:${dbPath}` });
+    try {
+      await client.batch(ROLLBACK_TO_0004, "write");
+      await client.execute("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      client.close();
+    }
+    const target = join(root, "moved.db");
+    renameSync(dbPath, target);
+    symlinkSync(target, dbPath);
+    const before = readFileSync(target);
+
+    const result = runCli(root, "db", "migrate");
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("kozane.db is a symlink to");
+    expect(result.stderr).toContain("remove the symlink and move that file to its place");
+    expect(existsSync(join(root, ".kozane", "backups"))).toBe(false);
+    expect(readFileSync(target)).toEqual(before);
+  }, 30_000);
+
   it("refuses to migrate while an active server process is recorded", async () => {
     const root = tempWorkspace();
     cli(root, "init");
@@ -160,24 +192,21 @@ describe("additional database CLI branches", () => {
     try {
       const partitionId = (await client.execute("SELECT id FROM partition LIMIT 1")).rows[0]
         .id as string;
-      await client.batch(
-        [
-          { sql: "INSERT INTO scope (id, name) VALUES ('s1', 'demo')" },
-          { sql: "INSERT INTO glue (id) VALUES ('g1')" },
-          // Set timestamps explicitly to avoid the migration's epoch default in fixture rows.
-          {
-            sql: "INSERT INTO card (id, partition_id, layer_id, content, created_at, updated_at) SELECT 'c1', ?, id, 'one', unixepoch(), unixepoch() FROM layer LIMIT 1",
-            args: [partitionId],
-          },
-          {
-            sql: "INSERT INTO card (id, partition_id, layer_id, content, created_at, updated_at) SELECT 'c2', ?, id, 'two', unixepoch(), unixepoch() FROM layer LIMIT 1",
-            args: [partitionId],
-          },
-          { sql: "INSERT INTO glue_rel (glue_id, card_id) VALUES ('g1','c1'), ('g1','c2')" },
-          { sql: "INSERT INTO scope_rel (scope_id, card_id) VALUES ('s1','c1')" },
-        ],
-        "write",
-      );
+      capturedFixtureSql(dbPath, [
+        { sql: "INSERT INTO scope (id, name) VALUES ('s1', 'demo')" },
+        { sql: "INSERT INTO glue (id) VALUES ('g1')" },
+        // Set timestamps explicitly to avoid the migration's epoch default in fixture rows.
+        {
+          sql: "INSERT INTO card (id, partition_id, layer_id, content, created_at, updated_at) SELECT 'c1', ?, id, 'one', unixepoch(), unixepoch() FROM layer LIMIT 1",
+          args: [partitionId],
+        },
+        {
+          sql: "INSERT INTO card (id, partition_id, layer_id, content, created_at, updated_at) SELECT 'c2', ?, id, 'two', unixepoch(), unixepoch() FROM layer LIMIT 1",
+          args: [partitionId],
+        },
+        { sql: "INSERT INTO glue_rel (glue_id, card_id) VALUES ('g1','c1'), ('g1','c2')" },
+        { sql: "INSERT INTO scope_rel (scope_id, card_id) VALUES ('s1','c1')" },
+      ]);
 
       // Disable foreign keys before rolling back the fixture so its own table drops do not
       // cascade away the rows being tested.

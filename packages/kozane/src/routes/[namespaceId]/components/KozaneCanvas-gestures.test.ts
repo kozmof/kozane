@@ -20,6 +20,57 @@ import {
 } from "./KozaneCanvas.fixtures.js";
 
 describe("KozaneCanvas dragging", () => {
+  it("coalesces pointer events and flushes the latest move before release", async () => {
+    const frames = new Map<number, FrameRequestCallback>();
+    let next = 0;
+    const request = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      frames.set(++next, callback);
+      return next;
+    });
+    const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      frames.delete(id);
+    });
+    try {
+      const props = makeProps();
+      const { container, unmount } = render(KozaneCanvas, props);
+      down(cardEl(container, "c1"), 100, 100);
+      move(130, 120);
+      move(160, 140);
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(props.cards[0].posX).toBe(10);
+      const [id, callback] = [...frames][0];
+      frames.delete(id);
+      callback(0);
+      expect(props.cards[0].posX).toBe(70);
+      move(184, 164);
+      up();
+      await settle();
+      expect(props.onPersistPositions).toHaveBeenCalledWith([{ cardId: "c1", posX: 96, posY: 96 }]);
+      move(200, 200);
+      expect(frames.size).toBe(0);
+      down(cardEl(container, "c1"), 100, 100);
+      move(220, 220);
+      expect(frames.size).toBe(1);
+      unmount();
+      expect(frames.size).toBe(0);
+      expect(props.onPersistPositions).toHaveBeenCalledTimes(1);
+    } finally {
+      request.mockRestore();
+      cancel.mockRestore();
+    }
+  });
+
+  it("preserves a threshold crossing when the pointer returns before the next frame", async () => {
+    const props = makeProps();
+    const { container } = render(KozaneCanvas, props);
+    down(cardEl(container, "c1"), 100, 100);
+    move(160, 140);
+    move(100, 100);
+    up();
+    await settle();
+    expect(props.onPersistPositions).toHaveBeenCalled();
+  });
+
   it("moves the card by the pointer's travel and saves where it landed", async () => {
     const props = makeProps();
     const { container } = render(KozaneCanvas, props);

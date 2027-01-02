@@ -1,13 +1,11 @@
 import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { removeServerState, writeServerState } from "../lib/server/runtime-state.js";
+import { spawnCli } from "../test-utils/cli-process.js";
 
-const cliEntry = resolve("packages/kozane/src/cli/index.ts");
-const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
 const tempRoots: string[] = [];
 
 function tempWorkspace(): string {
@@ -17,11 +15,7 @@ function tempWorkspace(): string {
 }
 
 function cli(cwd: string, ...args: string[]): string {
-  const result = spawnSync(process.execPath, ["--import", tsxLoader, cliEntry, ...args], {
-    cwd,
-    encoding: "utf-8",
-    env: { ...process.env, TMPDIR: tmpdir() },
-  });
+  const result = spawnCli(cwd, args);
   if (result.status !== 0) {
     throw new Error(
       [`kozane ${args.join(" ")} failed (${result.status})`, result.stdout, result.stderr]
@@ -33,12 +27,7 @@ function cli(cwd: string, ...args: string[]): string {
 }
 
 function cliWithInput(cwd: string, input: string, ...args: string[]): string {
-  const result = spawnSync(process.execPath, ["--import", tsxLoader, cliEntry, ...args], {
-    cwd,
-    encoding: "utf-8",
-    input,
-    env: { ...process.env, TMPDIR: tmpdir() },
-  });
+  const result = spawnCli(cwd, args, { input });
   if (result.status !== 0) {
     throw new Error(
       [`kozane ${args.join(" ")} failed (${result.status})`, result.stdout, result.stderr]
@@ -97,6 +86,18 @@ describe("scoped card taskspace CLI flow", () => {
     const listed = cli(root, "card", "list", "--namespace", namespaceId);
     expect(listed).toContain("Piped first");
     expect(listed).toContain("パイプ二番目");
+    expect(
+      cli(
+        root,
+        "card",
+        "squash",
+        "Next batch.|Last batch.",
+        "--pattern",
+        "\\|",
+        "--namespace",
+        namespaceId,
+      ),
+    ).toContain('2 cards added to inventory "Squash 2".');
   }, 30_000);
 
   it("squashes English and Japanese sentences into individual cards", () => {
@@ -121,6 +122,28 @@ describe("scoped card taskspace CLI flow", () => {
     expect(listed).toContain("First thought");
     expect(listed).toContain("第二の考え");
     expect(listed).toContain("Third thought");
+
+    const database = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const rows = database
+        .prepare(
+          "SELECT id, content, inventory_slot, created_at, updated_at FROM card ORDER BY inventory_slot",
+        )
+        .all();
+      expect(rows.map(({ content }) => content)).toEqual([
+        "First thought",
+        "第二の考え",
+        "Third thought..",
+      ]);
+      expect(rows.map(({ inventory_slot }) => inventory_slot)).toEqual([0, 1, 2]);
+      expect(
+        new Set(rows.flatMap(({ created_at, updated_at }) => [created_at, updated_at])).size,
+      ).toBe(1);
+      for (const { id } of rows)
+        expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    } finally {
+      database.close();
+    }
 
     cli(root, "taskspace", "create", "squashed", "--scope", scopeId, "--namespace", namespaceId);
     const scoped = cli(join(root, "taskspaces", "Squash-namespace", "squashed"), "card", "list");

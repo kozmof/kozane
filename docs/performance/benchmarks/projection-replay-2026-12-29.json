@@ -1,0 +1,47 @@
+{
+  "comparison": "sequential apply and grouped replay on the same source revision",
+  "platform": "linux",
+  "results": [
+    {
+      "node": "v26.13.1",
+      "gcBeforeSamples": true,
+      "workload": "sparse updates",
+      "rows": 10000,
+      "groups": 500,
+      "samples": {
+        "sequential": [
+          288.287921, 301.03491199999996, 299.949846, 331.03437099999996, 290.0752669999997
+        ],
+        "grouped": [
+          5.760083000000009, 7.237911000000054, 5.3789070000000265, 6.5621289999999135,
+          5.555695999999898
+        ]
+      },
+      "medianMs": {
+        "sequential": 299.949846,
+        "grouped": 5.760083000000009
+      }
+    },
+    {
+      "node": "v26.13.1",
+      "gcBeforeSamples": true,
+      "workload": "growing inserts",
+      "rows": 0,
+      "groups": 3000,
+      "samples": {
+        "sequential": [
+          236.82172600000013, 243.98645899999974, 238.35097499999983, 234.13272499999994,
+          249.60891700000002
+        ],
+        "grouped": [
+          20.602320999999847, 20.252052000000276, 17.41370700000016, 17.525249999999687,
+          23.15353600000026
+        ]
+      },
+      "medianMs": {
+        "sequential": 238.35097499999983,
+        "grouped": 20.252052000000276
+      }
+    }
+  ]
+}

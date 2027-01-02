@@ -31,6 +31,7 @@
     onOpenFileBrowser: () => void;
     filePaletteOpen: boolean;
     newCardTarget: string | null;
+    unsaved: ComposerProps["unsaved"];
     shortcuts: ComposerProps["shortcuts"];
   };
 
@@ -51,6 +52,7 @@
     onOpenFileBrowser,
     filePaletteOpen,
     newCardTarget,
+    unsaved,
     shortcuts,
   }: Props = $props();
 
@@ -74,6 +76,11 @@
     s.selection.primarySelectedId ? (cardById.get(s.selection.primarySelectedId) ?? null) : null,
   );
 
+  /** Edit a card again after its save failed. */
+  function reopen(cardId: string) {
+    s.selection.composerCard = cardById.get(cardId) ?? null;
+  }
+
   function clearSelection() {
     s.selection.composerCard = null;
     s.selection.selectedCards = new Set();
@@ -92,6 +99,8 @@
 {:else}
   <FloatingComposer
     bind:this={composerComponent}
+    namespaceId={s.namespaceId}
+    {unsaved}
     editingCard={s.selection.composerCard}
     selectedCards={selectedCardObjects}
     {selectionGlueRels}
@@ -101,6 +110,8 @@
     layers={s.layers}
     {onUploadImage}
     {onSubmit}
+    onReopen={reopen}
+    hasCard={(cardId) => cardById.has(cardId)}
     onCancel={clearSelection}
     onPartitionChange={actions.handleCardPartitionChange}
     onSelectionPartitionChange={actions.handleSelectionPartitionChange}

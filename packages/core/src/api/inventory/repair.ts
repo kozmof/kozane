@@ -1,5 +1,5 @@
 /** Finding and repairing inventories whose stored cards overlap or overflow. */
-import { cardTable, glueRelTable, inventoryTable } from "../../schema.js";
+import { cardTable, glueRelTable } from "../../schema.js";
 import { eq } from "drizzle-orm";
 import type { NeedsDB } from "../../database-types.js";
 import {
@@ -8,12 +8,10 @@ import {
   type Footprint,
   type InventoryPlacement,
 } from "../../inventory.js";
-import { halfPlaced, inventoryColumns, isStored } from "../card.js";
-import { unglueCardsInTx } from "../glue.js";
-import { withTx, type DB, type Tx } from "../../database.js";
-import { SPAN_TEXT, settledFootprints, writePlacements } from "./slots.js";
+import { halfPlaced, isStored } from "../card.js";
+import { SPAN_TEXT } from "./slots.js";
 
-/** What {@link repairInventories} changed. */
+/** Changes returned by the requested inventory repair action. */
 export type InventoryRepair = {
   /** Cards moved to resolve overlaps. */
   moved: InventoryPlacement[];
@@ -22,44 +20,6 @@ export type InventoryRepair = {
   /** Cards with only one inventory column set, put back on the canvas. */
   cleared: string[];
 };
-
-/**
- * Repair every inventory using {@link planRepair} and remove stored cards from glue groups.
- * First put cards with only one inventory column set back on the canvas, which is where the
- * board already draws them. Return what changed.
- * After repair, {@link findInventoryConflicts} should find no conflicts.
- */
-export async function repairInventories(args: { db: DB }): Promise<InventoryRepair> {
-  return withTx(args.db, (tx) => repairInventoriesInTx({ ...args, db: tx }));
-}
-export async function repairInventoriesInTx({ db: tx }: { db: Tx }): Promise<InventoryRepair> {
-  return (async () => {
-    const cleared = (
-      await tx
-        .update(cardTable)
-        .set(inventoryColumns(null))
-        .where(halfPlaced)
-        .returning({ cardId: cardTable.id })
-    ).map(({ cardId }) => cardId);
-    const inventories = await tx.select({ id: inventoryTable.id }).from(inventoryTable);
-    const moved: InventoryPlacement[] = [];
-    for (const { id: inventoryId } of inventories) {
-      const { repaired } = await settledFootprints(tx, inventoryId);
-      if (repaired.length > 0) await writePlacements(tx, inventoryId, repaired);
-      moved.push(...repaired.map((p) => ({ ...p, inventoryId })));
-    }
-    const glued = await tx
-      .select({ cardId: glueRelTable.cardId })
-      .from(glueRelTable)
-      .innerJoin(cardTable, eq(cardTable.id, glueRelTable.cardId))
-      .where(isStored);
-    const stored = glued.map(({ cardId }) => cardId);
-    // Ungluing can dissolve a group, which also frees partners left on the canvas. Only the
-    // stored cards are reported, since those are what was wrong.
-    await unglueCardsInTx({ db: tx, cardIds: stored });
-    return { moved, unglued: stored, cleared };
-  })();
-}
 
 /** Stored cards that break an inventory rule, for `kozane doctor`. */
 export type InventoryConflicts = {

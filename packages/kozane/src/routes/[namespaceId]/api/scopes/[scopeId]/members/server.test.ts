@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../../../test-utils/service-action-capture.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { addPartition } from "$db/api/partition.js";
 import { addCard } from "$db/api/card.js";
 import { addScope } from "$db/api/scope.js";
-import { getScopeRelsByCards } from "$db/api/scope-rel.js";
+import { addScopeRel, getScopeRelsByCards } from "$db/api/scope-rel.js";
 import { addNamespace } from "$db/api/namespace.js";
 import type { DB } from "$db/tx.js";
 import { createTestDB } from "../../../../../../test-utils/db.js";
@@ -32,7 +34,8 @@ async function setup() {
   const partitionId = await addPartition({ db, namespaceId, name: "General", isDefault: true });
   const scopeId = await addScope({ db, name: "My Scope" });
   const cardId = await addCard({ db, partitionId, content: "Card" });
-  return { db, namespaceId, partitionId, scopeId, cardId };
+  const history = bindCapturedServiceFixture(db);
+  return { db, namespaceId, partitionId, scopeId, cardId, history };
 }
 
 describe("POST /[namespaceId]/api/scopes/[scopeId]/members", () => {
@@ -122,3 +125,33 @@ describe("DELETE /[namespaceId]/api/scopes/[scopeId]/members", () => {
     );
   });
 });
+
+afterEach(() => vi.restoreAllMocks());
+
+it.each(["addMembers", "removeMembers"] as const)(
+  "records the actual HTTP %s request",
+  async (method) => {
+    const { db, namespaceId, scopeId, cardId, history } = await setup();
+    if (method === "removeMembers") await addScopeRel({ db, scopeId, cardId });
+    const body = { cardIds: [cardId] };
+    const response = await (method === "addMembers" ? POST : DELETE)(
+      event(db, namespaceId, scopeId, jsonRequest(body)),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(await getScopeRelsByCards({ db, cardIds: [cardId] })).toEqual(
+      method === "addMembers" ? [{ scopeId, cardId }] : [],
+    );
+    expect(history.groups).toHaveLength(1);
+    const group = history.groups[0];
+    expect(group.invocation).toEqual({
+      id: group.invocation.id,
+      kind: `scopes.${method}`,
+      contractVersion: 1,
+      input: { args: { namespaceId, scopeId }, body },
+    });
+    expect(group.generated).toEqual({});
+    expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+    await history.verify();
+  },
+);

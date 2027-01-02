@@ -72,10 +72,13 @@ function excerptOf(line: string): string {
   const trimmed = line.trim();
   if (trimmed.length <= TAG_EXCERPT_CHARS_MAX) return trimmed;
 
-  const characters = [...trimmed];
-  return characters.length > TAG_EXCERPT_CHARS_MAX
-    ? `${characters.slice(0, TAG_EXCERPT_CHARS_MAX).join("")}…`
-    : trimmed;
+  let end = 0,
+    count = 0;
+  for (const point of trimmed) {
+    if (count++ === TAG_EXCERPT_CHARS_MAX) return trimmed.slice(0, end) + "…";
+    end += point.length;
+  }
+  return trimmed;
 }
 
 /**

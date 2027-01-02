@@ -39,6 +39,8 @@ it("counts successful standalone writes after dispatch and excludes reads and fa
     sql: "/* comment */ -- next\n INSERT INTO t VALUES (?)",
     args: ["private"],
   });
+  // The write waits for its turn before it reaches the driver.
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
   expect(f.state.revision).toBe(0);
   finish({});
   await pending;

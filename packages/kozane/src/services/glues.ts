@@ -1,7 +1,35 @@
 import { glues as service } from "@kozane/core/services";
-export const createInTx: typeof service.createInTx = service.createInTx;
-export const removeInTx: typeof service.removeInTx = service.removeInTx;
-export const create: typeof service.create = service.create;
-export const remove: typeof service.remove = service.remove;
+import type { DB, ServiceContext } from "../db/database.js";
+import { prepareGlueAction } from "../db/glue-actions.js";
+export async function create(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.create> {
+  return (
+    await prepareGlueAction({
+      db,
+      context,
+      kind: "glues.create",
+      input: { args: { namespaceId }, body },
+    })()
+  ).result;
+}
+export async function remove(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.remove> {
+  return (
+    await prepareGlueAction({
+      db,
+      context,
+      kind: "glues.remove",
+      input: { args: { namespaceId }, body },
+    })()
+  ).result;
+}
 export type GlueCreateInput = service.GlueCreateInput;
 export type GlueRemoveInput = service.GlueRemoveInput;

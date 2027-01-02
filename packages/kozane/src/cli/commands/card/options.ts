@@ -1,8 +1,7 @@
-/** Option shapes shared by the card subcommands, and the board grid they place cards on. */
+/** Option shapes shared by the card subcommands. */
 import { type CardSortKey } from "../../lib/card-sort.js";
 
-/** The board grid used by card movement and vertical-list placement in the browser. */
-export const GRID = 24;
+export { GRID } from "../../lib/card-layout.js";
 
 export type CardOptions = {
   namespace?: string;

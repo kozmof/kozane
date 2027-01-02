@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../test-utils/service-action-capture.js";
 import { eq } from "drizzle-orm";
 import { addInventory, getAllInventories, stowCards } from "$db/api/inventory.js";
 import { addNamespace } from "$db/api/namespace.js";
@@ -13,6 +15,8 @@ import { POST as create } from "./+server.js";
 import { PATCH as update, DELETE as remove } from "./[inventoryId]/+server.js";
 import { POST as stow } from "./[inventoryId]/cards/+server.js";
 import { POST as take } from "./take/+server.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 function event(db: DB, params: Record<string, string>, body?: unknown) {
   const request =
@@ -40,8 +44,86 @@ async function setup() {
   const partitionId = await addPartition({ db, namespaceId, name: "General", isDefault: true });
   const inventory = await addInventory({ db, namespaceId, posX: 0, posY: 0 });
   const card = (posX = 0, posY = 0) => addCard({ db, partitionId, content: "c", posX, posY });
-  return { db, namespaceId, inventory, card };
+  const history = bindCapturedServiceFixture(db);
+  return { db, namespaceId, inventory, card, history };
 }
+
+it.each(["create", "update", "remove", "stow", "take"] as const)(
+  "records the actual HTTP %s request through the bound host",
+  async (operation) => {
+    const { db, namespaceId, inventory, card, history } = await setup();
+    const cardId = await card(40, 80);
+    if (operation === "take" || operation === "remove")
+      await stowCards({
+        db,
+        namespaceId,
+        inventoryId: inventory.id,
+        cardIds: [cardId],
+        slot: null,
+      });
+    const params = { namespaceId, inventoryId: inventory.id };
+    const body =
+      operation === "create"
+        ? { name: " Recorded ", posX: 10.6, posY: 20.4 }
+        : operation === "update"
+          ? { name: " Later ", posX: 40.6, posY: 80.4 }
+          : operation === "stow"
+            ? { cardIds: [cardId], slot: 3 }
+            : operation === "take"
+              ? { cards: [{ cardId, posX: 500.4, posY: -5 }] }
+              : undefined;
+    const handlers = { create, update, remove, stow, take };
+    const response = await handlers[operation](event(db, params, body));
+    expect(response.status).toBe(200);
+    const reply = await response.json();
+    expect(reply).toEqual(
+      operation === "create"
+        ? { id: expect.any(String), namespaceId, name: "Recorded", posX: 11, posY: 20 }
+        : operation === "update"
+          ? { id: inventory.id, namespaceId, name: "Later", posX: 41, posY: 80 }
+          : operation === "remove"
+            ? { releasedCardIds: [cardId] }
+            : operation === "stow"
+              ? {
+                  placements: [{ cardId, inventoryId: inventory.id, slot: 3 }],
+                  clearedCardIds: [cardId],
+                }
+              : { cards: [{ cardId, posX: 500, posY: 0 }] },
+    );
+    expect(history.groups).toHaveLength(1);
+    const group = history.groups[0];
+    const args = operation === "create" || operation === "take" ? { namespaceId } : params;
+    expect(group.invocation).toEqual({
+      id: group.invocation.id,
+      kind: `inventories.${operation}`,
+      contractVersion: 1,
+      input: operation === "remove" ? { args } : { args, body },
+    });
+    expect(Object.values(group.generated)).toEqual(
+      operation === "create" ? [{ type: "entity-id", value: reply.id }] : [],
+    );
+    expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+    await history.verify();
+  },
+);
+
+it("captures requests without taking recording options from body fields", async () => {
+  const { db, namespaceId, history } = await setup();
+  const response = await create(
+    event(
+      db,
+      { namespaceId },
+      { posX: 10, posY: 20, recording: { id: "untrusted" }, contractVersion: 99 },
+    ),
+  );
+  const reply = await response.json();
+  expect(reply.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(history.groups).toHaveLength(1);
+  const group = history.groups[0];
+  expect(group.invocation.id).not.toBe("untrusted");
+  expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+  await history.verify();
+});
 
 async function row(db: DB, cardId: string) {
   return db

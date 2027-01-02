@@ -5,10 +5,20 @@ export const INPUT_MAX_DEPTH = 64;
 export const INPUT_MAX_NODES = 100_000;
 export const INPUT_MAX_STRING_UNITS = 8 * 1024 * 1024;
 
+export interface InputLimits {
+  readonly nodes: number;
+  readonly stringUnits: number;
+}
+const DEFAULT_LIMITS: InputLimits = Object.freeze({
+  nodes: INPUT_MAX_NODES,
+  stringUnits: INPUT_MAX_STRING_UNITS,
+});
+
 export const INPUT_VALIDATION_MESSAGE = "Input must contain only JSON-compatible values";
 
 /** Copy input before dispatch or validation without invoking accessors or serialization hooks. */
-export function prepareInput<T>(input: T): T {
+export function prepareInput<T>(input: T, limits: InputLimits = DEFAULT_LIMITS): T {
+  const { nodes: maxNodes, stringUnits: maxStringUnits } = limits;
   const active = new Set<object>();
   let nodes = 0;
   let stringUnits = 0;
@@ -16,9 +26,9 @@ export function prepareInput<T>(input: T): T {
     throw new ValidationError(INPUT_VALIDATION_MESSAGE);
   };
   function copy(value: unknown, depth = 0): unknown {
-    if (++nodes > INPUT_MAX_NODES) return invalid();
+    if (++nodes > maxNodes) return invalid();
     if (typeof value === "string") stringUnits += value.length;
-    if (stringUnits > INPUT_MAX_STRING_UNITS) return invalid();
+    if (stringUnits > maxStringUnits) return invalid();
     if (value === null || typeof value === "string" || typeof value === "boolean") return value;
     if (typeof value === "number") return Number.isFinite(value) ? value : invalid();
     if (typeof value !== "object") return invalid();
@@ -29,9 +39,9 @@ export function prepareInput<T>(input: T): T {
     active.add(value);
     try {
       const keys = Reflect.ownKeys(value);
-      if (keys.length > INPUT_MAX_NODES - nodes) return invalid();
+      if (keys.length > maxNodes - nodes) return invalid();
       for (const key of keys) if (typeof key === "string") stringUnits += key.length;
-      if (stringUnits > INPUT_MAX_STRING_UNITS) return invalid();
+      if (stringUnits > maxStringUnits) return invalid();
       const descriptors = Object.getOwnPropertyDescriptors(value);
       for (const key of Reflect.ownKeys(descriptors)) {
         if (typeof key === "symbol" || !("value" in descriptors[key])) return invalid();

@@ -88,6 +88,35 @@ it("binds snapshot validators and translates ETag/304 without exposing HTTP", as
   });
   expect(new Headers(fetcher.mock.calls[1][1].headers).get("if-none-match")).toBe('"one"');
 });
+it("clears conditional validators after an uncertain write even without external polling", async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(snapshotData, { headers: { etag: '"one"' } }))
+    .mockRejectedValueOnce(new TypeError("Connection lost after commit"))
+    .mockResolvedValueOnce(Response.json(snapshotData, { headers: { etag: '"one"' } }));
+  const client = new HttpClient({ fetcher, capabilities });
+  const first = await client.snapshot("ns");
+  await expect(client.cards.removeOne("ns", "card")).rejects.toMatchObject({ code: "network" });
+  await client.snapshot("ns", { validator: first.validator });
+  expect(new Headers(fetcher.mock.calls[2][1].headers).has("if-none-match")).toBe(false);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  client.dispose();
+});
+it("revalidates a timed-out mutation without retrying it", async () => {
+  const fetcher = vi.fn(
+    (_url: unknown, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      }),
+  );
+  const client = new HttpClient({ fetcher, capabilities, timeoutMs: 10 });
+  const changed = vi.fn();
+  client.subscribe(changed);
+  await expect(client.cards.removeOne("ns", "card")).rejects.toMatchObject({ code: "network" });
+  expect(changed).toHaveBeenCalledOnce();
+  expect(fetcher).toHaveBeenCalledOnce();
+  client.dispose();
+});
 it("does not reuse a validator across instances or namespaces and never hides a missing namespace", async () => {
   const fetcher = vi.fn().mockImplementation(async (url: string) =>
     url.includes("other")

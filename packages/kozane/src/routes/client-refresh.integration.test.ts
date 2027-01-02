@@ -1,14 +1,14 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdtempSync, mkdirSync, writeFileSync, renameSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { idMatches } from "../lib/short-id-key.js";
-import { getDb, resetDb } from "../db/client.js";
+import { resetDb } from "../db/client.js";
+import { getServiceDb as getDb } from "../lib/server/service-database.js";
 import { nodeCommitRevision } from "../db/tx.js";
 import { _resetWorkspaceRootForTest } from "../db/internal/config.js";
-import { addTaskspace } from "../db/api/taskspace.js";
 import * as namespaces from "../services/namespaces.js";
 import { workspaceServiceContext } from "../lib/server/service-context.js";
 import { workspaceChangeToken } from "../lib/server/workspace-change-token.js";
@@ -73,15 +73,10 @@ it("refreshes real HTTP views after external CLI commits and token-stable file c
   const first = (await namespaces.list(db, context))[0];
   const second = await namespaces.create(db, context, { name: "Second" });
   const directory = join(root, "notes");
-  mkdirSync(directory);
+  cli("taskspace", "create", "Notes", "--namespace", first.id, "--no-scope", "--dir", "notes");
   writeFileSync(join(directory, "before.md"), "Notes :files:before\n");
-  const taskspaceId = await addTaskspace({
-    db,
-    namespaceId: first.id,
-    name: "Notes",
-    path: "notes",
-    pathKind: "workspace_relative",
-  });
+  const taskspaceId = JSON.parse(readFileSync(join(directory, ".taskspace.json"), "utf8"))
+    .taskspaceId as string;
   const requests: { path: string; status: number; conditional: boolean }[] = [];
   let dispatched = 0;
   let visible = true;

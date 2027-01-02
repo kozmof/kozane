@@ -1,0 +1,291 @@
+{
+  "baselineRevision": "fb6b59fe",
+  "date": "2026-12-21",
+  "statementCounting": "Client and transaction execute/batch statements. Driver-owned BEGIN/COMMIT and fixture preparation are excluded.",
+  "before": {
+    "node": "v26.13.1",
+    "platform": "linux",
+    "samples": 3,
+    "results": [
+      {
+        "name": "projection",
+        "tables": 1,
+        "rowsPerTable": 1000,
+        "effectSets": 200,
+        "medianMs": 9.950036000000068,
+        "observations": [
+          {
+            "elapsedMs": 10.286633999999935,
+            "cpuMs": 14.175,
+            "queries": 0
+          },
+          {
+            "elapsedMs": 8.389993000000004,
+            "cpuMs": 10.521,
+            "queries": 0
+          },
+          {
+            "elapsedMs": 9.950036000000068,
+            "cpuMs": 15.061,
+            "queries": 0
+          }
+        ]
+      },
+      {
+        "name": "projection",
+        "tables": 12,
+        "rowsPerTable": 1000,
+        "effectSets": 200,
+        "medianMs": 70.94797800000003,
+        "observations": [
+          {
+            "elapsedMs": 70.91976,
+            "cpuMs": 74.436,
+            "queries": 0
+          },
+          {
+            "elapsedMs": 70.94797800000003,
+            "cpuMs": 74.193,
+            "queries": 0
+          },
+          {
+            "elapsedMs": 72.6009049999999,
+            "cpuMs": 75.823,
+            "queries": 0
+          }
+        ]
+      },
+      {
+        "name": "materialization",
+        "roots": 10,
+        "medianMs": 122.00023699999974,
+        "observations": [
+          {
+            "elapsedMs": 122.00023699999974,
+            "cpuMs": 133.786,
+            "queries": 167
+          },
+          {
+            "elapsedMs": 129.56842499999948,
+            "cpuMs": 153.571,
+            "queries": 167
+          },
+          {
+            "elapsedMs": 116.71898899999997,
+            "cpuMs": 127.357,
+            "queries": 167
+          }
+        ]
+      },
+      {
+        "name": "captured-edit",
+        "rootsBeforeFirstSample": 10,
+        "medianMs": 413.80663600000025,
+        "observations": [
+          {
+            "elapsedMs": 385.6051550000002,
+            "cpuMs": 409.818,
+            "queries": 829
+          },
+          {
+            "elapsedMs": 413.80663600000025,
+            "cpuMs": 430.839,
+            "queries": 853
+          },
+          {
+            "elapsedMs": 436.5946840000006,
+            "cpuMs": 456.735,
+            "queries": 877
+          }
+        ]
+      },
+      {
+        "name": "materialization",
+        "roots": 100,
+        "medianMs": 1010.0417940000043,
+        "observations": [
+          {
+            "elapsedMs": 1081.9853030000086,
+            "cpuMs": 1140.3,
+            "queries": 1247
+          },
+          {
+            "elapsedMs": 984.8286470000021,
+            "cpuMs": 1038.78,
+            "queries": 1247
+          },
+          {
+            "elapsedMs": 1010.0417940000043,
+            "cpuMs": 1070.839,
+            "queries": 1247
+          }
+        ]
+      },
+      {
+        "name": "captured-edit",
+        "rootsBeforeFirstSample": 100,
+        "medianMs": 2322.1043000000063,
+        "observations": [
+          {
+            "elapsedMs": 2311.794336999985,
+            "cpuMs": 2432.214,
+            "queries": 2989
+          },
+          {
+            "elapsedMs": 2322.1043000000063,
+            "cpuMs": 2443.844,
+            "queries": 3013
+          },
+          {
+            "elapsedMs": 2364.0482769999944,
+            "cpuMs": 2487.358,
+            "queries": 3037
+          }
+        ]
+      }
+    ]
+  },
+  "after": {
+    "node": "v26.13.1",
+    "platform": "linux",
+    "samples": 3,
+    "results": [
+      {
+        "name": "projection",
+        "tables": 1,
+        "rowsPerTable": 1000,
+        "effectSets": 200,
+        "medianMs": 8.691476999999963,
+        "observations": [
+          {
+            "elapsedMs": 8.414534000000003,
+            "cpuMs": 11.942,
+            "queries": 0
+          },
+          {
+            "elapsedMs": 8.735681,
+            "cpuMs": 10.671,
+            "queries": 0
+          },
+          {
+            "elapsedMs": 8.691476999999963,
+            "cpuMs": 13.575,
+            "queries": 0
+          }
+        ]
+      },
+      {
+        "name": "projection",
+        "tables": 12,
+        "rowsPerTable": 1000,
+        "effectSets": 200,
+        "medianMs": 9.12199899999996,
+        "observations": [
+          {
+            "elapsedMs": 9.12199899999996,
+            "cpuMs": 14.519,
+            "queries": 0
+          },
+          {
+            "elapsedMs": 8.756200000000035,
+            "cpuMs": 11.476,
+            "queries": 0
+          },
+          {
+            "elapsedMs": 9.152761999999939,
+            "cpuMs": 12.624,
+            "queries": 0
+          }
+        ]
+      },
+      {
+        "name": "materialization",
+        "roots": 10,
+        "medianMs": 33.185905999999704,
+        "observations": [
+          {
+            "elapsedMs": 43.046354000000065,
+            "cpuMs": 51.106,
+            "queries": 59
+          },
+          {
+            "elapsedMs": 33.185905999999704,
+            "cpuMs": 41.11,
+            "queries": 59
+          },
+          {
+            "elapsedMs": 32.859339999999975,
+            "cpuMs": 40.959,
+            "queries": 59
+          }
+        ]
+      },
+      {
+        "name": "captured-edit",
+        "rootsBeforeFirstSample": 10,
+        "medianMs": 209.23106300000018,
+        "observations": [
+          {
+            "elapsedMs": 209.23106300000018,
+            "cpuMs": 221.576,
+            "queries": 601
+          },
+          {
+            "elapsedMs": 207.8355160000001,
+            "cpuMs": 221.893,
+            "queries": 601
+          },
+          {
+            "elapsedMs": 279.45709899999974,
+            "cpuMs": 303.446,
+            "queries": 601
+          }
+        ]
+      },
+      {
+        "name": "materialization",
+        "roots": 100,
+        "medianMs": 55.34465999999884,
+        "observations": [
+          {
+            "elapsedMs": 59.86030400000163,
+            "cpuMs": 71.724,
+            "queries": 59
+          },
+          {
+            "elapsedMs": 55.34465999999884,
+            "cpuMs": 71.349,
+            "queries": 59
+          },
+          {
+            "elapsedMs": 51.932466999998724,
+            "cpuMs": 58.918,
+            "queries": 59
+          }
+        ]
+      },
+      {
+        "name": "captured-edit",
+        "rootsBeforeFirstSample": 100,
+        "medianMs": 385.2740870000016,
+        "observations": [
+          {
+            "elapsedMs": 374.9010739999976,
+            "cpuMs": 395.586,
+            "queries": 601
+          },
+          {
+            "elapsedMs": 385.2740870000016,
+            "cpuMs": 411.633,
+            "queries": 601
+          },
+          {
+            "elapsedMs": 393.36195299999963,
+            "cpuMs": 423.245,
+            "queries": 601
+          }
+        ]
+      }
+    ]
+  }
+}

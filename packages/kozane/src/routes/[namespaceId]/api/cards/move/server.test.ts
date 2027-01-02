@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { sql } from "drizzle-orm";
+import { bindCapturedServiceFixture } from "../../../../../test-utils/service-action-capture.js";
+import { readActionHistoryRoot } from "@kozane/core/actions";
 import { addPartition } from "$db/api/partition.js";
 import { addCard, getCardPartitionNames } from "$db/api/card.js";
 import { addNamespace } from "$db/api/namespace.js";
@@ -38,9 +41,14 @@ async function setup() {
   return { db, srcId, dstId, srcPartition };
 }
 
+async function setupCaptured() {
+  const fixture = await setup();
+  const history = bindCapturedServiceFixture(fixture.db);
+  return { ...fixture, history };
+}
 describe("POST /[namespaceId]/api/cards/move", () => {
   it("moves cards to the target namespace and returns ok", async () => {
-    const { db, srcId, dstId, srcPartition } = await setup();
+    const { db, srcId, dstId, srcPartition } = await setupCaptured();
     const cardId = await addCard({ db, partitionId: srcPartition, content: "Move me" });
 
     const response = await POST(
@@ -54,7 +62,7 @@ describe("POST /[namespaceId]/api/cards/move", () => {
   });
 
   it("rejects a target namespace that does not exist and leaves the cards in place", async () => {
-    const { db, srcId, srcPartition } = await setup();
+    const { db, srcId, srcPartition } = await setupCaptured();
     const cardId = await addCard({ db, partitionId: srcPartition, content: "Stay" });
 
     await expectHttpRejection(
@@ -67,7 +75,7 @@ describe("POST /[namespaceId]/api/cards/move", () => {
   });
 
   it("rejects when targetNamespaceId equals the source namespace", async () => {
-    const { db, srcId, srcPartition } = await setup();
+    const { db, srcId, srcPartition } = await setupCaptured();
     const cardId = await addCard({ db, partitionId: srcPartition, content: "Self-move" });
 
     await expectHttpRejection(
@@ -78,7 +86,7 @@ describe("POST /[namespaceId]/api/cards/move", () => {
   });
 
   it("rejects when cards do not belong to the source namespace", async () => {
-    const { db, srcId, dstId } = await setup();
+    const { db, srcId, dstId } = await setupCaptured();
     const otherId = await addNamespace({ db, name: "Third" });
     await addLayer({ db, namespaceId: otherId, name: "Base", isDefault: true });
     const otherPartition = await addPartition({ db, namespaceId: otherId, name: "X" });
@@ -92,7 +100,7 @@ describe("POST /[namespaceId]/api/cards/move", () => {
   });
 
   it("rejects a missing targetNamespaceId", async () => {
-    const { db, srcId, srcPartition } = await setup();
+    const { db, srcId, srcPartition } = await setupCaptured();
     const cardId = await addCard({ db, partitionId: srcPartition, content: "Card" });
 
     await expectHttpRejection(
@@ -103,7 +111,7 @@ describe("POST /[namespaceId]/api/cards/move", () => {
   });
 
   it("rejects a missing cardIds array", async () => {
-    const { db, srcId, dstId } = await setup();
+    const { db, srcId, dstId } = await setupCaptured();
 
     await expectHttpRejection(
       POST(event(db, srcId, jsonRequest({ targetNamespaceId: dstId }))),
@@ -111,4 +119,79 @@ describe("POST /[namespaceId]/api/cards/move", () => {
       "cardIds must be an array",
     );
   });
+});
+
+afterEach(() => vi.restoreAllMocks());
+it.each([false, true])(
+  "records the actual HTTP namespace move with matching targets=%s",
+  async (matching) => {
+    const { db, srcId, dstId, srcPartition } = await setup();
+    let sourceLayer: string | undefined;
+    if (matching) await addPartition({ db, namespaceId: dstId, name: "General", isDefault: true });
+    else sourceLayer = (await addLayer({ db, namespaceId: srcId, name: " Sketch " })).id;
+    const cardId = await addCard({
+        db,
+        partitionId: srcPartition,
+        layerId: sourceLayer,
+        content: "Move me",
+      }),
+      history = bindCapturedServiceFixture(db);
+    const body = { cardIds: [cardId], targetNamespaceId: dstId },
+      response = await POST(event(db, srcId, jsonRequest(body)));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    const moved = (
+      await db.values(
+        sql`SELECT p.namespace_id,p.name,l.name,c.partition_id,c.layer_id FROM card c JOIN partition p ON p.id=c.partition_id JOIN layer l ON l.id=c.layer_id WHERE c.id=${cardId}`,
+      )
+    )[0];
+    expect([moved[0], moved[1], moved[2]]).toEqual([
+      dstId,
+      "General",
+      matching ? "Base" : " Sketch ",
+    ]);
+    const ids = Object.values(history.groups[0].generated).map((binding) => {
+      expect(binding.type).toBe("entity-id");
+      return String(binding.value);
+    });
+    expect(ids).toHaveLength(matching ? 0 : 2);
+    if (!matching) expect([moved[3], moved[4]]).toEqual(ids);
+    const runs = history.groups;
+    expect(runs).toHaveLength(1);
+    expect(runs[0].invocation).toEqual({
+      id: expect.any(String),
+      kind: "cards.move",
+      contractVersion: 1,
+      input: { args: { namespaceId: srcId }, body },
+    });
+    expect(Object.values(runs[0].generated)).toEqual(
+      matching ? [] : ids.map((value) => ({ type: "entity-id", value })),
+    );
+    await history.verify();
+  },
+);
+it("does not select move recording from request fields", async () => {
+  const { db, srcId, dstId, srcPartition, history } = await setupCaptured(),
+    cardId = await addCard({ db, partitionId: srcPartition, content: "Move me" });
+  const response = await POST(
+    event(
+      db,
+      srcId,
+      jsonRequest({
+        cardIds: [cardId],
+        targetNamespaceId: dstId,
+        recording: { id: "untrusted-root" },
+        contractVersion: 99,
+      }),
+    ),
+  );
+  expect(await response.json()).toEqual({ ok: true });
+  expect(history.groups).toHaveLength(1);
+  expect(history.groups[0].invocation.id).not.toBe("untrusted-root");
+  expect(await readActionHistoryRoot(db, history.groups[0].invocation.id)).not.toBeNull();
+  await history.verify();
+  const rows = await getCardPartitionNames({ db, cardIds: [cardId] });
+  expect(rows[0].partitionId).toMatch(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
 });

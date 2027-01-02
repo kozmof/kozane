@@ -1,4 +1,5 @@
-import type { KozaneClient } from "./contract.js";
+import { type ActionKind } from "@kozane/core";
+import { type KozaneClient } from "./contract.js";
 
 type ResourceKey = {
   [K in keyof KozaneClient]-?: NonNullable<KozaneClient[K]> extends object
@@ -12,7 +13,11 @@ type ResourceKey = {
     : never;
 }[keyof KozaneClient];
 type OperationKinds = {
-  [K in ResourceKey]: { [M in keyof NonNullable<KozaneClient[K]>]: "read" | "write" };
+  [K in ResourceKey]: {
+    [M in keyof NonNullable<KozaneClient[K]>]: `${K & string}.${M & string}` extends ActionKind
+      ? "write"
+      : "read";
+  };
 };
 
 /** Adding a resource or method requires an explicit dispatch classification. */

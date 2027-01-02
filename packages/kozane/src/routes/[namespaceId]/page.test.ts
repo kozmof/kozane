@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import NamespacePage from "./+page.svelte";
-import { data } from "./page.fixtures.js";
+import { data, staticPage } from "./page.fixtures.js";
 
 // Stub router behavior for namespace navigation, URL cleanup, and unsaved-file guards.
 vi.mock("$app/navigation", () => ({
@@ -165,7 +165,7 @@ describe("Namespace page", () => {
     const card = screen.getByRole("button", { name: "Card: Alpha" });
     await fireEvent.mouseDown(card, { button: 0, clientX: 30, clientY: 60 });
     await fireEvent.mouseMove(window, { clientX: 222, clientY: 180 });
-    expect(card).toHaveStyle({ left: "216px", top: "168px" });
+    await waitFor(() => expect(card).toHaveStyle({ left: "216px", top: "168px" }));
 
     resolveSnapshot({ ok: true, json: snapshotJson });
     await waitFor(() => expect(snapshotJson).toHaveBeenCalledOnce());
@@ -259,6 +259,7 @@ describe("Namespace page", () => {
     const card = screen.getByRole("button", { name: "Card: Alpha" });
     await fireEvent.mouseDown(card, { button: 0, clientX: 30, clientY: 60 });
     await fireEvent.mouseMove(window, { clientX: 222, clientY: 180 });
+    await waitFor(() => expect(card).toHaveStyle({ left: "216px", top: "168px" }));
 
     resolveSnapshot(tagged());
     await waitFor(() => expect(snapshotJson).toHaveBeenCalledOnce());
@@ -304,8 +305,10 @@ describe("Namespace page", () => {
 
     // Alpha goes where the pointer took it. Beta is moved by the same delta rather than to
     // the same place, so the 72px the two were apart is still there afterwards.
-    expect(alpha).toHaveStyle({ left: "216px", top: "168px" });
-    expect(beta).toHaveStyle({ left: "288px", top: "168px" });
+    await waitFor(() => {
+      expect(alpha).toHaveStyle({ left: "216px", top: "168px" });
+      expect(beta).toHaveStyle({ left: "288px", top: "168px" });
+    });
 
     await fireEvent.mouseUp(window);
   });
@@ -336,7 +339,7 @@ describe("Namespace page", () => {
   it("hides all editing affordances in read-only mode", async () => {
     const { container } = render(NamespacePage, {
       props: {
-        data: { ...data, readonly: true },
+        data: staticPage({ ...data, readonly: true }),
         params: { namespaceId: "namespace-1" },
         form: null,
       },
@@ -452,6 +455,52 @@ describe("Composer failures", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Create card" }));
   }
 
+  it("draws a new card at once and keeps its element when the server answers", async () => {
+    const answer = Promise.withResolvers<Response>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_input: unknown, init?: RequestInit) =>
+        init?.method === "POST" ? answer.promise : new Promise(() => {}),
+      ),
+    );
+    render(NamespacePage, { props: { data, params: { namespaceId: "namespace-1" }, form: null } });
+
+    await compose("a new card");
+    const drawn = screen.getByRole("button", { name: "Card: a new card" });
+    expect(drawn).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByLabelText("Write a card")).toHaveValue("");
+
+    // It cannot be selected or edited before the server knows it.
+    await fireEvent.mouseDown(drawn);
+    await fireEvent.click(drawn);
+    await fireEvent.dblClick(drawn);
+    expect(drawn).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByLabelText("Edit card")).toBeNull();
+
+    answer.resolve(
+      Response.json({ ...data.cards[0], id: "card-3", content: "a new card", placements: [] }),
+    );
+    await vi.waitFor(() => expect(drawn).toHaveAttribute("data-card-id", "card-3"));
+    expect(drawn).toBeInTheDocument();
+    expect(drawn).not.toHaveAttribute("aria-busy");
+    await fireEvent.click(drawn);
+    expect(drawn).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("removes a refused card and returns its text", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(Response.json({ message: "No room" }, { status: 400 })),
+    );
+    render(NamespacePage, { props: { data, params: { namespaceId: "namespace-1" }, form: null } });
+
+    await compose("a new card");
+
+    expect(await screen.findByText("No room")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Card: a new card" })).toBeNull();
+    await vi.waitFor(() => expect(screen.getByLabelText("Write a card")).toHaveValue("a new card"));
+  });
+
   // The limit the browser cannot foresee. Refusing with a fixed "Failed to create card"
   // left the writer retyping the same card to find out what was wrong with it, while the
   // CLI printed the reason for the same refusal.
@@ -544,7 +593,7 @@ describe("Card width", () => {
 
     await fireEvent.mouseDown(handle, { button: 0, clientX: 240 });
     await fireEvent.mouseMove(window, { clientX: 340 });
-    expect(card).toHaveStyle({ width: "310px" });
+    await waitFor(() => expect(card).toHaveStyle({ width: "310px" }));
 
     // Snap 310 to 312 on the 24-pixel grid at release.
     await fireEvent.mouseUp(window);
@@ -600,11 +649,11 @@ describe("Card width", () => {
   });
 
   it("draws a card at its own width and offers no handle in a read-only export", async () => {
-    const wide = {
+    const wide = staticPage({
       ...data,
       readonly: true,
       cards: data.cards.map((card) => (card.id === "card-1" ? { ...card, width: 336 } : card)),
-    };
+    });
     render(NamespacePage, {
       props: { data: wide, params: { namespaceId: "namespace-1" }, form: null },
     });
@@ -623,7 +672,11 @@ it("uses supplied routes for board tag links and the namespace list", async () =
   const { createDemoNavigation } = await import("../../../../client/src/navigation.js");
   render(NamespacePage, {
     props: {
-      data: { ...data, readonly: true, cards: [{ ...data.cards[0], content: ":private" }] },
+      data: staticPage({
+        ...data,
+        readonly: true,
+        cards: [{ ...data.cards[0], content: ":private" }],
+      }),
       params: { namespaceId: "namespace-1" },
       form: null,
       navigation: createDemoNavigation({ base: "/demo" }),
@@ -647,7 +700,7 @@ it("clears handled demo arrivals through supplied history while preserving names
   try {
     render(NamespacePage, {
       props: {
-        data: { ...data, readonly: true },
+        data: staticPage({ ...data, readonly: true }),
         params: { namespaceId: "namespace-1" },
         form: null,
         navigation: createDemoNavigation({ base: "/demo" }),

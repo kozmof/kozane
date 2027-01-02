@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { bindCapturedServiceFixture } from "../../../../../test-utils/service-action-capture.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { addPartition } from "$db/api/partition.js";
 import { addCard, getCard } from "$db/api/card.js";
 import { addNamespace } from "$db/api/namespace.js";
@@ -33,9 +34,14 @@ async function setup() {
   return { db, namespaceId, partitionId, targetLayerId, cardId };
 }
 
+async function setupCaptured() {
+  const fixture = await setup();
+  const history = bindCapturedServiceFixture(fixture.db);
+  return { ...fixture, history };
+}
 describe("PATCH /[namespaceId]/api/cards/layer", () => {
   it("moves cards to a layer in the same namespace", async () => {
-    const { db, namespaceId, partitionId, targetLayerId, cardId } = await setup();
+    const { db, namespaceId, partitionId, targetLayerId, cardId } = await setupCaptured();
 
     const response = await PATCH(
       event(db, namespaceId, jsonRequest({ layerId: targetLayerId, cardIds: [cardId] })),
@@ -48,7 +54,7 @@ describe("PATCH /[namespaceId]/api/cards/layer", () => {
   });
 
   it("rejects a layer that does not belong to the namespace", async () => {
-    const { db, namespaceId, cardId } = await setup();
+    const { db, namespaceId, cardId } = await setupCaptured();
     const otherId = await addNamespace({ db, name: "Other" });
     const { id: foreignLayer } = await addLayer({
       db,
@@ -65,7 +71,7 @@ describe("PATCH /[namespaceId]/api/cards/layer", () => {
   });
 
   it("rejects cards that do not belong to the namespace", async () => {
-    const { db, namespaceId, targetLayerId } = await setup();
+    const { db, namespaceId, targetLayerId } = await setupCaptured();
     const otherId = await addNamespace({ db, name: "Other" });
     await addLayer({ db, namespaceId: otherId, name: "Base", isDefault: true });
     const otherPartition = await addPartition({ db, namespaceId: otherId, name: "X" });
@@ -81,7 +87,7 @@ describe("PATCH /[namespaceId]/api/cards/layer", () => {
   });
 
   it("rejects a missing layerId", async () => {
-    const { db, namespaceId, cardId } = await setup();
+    const { db, namespaceId, cardId } = await setupCaptured();
 
     await expectHttpRejection(
       PATCH(event(db, namespaceId, jsonRequest({ cardIds: [cardId] }))),
@@ -91,7 +97,7 @@ describe("PATCH /[namespaceId]/api/cards/layer", () => {
   });
 
   it("rejects a missing cardIds", async () => {
-    const { db, namespaceId, targetLayerId } = await setup();
+    const { db, namespaceId, targetLayerId } = await setupCaptured();
 
     await expectHttpRejection(
       PATCH(event(db, namespaceId, jsonRequest({ layerId: targetLayerId }))),
@@ -99,4 +105,35 @@ describe("PATCH /[namespaceId]/api/cards/layer", () => {
       "cardIds must be an array",
     );
   });
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+async function capture(db: DB) {
+  const history = bindCapturedServiceFixture(db);
+  await history.initialize();
+  return { history };
+}
+
+it("records the actual HTTP layer assignment and stacking reply", async () => {
+  const { db, namespaceId, partitionId, targetLayerId, cardId } = await setup(),
+    { history } = await capture(db);
+  const body = { cardIds: [cardId], layerId: targetLayerId },
+    response = await PATCH(event(db, namespaceId, jsonRequest(body)));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ ok: true, stacking: [{ cardId, zIndex: 1 }] });
+  expect(await getCard({ db, partitionId, cardId })).toMatchObject({
+    layerId: targetLayerId,
+    zIndex: 1,
+  });
+  const runs = history.groups;
+  expect(runs).toHaveLength(1);
+  expect(runs[0].generated).toEqual({});
+  expect(runs[0].invocation).toEqual({
+    id: expect.any(String),
+    kind: "cards.setLayer",
+    contractVersion: 1,
+    input: { args: { namespaceId }, body },
+  });
+  await history.verify();
 });

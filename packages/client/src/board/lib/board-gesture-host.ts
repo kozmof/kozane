@@ -26,6 +26,8 @@ export type BoardGestureHost = {
   /** Configured width for cards without a pinned width. */
   readonly cardWidth: number;
   cards: CardWithGlue[];
+  /** Optional index for hosts that keep stable card arrays while dragging. */
+  readonly cardById?: ReadonlyMap<string, CardWithGlue>;
   readonly warps: Warp[];
   readonly inventories: Inventory[];
   readonly scopeAreas: ScopeArea[];
@@ -37,6 +39,8 @@ export type BoardGestureHost = {
   pendingScopeAreaRect: WorldRect | null;
   /** Which cards the drawn board shows overlapping a world rectangle. */
   cardIdsInRect(rect: WorldRect): Set<string>;
+  /** Fresh geometry shared across all rectangles in one membership calculation. */
+  measureCardCoverage?(): (rect: WorldRect) => Set<string>;
   /** What a drag would land on at this screen point. See `inventory-drop.ts`. */
   dropTargetAt(clientX: number, clientY: number): DropTarget | null;
 

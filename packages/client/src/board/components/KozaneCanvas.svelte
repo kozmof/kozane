@@ -19,6 +19,7 @@
   import {
     buildGlueGroupMap,
     cardIdsOverlapping,
+    measureCardCoverage as measureScreenCardCoverage,
     glueIdByCardId,
     INACTIVE_LAYER_OPACITY,
     groupCardsByLayer,
@@ -30,6 +31,8 @@
   let {
     cards = $bindable(),
     visibleCards,
+    pendingCardIds = new Set(),
+    drawKey = (cardId) => cardId,
     glueRels,
     layers,
     activeLayerId,
@@ -81,6 +84,7 @@
     readonly = false,
   }: KozaneCanvasProps = $props();
 
+  const cardById = $derived(new Map(cards.map((card) => [card.id, card])));
   const glueGroupMap = $derived(buildGlueGroupMap(glueRels));
   const cardToGlue = $derived(glueIdByCardId(glueRels));
 
@@ -94,7 +98,7 @@
   /** Where new cards go, and the run of them the last one belongs to. */
   const placement = new CardPlacement();
 
-  /** All rendered card elements used to test rectangle coverage. */
+  /** Rendered card elements used to test rectangle coverage. Pending cards are not among them. */
   function cardElements(): HTMLElement[] {
     return [...canvasEl.querySelectorAll<HTMLElement>("[data-card-id]")];
   }
@@ -104,12 +108,22 @@
     return cardIdsOverlapping(cardElements(), viewport.toScreen(rect));
   }
 
+  function measureCardCoverage(): (rect: WorldRect) => Set<string> {
+    // Boards without frames need no measurements.
+    let measured: ReturnType<typeof measureScreenCardCoverage> | undefined;
+    return (rect) => {
+      measured ??= measureScreenCardCoverage(cardElements());
+      return measured(viewport.toScreen(rect));
+    };
+  }
+
   /**
    * Manage pointer gestures through `board-gestures.svelte.ts`. Use getters for changing
    * props and setters for bound state that gestures replace.
    */
   const gestures: BoardGestures = new BoardGestures({
     get readonly() { return readonly; },
+    get cardById() { return cardById; },
     get el() { return canvasEl; },
     viewport,
     get zoom() { return zoom; },
@@ -127,6 +141,7 @@
     get pendingScopeAreaRect() { return pendingScopeAreaRect; },
     set pendingScopeAreaRect(rect) { pendingScopeAreaRect = rect; },
     cardIdsInRect,
+    measureCardCoverage,
     dropTargetAt: (clientX, clientY) => dropTargetAt(document, clientX, clientY),
     get onPositionActivityStart() { return onPositionActivityStart; },
     get onPositionActivityEnd() { return onPositionActivityEnd; },
@@ -147,7 +162,7 @@
   // `card.zIndex` orders cards within them.
   const draggingLayerId = $derived(
     gestures.draggingCardId
-      ? (cards.find(({ id }) => id === gestures.draggingCardId)?.layerId ?? null)
+      ? (cardById.get(gestures.draggingCardId)?.layerId ?? null)
       : null,
   );
   const layerGroups = $derived(
@@ -207,11 +222,12 @@
    * fall back to configured width before layout is available.
    */
   function measureCardsAt(at: { x: number; y: number }): PositionedCardSize[] {
-    // Index cards once to avoid a linear search for every rendered element.
-    const cardById = new Map(visibleCards.map((card) => [card.id, card]));
-    return cardElements().flatMap((el) => {
-      const cardId = el.dataset.cardId;
-      const card = cardId ? cardById.get(cardId) : undefined;
+    // Include pending cards, so cards added in quick succession do not cover each other.
+    const drawnById = new Map(visibleCards.map((card) => [card.id, card]));
+    const pending = canvasEl.querySelectorAll<HTMLElement>("[data-pending-card-id]");
+    return [...cardElements(), ...pending].flatMap((el) => {
+      const cardId = el.dataset.cardId ?? el.dataset.pendingCardId;
+      const card = cardId ? (cardById.get(cardId) ?? drawnById.get(cardId)) : undefined;
       if (card?.posX !== at.x || card.posY !== at.y) return [];
       return [{
         posX: card.posX,
@@ -306,11 +322,30 @@
 
   // Track pointers on the window so drags can continue and finish outside the board.
   $effect(() => {
-    const onMove = (e: MouseEvent) => gestures.move(e.clientX, e.clientY);
-    const onUp = () => void gestures.release();
+    let frame: number | undefined;
+    let pending: { x: number; y: number } | undefined;
+    const flush = () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+      const pointer = pending;
+      pending = undefined;
+      if (pointer) gestures.move(pointer.x, pointer.y);
+    };
+    const onMove = (e: MouseEvent) => {
+      gestures.observePointer(e.clientX, e.clientY);
+      if (!gestures.gesture) return;
+      pending = { x: e.clientX, y: e.clientY };
+      if (frame === undefined) frame = requestAnimationFrame(flush);
+    };
+    const onUp = () => {
+      // A quick drag can finish before its first frame. Save its final position.
+      flush();
+      void gestures.release();
+    };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
     return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
@@ -318,6 +353,7 @@
 
   // Edge scrolling while a card or inventory icon is dragged against the side of the board.
   $effect(() => {
+    if (!gestures.draggingCardId && !gestures.draggingInventoryId) return;
     let frame: number;
     function autoScroll() {
       gestures.autoScroll();
@@ -424,7 +460,7 @@
           style:transition="opacity 0.18s"
         >
           <!-- Apply scope dimming only to fully opaque layers so multiplying opacities does not make cards unreadable. -->
-          {#each group.cards as card (card.id)}
+          {#each group.cards as card (drawKey(card.id))}
             {@const color = partitionColorById.get(card.partitionId) ?? {
               id: "",
               namespaceId: "",
@@ -449,6 +485,7 @@
               {fontSize}
               {fontFamily}
               isResizing={selection.resizingCardId === card.id}
+              pending={pendingCardIds.has(card.id)}
               {tagHref}
               onCardMouseDown={(e) => gestures.pressCard(e, card.id)}
               onCardClick={(e) => gestures.clickCard(e, card.id)}

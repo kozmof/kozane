@@ -1,4 +1,4 @@
-import { openDb } from "../../db/client.js";
+import { openServiceDb as openDb } from "../../lib/server/service-database.js";
 import type { DB } from "../../db/tx.js";
 import { commandDbUrl, type WorkspaceConfig } from "./config.js";
 import { requireCurrentMigrations } from "./db.js";
@@ -45,7 +45,7 @@ export async function runWorkspaceCommand<T>(
     const { root, config } = requireWorkspace();
     const url = commandDbUrl(root);
     if (requireMigrations) await requireCurrentMigrations(url, "this command can run");
-    const { db, close } = await openDb(url);
+    const { db, close } = await openDb(url, root);
     try {
       return await run({ db, root, config, dbUrl: url });
     } finally {

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { bindCapturedServiceFixture } from "../../../../../test-utils/service-action-capture.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { addPartition } from "$db/api/partition.js";
 import { addCard, getCard } from "$db/api/card.js";
 import { addNamespace } from "$db/api/namespace.js";
@@ -34,9 +35,14 @@ async function setup() {
   return { db, namespaceId, partitionId, layerId, lowId, midId, highId };
 }
 
+async function setupCaptured() {
+  const fixture = await setup();
+  const history = bindCapturedServiceFixture(fixture.db);
+  return { ...fixture, history };
+}
 describe("PATCH /[namespaceId]/api/cards/stacking", () => {
   it("brings a glue group to the front above the rest of the layer, keeping their order", async () => {
-    const { db, namespaceId, partitionId, lowId, midId, highId } = await setup();
+    const { db, namespaceId, partitionId, lowId, midId, highId } = await setupCaptured();
 
     const response = await PATCH(
       event(db, namespaceId, jsonRequest({ cardIds: [lowId, midId], direction: "front" })),
@@ -58,7 +64,7 @@ describe("PATCH /[namespaceId]/api/cards/stacking", () => {
   });
 
   it("sends a glue group to the back below the rest of the layer, keeping their order", async () => {
-    const { db, namespaceId, partitionId, lowId, midId, highId } = await setup();
+    const { db, namespaceId, partitionId, lowId, midId, highId } = await setupCaptured();
 
     const response = await PATCH(
       event(db, namespaceId, jsonRequest({ cardIds: [midId, highId], direction: "back" })),
@@ -77,7 +83,7 @@ describe("PATCH /[namespaceId]/api/cards/stacking", () => {
   });
 
   it("restacks each layer separately when a glue group spans more than one", async () => {
-    const { db, namespaceId, partitionId, layerId, lowId } = await setup();
+    const { db, namespaceId, partitionId, layerId, lowId } = await setupCaptured();
     const { id: otherLayerId } = await addLayer({ db, namespaceId, name: "Draft" });
     const otherId = await addCard({
       db,
@@ -102,7 +108,7 @@ describe("PATCH /[namespaceId]/api/cards/stacking", () => {
   });
 
   it("leaves a group already at the front unchanged, so repeating it does not drift", async () => {
-    const { db, namespaceId, partitionId, midId, highId } = await setup();
+    const { db, namespaceId, partitionId, midId, highId } = await setupCaptured();
 
     const response = await PATCH(
       event(db, namespaceId, jsonRequest({ cardIds: [midId, highId], direction: "front" })),
@@ -116,7 +122,7 @@ describe("PATCH /[namespaceId]/api/cards/stacking", () => {
   });
 
   it("leaves a group already at the back unchanged", async () => {
-    const { db, namespaceId, partitionId, lowId } = await setup();
+    const { db, namespaceId, partitionId, lowId } = await setupCaptured();
 
     const response = await PATCH(
       event(db, namespaceId, jsonRequest({ cardIds: [lowId], direction: "back" })),
@@ -127,7 +133,7 @@ describe("PATCH /[namespaceId]/api/cards/stacking", () => {
   });
 
   it("still restacks a group that ties with another card at the edge", async () => {
-    const { db, namespaceId, partitionId, layerId, highId } = await setup();
+    const { db, namespaceId, partitionId, layerId, highId } = await setupCaptured();
     const tiedId = await addCard({ db, partitionId, layerId, content: "Tied", zIndex: 3 });
 
     await PATCH(event(db, namespaceId, jsonRequest({ cardIds: [highId], direction: "front" })));
@@ -141,7 +147,7 @@ describe("PATCH /[namespaceId]/api/cards/stacking", () => {
   });
 
   it("rejects cards that do not belong to the namespace", async () => {
-    const { db, namespaceId } = await setup();
+    const { db, namespaceId } = await setupCaptured();
     const otherId = await addNamespace({ db, name: "Other" });
     await addLayer({ db, namespaceId: otherId, name: "Base", isDefault: true });
     const otherPartition = await addPartition({ db, namespaceId: otherId, name: "X" });
@@ -155,7 +161,7 @@ describe("PATCH /[namespaceId]/api/cards/stacking", () => {
   });
 
   it("rejects an invalid direction", async () => {
-    const { db, namespaceId, lowId } = await setup();
+    const { db, namespaceId, lowId } = await setupCaptured();
 
     await expectHttpRejection(
       PATCH(event(db, namespaceId, jsonRequest({ cardIds: [lowId], direction: "sideways" }))),
@@ -165,7 +171,7 @@ describe("PATCH /[namespaceId]/api/cards/stacking", () => {
   });
 
   it("rejects a missing cardIds", async () => {
-    const { db, namespaceId } = await setup();
+    const { db, namespaceId } = await setupCaptured();
 
     await expectHttpRejection(
       PATCH(event(db, namespaceId, jsonRequest({ direction: "front" }))),
@@ -174,3 +180,35 @@ describe("PATCH /[namespaceId]/api/cards/stacking", () => {
     );
   });
 });
+
+afterEach(() => vi.restoreAllMocks());
+
+async function capture(db: DB) {
+  const history = bindCapturedServiceFixture(db);
+  await history.initialize();
+  return { history };
+}
+
+it.each(["front", "back"] as const)(
+  "records the actual HTTP %s stacking request",
+  async (direction) => {
+    const { db, namespaceId, partitionId, midId: cardId } = await setup(),
+      { history } = await capture(db);
+    const body = { cardIds: [cardId], direction },
+      response = await PATCH(event(db, namespaceId, jsonRequest(body))),
+      zIndex = direction === "front" ? 4 : -1;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, stacking: [{ cardId, zIndex }] });
+    expect(await getCard({ db, partitionId, cardId })).toMatchObject({ zIndex });
+    const runs = history.groups;
+    expect(runs).toHaveLength(1);
+    expect(runs[0].generated).toEqual({});
+    expect(runs[0].invocation).toEqual({
+      id: expect.any(String),
+      kind: "cards.setStacking",
+      contractVersion: 1,
+      input: { args: { namespaceId }, body },
+    });
+    await history.verify();
+  },
+);

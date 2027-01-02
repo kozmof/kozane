@@ -1,10 +1,11 @@
+import { deleteLayerCascadingInTx } from "../../../../core/src/api/internal/layer.js";
+import type { Tx as SourceTx } from "../../../../core/src/database.js";
 import { describe, it, expect } from "vitest";
 import { createTestDB } from "../../test-utils/db.js";
 import {
   addLayer,
   getLayer,
   getAllLayers,
-  deleteLayerCascadingInTx,
   reorderLayers,
   updateLayerName,
   getDefaultLayer,
@@ -133,7 +134,9 @@ describe("deleteLayerCascadingInTx", () => {
     const { db, namespaceId } = await setup();
     const { id } = await addLayer({ db, namespaceId, name: "Draft" });
 
-    await withTx(db, (tx) => deleteLayerCascadingInTx({ db: tx, namespaceId, layerId: id }));
+    await withTx(db, (tx) =>
+      deleteLayerCascadingInTx({ db: tx as unknown as SourceTx, namespaceId, layerId: id }),
+    );
 
     expect(await getAllLayers({ db, namespaceId })).toEqual([]);
   });
@@ -145,7 +148,9 @@ describe("deleteLayerCascadingInTx", () => {
     const { id } = await addLayer({ db, namespaceId: p2, name: "Theirs" });
 
     await expect(
-      withTx(db, (tx) => deleteLayerCascadingInTx({ db: tx, namespaceId: p1, layerId: id })),
+      withTx(db, (tx) =>
+        deleteLayerCascadingInTx({ db: tx as unknown as SourceTx, namespaceId: p1, layerId: id }),
+      ),
     ).rejects.toThrow(NotFoundError);
   });
 });

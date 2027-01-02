@@ -298,8 +298,8 @@ async function applyScopeAreaChanges(
 }
 
 // The host method as a plain function, for the `scope-areas.ts` helpers.
-function cardIdsInRectOf(host: BoardGestureHost): (rect: WorldRect) => Set<string> {
-  return (rect) => host.cardIdsInRect(rect);
+export function cardIdsInRectOf(host: BoardGestureHost): (rect: WorldRect) => Set<string> {
+  return host.measureCardCoverage?.() ?? ((rect) => host.cardIdsInRect(rect));
 }
 
 function scopeAreaChangesOf(
@@ -310,7 +310,11 @@ function scopeAreaChangesOf(
 }
 
 /** Cards overlapping any frame of this scope on the board. */
-export function scopeMembersOf(host: BoardGestureHost, area: ScopeArea): Set<string> {
+export function scopeMembersOf(
+  host: BoardGestureHost,
+  area: ScopeArea,
+  coverage = cardIdsInRectOf(host),
+): Set<string> {
   const scopeAreas = areasByScope(host.scopeAreas).get(area.scopeId) ?? [area];
-  return cardIdsInScope(scopeAreas, cardIdsInRectOf(host));
+  return cardIdsInScope(scopeAreas, coverage);
 }

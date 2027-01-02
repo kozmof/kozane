@@ -15,7 +15,7 @@ import type {
   WarpDragGesture,
 } from "./board-gesture.js";
 import type { BoardGestureHost } from "./board-gesture-host.js";
-import { scopeMembersOf } from "./board-gesture-release.js";
+import { cardIdsInRectOf, scopeMembersOf } from "./board-gesture-release.js";
 import { dragGroupIds, glueGroupIds, previousPositions } from "./namespace-page.js";
 import { areaBoardRect, areaWorldRect, membersByScope } from "./scope-areas.js";
 
@@ -49,7 +49,7 @@ export function cardDragGesture(
     groupPrevPositions: previousPositions(cards, groupIds),
     // Combine membership by scope across all its frames so duplicate frames cannot
     // overwrite each other's card sets.
-    areaMembersBefore: membersByScope(host.scopeAreas, (rect) => host.cardIdsInRect(rect)),
+    areaMembersBefore: membersByScope(host.scopeAreas, cardIdsInRectOf(host)),
     pointer: { x: e.clientX, y: e.clientY },
   };
 }
@@ -80,7 +80,8 @@ export function areaDragGesture(
   const area = host.scopeAreas.find((a) => a.id === areaId);
   if (!area) return null;
   // Move cards inside this frame, but compare membership across every frame of the scope.
-  const cardIds = [...host.cardIdsInRect(areaWorldRect(area))];
+  const coverage = cardIdsInRectOf(host);
+  const cardIds = [...coverage(areaWorldRect(area))];
   return {
     kind: "area-drag",
     areaId,
@@ -90,7 +91,7 @@ export function areaDragGesture(
     cardIds,
     cardIdSet: new Set(cardIds),
     cardPrevPositions: previousPositions(host.cards, cardIds),
-    membersBefore: scopeMembersOf(host, area),
+    membersBefore: scopeMembersOf(host, area, coverage),
   };
 }
 

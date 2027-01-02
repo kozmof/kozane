@@ -12,7 +12,9 @@ vi.mock("./db/internal/config", () => ({
   getWorkspaceRoot: () => state.root,
   getDBURL: () => ":memory:",
 }));
-vi.mock("./db/client", () => ({ getDb: vi.fn(async () => ({ ready: true })) }));
+vi.mock("./lib/server/service-database", () => ({
+  getServiceDb: vi.fn(async () => ({ ready: true })),
+}));
 
 /**
  * Use PID 1 as an existing process distinct from this test. An unprivileged signal-0 probe

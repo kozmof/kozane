@@ -8,7 +8,7 @@ import * as coreSchema from "@kozane/core/schema";
 import { createClient } from "@libsql/client";
 import { openDb, type OpenedDb } from "../../db/client.js";
 import { fileDbUrl } from "../../lib/db-url.js";
-import { createDatabaseAdapter } from "../../db/database.js";
+import { createDatabaseAdapter, withReadTx } from "../../db/database.js";
 import {
   applyMigrations,
   validateDatabaseMigrationHistory,
@@ -54,18 +54,29 @@ it.each([
   ["required index", "DROP INDEX scope_rel_card"],
   ["required trigger", "DROP TRIGGER card_stamp_missing_timestamps"],
   ["unexpected column", "ALTER TABLE card ADD COLUMN unrecognized text"],
-  ["missing column", "ALTER TABLE card DROP COLUMN content"],
+  // Shared columns belong to capture triggers. Isolate this defect in local metadata.
+  ["missing column", "ALTER TABLE taskspace_local DROP COLUMN last_seen_at"],
   ["missing table", "DROP TABLE inventory"],
   ["unexpected table", "CREATE TABLE unexpected_table(a text)"],
   ["unexpected view", "CREATE VIEW unexpected_view AS SELECT id FROM card"],
-])("rejects changed %s with intact history and performs no repairs", async (_name, change) => {
+])("rejects changed %s with intact history and performs no repairs", async (name, change) => {
   const db = await fresh();
   await db.run(sql.raw(change));
   expect((await validateDatabaseMigrationHistory(db, "complete")).complete).toBe(true);
   const before = await db.values(sql`SELECT * FROM sqlite_schema ORDER BY name`);
   const history = await db.values(sql`SELECT * FROM __drizzle_migrations ORDER BY created_at`);
   const writes = await db.values(sql`SELECT total_changes()`);
-  await expect(validateDatabaseSchema(db)).rejects.toBeInstanceOf(SchemaMismatchError);
+  const validation = validateDatabaseSchema(db);
+  await expect(validation).rejects.toBeInstanceOf(SchemaMismatchError);
+  if (name === "missing column")
+    await expect(validation).rejects.toMatchObject({
+      comparison: {
+        matches: false,
+        missing: [],
+        unexpected: [],
+        altered: ["table:taskspace_local"],
+      },
+    });
   expect(await db.values(sql`SELECT * FROM sqlite_schema ORDER BY name`)).toEqual(before);
   expect(await db.values(sql`SELECT * FROM __drizzle_migrations ORDER BY created_at`)).toEqual(
     history,
@@ -157,6 +168,87 @@ it("accepts formatting, escaped names, default spacing and SQLite-owned statisti
   } finally {
     for (const client of clients) client.close();
   }
+});
+
+it("reads the complete current schema in bounded round trips and detects later changes", async () => {
+  const db = await fresh();
+  const inspect = () => {
+    const queries: string[] = [];
+    return withReadTx(db, async (tx) => {
+      const manifest = await readSchemaManifest(async (query) => {
+        queries.push(query);
+        return (await tx.values<unknown[]>(sql.raw(query))).map((values) => Array.from(values));
+      });
+      expect(queries.length).toBeLessThanOrEqual(5);
+      return manifest;
+    });
+  };
+  expect(compareSchemaManifests(await inspect()).matches).toBe(true);
+  await db.run(sql`CREATE INDEX unexpected_index ON card(content)`);
+  expect(compareSchemaManifests(await inspect())).toMatchObject({
+    matches: false,
+    unexpected: ["index:unexpected_index"],
+  });
+  await db.run(sql`DROP INDEX unexpected_index`);
+  expect(compareSchemaManifests(await inspect()).matches).toBe(true);
+});
+
+it("keeps normalized SQL independent of caller mutations and changed literal contents", () => {
+  const statement = "CREATE TABLE x(a TEXT DEFAULT 'a b');";
+  const original = normalizeSchemaSql(statement);
+  const expected = [...original];
+  original.fill("changed");
+  expect(normalizeSchemaSql(statement)).toEqual(expected);
+  expect(normalizeSchemaSql(statement.replace("a b", "ab"))).not.toEqual(expected);
+  for (let index = 0; index < 1000; index++) normalizeSchemaSql(`SELECT 'value-${index}'`);
+  expect(normalizeSchemaSql(statement)).toEqual(expected);
+});
+
+it("compares fresh column metadata even when every SQL definition is unchanged", async () => {
+  const db = await fresh();
+  const inspect = (change: boolean) =>
+    withReadTx(db, (tx) =>
+      readSchemaManifest(async (query) => {
+        const rows = (await tx.values<unknown[]>(sql.raw(query))).map((values) =>
+          Array.from(values),
+        );
+        if (change && query.includes("p.cid,p.name,p.type")) {
+          const column = rows.find((row) => row[0] === "card" && row[2] === "content")!;
+          column[3] = "INTEGER";
+        }
+        return rows;
+      }),
+    );
+  const original = await inspect(false);
+  expect(compareSchemaManifests(original).matches).toBe(true);
+  const changed = await inspect(true);
+  expect(changed.map((object) => object.sql)).toEqual(original.map((object) => object.sql));
+  expect(compareSchemaManifests(changed)).toMatchObject({
+    matches: false,
+    altered: ["table:card"],
+  });
+  expect(compareSchemaManifests(await inspect(false)).matches).toBe(true);
+  expect(compareSchemaManifests(original).matches).toBe(true);
+});
+
+it("compares caller-owned token changes after a shallow freeze and changed expectations", () => {
+  const actual = structuredClone(canonicalSchemaManifest);
+  const table = actual.find((object) => object.name === "card")!;
+  Object.freeze(table);
+  expect(compareSchemaManifests(actual).matches).toBe(true);
+  (table.sql as string[])[0] = "CHANGED";
+  expect(compareSchemaManifests(actual)).toMatchObject({
+    matches: false,
+    altered: ["table:card"],
+  });
+  const expected = structuredClone(canonicalSchemaManifest);
+  expect(compareSchemaManifests(canonicalSchemaManifest, expected).matches).toBe(true);
+  const required = expected.find((object) => object.name === "card")!;
+  (required.sql as string[])[0] = "CHANGED";
+  expect(compareSchemaManifests(canonicalSchemaManifest, expected)).toMatchObject({
+    matches: false,
+    altered: ["table:card"],
+  });
 });
 
 it("propagates read failures without labeling them as schema defects", async () => {

@@ -15,11 +15,14 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { lstat, open, readdir, realpath } from "node:fs/promises";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { createHash } from "node:crypto";
 import { basename, dirname, relative, resolve, sep } from "node:path";
 import { TASKSPACE_DIR_ENTRIES_MAX, TASKSPACE_FILE_BYTES_MAX } from "../constants.js";
 import type { TaskspaceEntry, TaskspaceEntryKind, TaskspaceListing } from "../types.js";
 import { writeFileAtomic } from "./atomic-write.js";
+import { diskUnchanged, readingOnly, singleChange, translated } from "./disk-unchanged.js";
 import { fileSignature } from "./file-signature.js";
 import { errorCode, isWithin, sameEntry } from "./fs-paths.js";
 import { entryNameIssue } from "../entry-name.js";
@@ -99,11 +102,13 @@ function entryKind(dirent: Dirent): TaskspaceEntryKind {
   return "other";
 }
 
+const entryNames = new Intl.Collator(undefined, { sensitivity: "base" });
+
 function compareEntries(a: Dirent, b: Dirent): number {
   const aDir = !a.isSymbolicLink() && a.isDirectory();
   const bDir = !b.isSymbolicLink() && b.isDirectory();
   if (aDir !== bDir) return aDir ? -1 : 1;
-  const byName = a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+  const byName = entryNames.compare(a.name, b.name);
   // Names differing only in case would otherwise order arbitrarily between runs.
   return byName !== 0 ? byName : a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 }
@@ -120,10 +125,10 @@ type ListTaskspaceDirectory = {
  * and resolved real path to prevent traversal through `..` or symlinks. Hide dot-prefixed
  * entries.
  */
-export function listTaskspaceDirectory({
-  baseDir,
-  subPath = "",
-}: ListTaskspaceDirectory): TaskspaceListing {
+function resolveListingDirectory({ baseDir, subPath = "" }: ListTaskspaceDirectory): {
+  realBase: string;
+  real: string;
+} {
   let realBase: string;
   try {
     realBase = realpathSync(baseDir);
@@ -131,6 +136,17 @@ export function listTaskspaceDirectory({
     throw mapFsError(e, "Taskspace directory not found");
   }
 
+  const requested = listingPath(realBase, subPath);
+  let real: string;
+  try {
+    real = realpathSync(requested);
+  } catch (e) {
+    throw mapFsError(e, "Directory not found");
+  }
+  return checkedDirectory(realBase, real);
+}
+
+function listingPath(realBase: string, subPath: string) {
   if (subPath.includes("\0"))
     throw new TaskspaceFilesError("invalid-path", "Path must not contain a NUL byte");
   const segments = subPath.split("/");
@@ -142,18 +158,21 @@ export function listTaskspaceDirectory({
   if (segments.some((segment) => segment.startsWith(".") && segment !== "." && segment !== ".."))
     throw new TaskspaceFilesError("invalid-path", "Dot-entries cannot be opened");
 
-  let real: string;
-  try {
-    real = realpathSync(requested);
-  } catch (e) {
-    throw mapFsError(e, "Directory not found");
-  }
+  return requested;
+}
+
+function checkedDirectory(realBase: string, real: string) {
   // Check containment and the dot-entry rule again after resolving symlinks.
   if (!isWithin(realBase, real))
     throw new TaskspaceFilesError("invalid-path", "Path must stay inside the taskspace");
   if (resolvesThroughDotEntry(realBase, real))
     throw new TaskspaceFilesError("invalid-path", "Dot-entries cannot be opened");
 
+  return { realBase, real };
+}
+
+export function listTaskspaceDirectory(target: ListTaskspaceDirectory): TaskspaceListing {
+  const { realBase, real } = resolveListingDirectory(target);
   let dirents: Dirent[];
   try {
     if (!lstatSync(real).isDirectory())
@@ -190,12 +209,92 @@ export function listTaskspaceDirectory({
   return { path: relative(realBase, real).split(sep).join("/"), entries, truncated };
 }
 
+/** Select the same sorted prefix without sorting an arbitrarily large directory. */
+async function listingPrefix(dirents: Dirent[]) {
+  // Keep the largest selected entry at the root of a bounded max heap.
+  const kept: Dirent[] = [];
+  let visible = 0;
+  for (let n = 0; n < dirents.length; n++) {
+    if (n > 0 && n % 256 === 0) await yieldToEventLoop();
+    const entry = dirents[n];
+    if (entry.name.startsWith(".")) continue;
+    visible++;
+    if (kept.length < TASKSPACE_DIR_ENTRIES_MAX) {
+      let index = kept.length;
+      kept.push(entry);
+      while (index > 0) {
+        const parent = (index - 1) >>> 1;
+        if (compareEntries(kept[parent], entry) >= 0) break;
+        kept[index] = kept[parent];
+        index = parent;
+      }
+      kept[index] = entry;
+    } else if (compareEntries(entry, kept[0]) < 0) {
+      let index = 0;
+      while (index * 2 + 1 < kept.length) {
+        let child = index * 2 + 1;
+        if (child + 1 < kept.length && compareEntries(kept[child + 1], kept[child]) > 0) child++;
+        if (compareEntries(entry, kept[child]) >= 0) break;
+        kept[index] = kept[child];
+        index = child;
+      }
+      kept[index] = entry;
+    }
+  }
+  kept.sort(compareEntries);
+  return { kept, truncated: visible > TASKSPACE_DIR_ENTRIES_MAX };
+}
+
+/** Use asynchronous directory and metadata reads during HTTP tag scans. */
+export async function listTaskspaceDirectoryAsync(
+  target: ListTaskspaceDirectory,
+): Promise<TaskspaceListing> {
+  let realBase: string, real: string;
+  let dirents: Dirent[];
+  try {
+    realBase = await realpath(target.baseDir);
+    real = await realpath(listingPath(realBase, target.subPath ?? ""));
+    checkedDirectory(realBase, real);
+    if (!(await lstat(real)).isDirectory())
+      throw new TaskspaceFilesError("invalid-path", "Not a directory");
+    dirents = await readdir(real, { withFileTypes: true });
+  } catch (e) {
+    if (e instanceof TaskspaceFilesError) throw e;
+    throw mapFsError(e, "Directory not found");
+  }
+  const { kept, truncated } = await listingPrefix(dirents);
+  const entries: TaskspaceEntry[] = [];
+  // Limit concurrent metadata requests and retain the exact traversal order.
+  const concurrency = 8;
+  for (let start = 0; start < kept.length; start += concurrency) {
+    const batch = kept.slice(start, start + concurrency);
+    const stats = await Promise.all(
+      batch.map((entry) => lstat(resolve(real, entry.name)).catch(() => null)),
+    );
+    for (const [index, dirent] of batch.entries()) {
+      const stat = stats[index];
+      if (!stat) continue;
+      const kind = entryKind(dirent);
+      entries.push({
+        name: dirent.name,
+        kind,
+        size: kind === "file" ? stat.size : null,
+        modifiedAt: stat.mtime.toISOString(),
+      });
+    }
+  }
+  return { path: relative(realBase, real).split(sep).join("/"), entries, truncated };
+}
+
 /**
  * Resolve an existing or prospective entry within a trusted taskspace root. Check lexical and
  * real-path containment, and reject dot-prefixed entries so hidden files cannot be accessed
  * by typing their names.
  */
-function resolveTaskspaceEntry(baseDir: string, subPath: string): { real: string; base: string } {
+export function resolveTaskspaceEntry(
+  baseDir: string,
+  subPath: string,
+): { real: string; base: string } {
   let realBase: string;
   try {
     realBase = realpathSync(baseDir);
@@ -203,6 +302,18 @@ function resolveTaskspaceEntry(baseDir: string, subPath: string): { real: string
     throw mapFsError(e, "Taskspace directory not found");
   }
 
+  const { requested, name } = entryPath(realBase, subPath);
+  let realDir: string;
+  try {
+    realDir = realpathSync(dirname(requested));
+  } catch (e) {
+    throw mapFsError(e, "Directory not found");
+  }
+  checkedDirectory(realBase, realDir);
+  return { real: resolve(realDir, name), base: realBase };
+}
+
+function entryPath(realBase: string, subPath: string) {
   // Reject NUL before path resolution so the route returns a file error with status 400
   // rather than an unexpected error with status 500.
   if (subPath.includes("\0"))
@@ -221,20 +332,7 @@ function resolveTaskspaceEntry(baseDir: string, subPath: string): { real: string
   if (!isWithin(realBase, requested))
     throw new TaskspaceFilesError("invalid-path", "Path must stay inside the taskspace");
 
-  // Resolve and check the parent directory even when the target file does not yet exist.
-  // Check target existence separately with `lstat`.
-  let realDir: string;
-  try {
-    realDir = realpathSync(dirname(requested));
-  } catch (e) {
-    throw mapFsError(e, "Directory not found");
-  }
-  if (!isWithin(realBase, realDir))
-    throw new TaskspaceFilesError("invalid-path", "Path must stay inside the taskspace");
-  if (resolvesThroughDotEntry(realBase, realDir))
-    throw new TaskspaceFilesError("invalid-path", "Dot-entries cannot be opened");
-
-  return { real: resolve(realDir, segments[segments.length - 1]), base: realBase };
+  return { requested, name: segments[segments.length - 1] };
 }
 
 /**
@@ -248,6 +346,10 @@ function statRegularFile(real: string): number {
   } catch (e) {
     throw mapFsError(e, "File not found");
   }
+  return regularSize(stat);
+}
+
+function regularSize(stat: Stats) {
   if (stat.isSymbolicLink())
     throw new TaskspaceFilesError("invalid-path", "Symbolic links cannot be opened");
   if (!stat.isFile()) throw new TaskspaceFilesError("invalid-path", "Not a regular file");
@@ -360,6 +462,53 @@ export function readTaskspaceFile({ baseDir, subPath }: TaskspaceFileTarget): Ta
   };
 }
 
+/** Content-only tag reads share editor containment and file checks, without edit signatures. */
+export function readTagText({ baseDir, subPath }: TaskspaceFileTarget) {
+  return decodeText(readRegularFile(resolveTaskspaceEntry(baseDir, subPath).real));
+}
+
+/** Share directory resolution only within a single concurrent group of tag reads. */
+export function createTagTextReader() {
+  const directories = new Map<string, Promise<string>>();
+  function directory(path: string) {
+    let real = directories.get(path);
+    if (!real) {
+      real = realpath(path);
+      directories.set(path, real);
+    }
+    return real;
+  }
+  return async ({ baseDir, subPath }: TaskspaceFileTarget, expectedSize?: number) => {
+    const base = await directory(baseDir);
+    const { requested, name } = entryPath(base, subPath);
+    const parent = await directory(dirname(requested));
+    checkedDirectory(base, parent);
+    return readTagFile(resolve(parent, name), expectedSize);
+  };
+}
+
+async function readTagFile(path: string, expectedSize?: number) {
+  regularSize(await lstat(path));
+  const file = await open(path, READ_FLAGS);
+  try {
+    const size = regularSize(await file.stat());
+    if (expectedSize !== undefined && size !== expectedSize)
+      throw new TaskspaceFilesError("stale", "File changed before scan");
+    // Probe one additional byte to reject growth without an unbounded allocation.
+    const bytes = Buffer.allocUnsafe(size + 1);
+    let offset = 0;
+    while (offset <= size) {
+      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, null);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (offset !== size) throw new TaskspaceFilesError("stale", "File changed during scan");
+    return decodeText(bytes.subarray(0, size));
+  } finally {
+    await file.close();
+  }
+}
+
 export type WriteTaskspaceFile = TaskspaceFileTarget & {
   content: string;
   /**
@@ -380,28 +529,31 @@ export function writeTaskspaceFile({
   content,
   signature,
 }: WriteTaskspaceFile): TaskspaceFile {
-  const { real, base } = resolveTaskspaceEntry(baseDir, subPath);
-  statRegularFile(real);
+  const { real, base } = readingOnly(() => {
+    const entry = resolveTaskspaceEntry(baseDir, subPath);
+    statRegularFile(entry.real);
 
-  if (content.includes("\0"))
-    throw new TaskspaceFilesError("not-text", "Content is not UTF-8 text");
-  if (Buffer.byteLength(content, "utf-8") > TASKSPACE_FILE_BYTES_MAX)
-    throw new TaskspaceFilesError(
-      "too-large",
-      `Content is larger than ${TASKSPACE_FILE_BYTES_MAX} bytes`,
-    );
+    if (content.includes("\0"))
+      throw new TaskspaceFilesError("not-text", "Content is not UTF-8 text");
+    if (Buffer.byteLength(content, "utf-8") > TASKSPACE_FILE_BYTES_MAX)
+      throw new TaskspaceFilesError(
+        "too-large",
+        `Content is larger than ${TASKSPACE_FILE_BYTES_MAX} bytes`,
+      );
 
-  // Check the on-disk version immediately before writing to narrow the race window.
-  // Another process can still write before the rename and have its change overwritten.
-  // Node offers no compare-and-swap rename to prevent this.
-  const current = readRegularFile(real);
-  if (editorSignature(real, current) !== signature)
-    throw new TaskspaceFilesError("stale", "File changed on disk since it was opened");
+    // Check the on-disk version immediately before writing to narrow the race window.
+    // Another process can still write before the rename and have its change overwritten.
+    // Node offers no compare-and-swap rename to prevent this.
+    const current = readRegularFile(entry.real);
+    if (editorSignature(entry.real, current) !== signature)
+      throw new TaskspaceFilesError("stale", "File changed on disk since it was opened");
+    return entry;
+  });
 
   try {
     writeFileAtomic(real, content);
   } catch (e) {
-    throw mapFsError(e, "File not found");
+    throw translated(e, mapFsError(e, "File not found"));
   }
 
   return {
@@ -430,15 +582,19 @@ function assertNothingAt(real: string, what: string): void {
  * and later saves use the same validation.
  */
 export function createTaskspaceFile({ baseDir, subPath }: TaskspaceFileTarget): TaskspaceFile {
-  const { real, base } = resolveTaskspaceEntry(baseDir, subPath);
-  assertNothingAt(real, "File");
+  const { real, base } = readingOnly(() => {
+    const entry = resolveTaskspaceEntry(baseDir, subPath);
+    assertNothingAt(entry.real, "File");
+    return entry;
+  });
 
   try {
-    writeFileSync(real, "", { flag: "wx" });
+    singleChange(() => writeFileSync(real, "", { flag: "wx" }));
   } catch (e) {
     const code = errorCode(e);
-    if (code === "EEXIST") throw new TaskspaceFilesError("exists", "File already exists");
-    throw mapFsError(e, "Directory not found");
+    if (code === "EEXIST")
+      throw diskUnchanged(new TaskspaceFilesError("exists", "File already exists"));
+    throw translated(e, mapFsError(e, "Directory not found"));
   }
 
   return {
@@ -456,15 +612,19 @@ export function createTaskspaceDirectory({
   baseDir,
   subPath,
 }: TaskspaceFileTarget): TaskspaceListing {
-  const { real, base } = resolveTaskspaceEntry(baseDir, subPath);
-  assertNothingAt(real, "Directory");
+  const { real, base } = readingOnly(() => {
+    const entry = resolveTaskspaceEntry(baseDir, subPath);
+    assertNothingAt(entry.real, "Directory");
+    return entry;
+  });
 
   try {
-    mkdirSync(real);
+    singleChange(() => mkdirSync(real));
   } catch (e) {
     const code = errorCode(e);
-    if (code === "EEXIST") throw new TaskspaceFilesError("exists", "Directory already exists");
-    throw mapFsError(e, "Directory not found");
+    if (code === "EEXIST")
+      throw diskUnchanged(new TaskspaceFilesError("exists", "Directory already exists"));
+    throw translated(e, mapFsError(e, "Directory not found"));
   }
 
   return { path: relative(base, real).split(sep).join("/"), entries: [], truncated: false };
@@ -514,39 +674,43 @@ export function renameTaskspaceEntry({
   subPath,
   name,
 }: TaskspaceFileTarget & { name: string }): TaskspaceEntryChange {
-  const issue = entryNameIssue(name);
-  if (issue) throw new TaskspaceFilesError("invalid-path", issue);
+  const { real, base, source, target } = readingOnly(() => {
+    const issue = entryNameIssue(name);
+    if (issue) throw new TaskspaceFilesError("invalid-path", issue);
 
-  const { real, base } = resolveTaskspaceEntry(baseDir, subPath);
-  const source = statEntry(real);
-  const target = resolve(dirname(real), name);
+    const entry = resolveTaskspaceEntry(baseDir, subPath);
+    const source = statEntry(entry.real);
+    const parent = dirname(entry.real);
+    const target = resolve(parent, name);
 
-  let existing: Stats | null;
+    let existing: Stats | null;
+    try {
+      existing = lstatSync(target);
+    } catch (e) {
+      if (errorCode(e) !== "ENOENT") throw mapFsError(e, "Directory not found");
+      existing = null;
+    }
+    if (existing) {
+      // A case-only rename on a case-insensitive disk finds the entry itself.
+      const same = sameEntry(existing, source);
+      // The same inode listed under its own name is a hard link, and `rename` between two
+      // links to one file quietly does nothing.
+      const otherLink = same && name !== basename(entry.real) && readdirSync(parent).includes(name);
+      if (!same || otherLink) throw new TaskspaceFilesError("exists", `"${name}" already exists`);
+    }
+    return { ...entry, source, target };
+  });
+
   try {
-    existing = lstatSync(target);
-  } catch (e) {
-    if (errorCode(e) !== "ENOENT") throw mapFsError(e, "Directory not found");
-    existing = null;
-  }
-  if (existing) {
-    // A case-only rename on a case-insensitive disk finds the entry itself.
-    const same = sameEntry(existing, source);
-    // The same inode listed under its own name is a hard link, and `rename` between two
-    // links to one file quietly does nothing.
-    const otherLink = same && name !== basename(real) && readdirSync(dirname(real)).includes(name);
-    if (!same || otherLink) throw new TaskspaceFilesError("exists", `"${name}" already exists`);
-  }
-
-  try {
-    renameSync(real, target);
+    singleChange(() => renameSync(real, target));
   } catch (e) {
     const code = errorCode(e);
     // Something took the name after the check above.
     if (code === "EEXIST" || code === "ENOTEMPTY" || code === "EISDIR")
-      throw new TaskspaceFilesError("exists", `"${name}" already exists`);
+      throw translated(e, new TaskspaceFilesError("exists", `"${name}" already exists`));
     if (code === "ENOTDIR" && existsAfter(target))
-      throw new TaskspaceFilesError("exists", `"${name}" already exists`);
-    throw mapFsError(e, "Entry not found");
+      throw translated(e, new TaskspaceFilesError("exists", `"${name}" already exists`));
+    throw translated(e, mapFsError(e, "Entry not found"));
   }
   return { path: relative(base, target).split(sep).join("/"), kind: kindOf(source) };
 }
@@ -560,13 +724,16 @@ export function deleteTaskspaceEntry({
   baseDir,
   subPath,
 }: TaskspaceFileTarget): TaskspaceEntryChange {
-  const { real, base } = resolveTaskspaceEntry(baseDir, subPath);
-  const stat = statEntry(real);
+  const { real, base, stat } = readingOnly(() => {
+    const entry = resolveTaskspaceEntry(baseDir, subPath);
+    return { ...entry, stat: statEntry(entry.real) };
+  });
   try {
+    // A recursive removal can stop partway, so its failure says nothing about the disk.
     if (!stat.isSymbolicLink() && stat.isDirectory()) rmSync(real, { recursive: true });
-    else unlinkSync(real);
+    else singleChange(() => unlinkSync(real));
   } catch (e) {
-    throw mapFsError(e, "Entry not found");
+    throw translated(e, mapFsError(e, "Entry not found"));
   }
   return { path: relative(base, real).split(sep).join("/"), kind: kindOf(stat) };
 }

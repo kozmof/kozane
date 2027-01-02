@@ -1,12 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../test-utils/service-action-capture.js";
 import { addPartition } from "$db/api/partition.js";
 import { addCard } from "$db/api/card.js";
-import { getGlueRelsByCards } from "$db/api/glue.js";
+import { getGlueRelsByCards, glueCards } from "$db/api/glue.js";
 import { addNamespace } from "$db/api/namespace.js";
 import type { DB } from "$db/tx.js";
 import { createTestDB } from "../../../../test-utils/db.js";
 import { DELETE, POST } from "./+server.js";
 import { addLayer } from "$db/api/layer.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 function jsonRequest(body: unknown): Request {
   return new Request("http://localhost/namespace-1/api/glues", {
@@ -32,8 +36,74 @@ async function setup() {
   const cardId1 = await addCard({ db, partitionId, content: "A" });
   const cardId2 = await addCard({ db, partitionId, content: "B" });
   const cardId3 = await addCard({ db, partitionId, content: "C" });
-  return { db, namespaceId, partitionId, cardId1, cardId2, cardId3 };
+  const history = bindCapturedServiceFixture(db);
+  return { db, namespaceId, partitionId, cardId1, cardId2, cardId3, history };
 }
+
+it.each(["create", "remove"] as const)(
+  "records the actual HTTP %s request through the bound host",
+  async (operation) => {
+    const { db, namespaceId, cardId1, cardId2, cardId3, history } = await setup();
+    await glueCards({ db, cardIds: [cardId1, cardId2] });
+    const cardIds = operation === "create" ? [cardId1, cardId3] : [cardId1];
+    const response = await (operation === "create" ? POST : DELETE)(
+      event(db, namespaceId, jsonRequest({ cardIds })),
+    );
+    expect(response.status).toBe(200);
+    const reply = await response.json();
+    expect(reply).toEqual(
+      operation === "create"
+        ? { glueId: reply.glueId, clearedCardIds: [cardId2] }
+        : { ok: true, clearedCardIds: [cardId1, cardId2] },
+    );
+    const rels = await getGlueRelsByCards({ db, cardIds: [cardId1, cardId2, cardId3] });
+    expect(rels).toEqual(
+      operation === "create"
+        ? [
+            { glueId: reply.glueId, cardId: cardId1 },
+            { glueId: reply.glueId, cardId: cardId3 },
+          ]
+        : [],
+    );
+    expect(history.groups).toHaveLength(1);
+    const group = history.groups[0];
+    expect(group.invocation).toEqual({
+      id: group.invocation.id,
+      kind: `glues.${operation}`,
+      contractVersion: 1,
+      input: { args: { namespaceId }, body: { cardIds } },
+    });
+    expect(Object.values(group.generated)).toEqual(
+      operation === "create" ? [{ type: "entity-id", value: reply.glueId }] : [],
+    );
+    expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+    await history.verify();
+  },
+);
+
+it("captures requests without taking recording options from body fields", async () => {
+  const { db, namespaceId, cardId1, cardId2, history } = await setup();
+  const response = await POST(
+    event(
+      db,
+      namespaceId,
+      jsonRequest({
+        cardIds: [cardId1, cardId2],
+        recording: { id: "untrusted" },
+        contractVersion: 99,
+      }),
+    ),
+  );
+  const reply = await response.json();
+  expect(reply.glueId).toMatch(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
+  expect(history.groups).toHaveLength(1);
+  const group = history.groups[0];
+  expect(group.invocation.id).not.toBe("untrusted");
+  expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+  await history.verify();
+});
 
 describe("POST /[namespaceId]/api/glues", () => {
   it("glues cards in the namespace and returns a glueId", async () => {

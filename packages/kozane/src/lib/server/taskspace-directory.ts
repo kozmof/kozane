@@ -10,16 +10,23 @@ import {
   rmdirSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import type { PathKind } from "../constants.js";
 import type { TaskspacePlacement } from "../taskspace-config.js";
 import { type NamespaceRef, folderKey, namespaceFolders } from "../taskspace-location.js";
 import {
   TASKSPACE_MARKER_FILE,
   TASKSPACE_MARKER_KIND,
-  TASKSPACE_MARKER_VERSION,
+  taskspaceMarkerText,
 } from "../taskspace-marker.js";
 import type { TaskspaceDirectoryOutcome } from "../types.js";
+import {
+  diskUnchanged,
+  diskChanged,
+  readingOnly,
+  singleChange,
+  translated,
+} from "./disk-unchanged.js";
 import { errorCode, isStrictlyInside, isWithin, sameEntry } from "./fs-paths.js";
 import { TaskspaceFilesError } from "./taskspace-files.js";
 
@@ -72,21 +79,30 @@ export function isManagedTaskspaceDirectory({
   // check. The marker still decides ownership.
   const key = (path: string) => folderKey(resolve(workspaceRoot, path));
   const parent = key(dirname(resolve(workspaceRoot, storedPath)));
-  const base = key(placement.defaultDir);
+  // New taskspaces are stored under their real path, so a configured symlink counts as both.
+  const realKey = (path: string) => {
+    try {
+      return folderKey(realpathSync(resolve(workspaceRoot, path)));
+    } catch {
+      return key(path);
+    }
+  };
+  const isConfigured = (dir: string, configured: string) =>
+    dir === key(configured) || dir === realKey(configured);
   // Accept direct children of `defaultDir` and children of current namespace folders,
   // regardless of `namespaceDirs`. Toggling that setting preserves management of existing
   // directories. Accepting arbitrary grandchildren could expose user paths such as `src/lib`.
   // Namespace renames can leave old folders unmanaged. Case-only renames still match
   // because folder names use the same comparison as `namespaceFolders()`.
-  if (parent === base) return true;
-  if (dirname(parent) === base) {
+  if (isConfigured(parent, placement.defaultDir)) return true;
+  if (isConfigured(dirname(parent), placement.defaultDir)) {
     const folder = basename(parent);
     const current = [...(folders ?? namespaceFolders(namespaces)).values()];
     if (current.some((f) => folderKey(f) === folder)) return true;
   }
   // Any configured namespace path is accepted, not only the one for this taskspace's
   // namespace, so moving a taskspace to another namespace keeps it manageable.
-  return Object.values(placement.namespacePaths).some((dir) => parent === key(dir));
+  return Object.values(placement.namespacePaths).some((dir) => isConfigured(parent, dir));
 }
 
 /**
@@ -197,40 +213,46 @@ export function moveTaskspaceDirectory({
   nextStored,
 }: DirectoryTarget & { nextStored: string }): string {
   const from = resolve(workspaceRoot, storedPath);
-  if (!assertOwnDirectory(from, workspaceRoot))
-    throw new TaskspaceFilesError("not-found", "Taskspace directory not found");
-  if (readClaim(from, taskspaceId) !== "owned")
-    throw new TaskspaceFilesError("forbidden", "Kozane did not create this directory");
-
   const to = resolve(workspaceRoot, nextStored);
   const outside = () =>
     new TaskspaceFilesError("invalid-path", "Taskspace path must be inside the workspace root");
-  if (!isStrictlyInside(resolve(workspaceRoot), to)) throw outside();
+  readingOnly(() => {
+    if (!assertOwnDirectory(from, workspaceRoot))
+      throw new TaskspaceFilesError("not-found", "Taskspace directory not found");
+    if (readClaim(from, taskspaceId) !== "owned")
+      throw new TaskspaceFilesError("forbidden", "Kozane did not create this directory");
+    if (!isStrictlyInside(resolve(workspaceRoot), to)) throw outside();
+  });
   const created = makeParentsInside(workspaceRoot, dirname(to));
   if (!created) throw outside();
 
   try {
-    try {
-      const existing = lstatSync(to);
-      // A case-only rename on a case-insensitive disk finds the directory itself.
-      if (!sameEntry(existing, lstatSync(from)))
-        throw new TaskspaceFilesError("exists", "A directory with that name already exists");
-    } catch (e) {
-      if (e instanceof TaskspaceFilesError) throw e;
-      if (errorCode(e) !== "ENOENT") throw e;
-    }
+    readingOnly(() => {
+      try {
+        const existing = lstatSync(to);
+        // A case-only rename on a case-insensitive disk finds the directory itself.
+        if (!sameEntry(existing, lstatSync(from)))
+          throw new TaskspaceFilesError("exists", "A directory with that name already exists");
+      } catch (e) {
+        if (e instanceof TaskspaceFilesError) throw e;
+        if (errorCode(e) !== "ENOENT") throw e;
+      }
+    });
 
     try {
-      renameSync(from, to);
+      singleChange(() => renameSync(from, to));
     } catch (e) {
       const code = errorCode(e);
       if (code === "EEXIST" || code === "ENOTEMPTY" || code === "ENOTDIR")
-        throw new TaskspaceFilesError("exists", "A directory with that name already exists");
+        throw translated(
+          e,
+          new TaskspaceFilesError("exists", "A directory with that name already exists"),
+        );
       throw e;
     }
   } catch (e) {
     removeEmptyDirs(created);
-    throw e;
+    throw created.every(isGone) ? e : diskChanged(e);
   }
   return nextStored;
 }
@@ -374,6 +396,61 @@ export function makeParentsInside(workspaceRoot: string, dir: string): string[] 
   return created;
 }
 
+/** True when nothing is at `path`. Any doubt counts as something being there. */
+function isGone(path: string): boolean {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (e) {
+    return errorCode(e) === "ENOENT";
+  }
+}
+
+/**
+ * The real path to claim for a requested taskspace directory. Recorded paths hold no symlinks,
+ * because checking and recovering a claim refuse to follow them. With `adoptExisting`, a symlink
+ * at `dir` itself stands for the directory it leads to. Nothing is created.
+ *
+ * Throws {@link TaskspaceFilesError} with `invalid-path` for a broken symlink, and for a path
+ * that leaves the workspace when `parentsInside` is set.
+ */
+export function claimableDirectory({
+  workspaceRoot,
+  dir,
+  adoptExisting,
+  parentsInside,
+}: {
+  workspaceRoot: string;
+  dir: string;
+  adoptExisting: boolean;
+  parentsInside: boolean;
+}): string {
+  const requested = resolve(dir);
+  const parent = dirname(requested);
+  const realOf = (path: string) => {
+    try {
+      return realpathSync(path);
+    } catch (e) {
+      const code = errorCode(e);
+      if (code !== "ENOENT" && code !== "ELOOP") throw e;
+      throw new TaskspaceFilesError("invalid-path", `${path} is a broken symlink`);
+    }
+  };
+  let target: string;
+  if (adoptExisting && existsSync(requested)) target = realOf(requested);
+  else {
+    const missing = missingDirs(parent);
+    const existing = missing.length > 0 ? dirname(missing[missing.length - 1]) : parent;
+    target = join(realOf(existing), relative(existing, requested));
+  }
+  if (parentsInside && !isStrictlyInside(realpathSync(workspaceRoot), target))
+    throw new TaskspaceFilesError(
+      "invalid-path",
+      `${parent} leads outside the workspace through a symlink`,
+    );
+  return target;
+}
+
 /** How many times to make the parent folders when a concurrent create removes them. */
 const MAX_PARENT_ATTEMPTS = 3;
 
@@ -386,7 +463,7 @@ export type ClaimRequest = {
   namespaceId: string;
   /**
    * Use a directory already at `targetDir` that has no marker, rather than refusing it. Only
-   * `kozane taskspace create` does this. The browser always makes a new directory.
+   * CLI taskspace creation and attachment do this. The browser always makes a new directory.
    */
   adoptExisting: boolean;
   /**
@@ -400,8 +477,8 @@ export type ClaimRequest = {
 };
 
 /**
- * Make a new taskspace's directory and its marker. The browser and `kozane taskspace create`
- * both use this, so they claim directories the same way.
+ * Make a taskspace's directory and its marker. Browser creation and CLI creation and
+ * attachment use this, so they claim directories the same way.
  *
  * Create the directory and marker with exclusive operations. A concurrent creation fails
  * the claim. With `adoptExisting`, an existing directory without a marker can be reused.
@@ -433,6 +510,7 @@ export function claimTaskspaceDirectory(request: ClaimRequest): { dirCreated: bo
 
   const parentsCreated: string[] = [];
   let dirCreated = false;
+  let markerLeft = false;
   try {
     const makeDir = !(adoptExisting && existsSync(targetDir));
     for (let attempt = 1; ; attempt++) {
@@ -453,16 +531,14 @@ export function claimTaskspaceDirectory(request: ClaimRequest): { dirCreated: bo
         if (code !== "ENOENT" || attempt >= MAX_PARENT_ATTEMPTS) throw e;
       }
     }
-    const marker = {
-      kind: TASKSPACE_MARKER_KIND,
-      version: TASKSPACE_MARKER_VERSION,
-      taskspaceId: request.taskspaceId,
-      namespaceId: request.namespaceId,
-      ...(request.ownIfCreated && dirCreated && { ownsDirectory: true }),
-    };
+    const marker = taskspaceMarkerText(
+      request.taskspaceId,
+      request.namespaceId,
+      request.ownIfCreated && dirCreated,
+    );
     try {
       // `wx` refuses a marker another process wrote since the directory was checked.
-      writeFileSync(markerPath, JSON.stringify(marker, null, 2) + "\n", {
+      writeFileSync(markerPath, marker, {
         flag: "wx",
         mode: 0o600,
       });
@@ -474,13 +550,15 @@ export function claimTaskspaceDirectory(request: ClaimRequest): { dirCreated: bo
         rmSync(markerPath, { force: true });
       } catch {
         // Such as ENOTDIR when the target is a file. Report the write's own error.
+        markerLeft = errorCode(e) !== "ENOTDIR";
       }
       throw e;
     }
   } catch (e) {
     if (dirCreated) removeEmptyDirs([targetDir]);
     removeEmptyDirs(parentsCreated);
-    throw e;
+    const made = dirCreated ? [targetDir, ...parentsCreated] : parentsCreated;
+    throw !markerLeft && made.every(isGone) ? diskUnchanged(e) : e;
   }
   return { dirCreated };
 }
@@ -519,6 +597,15 @@ export function restoreTaskspaceDirectory(
   renameSync(from, to);
 }
 
+/** The ownership error shared by removal preflight and its filesystem callback. */
+export function directoryRemovalError(taskspaceId: string): TaskspaceFilesError {
+  return new TaskspaceFilesError(
+    "exists",
+    "The directory's .taskspace.json does not name this taskspace, so it was not deleted. " +
+      `Move the directory aside or restore its .taskspace.json (taskspace ID ${taskspaceId}), then delete again.`,
+  );
+}
+
 /**
  * Delete an owned taskspace directory and everything in it. Check the marker again right
  * before deleting and check directory identity between removals to detect replacement.
@@ -534,14 +621,13 @@ export function removeTaskspaceDirectory({
   taskspaceId,
 }: DirectoryTarget): Extract<TaskspaceDirectoryOutcome, "deleted" | "missing"> {
   const dir = resolve(workspaceRoot, storedPath);
-  if (!assertOwnDirectory(dir, workspaceRoot)) return "missing";
-  const checked = lstatSync(dir);
-  if (readClaim(dir, taskspaceId) !== "owned")
-    throw new TaskspaceFilesError(
-      "exists",
-      "The directory's .taskspace.json does not name this taskspace, so it was not deleted. " +
-        `Move the directory aside or restore its .taskspace.json (taskspace ID ${taskspaceId}), then delete again.`,
-    );
+  const checked = readingOnly(() => {
+    if (!assertOwnDirectory(dir, workspaceRoot)) return null;
+    const stat = lstatSync(dir);
+    if (readClaim(dir, taskspaceId) !== "owned") throw directoryRemovalError(taskspaceId);
+    return stat;
+  });
+  if (!checked) return "missing";
   /**
    * Stop when the path no longer holds the directory checked above. If another process
    * swapped in a symlink, `join(dir, name)` would follow it out of the workspace. Node has

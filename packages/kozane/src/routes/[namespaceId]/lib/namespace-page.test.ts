@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   ARROW_DIRECTIONS,
   buildGlueGroupMap,
@@ -29,6 +29,7 @@ import {
   verticalListPosition,
   rectsIntersect,
   cardIdsOverlapping,
+  measureCardCoverage,
   membershipTransition,
   movedRect,
   resizedRect,
@@ -462,6 +463,41 @@ describe("cardIdsOverlapping", () => {
   }
 
   const frame = { left: 100, top: 100, right: 300, bottom: 300 };
+
+  it("measures cards once across frames and refreshes only with a new snapshot", () => {
+    const el = cardEl("card", frame);
+    const measure = vi.spyOn(el, "getBoundingClientRect");
+    const covers = measureCardCoverage([el]);
+    expect(covers(frame)).toEqual(new Set(["card"]));
+    expect(covers({ left: 500, top: 500, right: 600, bottom: 600 })).toEqual(new Set());
+    expect(measure).toHaveBeenCalledTimes(1);
+    measure.mockReturnValue({ left: 500, top: 500, right: 600, bottom: 600 } as DOMRect);
+    expect(covers(frame)).toEqual(new Set(["card"]));
+    expect(measureCardCoverage([el])(frame)).toEqual(new Set());
+    expect(measure).toHaveBeenCalledTimes(2);
+  });
+
+  it("matches direct overlap in DOM order across bins, negative coordinates and tall cards", () => {
+    const elements = Array.from({ length: 512 }, (_, index) => {
+      const left = ((index % 32) - 16) * 160,
+        top = (Math.floor(index / 32) - 8) * 190;
+      return cardEl(String(index), {
+        left,
+        top,
+        right: left + 480,
+        bottom: top + (index % 7 ? 250 : 60000),
+      });
+    });
+    const covers = measureCardCoverage(elements);
+    for (const rect of [
+      frame,
+      frame,
+      { left: -512, top: -1024, right: 0, bottom: 0 },
+      { left: -3000, top: -4000, right: 3000, bottom: 80000 },
+    ]) {
+      expect([...covers(rect)]).toEqual([...cardIdsOverlapping(elements, rect)]);
+    }
+  });
 
   it("takes a card that overlaps the frame at all", () => {
     // Any overlap counts, so a card hanging over the edge is in. Its measured box is what

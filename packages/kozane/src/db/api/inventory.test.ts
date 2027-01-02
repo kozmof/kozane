@@ -1,5 +1,6 @@
+import { refitStoredCardInTx, updateCardInTx } from "../../test-utils/record-kernel-fixture.js";
 import { describe, it, expect } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { createTestDB, dropCardGuards } from "../../test-utils/db.js";
 import { cardTable } from "../schema.js";
 import {
@@ -8,8 +9,6 @@ import {
   findInventoryConflicts,
   getAllInventories,
   getInventoryCards,
-  refitStoredCardInTx,
-  repairInventories,
   stowCards,
   takeCards,
   updateInventory,
@@ -20,12 +19,17 @@ import { addPartition } from "./partition.js";
 import { addLayer } from "./layer.js";
 import { getGlueRelsByNamespace, glueNamespaceCards } from "./glue.js";
 import { moveCardsToNamespace } from "./composite.js";
-import { updateCardInTx } from "./card.js";
+
 import { cardSpan } from "../../lib/inventory.js";
-import { withTx } from "../tx.js";
 import { NotFoundError } from "./utils.js";
 import { INVENTORY_COLUMNS, INVENTORY_SLOT_MAX } from "../../lib/constants.js";
-import type { DB } from "../tx.js";
+import { withTx, type DB } from "../tx.js";
+import type { Tx as SourceTx } from "../../../../core/src/database.js";
+import { repairInventoriesInTx } from "../../../../core/src/api/internal/inventory-repair.js";
+
+// Algorithm checks own one raw fixture transaction. Managed repair uses system.repair.
+const repairInventoryKernel = ({ db }: { db: DB }) =>
+  withTx(db, (tx) => repairInventoriesInTx({ db: tx as unknown as SourceTx }));
 
 /** A namespace with the default layer and a partition for creating cards. */
 async function addBoard(db: DB, name: string) {
@@ -41,7 +45,7 @@ async function setup() {
   const inventory = await addInventory({ db, namespaceId, posX: 100, posY: 200 });
   const card = (content: string, posX = 0, posY = 0) =>
     addCard({ db, partitionId, content, posX, posY });
-  return { db, namespaceId, inventory, card };
+  return { db, namespaceId, partitionId, inventory, card };
 }
 
 async function placement(db: DB, cardId: string) {
@@ -492,11 +496,151 @@ async function brokenInventory() {
   return { ...board, tall, below, glued, partner };
 }
 
-describe("repairInventories", () => {
+describe("inventory repair kernel", () => {
+  it("repairs an inventory larger than the read target and continues to later inventories", async () => {
+    const f = await setup();
+    await f.db.run(sql`INSERT INTO inventory(id,namespace_id,name)
+      VALUES('zz-repair',${f.namespaceId},'Later')`);
+    await f.db.run(sql`WITH RECURSIVE seq(n) AS (
+      SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n < 2100
+    ) INSERT INTO card(id,partition_id,layer_id,content,inventory_id,inventory_slot,created_at,updated_at)
+      SELECT 'large-'||n,${f.partitionId},
+        (SELECT id FROM layer WHERE namespace_id=${f.namespaceId} AND is_default=1),
+        ${"x".repeat(100)},${f.inventory.id},n*100,1,1 FROM seq`);
+    await f.db
+      .run(sql`INSERT INTO card(id,partition_id,layer_id,content,inventory_id,inventory_slot,created_at,updated_at)
+      SELECT json_extract(value,'$.id'),${f.partitionId},
+        (SELECT id FROM layer WHERE namespace_id=${f.namespaceId} AND is_default=1),
+        ${"x".repeat(100)},json_extract(value,'$.inventoryId'),json_extract(value,'$.slot'),1,1
+      FROM json_each(${JSON.stringify([
+        { id: "large-overlap", inventoryId: f.inventory.id, slot: 210000 + INVENTORY_COLUMNS },
+        { id: "later-first", inventoryId: "zz-repair", slot: 0 },
+        { id: "later-overlap", inventoryId: "zz-repair", slot: INVENTORY_COLUMNS },
+      ])})`);
+    expect(await repairInventoryKernel({ db: f.db })).toEqual({
+      moved: [
+        {
+          cardId: "large-overlap",
+          inventoryId: f.inventory.id,
+          slot: 210000 + INVENTORY_COLUMNS + 1,
+        },
+        { cardId: "later-overlap", inventoryId: "zz-repair", slot: INVENTORY_COLUMNS + 1 },
+      ],
+      unglued: [],
+      cleared: [],
+    });
+    expect(await findInventoryConflicts({ db: f.db })).toEqual({
+      overlapping: [],
+      glued: [],
+      halfPlaced: [],
+    });
+  });
+
+  it.each([false, true])(
+    "repairs inventories across read groups with rollback and retry=%s",
+    async (refuse) => {
+      const f = await setup();
+      const ids = Array.from({ length: 205 }, (_, n) => `repair-${String(n).padStart(3, "0")}`);
+      await f.db.run(sql`INSERT INTO inventory(id,namespace_id,name)
+        SELECT value,${f.namespaceId},'Repair' FROM json_each(${JSON.stringify(ids)})`);
+      const cards = ids.flatMap((inventoryId, n) =>
+        ([0, 199, 200, 204].includes(n) ? [0, INVENTORY_COLUMNS] : [0]).map((slot) => ({
+          id: `repair-card-${n}-${slot}`,
+          inventoryId,
+          slot,
+        })),
+      );
+      await f.db
+        .run(sql`INSERT INTO card(id,partition_id,layer_id,content,inventory_id,inventory_slot,created_at,updated_at)
+        SELECT json_extract(value,'$.id'),${f.partitionId},
+          (SELECT id FROM layer WHERE namespace_id=${f.namespaceId} AND is_default=1),
+          ${"x".repeat(100)},json_extract(value,'$.inventoryId'),json_extract(value,'$.slot'),1,1
+        FROM json_each(${JSON.stringify(cards)})`);
+      if (refuse) {
+        const before = await f.db.select().from(cardTable);
+        await f.db.run(sql`CREATE TRIGGER refuse_late_repair BEFORE UPDATE ON card
+          WHEN OLD.inventory_id='repair-204' BEGIN SELECT RAISE(ABORT,'Late repair refused'); END`);
+        const failure = await repairInventoryKernel({ db: f.db }).then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+        const messages: string[] = [];
+        for (let cause = failure; cause instanceof Error; cause = cause.cause) {
+          messages.push(cause.message);
+        }
+        expect(messages.join("\n")).toContain("Late repair refused");
+        expect(await f.db.select().from(cardTable)).toEqual(before);
+        await f.db.run(sql`DROP TRIGGER refuse_late_repair`);
+      }
+      const repaired = await repairInventoryKernel({ db: f.db });
+      expect(repaired).toEqual({
+        moved: [0, 199, 200, 204].map((n) => ({
+          cardId: `repair-card-${n}-${INVENTORY_COLUMNS}`,
+          inventoryId: ids[n],
+          slot: INVENTORY_COLUMNS + 1,
+        })),
+        unglued: [],
+        cleared: [],
+      });
+      expect(await findInventoryConflicts({ db: f.db })).toEqual({
+        overlapping: [],
+        glued: [],
+        halfPlaced: [],
+      });
+      expect(await repairInventoryKernel({ db: f.db })).toEqual({
+        moved: [],
+        unglued: [],
+        cleared: [],
+      });
+    },
+  );
+
+  it("repairs independent inventories across namespaces and leaves empty inventories unchanged", async () => {
+    const f = await setup();
+    const second = await addInventory({ db: f.db, namespaceId: f.namespaceId, posX: 0, posY: 0 });
+    await addInventory({ db: f.db, namespaceId: f.namespaceId, posX: 0, posY: 0 });
+    const other = await addBoard(f.db, "Other");
+    const third = await addInventory({
+      db: f.db,
+      namespaceId: other.namespaceId,
+      posX: 0,
+      posY: 0,
+    });
+    const expected: { cardId: string; inventoryId: string }[] = [];
+    for (const [inventory, partitionId] of [
+      [f.inventory, f.partitionId],
+      [second, f.partitionId],
+      [third, other.partitionId],
+    ] as const) {
+      for (let slot = 0; slot < 2; slot++) {
+        const cardId = await addCard({ db: f.db, partitionId, content: "x".repeat(100) });
+        await f.db
+          .update(cardTable)
+          .set({ inventoryId: inventory.id, inventorySlot: slot * INVENTORY_COLUMNS })
+          .where(eq(cardTable.id, cardId));
+        if (slot) expected.push({ cardId, inventoryId: inventory.id });
+      }
+    }
+    const repaired = await repairInventoryKernel({ db: f.db });
+    expect(repaired.moved.map(({ cardId, inventoryId }) => ({ cardId, inventoryId }))).toEqual(
+      expected,
+    );
+    expect(await findInventoryConflicts({ db: f.db })).toEqual({
+      overlapping: [],
+      glued: [],
+      halfPlaced: [],
+    });
+    expect(await repairInventoryKernel({ db: f.db })).toEqual({
+      moved: [],
+      unglued: [],
+      cleared: [],
+    });
+  });
+
   it("moves overlapping cards apart and ungroups stored cards, leaving nothing to find", async () => {
     const { db, inventory, tall, below, glued } = await brokenInventory();
 
-    const repair = await repairInventories({ db });
+    const repair = await repairInventoryKernel({ db });
 
     expect(repair.moved).toEqual([
       { cardId: below, inventoryId: inventory.id, slot: INVENTORY_COLUMNS + 1 },
@@ -508,7 +652,7 @@ describe("repairInventories", () => {
       glued: [],
       halfPlaced: [],
     });
-    expect(await repairInventories({ db })).toEqual({ moved: [], unglued: [], cleared: [] });
+    expect(await repairInventoryKernel({ db })).toEqual({ moved: [], unglued: [], cleared: [] });
   });
 
   it("puts cards with only one inventory column set back on the canvas", async () => {
@@ -524,7 +668,7 @@ describe("repairInventories", () => {
     // Not stored, so not reported as a stored card still in a group either.
     expect(found.glued).toEqual([]);
 
-    const repair = await repairInventories({ db });
+    const repair = await repairInventoryKernel({ db });
     expect(repair.cleared.toSorted()).toEqual([noSlot, noInventory].toSorted());
     for (const cardId of [noSlot, noInventory])
       expect(await placement(db, cardId)).toMatchObject({ inventoryId: null, inventorySlot: null });

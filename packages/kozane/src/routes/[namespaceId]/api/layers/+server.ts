@@ -14,7 +14,7 @@ export const POST: RequestHandler = apiHandler(
         await readJsonObject(request),
       ),
     ),
-  { foreignKey: "Namespace not found", conflictStatus: 400 },
+  { foreignKey: "Namespace not found" },
 );
 export const PATCH: RequestHandler = apiHandler(async ({ locals, params, request }) =>
   json(

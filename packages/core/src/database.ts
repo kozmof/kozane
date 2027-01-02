@@ -1,5 +1,7 @@
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import type * as schema from "./schema.js";
+import { registerDatabaseHandle } from "./database-handles.js";
+import { registerPersistentWriter, type PersistentWriter } from "./persistent-writer.js";
 
 declare const databaseBrand: unique symbol;
 declare const transactionBrand: unique symbol;
@@ -30,7 +32,13 @@ export type MigrationPreparation = (
  * Never retry callbacks automatically because they may perform external effects.
  */
 export interface DatabaseAdapterHooks {
-  write<T>(operation: (handle: DatabaseHandle) => Promise<T>): Promise<T>;
+  /**
+   * Pass a writer only when consecutive writes keep the same connection. Captured writes then
+   * verify their retained history once per connection instead of in every transaction.
+   */
+  write<T>(
+    operation: (handle: DatabaseHandle, writer?: PersistentWriter) => Promise<T>,
+  ): Promise<T>;
   read<T>(operation: (handle: DatabaseHandle) => Promise<T>): Promise<T>;
   /** Prepare outside the batch, then atomically execute with foreign keys disabled. */
   migrate?(prepare: MigrationPreparation): Promise<void>;
@@ -61,6 +69,7 @@ export function createDatabaseAdapter(handle: DatabaseHandle, hooks: DatabaseAda
   if (adapters.has(handle as DB)) throw new Error("Database handle already has an adapter");
   const db = handle as DB;
   adapters.set(db, hooks);
+  registerDatabaseHandle(db);
   return db;
 }
 function adapter(db: DB): DatabaseAdapterHooks {
@@ -69,9 +78,19 @@ function adapter(db: DB): DatabaseAdapterHooks {
   return hooks;
 }
 export function withTx<T>(db: DB, operation: (tx: Tx) => Promise<T>): Promise<T> {
-  return adapter(db).write((handle) => {
+  return adapter(db).write(async (handle, writer) => {
     assertHandle(handle);
-    return operation(handle as Tx);
+    // Some adapters reuse the database object for their transaction connection.
+    // Give the caller a distinct handle so DB-or-Tx record wrappers can reuse the
+    // owning transaction without opening a nested boundary on that adapter.
+    const tx = new Proxy(handle, {
+      get(target, property) {
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }) as Tx;
+    if (writer) await registerPersistentWriter(tx, writer);
+    return operation(tx);
   });
 }
 export function withReadTx<T>(db: DB, operation: (tx: ReadTx) => Promise<T>): Promise<T> {
@@ -96,6 +115,12 @@ export async function withMigration(db: DB, prepare: MigrationPreparation): Prom
   await hooks.migrate(prepare);
 }
 
+export {
+  keepCommitted,
+  recallCommitted,
+  rememberCommitted,
+  type PersistentWriter,
+} from "./persistent-writer.js";
 export { createServiceContext, type ServiceContext } from "./services/context.js";
 
 export {
@@ -106,14 +131,16 @@ export {
   type DatabaseConstraint,
 } from "./failures.js";
 
-/** Resolve adapter references and invoke transaction-bound services on one write handle. */
-export function composeWrite<T>(db: DB, operation: (tx: Tx) => Promise<T>): Promise<T> {
-  return withTx(db, operation);
-}
-
 /**
  * Low-level operations for reference resolution and Node compatibility.
- * These do not provide configured service validation. Prefer resource services
- * for application writes, including inside composeWrite.
+ * These do not provide configured service validation or record action history.
+ * Use the actions entry for captured shared writes and caller-owned recording sessions.
  */
 export * as records from "./api/index.js";
+
+export {
+  configureActionConnection,
+  verifyActionConnection,
+  ActionConnectionError,
+  type ConnectionExecutor,
+} from "./actions/connection.js";

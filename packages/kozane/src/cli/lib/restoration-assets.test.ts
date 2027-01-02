@@ -1,10 +1,13 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ActiveClock } from "../../../../../scripts/restoration-harness/active-clock";
 import { webcrypto } from "node:crypto";
 import {
   verifiedModule,
   AssetVerificationError,
 } from "../../../../../scripts/restoration-harness/verified-loader";
+beforeEach(() => {
+  vi.stubGlobal("location", new URL("https://restore.test/app/"));
+});
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -92,6 +95,7 @@ it("retains both wasm deadlines during confirmed suspension and reconciles compi
   try {
     await vi.advanceTimersByTimeAsync(0);
     expect(compile).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls[0][0].href).toBe("https://restore.test/app/sqlite3.wasm");
     active.suspend("bfcache");
     await vi.advanceTimersByTimeAsync(90_000);
     expect(settled).toBe(false);

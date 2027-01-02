@@ -1,12 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { spawnCli } from "../test-utils/cli-process.js";
 
-const cliEntry = resolve("packages/kozane/src/cli/index.ts");
-const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
 const tempRoots: string[] = [];
 
 const validConfig = {
@@ -31,11 +28,7 @@ function tempWorkspace(config?: unknown): string {
 }
 
 function runCli(cwd: string, ...args: string[]) {
-  return spawnSync(process.execPath, ["--import", tsxLoader, cliEntry, ...args], {
-    cwd,
-    encoding: "utf-8",
-    env: { ...process.env, TMPDIR: tmpdir(), NO_COLOR: "1" },
-  });
+  return spawnCli(cwd, args);
 }
 
 afterEach(() => {

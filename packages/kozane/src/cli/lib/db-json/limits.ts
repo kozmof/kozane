@@ -1,13 +1,24 @@
 /** Warnings for dumped rows over the workspace's configured limits. */
+import { errorMessage, prepareSharedImportInput } from "@kozane/core";
 import { NAME_MAX } from "../../../lib/constants.js";
 import { plural } from "../plural.js";
-import { type TableName, type JsonObject } from "./format.js";
+import { type DbJsonDump, type TableName, type JsonObject } from "./format.js";
 
 /**
  * Workspace limits used to check imported rows. Use the target workspace's configured limits,
  * which may differ from the source's.
  */
 export type DumpLimits = { contentMax: number; canvasWidth: number; canvasHeight: number };
+
+/** Explain at export time why a backup could not be imported, while the source still exists. */
+export function dumpImportWarning(dump: DbJsonDump): string | null {
+  try {
+    prepareSharedImportInput(dump.tables);
+    return null;
+  } catch (error) {
+    return `This export cannot be imported again: ${errorMessage(error)}. Keep a copy of .kozane/kozane.db as well.`;
+  }
+}
 
 /** Limit warning samples as doctor does to keep output bounded. */
 const LIMIT_WARNING_NAMED_MAX = 5;

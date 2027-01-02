@@ -4,11 +4,11 @@ import type { AnyDB } from "../../db/client.js";
 import { getAllTaskspaces, getTaskspacesInNamespace } from "../../db/api/taskspace.js";
 import { getWorkspaceRoot } from "../../db/internal/config.js";
 import { resolveTaskspacePath } from "./taskspace-path.js";
-import { createScanPool, scanTaskspaceTags, type ScanLimits } from "./taskspace-tags.js";
-import { openTagCache } from "./tag-cache.js";
+import { createScanPool, scanTaskspaceTagsAsync, type ScanLimits } from "./taskspace-tags.js";
+import { databaseSignature, openTagCacheAsync } from "./tag-cache.js";
 
 /**
- * Yield to the event loop between synchronous scans. Use `setImmediate` so pending I/O can
+ * Yield to the event loop between taskspaces. Use `setImmediate` so pending I/O can
  * run, with `setTimeout` as a fallback for test environments that lack it. A resolved promise
  * would only yield to microtasks.
  */
@@ -61,12 +61,38 @@ type LoadTagIndex = {
   cache?: { dbUrl: string };
 };
 
+const pending = new WeakMap<AnyDB, Map<string, Promise<TagIndex>>>();
+
 /**
- * Gather card and file tags for the page and CLI through one shared reader.
- * Namespace-filtered gathers include that namespace's taskspaces and unplaced taskspaces,
- * matching the board.
+ * Gather tags for pages and CLI, including unplaced taskspaces on every namespace's board.
+ * Share only active, identical gathers against the same observed database revision.
  */
-export async function loadTagIndex({
+export function loadTagIndex(options: LoadTagIndex): Promise<TagIndex> {
+  const root = options.root === undefined ? getWorkspaceRoot() : options.root;
+  const signature = options.cache && root ? databaseSignature(options.cache.dbUrl) : null;
+  // Without a revision, a concurrent write cannot be distinguished from an identical read.
+  if (!signature) return gatherTagIndex({ ...options, root });
+  const key = JSON.stringify([
+    root,
+    options.cache?.dbUrl,
+    signature,
+    options.namespaceId,
+    options.includeFiles,
+    options.scopedFilesOnly ?? false,
+    options.limits,
+  ]);
+  let entries = pending.get(options.db);
+  if (!entries) pending.set(options.db, (entries = new Map()));
+  const active = entries.get(key);
+  if (active) return active;
+  const result = gatherTagIndex({ ...options, root }).finally(() => {
+    entries.delete(key);
+  });
+  entries.set(key, result);
+  return result;
+}
+
+async function gatherTagIndex({
   db,
   namespaceId,
   includeFiles,
@@ -79,7 +105,7 @@ export async function loadTagIndex({
   // Without a root, skip both.
   const store =
     cache && root && !scopedFilesOnly
-      ? openTagCache({ root, dbUrl: cache.dbUrl, ...(namespaceId && { namespaceId }) })
+      ? await openTagCacheAsync({ root, dbUrl: cache.dbUrl, ...(namespaceId && { namespaceId }) })
       : null;
 
   const stored = store?.cards();
@@ -95,7 +121,7 @@ export async function loadTagIndex({
   // No workspace root means no directory to resolve a taskspace against. The cards are still
   // a complete answer about cards, so the index is served rather than refused.
   if (!includeFiles || !root) {
-    store?.save({ cards, changed });
+    await store?.save({ cards, changed });
     return {
       hits,
       cardData,
@@ -121,14 +147,13 @@ export async function loadTagIndex({
     if (!taskspace.path) continue;
     const baseDir = resolveTaskspacePath(taskspace.path, taskspace.pathKind, root);
     if (!baseDir) continue;
-    // Yield between taskspaces so queued requests can run. Individual walks remain
-    // synchronous, and a single-taskspace gather needs no yield.
+    // Yield between taskspaces as well as within individual walks.
     if (scannedAny) await yieldToEventLoop();
     scannedAny = true;
     // Load cached file entries before scanning. The walk still validates signatures but can
     // avoid rereading unchanged files.
     store?.seedFiles(baseDir);
-    const scan = scanTaskspaceTags(baseDir, taskspace.id, limits?.taskspace, pool);
+    const scan = await scanTaskspaceTagsAsync(baseDir, taskspace.id, limits?.taskspace, pool);
     scanned.push({ baseDir, changed: scan.changed });
     changed ||= scan.changed;
     // Record every visited taskspace so notices can name it even when it yields no hits.
@@ -146,7 +171,7 @@ export async function loadTagIndex({
     if (scan.missing) missing.push(taskspace.id);
   }
 
-  store?.save({ cards, scanned, changed });
+  await store?.save({ cards, scanned, changed });
   return {
     hits,
     cardData,

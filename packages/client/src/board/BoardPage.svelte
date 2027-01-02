@@ -18,6 +18,7 @@
   import FilePalette from "./components/FilePalette.svelte";
   import FileBrowser from "./components/FileBrowser.svelte";
   import { createBoardController } from "./board-controller.svelte.js";
+  import { unsavedCardsOf } from "./lib/unsaved-cards.svelte.js";
   setContext(IMAGE_RESOLVER, (path: string) => client.resolveImageUrl?.(path) ?? path);
   let {
     data,
@@ -122,6 +123,8 @@
       bind:this={canvasComponent}
       bind:cards={s.cards}
       visibleCards={view.visibleCards}
+      pendingCardIds={view.pendingCardIds}
+      drawKey={s.drawKey}
       glueRels={s.glueRels}
       layers={s.layers}
       activeLayerId={s.activeLayerId}
@@ -271,6 +274,7 @@
         onOpenFileBrowser={() => (board.fileBrowserOpen = true)}
         filePaletteOpen={board.filePaletteOpen || board.fileBrowserOpen}
         newCardTarget={view.receivingInventory && view.inventoryLabel(view.receivingInventory)}
+        unsaved={unsavedCardsOf(client)}
         shortcuts={data.uiConfig}
       />
     {/if}

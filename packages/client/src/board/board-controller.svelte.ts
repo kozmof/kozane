@@ -19,6 +19,8 @@ import { EditorSession } from "../editor/index.js";
 import type { FileManagementActions } from "./lib/file-management.js";
 import { InFlight } from "./lib/in-flight.js";
 import { bindViewWrites } from "./lib/view-writes.js";
+import { WriteOrder } from "./lib/write-order.js";
+import { guardUnsavedLeave } from "../editor/leave-guard.js";
 import { startSnapshotView, type SnapshotViewStatus } from "../client/snapshot-view.js";
 import type { WarpCanvas } from "./lib/board-warps.svelte.js";
 import type { BoardPoint } from "../host-types.js";
@@ -41,6 +43,8 @@ export interface BoardControllerOptions extends Omit<
   canvas: () => BoardCanvasPort;
   composer: () => { focusInput(): void } | undefined;
 }
+const UNSENT_LEAVE_PROMPT = "Some board changes are not saved yet. Leave and discard them?";
+
 /** Create during component initialization. Effects and cleanup belong to that view. */
 export function createBoardController(options: BoardControllerOptions) {
   // ── Reactive namespace state ────────────────────────────────────
@@ -62,8 +66,20 @@ export function createBoardController(options: BoardControllerOptions) {
         snapshotStatus.namespaceId !== options.data.namespace.id ||
         snapshotStatus.generation !== options.client.version.generation),
   );
+  const writeOrder = new WriteOrder();
   const mutationClient = untrack(() =>
-    bindViewWrites(options.client, () => active && !editingBlocked),
+    bindViewWrites(options.client, () => active && !editingBlocked, writeOrder),
+  );
+  // Waiting writes finish after navigation inside the app. Unloading the page would lose them.
+  const releaseLeaveGuard = untrack(() =>
+    readonly
+      ? undefined
+      : options.routing.beforeNavigate((nav) => {
+          if (active && nav.willUnload)
+            guardUnsavedLeave(nav, writeOrder.waiting, () =>
+              globalThis.confirm(UNSENT_LEAVE_PROMPT),
+            );
+        }),
   );
   let refreshAttempt = $state(0);
   let refreshFailed = $state(false);
@@ -98,6 +114,7 @@ export function createBoardController(options: BoardControllerOptions) {
   let landingSequence = 0;
   onDestroy(() => {
     active = false;
+    releaseLeaveGuard?.();
     editor.close();
   });
   // Keep the dragged panel width on the page so it survives closing a file. Null uses the

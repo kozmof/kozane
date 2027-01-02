@@ -107,11 +107,24 @@ for (const engine of ["native", "wasm"]) {
     await assert.rejects(validateDatabaseSchema(db), SchemaMismatchError);
     execute(trigger);
     assert.equal((await validateDatabaseSchema(db)).matches, true);
+    // Persistent capture references every shared column. Remove only its card
+    // triggers while constructing an intentionally incomplete table.
+    const captureTriggers = query(
+      "SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name='card' AND name GLOB 'kozane_action_capture_*' ORDER BY name",
+    );
+    for (const [name] of captureTriggers) execute(`DROP TRIGGER "${name}"`);
     execute("ALTER TABLE card DROP COLUMN content");
+    assert.equal(
+      (await readSchemaManifest(async (sql) => query(sql)))
+        .find((entry) => entry.name === "card" && entry.type === "table")
+        .columns.some((column) => column[1] === "content"),
+      false,
+    );
     assert.deepEqual(query("PRAGMA integrity_check"), [["ok"]]);
     assert.deepEqual(query("PRAGMA foreign_key_check"), []);
     await assert.rejects(validateDatabaseSchema(db), SchemaMismatchError);
     execute("ALTER TABLE card ADD COLUMN content text NOT NULL DEFAULT ''");
+    for (const [, definition] of captureTriggers) execute(definition);
     await assert.rejects(validateDatabaseSchema(db), SchemaMismatchError);
     // Disposable fixtures cover views, constraints, default expressions and quoted identifiers.
     execute(

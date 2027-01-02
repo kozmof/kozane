@@ -1,9 +1,68 @@
 import { layers as service } from "@kozane/core/services";
-export const create: typeof service.create = service.create;
-export const rename: typeof service.rename = service.rename;
-export const remove: typeof service.remove = service.remove;
-export const reorderInTx: typeof service.reorderInTx = service.reorderInTx;
-export const reorder: typeof service.reorder = service.reorder;
+import type { DB, ServiceContext } from "../db/database.js";
+import { prepareLayerAction } from "../db/layer-actions.js";
+
+export async function create(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.create> {
+  return (
+    await prepareLayerAction({
+      db,
+      context,
+      kind: "layers.create",
+      input: { args: { namespaceId }, body },
+    })()
+  ).result;
+}
+export async function rename(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  layerId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.rename> {
+  return (
+    await prepareLayerAction({
+      db,
+      context,
+      kind: "layers.rename",
+      input: { args: { namespaceId, layerId }, body },
+    })()
+  ).result;
+}
+export async function remove(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  layerId: string,
+): ReturnType<typeof service.remove> {
+  return (
+    await prepareLayerAction({
+      db,
+      context,
+      kind: "layers.remove",
+      input: { args: { namespaceId, layerId } },
+    })()
+  ).result;
+}
+export async function reorder(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.reorder> {
+  return (
+    await prepareLayerAction({
+      db,
+      context,
+      kind: "layers.reorder",
+      input: { args: { namespaceId }, body },
+    })()
+  ).result;
+}
 export type LayerCreateInput = service.LayerCreateInput;
 export type LayerRenameInput = service.LayerRenameInput;
 export type LayerReorderInput = service.LayerReorderInput;

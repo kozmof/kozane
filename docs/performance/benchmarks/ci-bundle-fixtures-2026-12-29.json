@@ -1,0 +1,316 @@
+{
+  "date": "2026-12-29",
+  "baseline": "54ffa2dc",
+  "environment": {
+    "node": "v26.13.1",
+    "platform": "linux",
+    "workers": 1,
+    "coverage": "V8",
+    "v8PoolSize": 4,
+    "uvThreadpoolSize": 1,
+    "tokioWorkerThreads": 1,
+    "workerOldSpaceMiB": 768,
+    "temporaryDirectory": "/workspace/tmp/receipt-checks"
+  },
+  "method": "One before and one after process per selection. The compared elapsed interval runs from the JSON reporter start through the final selected test completion. It includes collection, imports and cold fixture preparation in both hook layouts. It excludes final coverage processing and cleanup after the final test. Comparisons ran sequentially. Global coverage thresholds disabled for partial reports; required CI thresholds unchanged.",
+  "reportedCI": {
+    "origin": "User-supplied logs; run URL, commit and resolved Node release unavailable.",
+    "source": {
+      "shard": 1,
+      "shardCount": 8,
+      "durationSeconds": 2317.75,
+      "passedSuites": 40,
+      "passedTests": 968,
+      "suites": [
+        {
+          "file": "recovery-bundle.test.ts",
+          "durationMs": 2310657,
+          "tests": 104
+        },
+        {
+          "file": "retained-recovery-asset-payload.test.ts",
+          "durationMs": 703574,
+          "tests": 91
+        }
+      ]
+    },
+    "wasm": {
+      "durationSeconds": 1488.02,
+      "cumulativeTestSeconds": 5538.51,
+      "workers": 4,
+      "passedSuites": 88,
+      "passedTests": 3542,
+      "slowestSuite": {
+        "file": "recovery-action-history.test.ts",
+        "durationMs": 439300,
+        "tests": 73
+      }
+    }
+  },
+  "measurements": [
+    {
+      "name": "bundle",
+      "file": "packages/kozane/src/lib/server/recovery-bundle.test.ts",
+      "runs": [
+        {
+          "revision": "54ffa2dc",
+          "phase": "before",
+          "reportStartTime": 1798508142525,
+          "firstTestStartTime": 1798508145353,
+          "lastTestEndTime": 1798508290738.3906,
+          "elapsedIntervalMs": 148213.390625,
+          "testSpanMs": 145385.390625,
+          "passed": 10,
+          "failed": 0,
+          "tests": [
+            {
+              "name": "publishes only after pending pins commit and physical images verify, then reopens exact contents",
+              "durationMs": 35840.339989,
+              "status": "passed"
+            },
+            {
+              "name": "refuses maxBytes below the registered length before reads or allocation",
+              "durationMs": 13009.499670999998,
+              "status": "passed"
+            },
+            {
+              "name": "refuses localMaxBytes below the registered length before reads or allocation",
+              "durationMs": 11980.432242000003,
+              "status": "passed"
+            },
+            {
+              "name": "refuses sharedMaxBytes below the registered length before reads or allocation",
+              "durationMs": 12261.158906999997,
+              "status": "passed"
+            },
+            {
+              "name": "refuses executionMaxBytes below the registered length before reads or allocation",
+              "durationMs": 12706.828635000013,
+              "status": "passed"
+            },
+            {
+              "name": "refuses actionMaxBytes below the registered length before reads or allocation",
+              "durationMs": 11873.202259999991,
+              "status": "passed"
+            },
+            {
+              "name": "refuses actionArchiveMaxBytes below the registered length before reads or allocation",
+              "durationMs": 12120.578347999995,
+              "status": "passed"
+            },
+            {
+              "name": "refuses runArchiveMaxBytes below the registered length before reads or allocation",
+              "durationMs": 11622.388665999999,
+              "status": "passed"
+            },
+            {
+              "name": "refuses assetMaxBytes below the registered length before reads or allocation",
+              "durationMs": 12040.338132000004,
+              "status": "passed"
+            },
+            {
+              "name": "refuses runAssetMaxBytes below the registered length before reads or allocation",
+              "durationMs": 11837.390658999997,
+              "status": "passed"
+            }
+          ]
+        },
+        {
+          "revision": "changes accompanying this report",
+          "phase": "after",
+          "reportStartTime": 1798536171982,
+          "firstTestStartTime": 1798536190526,
+          "lastTestEndTime": 1798536209965.435,
+          "elapsedIntervalMs": 37983.43505859375,
+          "testSpanMs": 19439.43505859375,
+          "passed": 10,
+          "failed": 0,
+          "tests": [
+            {
+              "name": "publishes only after pending pins commit and physical images verify, then reopens exact contents",
+              "durationMs": 18630.189136999998,
+              "status": "passed"
+            },
+            {
+              "name": "refuses maxBytes below the registered length before reads or allocation",
+              "durationMs": 347.75789000000077,
+              "status": "passed"
+            },
+            {
+              "name": "refuses localMaxBytes below the registered length before reads or allocation",
+              "durationMs": 55.249981000000844,
+              "status": "passed"
+            },
+            {
+              "name": "refuses sharedMaxBytes below the registered length before reads or allocation",
+              "durationMs": 55.29217100000096,
+              "status": "passed"
+            },
+            {
+              "name": "refuses executionMaxBytes below the registered length before reads or allocation",
+              "durationMs": 55.989187000006496,
+              "status": "passed"
+            },
+            {
+              "name": "refuses actionMaxBytes below the registered length before reads or allocation",
+              "durationMs": 57.43669100000261,
+              "status": "passed"
+            },
+            {
+              "name": "refuses actionArchiveMaxBytes below the registered length before reads or allocation",
+              "durationMs": 59.953660999999556,
+              "status": "passed"
+            },
+            {
+              "name": "refuses runArchiveMaxBytes below the registered length before reads or allocation",
+              "durationMs": 55.540108000001055,
+              "status": "passed"
+            },
+            {
+              "name": "refuses assetMaxBytes below the registered length before reads or allocation",
+              "durationMs": 55.88415099999838,
+              "status": "passed"
+            },
+            {
+              "name": "refuses runAssetMaxBytes below the registered length before reads or allocation",
+              "durationMs": 54.4350670000058,
+              "status": "passed"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "retained-assets",
+      "file": "packages/kozane/src/lib/server/retained-recovery-asset-payload.test.ts",
+      "runs": [
+        {
+          "revision": "54ffa2dc",
+          "phase": "before",
+          "reportStartTime": 1798508417494,
+          "firstTestStartTime": 1798508420603,
+          "lastTestEndTime": 1798508470708.2705,
+          "elapsedIntervalMs": 53214.2705078125,
+          "testSpanMs": 50105.2705078125,
+          "passed": 8,
+          "failed": 0,
+          "tests": [
+            {
+              "name": "publishes canonical per-run manifests after all seven expectations commit and preserves every source",
+              "durationMs": 9630.547706,
+              "status": "passed"
+            },
+            {
+              "name": "enforces independent maxBytes before file reads or SQL allocation",
+              "durationMs": 6416.210352,
+              "status": "passed"
+            },
+            {
+              "name": "enforces independent localMaxBytes before file reads or SQL allocation",
+              "durationMs": 5602.592347999998,
+              "status": "passed"
+            },
+            {
+              "name": "enforces independent sharedMaxBytes before file reads or SQL allocation",
+              "durationMs": 5628.784782999999,
+              "status": "passed"
+            },
+            {
+              "name": "enforces independent executionMaxBytes before file reads or SQL allocation",
+              "durationMs": 5674.790688000001,
+              "status": "passed"
+            },
+            {
+              "name": "enforces independent actionMaxBytes before file reads or SQL allocation",
+              "durationMs": 5879.416407999997,
+              "status": "passed"
+            },
+            {
+              "name": "enforces independent retainedMaxBytes before file reads or SQL allocation",
+              "durationMs": 5576.469962000003,
+              "status": "passed"
+            },
+            {
+              "name": "enforces independent assetMaxBytes before file reads or SQL allocation",
+              "durationMs": 5626.270540999998,
+              "status": "passed"
+            }
+          ]
+        },
+        {
+          "revision": "changes accompanying this report",
+          "phase": "after",
+          "reportStartTime": 1798508494794,
+          "firstTestStartTime": 1798508497379,
+          "lastTestEndTime": 1798508524388.4736,
+          "elapsedIntervalMs": 29594.4736328125,
+          "testSpanMs": 27009.4736328125,
+          "passed": 8,
+          "failed": 0,
+          "tests": [
+            {
+              "name": "publishes canonical per-run manifests after all seven expectations commit and preserves every source",
+              "durationMs": 8379.525921,
+              "status": "passed"
+            },
+            {
+              "name": "enforces independent maxBytes before file reads or SQL allocation",
+              "durationMs": 3089.611258000001,
+              "status": "passed"
+            },
+            {
+              "name": "enforces independent localMaxBytes before file reads or SQL allocation",
+              "durationMs": 2511.4791320000004,
+              "status": "passed"
+            },
+            {
+              "name": "enforces independent sharedMaxBytes before file reads or SQL allocation",
+              "durationMs": 2590.921205999999,
+              "status": "passed"
+            },
+            {
+              "name": "enforces independent executionMaxBytes before file reads or SQL allocation",
+              "durationMs": 2669.318872,
+              "status": "passed"
+            },
+            {
+              "name": "enforces independent actionMaxBytes before file reads or SQL allocation",
+              "durationMs": 2570.372986000002,
+              "status": "passed"
+            },
+            {
+              "name": "enforces independent retainedMaxBytes before file reads or SQL allocation",
+              "durationMs": 2554.9838769999988,
+              "status": "passed"
+            },
+            {
+              "name": "enforces independent assetMaxBytes before file reads or SQL allocation",
+              "durationMs": 2621.47364,
+              "status": "passed"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "validation": {
+    "workers": 2,
+    "coverage": "V8",
+    "passed": 195,
+    "failed": 0,
+    "reportedDurationSeconds": 557.19,
+    "suites": [
+      {
+        "file": "packages/kozane/src/lib/server/recovery-bundle.test.ts",
+        "passed": 104,
+        "failed": 0
+      },
+      {
+        "file": "packages/kozane/src/lib/server/retained-recovery-asset-payload.test.ts",
+        "passed": 91,
+        "failed": 0
+      }
+    ],
+    "coldStartHook": "An initial combined run exceeded the 60-second per-case setup hook. Bundle source preparation now runs once in a dedicated beforeAll hook with a 120-second budget. Per-case hook and test budgets remain 60 and 30 seconds."
+  }
+}

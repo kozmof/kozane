@@ -19,6 +19,7 @@ export function createViewFixture(
     navigate: async () => {},
     replace: () => {},
   },
+  cardCount = 1,
 ) {
   const namespaces = [{ id: "packed", name: "Packed workspace", isDefault: true }];
   const snapshot: SnapshotData = {
@@ -48,6 +49,19 @@ export function createViewFixture(
     glueRels: [],
     taskspaces: [],
   };
+  if (cardCount > 1) {
+    const first = snapshot.cards[0];
+    const columns = Math.ceil(Math.sqrt(cardCount));
+    snapshot.cards = Array.from({ length: cardCount }, (_, index) => ({
+      ...first,
+      id: "card-" + index,
+      content: "Packed card " + index + " :release",
+      posX: Math.floor(((index % columns) * (DEFAULT_UI_CONFIG.canvasWidth - 300)) / columns),
+      posY: Math.floor(
+        (Math.floor(index / columns) * (DEFAULT_UI_CONFIG.canvasHeight - 150)) / columns,
+      ),
+    }));
+  }
   const hit = {
     tag: "release",
     source: { kind: "card" as const, cardId: "card" },

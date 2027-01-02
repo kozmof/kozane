@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { ActiveClock } from "../../../../../scripts/restoration-harness/active-clock";
 import { trackSuspension } from "../../../../../scripts/restoration-harness/suspension";

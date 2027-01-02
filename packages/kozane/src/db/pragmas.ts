@@ -1,3 +1,4 @@
+import { configureActionConnection } from "@kozane/core/database";
 import type { Client } from "@libsql/client";
 import { isMemoryDbUrl } from "../lib/db-url.js";
 
@@ -20,8 +21,12 @@ export const BUSY_TIMEOUT_MS = 5_000;
  * Journal mode persists on the database file, so later connections inherit WAL. Skip this
  * setting for in-memory databases, which cannot use WAL.
  */
-export async function applyConnectionPragmas(client: Client, url: string): Promise<void> {
-  await client.execute(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
-  await client.execute("PRAGMA foreign_keys = ON");
+export async function applyConnectionPragmas(
+  client: Client,
+  url: string,
+  busyTimeoutMs: number = BUSY_TIMEOUT_MS,
+): Promise<void> {
+  await client.execute(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
+  await configureActionConnection(async (statement) => (await client.execute(statement)).rows);
   if (!isMemoryDbUrl(url)) await client.execute("PRAGMA journal_mode = WAL");
 }

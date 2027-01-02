@@ -133,6 +133,98 @@ if (!process.execArgv.includes(flag)) {
       Object.keys(entries).sort(),
       `Node table exports differ: ${name}`,
     );
+    if (name === "inventory" || name === "inventoryRepair") {
+      for (const removed of ["repairInventories", "repairInventoriesInTx"]) {
+        assert.equal(Object.hasOwn(aliases, removed), false, name + "." + removed);
+        assert.equal(Object.hasOwn(entries, removed), false, name + "." + removed);
+      }
+      assert.equal(typeof aliases.findInventoryConflicts, "function");
+    }
+    if (name === "scopeRel")
+      for (const removed of [
+        "addScopeRelInTx",
+        "addScopeRelsInTx",
+        "addScopeMembersInTx",
+        "removeScopeMembersFromNamespaceInTx",
+      ]) {
+        assert.equal(Object.hasOwn(aliases, removed), false, name + "." + removed);
+        assert.equal(Object.hasOwn(entries, removed), false, name + "." + removed);
+      }
+    for (const removed of {
+      layer: ["deleteLayerCascadingInTx", "reorderLayersInTx"],
+      partition: ["deletePartitionCascadingInTx"],
+      composite: ["deletePartitionWithReassignInTx", "deleteLayerWithReassignInTx"],
+      compositeReassign: ["deletePartitionWithReassignInTx", "deleteLayerWithReassignInTx"],
+    }[name] ?? []) {
+      assert.equal(Object.hasOwn(aliases, removed), false, name + "." + removed);
+      assert.equal(Object.hasOwn(entries, removed), false, name + "." + removed);
+    }
+    for (const removed of {
+      card: [
+        "addCardInTx",
+        "addCardsInTx",
+        "reassignPartitionCards",
+        "updateCardInTx",
+        "updateNamespaceCardPositionsInTx",
+        "writeCardPositionsInTx",
+        "reassignCardsToPartitionInTx",
+        "reassignCardsToLayerInTx",
+        "reassignCardsStackOrderInTx",
+      ],
+      composite: [
+        "deleteNamespaceCardsInTx",
+        "moveCardsToNamespaceInTx",
+        "squashNamespaceCardInTx",
+      ],
+      inventory: [
+        "addSquashInventoryInTx",
+        "deleteInventoryInTx",
+        "releaseCardsInTx",
+        "refitStoredCardInTx",
+        "stowCardsInTx",
+        "takeCardsInTx",
+      ],
+      taskspace: ["addTaskspaceInTx", "updateTaskspaceNameInTx", "deleteTaskspaceInTx"],
+      glue: [
+        "dissolveOrphanGlueGroupsInTx",
+        "unglueCardsInTx",
+        "glueNamespaceCardsInTx",
+        "unglueNamespaceCardsInTx",
+      ],
+      scope: ["deleteScopeFromNamespaceInTx"],
+      namespace: ["createNamespaceInTx", "setDefaultNamespaceInTx", "deleteNamespaceInTx"],
+      cardCreate: ["addCardInTx", "addCardsInTx"],
+      cardStacking: ["reassignCardsToLayerInTx", "reassignCardsStackOrderInTx"],
+      cardUpdate: [
+        "reassignPartitionCards",
+        "updateCardInTx",
+        "updateNamespaceCardPositionsInTx",
+        "writeCardPositionsInTx",
+        "reassignCardsToPartitionInTx",
+      ],
+      compositeCards: ["deleteNamespaceCardsInTx"],
+      compositeMove: ["moveCardsToNamespaceInTx"],
+      compositeSquash: ["squashNamespaceCardInTx"],
+      inventoryRows: ["addSquashInventoryInTx", "deleteInventoryInTx"],
+      inventorySlots: ["writePlacements", "releaseCardsInTx"],
+      inventoryStow: ["refitStoredCardInTx", "stowCardsInTx", "takeCardsInTx"],
+    }[name] ?? []) {
+      assert.equal(Object.hasOwn(aliases, removed), false, name + "." + removed);
+      assert.equal(Object.hasOwn(entries, removed), false, name + "." + removed);
+    }
+    const retainedTransactions =
+      name === "taskspace"
+        ? ["updateTaskspaceLocationInTx"]
+        : ["card", "cardStacking"].includes(name)
+          ? ["nextLayerZIndexInTx"]
+          : [];
+    assert.deepEqual(
+      Object.keys(entries)
+        .filter((n) => n.endsWith("InTx"))
+        .sort(),
+      retainedTransactions,
+      name,
+    );
     for (const [key, value] of Object.entries(aliases))
       assert.equal(value, entries[key], `Node table helper must use public core: ${name}.${key}`);
   }
@@ -187,6 +279,7 @@ if (!process.execArgv.includes(flag)) {
     "warps",
     "inventories",
     "namespaces",
+    "taskspaces",
     "snapshot",
     "tags",
     "map",
@@ -199,7 +292,294 @@ if (!process.execArgv.includes(flag)) {
     assert.equal(legacyServices[name], services[name]);
     const filename = name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
     const aliases = await legacy(`services/${filename}.js`);
-    for (const [key, value] of Object.entries(aliases)) assert.equal(value, services[name][key]);
+    if (name === "inventories")
+      for (const removed of ["repair", "repairInTx"]) {
+        assert.equal(Object.hasOwn(aliases, removed), false);
+        assert.equal(Object.hasOwn(services.inventories, removed), false);
+      }
+    const removedHandlers =
+      {
+        namespaces: ["createInTx", "renameInTx", "removeInTx", "setDefaultInTx"],
+        layers: ["createInTx", "renameInTx", "removeInTx", "reorderInTx"],
+        partitions: ["createInTx", "renameInTx", "removeInTx"],
+        scopes: [
+          "createInTx",
+          "renameInTx",
+          "removeInTx",
+          "removeWorkspaceInTx",
+          "addMembersInTx",
+          "removeMembersInTx",
+          "createAreaInTx",
+          "updateAreaInTx",
+          "removeAreaInTx",
+        ],
+        warps: ["createInTx", "updateInTx", "removeInTx"],
+        inventories: ["createInTx", "updateInTx", "removeInTx", "stowInTx", "takeInTx"],
+        glues: ["createInTx", "removeInTx"],
+        taskspaces: [
+          "createInTx",
+          "renameInTx",
+          "removeInTx",
+          "pruneInTx",
+          "reattachInTx",
+          "createExactInTx",
+        ],
+        cardBatch: ["createInTx"],
+        cards: [
+          "createInTx",
+          "updateInTx",
+          "updatePositionsInTx",
+          "removeInTx",
+          "moveInTx",
+          "setLayerInTx",
+          "setPartitionInTx",
+          "setStackingInTx",
+          "removeOneInTx",
+          "squashInTx",
+        ],
+      }[name] ?? [];
+    for (const key of removedHandlers) {
+      assert.equal(Object.hasOwn(aliases, key), false, `${name}.${key} application alias`);
+      assert.equal(Object.hasOwn(services[name], key), false, `${name}.${key} core export`);
+    }
+    for (const [key, value] of Object.entries(aliases)) {
+      if (name === "cards" && ["create", "update", "remove", "removeOne"].includes(key)) {
+        // Node card adapters own action boundaries and host-local completion.
+        assert.equal(typeof value, "function");
+        assert.notEqual(value, services[name][key]);
+      } else if (
+        (name === "cards" &&
+          ["updatePositions", "setLayer", "setPartition", "setStacking", "move", "squash"].includes(
+            key,
+          )) ||
+        (name === "taskspaces" && ["create", "rename", "remove"].includes(key)) ||
+        (name === "namespaces" && ["create", "rename", "remove", "setDefault"].includes(key)) ||
+        (name === "layers" && ["create", "rename", "remove", "reorder"].includes(key)) ||
+        (name === "partitions" && ["create", "rename", "remove"].includes(key)) ||
+        (name === "warps" && ["create", "update", "remove"].includes(key)) ||
+        (name === "inventories" && ["create", "update", "remove", "stow", "take"].includes(key)) ||
+        (name === "glues" && ["create", "remove"].includes(key)) ||
+        (name === "scopes" &&
+          [
+            "create",
+            "rename",
+            "remove",
+            "addMembers",
+            "removeMembers",
+            "createArea",
+            "updateArea",
+            "removeArea",
+          ].includes(key))
+      ) {
+        // HTTP resource adapters prepare roots through the public action registry.
+        assert.equal(typeof value, "function");
+        assert.notEqual(value, services[name][key]);
+      } else assert.equal(value, services[name][key]);
+    }
+  }
+  const nodeCards = await legacy("services/cards.js");
+  const actions = await import(import.meta.resolve("@kozane/core/actions", parent));
+  const { SQLiteSyncDialect } = await import(
+    import.meta.resolve("drizzle-orm/sqlite-core", parent)
+  );
+  const cardProbeDialect = new SQLiteSyncDialect();
+  const admissionSchemaRead =
+    "SELECT name FROM sqlite_schema WHERE type='table' AND name IN ( 'action_workspace_enrollment', 'action_workspace_transition', 'recovery_epoch_activation' )";
+  const enrollmentRead = "SELECT 1 FROM action_workspace_enrollment LIMIT 1";
+  function createCardProbe(state) {
+    const reads = [];
+    const cardProbeHandle = {
+      query: {},
+      ...Object.fromEntries(
+        ["select", "selectDistinct", "all", "get", "insert", "update", "delete", "run"].map(
+          (name) => [
+            name,
+            () => {
+              throw new Error("Card admission and validation must precede application SQL");
+            },
+          ],
+        ),
+      ),
+      values(query) {
+        // Admission can inspect enrollment before domain validation. Keep every
+        // application read and write forbidden in this package identity probe.
+        const statement = cardProbeDialect.sqlToQuery(query.getSQL());
+        assert.deepEqual(statement.params, []);
+        // Compilation may change indentation inside multiline SQL templates.
+        const querySql = statement.sql.replace(/\s+/g, " ").trim();
+        assert.ok(
+          [admissionSchemaRead, enrollmentRead].includes(querySql),
+          `Unexpected card probe SQL: ${statement.sql}`,
+        );
+        reads.push(querySql);
+        if (querySql === admissionSchemaRead)
+          return state === "historical" ? [] : [["action_workspace_enrollment"]];
+        assert.notEqual(state, "historical");
+        return state === "enrolled" ? [[1]] : [];
+      },
+    };
+    const cardProbeDb = database.createDatabaseAdapter(cardProbeHandle, {
+      read: async () => {
+        throw new Error("Unexpected card probe read boundary");
+      },
+      write: (operation) => operation(cardProbeHandle),
+    });
+    return { db: cardProbeDb, reads };
+  }
+  for (const state of ["historical", "unenrolled", "enrolled"]) {
+    const { db: cardProbeDb, reads } = createCardProbe(state);
+    for (const method of ["create", "update"]) {
+      reads.length = 0;
+      const invalid = { partitionId: "partition", content: 7 };
+      Object.defineProperty(invalid, "content", {
+        enumerable: true,
+        get() {
+          throw Error("Card input getter must not execute");
+        },
+      });
+      const args = [
+        database.createServiceContext(),
+        "namespace",
+        ...(method === "update" ? ["card"] : []),
+      ];
+      await assert.rejects(
+        () => nodeCards[method](cardProbeDb, ...args, invalid),
+        (error) => error instanceof core.ValidationError,
+        `Node card adapter must preserve public core error identity: ${method} (${state})`,
+      );
+      assert.deepEqual(reads, [], "Prepared application inputs fail before SQL");
+      await assert.rejects(
+        () =>
+          services.cards[method](cardProbeDb, ...args, { partitionId: "partition", content: 7 }),
+        (error) =>
+          error instanceof
+          (state === "enrolled" ? actions.ActionScopeRequiredError : core.ValidationError),
+        `Public core card service must preserve admission before validation: ${method} (${state})`,
+      );
+      assert.deepEqual(
+        [...new Set(reads)],
+        state === "historical" ? [admissionSchemaRead] : [admissionSchemaRead, enrollmentRead],
+      );
+    }
+  }
+
+  const { db: cardProbeDb, reads: hostProbeReads } = createCardProbe("unenrolled");
+  for (const [family, methods] of [
+    ["Layer", ["create", "rename", "remove", "reorder"]],
+    ["Partition", ["create", "rename", "remove"]],
+    ["Warp", ["create", "update", "remove"]],
+    ["Inventory", ["create", "update", "remove", "stow", "take"]],
+    ["Glue", ["create", "remove"]],
+    ["Namespace", ["create", "rename", "remove", "setDefault"]],
+    ["Taskspace", ["create", "rename", "remove"]],
+    [
+      "Card",
+      [
+        "create",
+        "update",
+        "remove",
+        "removeOne",
+        "updatePositions",
+        "setLayer",
+        "setPartition",
+        "setStacking",
+        "move",
+        "squash",
+      ],
+    ],
+    [
+      "Scope",
+      [
+        "create",
+        "rename",
+        "remove",
+        "addMembers",
+        "removeMembers",
+        "createArea",
+        "updateArea",
+        "removeArea",
+      ],
+    ],
+  ]) {
+    const resource = family === "Inventory" ? "inventories" : `${family.toLowerCase()}s`;
+    const nodeServices = await legacy(`services/${resource}.js`);
+    for (const method of methods) {
+      let body = { name: "Draft" };
+      if (method === "reorder") body = { layerIds: ["layer"] };
+      else if (family === "Warp") body = { posX: 10, posY: 20 };
+      else if (family === "Glue") body = { cardIds: ["card", "other-card"] };
+      else if (family === "Inventory")
+        body =
+          method === "stow"
+            ? { cardIds: ["card"], slot: 3 }
+            : method === "take"
+              ? { cards: [{ cardId: "card" }] }
+              : { name: "Draft", posX: 10, posY: 20 };
+      if (family === "Card") {
+        body =
+          method === "create"
+            ? { partitionId: "partition", content: "Draft" }
+            : method === "remove"
+              ? { cardIds: ["card"] }
+              : method === "update"
+                ? { content: "Draft" }
+                : method === "squash"
+                  ? { cardId: "card" }
+                  : method === "move"
+                    ? { cardIds: ["card"], targetNamespaceId: "other-namespace" }
+                    : method === "updatePositions"
+                      ? { positions: [{ cardId: "card", posX: 10, posY: 20 }] }
+                      : method === "setLayer"
+                        ? { cardIds: ["card"], layerId: "layer" }
+                        : method === "setPartition"
+                          ? { cardIds: ["card"], partitionId: "partition" }
+                          : { cardIds: ["card"], direction: "front" };
+      }
+      if (family === "Taskspace" && method === "create") body = { name: "Draft", scopeId: "scope" };
+      if (family === "Scope") {
+        if (method.endsWith("Members")) body = { cardIds: ["card"] };
+        else if (method.endsWith("Area")) body = { posX: 10, posY: 20, width: 300, height: 400 };
+      }
+      const routeArgs =
+        family === "Namespace"
+          ? method === "create"
+            ? []
+            : ["namespace"]
+          : family === "Scope"
+            ? method === "create"
+              ? []
+              : [
+                  "namespace",
+                  "scope",
+                  ...(["updateArea", "removeArea"].includes(method) ? ["area"] : []),
+                ]
+            : [
+                "namespace",
+                ...(family !== "Glue" &&
+                ((method === "removeOne" && family === "Card") ||
+                  (["rename", "update", "remove", "stow"].includes(method) &&
+                    !(family === "Card" && method === "remove")))
+                  ? [family.toLowerCase()]
+                  : []),
+              ];
+      const args = [
+        cardProbeDb,
+        database.createServiceContext(),
+        ...routeArgs,
+        ...((method === "remove" && !["Glue", "Card"].includes(family)) ||
+        method === "removeOne" ||
+        method === "setDefault" ||
+        method === "removeArea"
+          ? []
+          : [body]),
+      ];
+      await assert.rejects(
+        () => nodeServices[method](...args),
+        /Managed service writes require an enrolled action host/,
+        `Node ${family.toLowerCase()} adapter must require an enrolled host before SQL: ${method}`,
+      );
+      assert.deepEqual(hostProbeReads, [], "Missing action host must reject before SQL");
+    }
   }
   assert.equal(
     (await legacy("services/context.js")).createServiceContext,
@@ -246,7 +626,12 @@ if (!process.execArgv.includes(flag)) {
     assert.equal(tx.insert, undefined);
     assert.equal(tx.transaction, undefined);
   });
-  assert.equal(await legacyDb.withTx(db, async (tx) => tx), handle);
+  await legacyDb.withTx(db, async (tx) => {
+    assert.notEqual(tx, handle);
+    assert.equal(tx.query, handle.query);
+    for (const method of ["select", "selectDistinct", "all", "get", "values"])
+      assert.equal(tx[method](), handle, "Write methods retain their database receiver");
+  });
   assert.throws(() => legacyDb.createServiceContext({ contentMax: 0 }), core.ValidationError);
   console.log("Node package uses the expected public core runtime and client UI configuration.");
 }

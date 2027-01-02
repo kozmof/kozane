@@ -1,16 +1,20 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileDbUrl } from "../../lib/db-url.js";
 import { DEFAULT_UI_CONFIG, type UiConfig, parseUiOverrides } from "../../lib/ui-config.js";
 import { fileSignature } from "../../lib/server/file-signature.js";
 import { readTaskspacePlacement } from "../../lib/taskspace-config.js";
 
+/**
+ * The real path of the nearest workspace at or above `startDir`. Checks on managed files refuse
+ * symlinks in a path, so a workspace reached through one, such as `/tmp` on macOS, is resolved here.
+ */
 export function findWorkspaceRoot(startDir: string | undefined): string | null {
   if (!startDir) return null;
 
   let dir = resolve(startDir);
   while (true) {
-    if (existsSync(join(dir, ".kozane", "config.json"))) return dir;
+    if (existsSync(join(dir, ".kozane", "config.json"))) return realpathSync(dir);
 
     const parent = dirname(dir);
     if (parent === dir) return null;

@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { DB, Tx } from "../db/database.js";
 
-/** Triggers migration 0019 adds to `card`. */
+/** Card guards introduced in 0019, including timestamp admission replaced in 0046. */
 export const CARD_GUARD_TRIGGERS = [
   "card_inventory_pair_insert",
   "card_inventory_pair_update",

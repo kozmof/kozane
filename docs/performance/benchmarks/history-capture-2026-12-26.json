@@ -1,0 +1,652 @@
+{
+  "date": "2026-12-26",
+  "baseline": "5c307f81",
+  "optimized": "Changes accompanying docs/history-capture-performance.md",
+  "environment": {
+    "node": "v26.13.1",
+    "platform": "linux",
+    "vitestWorkers": 1,
+    "uvThreadpoolSize": 1,
+    "tokioWorkerThreads": 1,
+    "workerMaxOldSpaceMiB": 768,
+    "exposeGc": true
+  },
+  "method": {
+    "samplesPerWorkload": 5,
+    "sampleOrder": "All baseline workloads, then all optimized workloads, in separate Vitest processes.",
+    "preparationTimed": false,
+    "metadataClockMs": 1700000000000,
+    "clock": "Only Date.now is fixed for fixture metadata. Elapsed time and CPU counters use real clocks.",
+    "garbageCollectionBeforeEachSample": true,
+    "readTiming": "From the owning read callback through successful commit and cleanup, excluding acquisition wait.",
+    "history": "Production capture creates or renames one namespace per root. Original sequences begin above Number.MAX_SAFE_INTEGER. Host archives receive independently observed before-states.",
+    "correctness": "One read transaction per sample. The adapter refuses writer access. Selected executions, complete originals, archive roots, per-run inventory, source counters and namespace text are checked. Each workload preserves every content hash and byte length across all samples and both revisions.",
+    "workspaceControl": "Workspace archives are measured at ten roots. Their durable run-context reconstruction is unchanged."
+  },
+  "before": {
+    "node": "v26.13.1",
+    "platform": "linux",
+    "samples": 5,
+    "workspaceRootLimit": 10,
+    "metadataClockMs": 1700000000000,
+    "results": [
+      {
+        "name": "workspace-checkpoint",
+        "roots": 10,
+        "medianMs": 183.2567170000002,
+        "medianReadMs": 176.40080500000022,
+        "contentDescriptors": {
+          "local": {
+            "sha256": "0edddfee4f69290c9f664366cde0b72ce8b899319789ca8d917b8cb36f4e54ce",
+            "byteLength": 1326
+          },
+          "shared": {
+            "sha256": "4c3c9eb922bf888017ac812c927eb54a9e9ae33f00d5a3dab5ccf14082008cb8",
+            "byteLength": 3767
+          },
+          "executions": {
+            "sha256": "88bf69dc4d0ac304c1bcc7418a64d5f40771857519e7366fadb4a0ad606eb216",
+            "byteLength": 4408
+          },
+          "actions": {
+            "sha256": "24d3dc47cc3b81ce7757c96bba2286f8d5eb0a7c9ee395fdddf6dae3ab4f7a92",
+            "byteLength": 3923
+          }
+        },
+        "observations": [
+          {
+            "elapsedMs": 212.11435900000015,
+            "cpuMs": 235.273,
+            "statements": 249,
+            "readMs": 201.74293100000068
+          },
+          {
+            "elapsedMs": 185.05707399999937,
+            "cpuMs": 207.743,
+            "statements": 249,
+            "readMs": 176.40080500000022
+          },
+          {
+            "elapsedMs": 181.36683900000025,
+            "cpuMs": 197.927,
+            "statements": 249,
+            "readMs": 175.59123400000044
+          },
+          {
+            "elapsedMs": 180.46152100000018,
+            "cpuMs": 194.256,
+            "statements": 249,
+            "readMs": 174.08540299999913
+          },
+          {
+            "elapsedMs": 183.2567170000002,
+            "cpuMs": 199.823,
+            "statements": 249,
+            "readMs": 176.88347900000008
+          }
+        ]
+      },
+      {
+        "name": "host-archives",
+        "roots": 10,
+        "medianMs": 321.45777999999973,
+        "medianReadMs": 289.56269299999985,
+        "contentDescriptors": {
+          "local": {
+            "sha256": "0edddfee4f69290c9f664366cde0b72ce8b899319789ca8d917b8cb36f4e54ce",
+            "byteLength": 1326
+          },
+          "shared": {
+            "sha256": "4c3c9eb922bf888017ac812c927eb54a9e9ae33f00d5a3dab5ccf14082008cb8",
+            "byteLength": 3767
+          },
+          "executions": {
+            "sha256": "88bf69dc4d0ac304c1bcc7418a64d5f40771857519e7366fadb4a0ad606eb216",
+            "byteLength": 4408
+          },
+          "actions": {
+            "sha256": "24d3dc47cc3b81ce7757c96bba2286f8d5eb0a7c9ee395fdddf6dae3ab4f7a92",
+            "byteLength": 3923
+          },
+          "actionArchive": {
+            "sha256": "323fa4137cd642dd7a926aba1bb3251cc7b6bf8e05d4ccf5db7eebc0139f0a6f",
+            "byteLength": 4266
+          },
+          "runArchive": {
+            "sha256": "45646e5f22872ebb26e7ab3cc26e3b1d0923cfc73f56a8e5e4b66747d98c6a9c",
+            "byteLength": 22937
+          }
+        },
+        "observations": [
+          {
+            "elapsedMs": 339.1619010000004,
+            "cpuMs": 363.284,
+            "statements": 377,
+            "readMs": 308.9807129999999
+          },
+          {
+            "elapsedMs": 313.3566299999993,
+            "cpuMs": 335.545,
+            "statements": 377,
+            "readMs": 283.68641000000025
+          },
+          {
+            "elapsedMs": 321.45777999999973,
+            "cpuMs": 410.88,
+            "statements": 377,
+            "readMs": 285.9905859999999
+          },
+          {
+            "elapsedMs": 393.8830909999997,
+            "cpuMs": 434.951,
+            "statements": 377,
+            "readMs": 363.5441699999992
+          },
+          {
+            "elapsedMs": 317.69677299999967,
+            "cpuMs": 349.266,
+            "statements": 377,
+            "readMs": 289.56269299999985
+          }
+        ]
+      },
+      {
+        "name": "workspace-archives",
+        "roots": 10,
+        "medianMs": 876.9075229999999,
+        "medianReadMs": 845.555706000001,
+        "contentDescriptors": {
+          "local": {
+            "sha256": "0edddfee4f69290c9f664366cde0b72ce8b899319789ca8d917b8cb36f4e54ce",
+            "byteLength": 1326
+          },
+          "shared": {
+            "sha256": "4c3c9eb922bf888017ac812c927eb54a9e9ae33f00d5a3dab5ccf14082008cb8",
+            "byteLength": 3767
+          },
+          "executions": {
+            "sha256": "88bf69dc4d0ac304c1bcc7418a64d5f40771857519e7366fadb4a0ad606eb216",
+            "byteLength": 4408
+          },
+          "actions": {
+            "sha256": "24d3dc47cc3b81ce7757c96bba2286f8d5eb0a7c9ee395fdddf6dae3ab4f7a92",
+            "byteLength": 3923
+          },
+          "actionArchive": {
+            "sha256": "323fa4137cd642dd7a926aba1bb3251cc7b6bf8e05d4ccf5db7eebc0139f0a6f",
+            "byteLength": 4266
+          },
+          "runArchive": {
+            "sha256": "35ffd4b9d82ed6e3c70e87b78fb336edf1e0abd43a7aec54969533e01c6dbd31",
+            "byteLength": 22787
+          }
+        },
+        "observations": [
+          {
+            "elapsedMs": 876.9075229999999,
+            "cpuMs": 930.364,
+            "statements": 1078,
+            "readMs": 848.8225920000004
+          },
+          {
+            "elapsedMs": 912.9445059999998,
+            "cpuMs": 1039.411,
+            "statements": 1078,
+            "readMs": 876.656892
+          },
+          {
+            "elapsedMs": 880.1022809999995,
+            "cpuMs": 1018.361,
+            "statements": 1078,
+            "readMs": 845.555706000001
+          },
+          {
+            "elapsedMs": 848.9809810000006,
+            "cpuMs": 894.401,
+            "statements": 1078,
+            "readMs": 821.915989000001
+          },
+          {
+            "elapsedMs": 869.360924999999,
+            "cpuMs": 975.499,
+            "statements": 1078,
+            "readMs": 833.9314029999987
+          }
+        ]
+      },
+      {
+        "name": "workspace-checkpoint",
+        "roots": 100,
+        "medianMs": 1132.8784010000018,
+        "medianReadMs": 1076.7056070000035,
+        "contentDescriptors": {
+          "local": {
+            "sha256": "6eacf70f1e1539c9a67fb9159e7d652a6864fbde51e9f7cf03889bffd01dbb53",
+            "byteLength": 2138
+          },
+          "shared": {
+            "sha256": "f4cc18342849413c35d80da344cecacb5c0cab20ee20718c4174bc640c488c8a",
+            "byteLength": 32211
+          },
+          "executions": {
+            "sha256": "d321b2921bdde84d78471c79c7bbe9bc80e43b6e7b05df983457ee615a04c596",
+            "byteLength": 41229
+          },
+          "actions": {
+            "sha256": "fdde7d765c35a5b3838a9a9c57c6c1ac55241ae52eb843ea6568653a1d34f5a2",
+            "byteLength": 34984
+          }
+        },
+        "observations": [
+          {
+            "elapsedMs": 1141.7570669999986,
+            "cpuMs": 1287.394,
+            "statements": 1329,
+            "readMs": 1103.0827629999985
+          },
+          {
+            "elapsedMs": 1132.8784010000018,
+            "cpuMs": 1273.126,
+            "statements": 1329,
+            "readMs": 1076.7056070000035
+          },
+          {
+            "elapsedMs": 1155.8004810000057,
+            "cpuMs": 1317.35,
+            "statements": 1329,
+            "readMs": 1117.7038679999969
+          },
+          {
+            "elapsedMs": 1110.5383599999986,
+            "cpuMs": 1245.876,
+            "statements": 1329,
+            "readMs": 1067.9178470000043
+          },
+          {
+            "elapsedMs": 1108.9744380000047,
+            "cpuMs": 1241.949,
+            "statements": 1329,
+            "readMs": 1072.8744069999957
+          }
+        ]
+      },
+      {
+        "name": "host-archives",
+        "roots": 100,
+        "medianMs": 2279.075100999995,
+        "medianReadMs": 2059.3667140000034,
+        "contentDescriptors": {
+          "local": {
+            "sha256": "6eacf70f1e1539c9a67fb9159e7d652a6864fbde51e9f7cf03889bffd01dbb53",
+            "byteLength": 2138
+          },
+          "shared": {
+            "sha256": "f4cc18342849413c35d80da344cecacb5c0cab20ee20718c4174bc640c488c8a",
+            "byteLength": 32211
+          },
+          "executions": {
+            "sha256": "d321b2921bdde84d78471c79c7bbe9bc80e43b6e7b05df983457ee615a04c596",
+            "byteLength": 41229
+          },
+          "actions": {
+            "sha256": "fdde7d765c35a5b3838a9a9c57c6c1ac55241ae52eb843ea6568653a1d34f5a2",
+            "byteLength": 34984
+          },
+          "actionArchive": {
+            "sha256": "5d3a6a44e9ba55f14fb76be8080c436db5031894e2b88ab0c4c4150d23780f3b",
+            "byteLength": 37130
+          },
+          "runArchive": {
+            "sha256": "95f55d2ed78c5b0874b71fbd377050cf6388d2a9a6075df39af8b568f98c3ac6",
+            "byteLength": 225669
+          }
+        },
+        "observations": [
+          {
+            "elapsedMs": 2279.075100999995,
+            "cpuMs": 2535.874,
+            "statements": 2537,
+            "readMs": 2059.3667140000034
+          },
+          {
+            "elapsedMs": 2258.808969999998,
+            "cpuMs": 2524.353,
+            "statements": 2537,
+            "readMs": 2052.814413
+          },
+          {
+            "elapsedMs": 2433.579451999998,
+            "cpuMs": 2693.232,
+            "statements": 2537,
+            "readMs": 2227.7893600000025
+          },
+          {
+            "elapsedMs": 2284.373915999997,
+            "cpuMs": 2552.264,
+            "statements": 2537,
+            "readMs": 2069.0339899999963
+          },
+          {
+            "elapsedMs": 2249.440907999997,
+            "cpuMs": 2505.139,
+            "statements": 2537,
+            "readMs": 2041.2506300000023
+          }
+        ]
+      }
+    ]
+  },
+  "after": {
+    "node": "v26.13.1",
+    "platform": "linux",
+    "samples": 5,
+    "workspaceRootLimit": 10,
+    "metadataClockMs": 1700000000000,
+    "results": [
+      {
+        "name": "workspace-checkpoint",
+        "roots": 10,
+        "medianMs": 97.3858850000006,
+        "medianReadMs": 91.95087800000056,
+        "contentDescriptors": {
+          "local": {
+            "sha256": "0edddfee4f69290c9f664366cde0b72ce8b899319789ca8d917b8cb36f4e54ce",
+            "byteLength": 1326
+          },
+          "shared": {
+            "sha256": "4c3c9eb922bf888017ac812c927eb54a9e9ae33f00d5a3dab5ccf14082008cb8",
+            "byteLength": 3767
+          },
+          "executions": {
+            "sha256": "88bf69dc4d0ac304c1bcc7418a64d5f40771857519e7366fadb4a0ad606eb216",
+            "byteLength": 4408
+          },
+          "actions": {
+            "sha256": "24d3dc47cc3b81ce7757c96bba2286f8d5eb0a7c9ee395fdddf6dae3ab4f7a92",
+            "byteLength": 3923
+          }
+        },
+        "observations": [
+          {
+            "elapsedMs": 103.53018799999973,
+            "cpuMs": 120.409,
+            "statements": 141,
+            "readMs": 96.04705999999987
+          },
+          {
+            "elapsedMs": 95.55003599999964,
+            "cpuMs": 110.961,
+            "statements": 141,
+            "readMs": 90.06648399999995
+          },
+          {
+            "elapsedMs": 104.16501700000026,
+            "cpuMs": 120.631,
+            "statements": 141,
+            "readMs": 98.07286699999986
+          },
+          {
+            "elapsedMs": 96.56931900000018,
+            "cpuMs": 109.583,
+            "statements": 141,
+            "readMs": 91.22338499999933
+          },
+          {
+            "elapsedMs": 97.3858850000006,
+            "cpuMs": 111.827,
+            "statements": 141,
+            "readMs": 91.95087800000056
+          }
+        ]
+      },
+      {
+        "name": "host-archives",
+        "roots": 10,
+        "medianMs": 138.99221399999988,
+        "medianReadMs": 112.09450000000015,
+        "contentDescriptors": {
+          "local": {
+            "sha256": "0edddfee4f69290c9f664366cde0b72ce8b899319789ca8d917b8cb36f4e54ce",
+            "byteLength": 1326
+          },
+          "shared": {
+            "sha256": "4c3c9eb922bf888017ac812c927eb54a9e9ae33f00d5a3dab5ccf14082008cb8",
+            "byteLength": 3767
+          },
+          "executions": {
+            "sha256": "88bf69dc4d0ac304c1bcc7418a64d5f40771857519e7366fadb4a0ad606eb216",
+            "byteLength": 4408
+          },
+          "actions": {
+            "sha256": "24d3dc47cc3b81ce7757c96bba2286f8d5eb0a7c9ee395fdddf6dae3ab4f7a92",
+            "byteLength": 3923
+          },
+          "actionArchive": {
+            "sha256": "323fa4137cd642dd7a926aba1bb3251cc7b6bf8e05d4ccf5db7eebc0139f0a6f",
+            "byteLength": 4266
+          },
+          "runArchive": {
+            "sha256": "45646e5f22872ebb26e7ab3cc26e3b1d0923cfc73f56a8e5e4b66747d98c6a9c",
+            "byteLength": 22937
+          }
+        },
+        "observations": [
+          {
+            "elapsedMs": 141.6170400000001,
+            "cpuMs": 159.255,
+            "statements": 161,
+            "readMs": 112.09450000000015
+          },
+          {
+            "elapsedMs": 138.6378680000007,
+            "cpuMs": 154.057,
+            "statements": 161,
+            "readMs": 111.69264000000021
+          },
+          {
+            "elapsedMs": 138.050698,
+            "cpuMs": 156.473,
+            "statements": 161,
+            "readMs": 112.61864700000024
+          },
+          {
+            "elapsedMs": 138.99221399999988,
+            "cpuMs": 158.5,
+            "statements": 161,
+            "readMs": 113.41936699999951
+          },
+          {
+            "elapsedMs": 141.89304900000025,
+            "cpuMs": 155.613,
+            "statements": 161,
+            "readMs": 111.90984000000026
+          }
+        ]
+      },
+      {
+        "name": "workspace-archives",
+        "roots": 10,
+        "medianMs": 714.0866609999994,
+        "medianReadMs": 677.8734460000005,
+        "contentDescriptors": {
+          "local": {
+            "sha256": "0edddfee4f69290c9f664366cde0b72ce8b899319789ca8d917b8cb36f4e54ce",
+            "byteLength": 1326
+          },
+          "shared": {
+            "sha256": "4c3c9eb922bf888017ac812c927eb54a9e9ae33f00d5a3dab5ccf14082008cb8",
+            "byteLength": 3767
+          },
+          "executions": {
+            "sha256": "88bf69dc4d0ac304c1bcc7418a64d5f40771857519e7366fadb4a0ad606eb216",
+            "byteLength": 4408
+          },
+          "actions": {
+            "sha256": "24d3dc47cc3b81ce7757c96bba2286f8d5eb0a7c9ee395fdddf6dae3ab4f7a92",
+            "byteLength": 3923
+          },
+          "actionArchive": {
+            "sha256": "323fa4137cd642dd7a926aba1bb3251cc7b6bf8e05d4ccf5db7eebc0139f0a6f",
+            "byteLength": 4266
+          },
+          "runArchive": {
+            "sha256": "35ffd4b9d82ed6e3c70e87b78fb336edf1e0abd43a7aec54969533e01c6dbd31",
+            "byteLength": 22787
+          }
+        },
+        "observations": [
+          {
+            "elapsedMs": 714.0866609999994,
+            "cpuMs": 810.092,
+            "statements": 862,
+            "readMs": 677.8734460000005
+          },
+          {
+            "elapsedMs": 699.4527739999994,
+            "cpuMs": 827.023,
+            "statements": 862,
+            "readMs": 657.7827090000001
+          },
+          {
+            "elapsedMs": 753.7612889999991,
+            "cpuMs": 877.034,
+            "statements": 862,
+            "readMs": 718.3418739999997
+          },
+          {
+            "elapsedMs": 700.2467719999995,
+            "cpuMs": 759.374,
+            "statements": 862,
+            "readMs": 674.6685959999995
+          },
+          {
+            "elapsedMs": 716.3188589999991,
+            "cpuMs": 779.723,
+            "statements": 862,
+            "readMs": 688.217627
+          }
+        ]
+      },
+      {
+        "name": "workspace-checkpoint",
+        "roots": 100,
+        "medianMs": 159.2801380000019,
+        "medianReadMs": 133.64149499999985,
+        "contentDescriptors": {
+          "local": {
+            "sha256": "6eacf70f1e1539c9a67fb9159e7d652a6864fbde51e9f7cf03889bffd01dbb53",
+            "byteLength": 2138
+          },
+          "shared": {
+            "sha256": "f4cc18342849413c35d80da344cecacb5c0cab20ee20718c4174bc640c488c8a",
+            "byteLength": 32211
+          },
+          "executions": {
+            "sha256": "d321b2921bdde84d78471c79c7bbe9bc80e43b6e7b05df983457ee615a04c596",
+            "byteLength": 41229
+          },
+          "actions": {
+            "sha256": "fdde7d765c35a5b3838a9a9c57c6c1ac55241ae52eb843ea6568653a1d34f5a2",
+            "byteLength": 34984
+          }
+        },
+        "observations": [
+          {
+            "elapsedMs": 167.4884490000004,
+            "cpuMs": 192.886,
+            "statements": 141,
+            "readMs": 139.90788099999918
+          },
+          {
+            "elapsedMs": 160.284295999998,
+            "cpuMs": 177.975,
+            "statements": 141,
+            "readMs": 134.3729429999985
+          },
+          {
+            "elapsedMs": 159.16342499999882,
+            "cpuMs": 180.91,
+            "statements": 141,
+            "readMs": 133.64149499999985
+          },
+          {
+            "elapsedMs": 157.8328509999992,
+            "cpuMs": 183.852,
+            "statements": 141,
+            "readMs": 132.6931970000005
+          },
+          {
+            "elapsedMs": 159.2801380000019,
+            "cpuMs": 182.66,
+            "statements": 141,
+            "readMs": 133.55061399999977
+          }
+        ]
+      },
+      {
+        "name": "host-archives",
+        "roots": 100,
+        "medianMs": 380.147702000002,
+        "medianReadMs": 200.11347399999795,
+        "contentDescriptors": {
+          "local": {
+            "sha256": "6eacf70f1e1539c9a67fb9159e7d652a6864fbde51e9f7cf03889bffd01dbb53",
+            "byteLength": 2138
+          },
+          "shared": {
+            "sha256": "f4cc18342849413c35d80da344cecacb5c0cab20ee20718c4174bc640c488c8a",
+            "byteLength": 32211
+          },
+          "executions": {
+            "sha256": "d321b2921bdde84d78471c79c7bbe9bc80e43b6e7b05df983457ee615a04c596",
+            "byteLength": 41229
+          },
+          "actions": {
+            "sha256": "fdde7d765c35a5b3838a9a9c57c6c1ac55241ae52eb843ea6568653a1d34f5a2",
+            "byteLength": 34984
+          },
+          "actionArchive": {
+            "sha256": "5d3a6a44e9ba55f14fb76be8080c436db5031894e2b88ab0c4c4150d23780f3b",
+            "byteLength": 37130
+          },
+          "runArchive": {
+            "sha256": "95f55d2ed78c5b0874b71fbd377050cf6388d2a9a6075df39af8b568f98c3ac6",
+            "byteLength": 225669
+          }
+        },
+        "observations": [
+          {
+            "elapsedMs": 396.9940719999977,
+            "cpuMs": 442.332,
+            "statements": 161,
+            "readMs": 208.87503099999958
+          },
+          {
+            "elapsedMs": 380.1711460000006,
+            "cpuMs": 484.956,
+            "statements": 161,
+            "readMs": 198.2850000000035
+          },
+          {
+            "elapsedMs": 373.50424799999746,
+            "cpuMs": 416.311,
+            "statements": 161,
+            "readMs": 200.11347399999795
+          },
+          {
+            "elapsedMs": 380.147702000002,
+            "cpuMs": 419.522,
+            "statements": 161,
+            "readMs": 205.5458209999997
+          },
+          {
+            "elapsedMs": 369.46274000000267,
+            "cpuMs": 410.045,
+            "statements": 161,
+            "readMs": 194.78936200000317
+          }
+        ]
+      }
+    ]
+  }
+}

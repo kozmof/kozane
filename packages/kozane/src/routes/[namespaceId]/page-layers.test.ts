@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import NamespacePage from "./+page.svelte";
 import { SAFE_AREA_GRACE_MS } from "../../../../client/src/board/lib/namespace-page.js";
-import { data } from "./page.fixtures.js";
+import { data, staticPage } from "./page.fixtures.js";
 
 // Stub router behavior for namespace navigation, URL cleanup, and unsaved-file guards.
 vi.mock("$app/navigation", () => ({
@@ -593,7 +593,7 @@ it("uses injected memory preferences across remounts and resets layers for a new
     let generation = 0;
     const preferences = createMemoryPreferences(() => generation);
     const props = {
-      data: { ...data, readonly: true },
+      data: staticPage({ ...data, readonly: true }),
       params: { namespaceId: "namespace-1" },
       form: null,
       preferences,

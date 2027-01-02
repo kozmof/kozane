@@ -1,12 +1,10 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { spawnCli } from "../test-utils/cli-process.js";
 
-const cliEntry = resolve("packages/kozane/src/cli/index.ts");
-const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
 const tempRoots: string[] = [];
 
 function tempWorkspace(): string {
@@ -16,11 +14,7 @@ function tempWorkspace(): string {
 }
 
 function runCli(cwd: string, ...args: string[]) {
-  return spawnSync(process.execPath, ["--import", tsxLoader, cliEntry, ...args], {
-    cwd,
-    encoding: "utf-8",
-    env: { ...process.env, TMPDIR: tmpdir() },
-  });
+  return spawnCli(cwd, args);
 }
 
 function cli(cwd: string, ...args: string[]): string {
@@ -63,6 +57,10 @@ describe("layer CLI flow", () => {
     const added = cli(root, "layer", "add", "Draft");
     expect(outputField(added, "position")).toBe("1");
 
+    const duplicate = runCli(root, "layer", "add", "Draft");
+    expect(duplicate.status).toBe(1);
+    expect(duplicate.stderr).toContain('A layer named "Draft" already exists');
+
     const card = cli(root, "card", "add", "--layer", "Draft", "On the draft layer");
     const layerId = outputField(card, "layer");
 
@@ -86,6 +84,30 @@ describe("layer CLI flow", () => {
     // The card was reassigned rather than cascaded away with the layer.
     expect(list).toMatch(/^\S+\s+0\s+1\s+Base \(default\)$/m);
     expect(cli(root, "card", "list")).toContain("Survivor");
+    const history = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const removed = history
+        .prepare("SELECT root_id,input FROM action WHERE kind='layers.remove'")
+        .get()!;
+      const input = JSON.parse(String(removed.input));
+      expect(input.args.layerId).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      );
+      expect(
+        history
+          .prepare("SELECT complete FROM action_effect_set WHERE id=?")
+          .get(String(removed.root_id)),
+      ).toEqual({ complete: 1 });
+      expect(
+        history
+          .prepare(
+            "SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=?",
+          )
+          .get(String(removed.root_id)),
+      ).toEqual({ state: "retained" });
+    } finally {
+      history.close();
+    }
   }, 30_000);
 
   it("renames a layer by name and keeps its cards", () => {
@@ -93,6 +115,10 @@ describe("layer CLI flow", () => {
     cli(root, "init");
     cli(root, "layer", "add", "Draft");
     cli(root, "card", "add", "--layer", "Draft", "Stays put");
+
+    const conflict = runCli(root, "layer", "rename", "Draft", "Base");
+    expect(conflict.status).toBe(1);
+    expect(conflict.stderr).toContain('A layer named "Base" already exists');
 
     const renamed = cli(root, "layer", "rename", "Draft", "  Sketches  ");
     expect(outputField(renamed, "name")).toBe("Sketches");
@@ -148,6 +174,33 @@ describe("layer CLI flow", () => {
     const moved = cli(root, "card", "layer", cardId, "Draft");
     expect(moved).toContain("Card moved to another layer.");
     expect(outputField(moved, "layer")).toBe("Draft");
+    const history = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
+    try {
+      const card = history
+        .prepare("SELECT id,layer_id FROM card WHERE content='Written on Base'")
+        .get()!;
+      const action = history
+        .prepare("SELECT root_id,input FROM action WHERE kind='cards.setLayer'")
+        .get()!;
+      expect(JSON.parse(String(action.input)).body).toEqual({
+        cardIds: [card.id],
+        layerId: card.layer_id,
+      });
+      expect(
+        history
+          .prepare("SELECT complete FROM action_effect_set WHERE id=?")
+          .get(String(action.root_id)),
+      ).toEqual({ complete: 1 });
+      expect(
+        history
+          .prepare(
+            "SELECT state FROM local_asset_manifest WHERE owner_kind='effect-set' AND owner_id=?",
+          )
+          .get(String(action.root_id)),
+      ).toEqual({ state: "retained" });
+    } finally {
+      history.close();
+    }
 
     const list = cli(root, "layer", "list");
     expect(list).toMatch(/^\S+\s+0\s+0\s+Base \(default\)$/m);

@@ -15,6 +15,7 @@ import type {
 } from "@kozane/core";
 import { TaskspaceTreeState } from "./lib/taskspace-tree.svelte.js";
 import { InFlight } from "./lib/in-flight.js";
+import { PendingEdits } from "./lib/pending-edits.js";
 
 // Re-exported for the components and tests that already name it through this module.
 export type { NamespaceDataSnapshot } from "@kozane/core";
@@ -54,6 +55,9 @@ export function prunedRow<T extends { id: string }>(held: T | null, rows: readon
   return held === null ? null : (rows.find(({ id }) => id === held.id) ?? null);
 }
 
+/** A new card shown before the server has created it, with the scope it will join. */
+export type PendingCard = { card: CardWithGlue; scopeId: string | null };
+
 export class SelectionState {
   selectedCards = $state(new Set<string>());
   primarySelectedId = $state<string | null>(null);
@@ -82,6 +86,18 @@ export class SidebarState {
 }
 
 export class NamespaceState {
+  #sessionVersion = 0;
+
+  /**
+   * Returns a check that holds until the board is reset or shows another namespace. A reset
+   * starts a new session, even when it returns to the same namespace.
+   */
+  captureSession(): () => boolean {
+    const version = this.#sessionVersion;
+    const namespaceId = this.namespaceId;
+    return () => this.#sessionVersion === version && this.namespaceId === namespaceId;
+  }
+
   #preferenceGeneration: number | undefined;
   constructor(private readonly preferences: PreferenceStorage = createSessionPreferences()) {}
 
@@ -101,6 +117,16 @@ export class NamespaceState {
   readonly mutations = new InFlight();
 
   cards = $state<CardWithGlue[]>([]);
+  /**
+   * New cards the server has not created yet. They stay out of `cards` because no action may
+   * name a card that has no server identity.
+   */
+  pendingCards = $state<PendingCard[]>([]);
+  #pendingSequence = 0;
+  /** The temporary identity each created card was first drawn under. */
+  readonly #drawnAs = new Map<string, string>();
+  /** Edits shown before the server has answered. */
+  readonly edits = new PendingEdits(this);
   partitions = $state<Partition[]>([]);
   layers = $state<Layer[]>([]);
   activeLayerId = $state<string | null>(null);
@@ -134,7 +160,27 @@ export class NamespaceState {
     this.lastError = message;
   }
 
+  /** Show a new card at once, under a temporary identity. Returns that identity. */
+  addPendingCard(fields: Omit<CardWithGlue, "id">, scopeId: string | null): string {
+    const id = `pending:${++this.#pendingSequence}`;
+    this.pendingCards = [...this.pendingCards, { card: { ...fields, id }, scopeId }];
+    return id;
+  }
+
+  /** Remove a pending card. Pass the created card's ID to keep drawing it as the same element. */
+  removePendingCard(id: string, createdId?: string): void {
+    this.pendingCards = this.pendingCards.filter(({ card }) => card.id !== id);
+    if (createdId !== undefined) this.#drawnAs.set(createdId, id);
+  }
+
+  /** The key to draw a card under, which does not change when the server creates the card. */
+  drawKey = (cardId: string): string => this.#drawnAs.get(cardId) ?? cardId;
+
   resetFromData(data: NamespaceDataSnapshot) {
+    this.#sessionVersion++;
+    this.edits.clear();
+    this.pendingCards = [];
+    this.#drawnAs.clear();
     this.namespaceId = data.namespace.id;
     this.cards = data.cards;
     this.partitions = data.partitions;

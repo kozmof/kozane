@@ -14,7 +14,8 @@ import {
 import { readApiKeyResult } from "../../lib/server/api-key.js";
 import { requireCurrentMigrations, runMigrations } from "../lib/db.js";
 import { openDb } from "../../db/client.js";
-import { createNamespace } from "../../db/api/namespace.js";
+import { openServiceDb } from "../../lib/server/service-database.js";
+import { seedNamespaceWithActions } from "../lib/namespace-seed-action.js";
 import { isLoopbackHost, normalizeHost } from "../../lib/server/security.js";
 import {
   MEMORY_DIR_PREFIX,
@@ -166,9 +167,9 @@ export async function open(options: OpenOptions): Promise<void> {
     try {
       await runMigrations(dbURL);
       // Close this setup connection before the server opens the same file.
-      const { db, close } = await openDb(dbURL);
+      const { db, close } = await openServiceDb(dbURL, root);
       try {
-        await createNamespace({ db, name: ":memory:", isDefault: true });
+        await seedNamespaceWithActions({ db, name: ":memory:" });
       } finally {
         close();
       }

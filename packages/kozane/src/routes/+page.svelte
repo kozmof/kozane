@@ -8,7 +8,7 @@
 
   let { data, form, navigation = createNodeNavigation({ base }) }: PageProps & { navigation?: NavigationAdapter } = $props();
   const session = useWorkspaceClientSession();
-  const client = $derived(selectWorkspaceClient(session, data, () => ({ namespaces: data.namespaces })));
+  const client = $derived(selectWorkspaceClient(session, data)!);
 </script>
 
 {#snippet readonlyEmptyState()}

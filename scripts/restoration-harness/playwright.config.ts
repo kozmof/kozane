@@ -3,6 +3,7 @@ export default defineConfig({
   testDir: ".",
   testMatch: ["restoration.spec.ts", "suspension.spec.ts", "corpus.spec.ts"],
   workers: 1,
+  forbidOnly: !!process.env.CI,
   use: {
     browserName: "chromium",
     trace: "retain-on-failure",

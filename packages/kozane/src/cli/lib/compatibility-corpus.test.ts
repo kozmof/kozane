@@ -89,13 +89,14 @@ it("prepares browser assets from unchanged retained bytes and expectations", () 
   const output = mkdtempSync(join(tmpdir(), "kozane-browser-corpus-test-"));
   temporary.push(output);
   const fixtures = prepareBrowserCorpus(root, output);
+  const cohorts = readCorpus(root);
   const catalog = JSON.parse(readFileSync(join(output, "corpus.json"), "utf8"));
   expect(catalog).toEqual({ format: 1, fixtures });
   for (const fixture of fixtures) {
     const bytes = readFileSync(join(output, fixture.url.slice(1)));
     expect(bytes.length).toBe(fixture.size);
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(fixture.sha256);
-    const original = readCorpus(root).find((cohort) => cohort.id === fixture.cohort);
+    const original = cohorts.find((cohort) => cohort.id === fixture.cohort);
     expect(
       original.fixtures.find((item: { id: string }) => item.id === fixture.id).expected,
     ).toEqual(fixture.expected);

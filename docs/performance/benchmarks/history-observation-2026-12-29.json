@@ -1,0 +1,213 @@
+{
+  "node": "v26.13.1",
+  "samples": 5,
+  "results": [
+    {
+      "effects": 100,
+      "mediansMs": {
+        "canonical": 43.13456200000019,
+        "observed": 39.794347000000016
+      },
+      "observations": [
+        {
+          "strategy": "canonical",
+          "elapsedMs": 48.904573000000255,
+          "cpuMs": 66.878,
+          "queries": 6
+        },
+        {
+          "strategy": "observed",
+          "elapsedMs": 42.50307799999973,
+          "cpuMs": 61.38,
+          "queries": 6
+        },
+        {
+          "strategy": "observed",
+          "elapsedMs": 39.794347000000016,
+          "cpuMs": 52.639,
+          "queries": 6
+        },
+        {
+          "strategy": "canonical",
+          "elapsedMs": 43.69035699999995,
+          "cpuMs": 55.527,
+          "queries": 6
+        },
+        {
+          "strategy": "canonical",
+          "elapsedMs": 43.13456200000019,
+          "cpuMs": 55.046,
+          "queries": 6
+        },
+        {
+          "strategy": "observed",
+          "elapsedMs": 39.04701400000022,
+          "cpuMs": 55.324,
+          "queries": 6
+        },
+        {
+          "strategy": "observed",
+          "elapsedMs": 38.72725300000002,
+          "cpuMs": 54.906,
+          "queries": 6
+        },
+        {
+          "strategy": "canonical",
+          "elapsedMs": 40.95810399999982,
+          "cpuMs": 51.989,
+          "queries": 6
+        },
+        {
+          "strategy": "canonical",
+          "elapsedMs": 40.90174500000012,
+          "cpuMs": 52.451,
+          "queries": 6
+        },
+        {
+          "strategy": "observed",
+          "elapsedMs": 40.14399800000001,
+          "cpuMs": 54.371,
+          "queries": 6
+        }
+      ]
+    },
+    {
+      "effects": 2000,
+      "mediansMs": {
+        "canonical": 567.5165059999999,
+        "observed": 219.52739800000018
+      },
+      "observations": [
+        {
+          "strategy": "canonical",
+          "elapsedMs": 591.0759359999997,
+          "cpuMs": 684.753,
+          "queries": 6
+        },
+        {
+          "strategy": "observed",
+          "elapsedMs": 237.10485300000073,
+          "cpuMs": 267.293,
+          "queries": 6
+        },
+        {
+          "strategy": "observed",
+          "elapsedMs": 224.48258600000008,
+          "cpuMs": 246.212,
+          "queries": 6
+        },
+        {
+          "strategy": "canonical",
+          "elapsedMs": 588.4799070000008,
+          "cpuMs": 662.991,
+          "queries": 6
+        },
+        {
+          "strategy": "canonical",
+          "elapsedMs": 567.5165059999999,
+          "cpuMs": 616.491,
+          "queries": 6
+        },
+        {
+          "strategy": "observed",
+          "elapsedMs": 218.07830899999954,
+          "cpuMs": 235.674,
+          "queries": 6
+        },
+        {
+          "strategy": "observed",
+          "elapsedMs": 215.8257819999999,
+          "cpuMs": 239.188,
+          "queries": 6
+        },
+        {
+          "strategy": "canonical",
+          "elapsedMs": 555.4269729999996,
+          "cpuMs": 612.833,
+          "queries": 6
+        },
+        {
+          "strategy": "canonical",
+          "elapsedMs": 547.2271549999996,
+          "cpuMs": 599.866,
+          "queries": 6
+        },
+        {
+          "strategy": "observed",
+          "elapsedMs": 219.52739800000018,
+          "cpuMs": 240.289,
+          "queries": 6
+        }
+      ]
+    },
+    {
+      "effects": 6000,
+      "mediansMs": {
+        "canonical": 1895.0602199999994,
+        "observed": 613.4285879999989
+      },
+      "observations": [
+        {
+          "strategy": "canonical",
+          "elapsedMs": 1997.6928750000006,
+          "cpuMs": 2324.116,
+          "queries": 6
+        },
+        {
+          "strategy": "observed",
+          "elapsedMs": 613.3091970000005,
+          "cpuMs": 668.28,
+          "queries": 6
+        },
+        {
+          "strategy": "observed",
+          "elapsedMs": 607.0298149999999,
+          "cpuMs": 660.19,
+          "queries": 6
+        },
+        {
+          "strategy": "canonical",
+          "elapsedMs": 1891.3986250000016,
+          "cpuMs": 2193.238,
+          "queries": 6
+        },
+        {
+          "strategy": "canonical",
+          "elapsedMs": 1840.7053660000001,
+          "cpuMs": 2118.926,
+          "queries": 6
+        },
+        {
+          "strategy": "observed",
+          "elapsedMs": 613.4285879999989,
+          "cpuMs": 661.046,
+          "queries": 6
+        },
+        {
+          "strategy": "observed",
+          "elapsedMs": 619.9168819999977,
+          "cpuMs": 671.908,
+          "queries": 6
+        },
+        {
+          "strategy": "canonical",
+          "elapsedMs": 1895.0602199999994,
+          "cpuMs": 2171.991,
+          "queries": 6
+        },
+        {
+          "strategy": "canonical",
+          "elapsedMs": 1936.545344000002,
+          "cpuMs": 2227.909,
+          "queries": 6
+        },
+        {
+          "strategy": "observed",
+          "elapsedMs": 614.0547100000003,
+          "cpuMs": 668.82,
+          "queries": 6
+        }
+      ]
+    }
+  ]
+}

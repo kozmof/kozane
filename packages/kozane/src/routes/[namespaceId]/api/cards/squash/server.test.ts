@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../../test-utils/service-action-capture.js";
 import { addPartition } from "$db/api/partition.js";
 import { addCard, getCard } from "$db/api/card.js";
 import { addLayer } from "$db/api/layer.js";
@@ -27,7 +29,7 @@ async function expectHttpRejection(value: unknown, status: number, message: stri
 async function setup() {
   const db = await createTestDB();
   const namespaceId = await addNamespace({ db, name: "Namespace" });
-  await addLayer({ db, namespaceId, name: "Base", isDefault: true });
+  const { id: layerId } = await addLayer({ db, namespaceId, name: "Base", isDefault: true });
   const partitionId = await addPartition({ db, namespaceId, name: "General", isDefault: true });
   const cardId = await addCard({
     db,
@@ -36,7 +38,8 @@ async function setup() {
     posX: 240,
     posY: 120,
   });
-  return { db, namespaceId, partitionId, cardId };
+  const history = bindCapturedServiceFixture(db);
+  return { db, namespaceId, partitionId, layerId, cardId, history };
 }
 
 describe("POST /[namespaceId]/api/cards/squash", () => {
@@ -103,4 +106,82 @@ describe("POST /[namespaceId]/api/cards/squash", () => {
       "cardId is required",
     );
   });
+});
+
+afterEach(() => vi.restoreAllMocks());
+it("records the actual HTTP split with bound identities, one clock and complete replies", async () => {
+  const { db, namespaceId, partitionId, layerId, cardId, history } = await setup();
+  await history.initialize();
+  const clock = 1700000000;
+  vi.spyOn(Date, "now").mockReturnValue(clock * 1000);
+  const body = { cardId },
+    response = await POST(event(db, namespaceId, jsonRequest(body))),
+    stamp = new Date(clock * 1000).toISOString();
+  expect(response.status).toBe(200);
+  const reply = await response.json();
+  const ids = [reply.inventory.id, ...reply.cards.map((card: { id: string }) => card.id)];
+  expect(ids).toHaveLength(3);
+  expect(new Set(ids).size).toBe(3);
+  for (const id of ids)
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(reply).toEqual({
+    inventory: { id: ids[0], namespaceId, name: "Squash 1", posX: 240, posY: 120 },
+    cards: ["First thought", "Second thought"].map((content, index) => ({
+      id: ids[index + 1],
+      partitionId,
+      layerId,
+      taskspaceId: null,
+      content,
+      width: null,
+      zIndex: index + 1,
+      posX: 240 + 280 * index,
+      posY: 120,
+      createdAt: stamp,
+      updatedAt: stamp,
+      inventory: { id: ids[0], slot: index },
+      glueId: null,
+    })),
+    stacking: [],
+  });
+  expect(await getCard({ db, partitionId, cardId })).toBeUndefined();
+  expect(history.groups).toHaveLength(1);
+  const group = history.groups[0];
+  expect(group.invocation).toEqual({
+    id: group.invocation.id,
+    kind: "cards.squash",
+    contractVersion: 1,
+    input: { args: { namespaceId }, body },
+  });
+  expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+  expect(Object.values(group.generated)).toEqual(
+    expect.arrayContaining([
+      ...ids.map((value) => ({ type: "entity-id", value })),
+      { type: "clock", value: clock },
+    ]),
+  );
+  expect(Object.values(group.generated)).toHaveLength(4);
+  await history.verify();
+});
+it("does not select squash recording or clocks from request fields", async () => {
+  const { db, namespaceId, cardId, history } = await setup(),
+    response = await POST(
+      event(
+        db,
+        namespaceId,
+        jsonRequest({ cardId, recording: { id: "untrusted" }, clock: 0, contractVersion: 99 }),
+      ),
+    ),
+    reply = await response.json(),
+    ids = [reply.inventory.id, ...reply.cards.map((card: { id: string }) => card.id)];
+  expect(new Set(ids).size).toBe(3);
+  for (const id of ids)
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(history.groups).toHaveLength(1);
+  const group = history.groups[0];
+  expect(group.invocation.id).not.toBe("untrusted");
+  expect(Object.values(group.generated).filter((binding) => binding.type === "clock")).toEqual([
+    { type: "clock", value: new Date(reply.cards[0].createdAt).getTime() / 1000 },
+  ]);
+  expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+  await history.verify();
 });

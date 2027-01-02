@@ -2,8 +2,8 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { KOZANE_DIR, defaultConfig, writeConfig, dbUrl } from "../lib/config.js";
 import { runMigrations } from "../lib/db.js";
-import { openDb } from "../../db/client.js";
-import { createNamespace } from "../../db/api/namespace.js";
+import { openServiceDb as openDb } from "../../lib/server/service-database.js";
+import { seedNamespaceWithActions } from "../lib/namespace-seed-action.js";
 
 /**
  * Write a `.gitignore` inside `.kozane/` to exclude workspace state from Git.
@@ -51,7 +51,7 @@ export async function init(): Promise<void> {
   await runMigrations(dbUrl(workspaceRoot));
   const { db, close } = await openDb(dbUrl(workspaceRoot));
   try {
-    await createNamespace({ db, name: "main", isDefault: true });
+    await seedNamespaceWithActions({ db, name: "main" });
   } finally {
     close();
   }

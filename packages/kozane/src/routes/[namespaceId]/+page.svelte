@@ -12,7 +12,7 @@
 
   let { data, navigation = createNodeNavigation({ base, boardTrailingSlash: () => page.url.pathname.endsWith("/") }), routing = createAppNavigationDriver(), preferences = createSessionPreferences() }: PageProps & { navigation?: NavigationAdapter; routing?: NavigationDriver; preferences?: PreferenceStorage } = $props();
   const session = useWorkspaceClientSession();
-  const client = $derived(selectWorkspaceClient(session, data, () => ({ namespaces: [data.namespace, ...data.otherNamespaces], snapshots: [data], files: data.taskspaceFiles, warpDirectories: { [data.namespace.id]: data.warpDirectory ?? [] } })));
+  const client = $derived(selectWorkspaceClient(session, data)!);
   const lifecycle = browserPollLifecycle();
 </script>
 

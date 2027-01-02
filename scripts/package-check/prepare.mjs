@@ -41,6 +41,12 @@ export async function prepareCoreConsumer({
   );
   assert.ok(
     [...entries].every(
+      (path) => !/\/actions\/(?:contracts|composition|registry)-v[2-8]\./.test(path),
+    ),
+    "Core must not ship retired development contract implementations",
+  );
+  assert.ok(
+    [...entries].every(
       (path) => !path.endsWith("/ui-config.js") && !path.endsWith("/ui-config.d.ts"),
     ),
     "Core must not ship presentation configuration",

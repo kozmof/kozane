@@ -10,7 +10,6 @@ import {
 export interface PageClientSelection {
   clientCapabilities?: ClientCapabilities;
   staticClientData?: StaticClientData;
-  readonly?: boolean;
 }
 
 /** One owner per root layout, never a module-global client or SSR singleton. */
@@ -25,13 +24,11 @@ export class WorkspaceClientSession {
     private readonly options: { base: string; fetcher?: typeof fetch; observeChanges?: boolean },
   ) {}
 
-  select(data: PageClientSelection, fallback: () => StaticClientData): ManagedClient;
-  select(data: PageClientSelection): ManagedClient | undefined;
-  select(data: PageClientSelection, fallback?: () => StaticClientData): ManagedClient | undefined {
+  select(data: PageClientSelection): ManagedClient | undefined {
     if (this.selecting)
       throw new ClientError("unavailable", "Workspace selection is already in progress");
     if (this.disposed) throw new ClientError("unavailable", "Workspace session is disposed");
-    const selection = resolveClientSelection(data, this.options, fallback);
+    const selection = resolveClientSelection(data, this.options);
     if (!selection) return undefined;
     const { key, create } = selection;
     if (this.active && this.key === key) {
@@ -84,31 +81,19 @@ export class WorkspaceClientSession {
   }
 }
 
-/** Embedded data wins; legacy readonly fallback applies only without capabilities. */
+/** Embedded exports take precedence over explicit HTTP capabilities. */
 function resolveClientSelection(
   data: PageClientSelection,
   options: { base: string; fetcher?: typeof fetch },
-  fallback?: () => StaticClientData,
 ): { key: string; create: () => ManagedClient } | undefined {
-  const embedded =
-    data.staticClientData ?? (data.readonly && !data.clientCapabilities ? fallback?.() : undefined);
+  const embedded = data.staticClientData;
   let key: string;
   let create: () => ManagedClient;
   if (embedded) {
     key = "static:" + JSON.stringify(embedded);
     create = () => new StaticClient(embedded);
   } else {
-    const capabilities =
-      data.clientCapabilities ??
-      (fallback
-        ? {
-            writable: !data.readonly,
-            persistent: true,
-            taskspaces: true,
-            externalWrites: true,
-            auth: false,
-          }
-        : undefined);
+    const capabilities = data.clientCapabilities;
     if (!capabilities) return undefined;
     key =
       "http:" +

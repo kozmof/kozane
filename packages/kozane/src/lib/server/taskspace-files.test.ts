@@ -19,7 +19,9 @@ import {
   createTaskspaceDirectory,
   createTaskspaceFile,
   listTaskspaceDirectory,
+  listTaskspaceDirectoryAsync,
   readTaskspaceFile,
+  createTagTextReader,
   TaskspaceFilesError,
   writeTaskspaceFile,
 } from "./taskspace-files.js";
@@ -45,6 +47,26 @@ describe("listTaskspaceDirectory", () => {
   function names(subPath?: string): string[] {
     return listTaskspaceDirectory({ baseDir: base, subPath }).entries.map(({ name }) => name);
   }
+
+  it("reads tag text without following hidden, linked or non-text entries", async () => {
+    const readTagTextAsync = createTagTextReader();
+    writeFileSync(join(base, "notes"), "hello :tag");
+    writeFileSync(join(base, ".hidden"), ":secret");
+    writeFileSync(join(base, "binary"), new Uint8Array([255]));
+    symlinkSync(outside, join(base, "escape"));
+    symlinkSync(join(base, "notes"), join(base, "link"));
+    await expect(readTagTextAsync({ baseDir: base, subPath: "notes" })).resolves.toBe("hello :tag");
+    for (const subPath of [
+      ".hidden",
+      "binary",
+      "escape/secret.txt",
+      "link",
+      "../outside/secret.txt",
+    ])
+      await expect(readTagTextAsync({ baseDir: base, subPath })).rejects.toBeInstanceOf(
+        TaskspaceFilesError,
+      );
+  });
 
   it("lists directories before files, each sorted by name", () => {
     mkdirSync(join(base, "src"));
@@ -146,6 +168,29 @@ describe("listTaskspaceDirectory", () => {
     expect(() => listTaskspaceDirectory({ baseDir: base, subPath: "docs" })).toThrow(
       expect.objectContaining({ reason: "invalid-path" }),
     );
+  });
+
+  it("keeps the same sorted prefix asynchronously across large mixed directories", async () => {
+    for (let i = TASKSPACE_DIR_ENTRIES_MAX + 40; i >= 0; i--)
+      writeFileSync(join(base, (i % 2 ? "F" : "f") + String(i).padStart(4, "0") + ".txt"), "");
+    for (const name of ["z-last", "A-first", "a-first", ".hidden"]) mkdirSync(join(base, name));
+    symlinkSync(outside, join(base, "link"));
+    const expected = listTaskspaceDirectory({ baseDir: base });
+    expect(await listTaskspaceDirectoryAsync({ baseDir: base })).toEqual(expected);
+    expect(expected.truncated).toBe(true);
+    expect(expected.entries.slice(0, 3).map(({ name }) => name)).toEqual([
+      "A-first",
+      "a-first",
+      "z-last",
+    ]);
+  });
+
+  it.each(["../outside", ".hidden", "escape"])("rejects asynchronous path %s", async (subPath) => {
+    mkdirSync(join(base, ".hidden"));
+    symlinkSync(outside, join(base, "escape"));
+    await expect(listTaskspaceDirectoryAsync({ baseDir: base, subPath })).rejects.toMatchObject({
+      reason: "invalid-path",
+    });
   });
 
   it("caps a large directory and says it did", () => {

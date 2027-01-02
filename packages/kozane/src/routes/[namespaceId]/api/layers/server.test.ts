@@ -1,9 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../test-utils/service-action-capture.js";
 import { addLayer, getAllLayers } from "$db/api/layer.js";
 import { addNamespace } from "$db/api/namespace.js";
 import type { DB } from "$db/tx.js";
 import { createTestDB } from "../../../../test-utils/db.js";
 import { PATCH, POST } from "./+server.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 function jsonRequest(body: unknown): Request {
   return new Request("http://localhost/namespace-1/api/layers", {
@@ -25,8 +29,60 @@ async function setup() {
   const db = await createTestDB();
   const namespaceId = await addNamespace({ db, name: "Namespace" });
   await addLayer({ db, namespaceId, name: "Base", isDefault: true });
-  return { db, namespaceId };
+  const history = bindCapturedServiceFixture(db);
+  return { db, namespaceId, history };
 }
+
+it.each(["create", "reorder"] as const)(
+  "records the actual HTTP %s request through the bound host",
+  async (operation) => {
+    const { db, namespaceId, history } = await setup();
+    const { id: draft } = await addLayer({ db, namespaceId, name: "Draft" });
+    const [base] = await getAllLayers({ db, namespaceId });
+    const body = operation === "create" ? { name: "  Recorded  " } : { layerIds: [draft, base.id] };
+    const response = await (operation === "create" ? POST : PATCH)(
+      event(db, namespaceId, jsonRequest(body)),
+    );
+    expect(response.status).toBe(200);
+    const reply = await response.json();
+    expect(reply).toMatchObject(
+      operation === "create"
+        ? { id: reply.id, name: "Recorded", position: 2, isDefault: false }
+        : { ok: true },
+    );
+    expect(history.groups).toHaveLength(1);
+    const group = history.groups[0];
+    expect(group.invocation).toEqual({
+      id: group.invocation.id,
+      kind: `layers.${operation}`,
+      contractVersion: 1,
+      input: { args: { namespaceId }, body },
+    });
+    expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+    expect(Object.values(group.generated)).toEqual(
+      operation === "create" ? [{ type: "entity-id", value: reply.id }] : [],
+    );
+    await history.verify();
+  },
+);
+
+it("captures requests without taking recording options from body fields", async () => {
+  const { db, namespaceId, history } = await setup();
+  const response = await POST(
+    event(
+      db,
+      namespaceId,
+      jsonRequest({ name: "Ordinary", recording: { id: "untrusted" }, contractVersion: 99 }),
+    ),
+  );
+  const reply = await response.json();
+  expect(reply.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(history.groups).toHaveLength(1);
+  const group = history.groups[0];
+  expect(group.invocation.id).not.toBe("untrusted");
+  expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+  await history.verify();
+});
 
 describe("POST /[namespaceId]/api/layers", () => {
   it("creates a layer on top of the existing ones", async () => {
@@ -56,7 +112,7 @@ describe("POST /[namespaceId]/api/layers", () => {
 
     await expectHttpRejection(
       POST(event(db, namespaceId, jsonRequest({ name: "Base" }))),
-      400,
+      409,
       'A layer named "Base" already exists',
     );
   });

@@ -1,5 +1,6 @@
-import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { dbPathFromUrl, isMemoryDbUrl } from "../db-url.js";
+import { readLiveDatabaseFile } from "./live-database-file.js";
 
 /**
  * Return an inode, modification-time, and size signature, or null for a missing file. Caches
@@ -27,18 +28,10 @@ const WAL_INDEX_HEADER_BYTES = 48;
  * the same, and its mtime only moves once per kernel timestamp tick.
  */
 function walIndexHeader(shmPath: string): string {
-  let fd: number;
   try {
-    fd = openSync(shmPath, "r");
+    return readLiveDatabaseFile(shmPath, WAL_INDEX_HEADER_BYTES)?.toString("hex") ?? "";
   } catch {
     return "";
-  }
-  try {
-    const header = Buffer.alloc(WAL_INDEX_HEADER_BYTES);
-    const read = readSync(fd, header, 0, WAL_INDEX_HEADER_BYTES, 0);
-    return header.subarray(0, read).toString("hex");
-  } finally {
-    closeSync(fd);
   }
 }
 

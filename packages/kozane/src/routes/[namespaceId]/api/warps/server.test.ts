@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../test-utils/service-action-capture.js";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +12,8 @@ import { createTestDB } from "../../../../test-utils/db.js";
 import { CANVAS_W, CANVAS_H } from "../../../../lib/constants.js";
 import { _resetWorkspaceRootForTest } from "$db/internal/config.js";
 import { POST } from "./+server.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 function jsonRequest(body: unknown): Request {
   return new Request("http://localhost/namespace-1/api/warps", {
@@ -30,8 +34,47 @@ async function expectHttpRejection(value: unknown, status: number, message: stri
 async function setup() {
   const db = await createTestDB();
   const namespaceId = await addNamespace({ db, name: "Namespace" });
-  return { db, namespaceId };
+  const history = bindCapturedServiceFixture(db);
+  return { db, namespaceId, history };
 }
+
+it("records the actual HTTP creation request through the bound host", async () => {
+  const { db, namespaceId, history } = await setup();
+  const body = { posX: 10.6, posY: 20.4 };
+  const response = await POST(event(db, namespaceId, jsonRequest(body)));
+  expect(response.status).toBe(200);
+  const reply = await response.json();
+  expect(reply).toEqual({ id: expect.any(String), namespaceId, posX: 11, posY: 20 });
+  expect(history.groups).toHaveLength(1);
+  const group = history.groups[0];
+  expect(group.invocation).toEqual({
+    id: group.invocation.id,
+    kind: "warps.create",
+    contractVersion: 1,
+    input: { args: { namespaceId }, body },
+  });
+  expect(Object.values(group.generated)).toEqual([{ type: "entity-id", value: reply.id }]);
+  expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+  await history.verify();
+});
+
+it("captures requests without taking recording options from body fields", async () => {
+  const { db, namespaceId, history } = await setup();
+  const response = await POST(
+    event(
+      db,
+      namespaceId,
+      jsonRequest({ posX: 10, posY: 20, recording: { id: "untrusted" }, contractVersion: 99 }),
+    ),
+  );
+  const reply = await response.json();
+  expect(reply.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(history.groups).toHaveLength(1);
+  const group = history.groups[0];
+  expect(group.invocation.id).not.toBe("untrusted");
+  expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+  await history.verify();
+});
 
 /** A workspace whose `ui` block is the one given, for the canvas the clamp reads. */
 function useWorkspaceConfig(ui: Record<string, unknown>): string {

@@ -1,30 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
-import { openSync, readSync, closeSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import type { DB } from "../../db/database.js";
 import { nodeCommitRevision } from "../../db/tx.js";
 import { dbPathFromUrl, isMemoryDbUrl } from "../db-url.js";
+import { readLiveDatabaseFile } from "./live-database-file.js";
 import { UnavailableError } from "../../services/errors.js";
 function metadata(path: string): string | null {
   const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
   return stat ? `${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.size}` : null;
 }
 function bytes(path: string, length: number): Buffer | null {
-  let fd: number;
-  try {
-    fd = openSync(path, "r");
-  } catch (error) {
-    if (error !== null && typeof error === "object" && "code" in error && error.code === "ENOENT")
-      return null;
-    throw error;
-  }
-  try {
-    const buffer = Buffer.alloc(length);
-    const count = readSync(fd, buffer, 0, length, 0);
-    if (count < length) throw new Error("Incomplete database metadata");
-    return buffer;
-  } finally {
-    closeSync(fd);
-  }
+  const buffer = readLiveDatabaseFile(path, length);
+  if (buffer && buffer.length < length) throw new Error("Incomplete database metadata");
+  return buffer;
 }
 /** Opaque workspace token. Read failures never masquerade as absent sidecars. */
 export function workspaceChangeToken(db: DB, url: string | null): string {

@@ -33,6 +33,8 @@ it("decodes complete results and rejects malformed or mismatched geometry", () =
 });
 it("accepts service results with clamped geometry and complete scope membership lifecycle", async () => {
   const { createTestDB } = await import("../../../../kozane/src/test-utils/db.js");
+  const { bindCapturedServiceFixture } =
+    await import("../../../../kozane/src/test-utils/service-action-capture.js");
   const { createServiceContext } = await import("../../../../kozane/src/services/context.js");
   const namespaces = await import("../../../../kozane/src/services/namespaces.js");
   const scopes = await import("../../../../kozane/src/services/scopes.js");
@@ -40,6 +42,7 @@ it("accepts service results with clamped geometry and complete scope membership 
   const cards = await import("../../../../kozane/src/services/cards.js");
   const { get } = await import("../../../../kozane/src/services/snapshot.js");
   const db = await createTestDB();
+  const history = bindCapturedServiceFixture(db);
   const context = createServiceContext({ canvasWidth: 400, canvasHeight: 400 });
   const namespace = await namespaces.create(db, context, { name: "Board" });
   const scope = await scopes.create(db, context, { name: "Scope" });
@@ -103,4 +106,5 @@ it("accepts service results with clamped geometry and complete scope membership 
   expect(after.scopeAreas).toEqual([]);
   expect(after.scopeRels).toEqual([]);
   expect(after.scopes).toEqual([]);
-});
+  await history.verify();
+}, 30_000);

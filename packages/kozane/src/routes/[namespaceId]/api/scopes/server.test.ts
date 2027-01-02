@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../test-utils/service-action-capture.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { getAllScopes } from "$db/api/scope.js";
 import { addNamespace } from "$db/api/namespace.js";
 import type { DB } from "$db/tx.js";
@@ -24,7 +26,8 @@ async function expectHttpRejection(value: unknown, status: number, message: stri
 async function setup() {
   const db = await createTestDB();
   const namespaceId = await addNamespace({ db, name: "Namespace" });
-  return { db, namespaceId };
+  const history = bindCapturedServiceFixture(db);
+  return { db, namespaceId, history };
 }
 
 describe("POST /[namespaceId]/api/scopes", () => {
@@ -62,4 +65,46 @@ describe("POST /[namespaceId]/api/scopes", () => {
       'A scope named "dup" already exists',
     );
   });
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+it("records global HTTP creation even without a namespace", async () => {
+  const db = await createTestDB(),
+    history = bindCapturedServiceFixture(db);
+  const body = { name: " Global " };
+  const response = await POST(event(db, "missing", jsonRequest(body)));
+  expect(response.status).toBe(200);
+  const reply = await response.json();
+  expect(reply).toEqual({ id: expect.any(String) });
+  expect(await getAllScopes({ db })).toEqual([{ id: reply.id, name: "Global" }]);
+  expect(history.groups).toHaveLength(1);
+  const group = history.groups[0];
+  expect(group.invocation).toEqual({
+    id: group.invocation.id,
+    kind: "scopes.create",
+    contractVersion: 1,
+    input: { args: { namespaceId: "" }, body },
+  });
+  expect(Object.values(group.generated)).toEqual([{ type: "entity-id", value: reply.id }]);
+  expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+  await history.verify();
+});
+
+it("captures requests without taking recording options from body fields", async () => {
+  const { db, namespaceId, history } = await setup();
+  const response = await POST(
+    event(
+      db,
+      namespaceId,
+      jsonRequest({ name: "Global", recording: { id: "untrusted" }, contractVersion: 99 }),
+    ),
+  );
+  const reply = await response.json();
+  expect(reply.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(history.groups).toHaveLength(1);
+  const group = history.groups[0];
+  expect(group.invocation.id).not.toBe("untrusted");
+  expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+  await history.verify();
 });

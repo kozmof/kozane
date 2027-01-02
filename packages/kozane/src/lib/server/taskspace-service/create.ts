@@ -1,3 +1,4 @@
+import { prepareInput } from "@kozane/core/services";
 import type { DB } from "../../../db/database.js";
 import { TaskspaceServiceError } from "./errors.js";
 import { dirname, relative, resolve } from "node:path";
@@ -9,14 +10,15 @@ import { getWorkspaceRoot, getTaskspacePlacementConfig } from "../../../db/inter
 import { AmbiguousNamespacePathError, taskspaceParentDir } from "../../taskspace-location.js";
 import { taskspaceNameIssue } from "../../constants.js";
 import { errorCode } from "../fs-paths.js";
-import { enclosingTaskspaceDir } from "../taskspace-directory.js";
+import { claimableDirectory, enclosingTaskspaceDir } from "../taskspace-directory.js";
 import { TaskspaceFilesError } from "../taskspace-files.js";
 import { storedLocation } from "../taskspace-path.js";
 export async function createTaskspace(db: DB, namespaceId: string, body: Record<string, unknown>) {
-  const name = requireBoundedName(body);
+  const request = prepareInput(body);
+  const name = requireBoundedName(request);
   const nameIssue = taskspaceNameIssue(name);
   if (nameIssue) throw new TaskspaceServiceError(400, nameIssue);
-  const scopeId = requireTrimmedString(body, "scopeId");
+  const scopeId = requireTrimmedString(request, "scopeId");
   const namespace = await getNamespace({ db, namespaceId: namespaceId });
   if (!namespace) throw new TaskspaceServiceError(404, "Namespace not found");
   if (!(await getScope({ db, scopeId }))) throw new TaskspaceServiceError(400, "Scope not found");
@@ -38,7 +40,19 @@ export async function createTaskspace(db: DB, namespaceId: string, body: Record<
     throw e;
   }
   // `resolve`, not `join`, so a configured absolute path is used as it is.
-  const targetDir = resolve(root, parentDir, name);
+  let targetDir: string;
+  try {
+    targetDir = claimableDirectory({
+      workspaceRoot: root,
+      dir: resolve(root, parentDir, name),
+      adoptExisting: false,
+      parentsInside: true,
+    });
+  } catch (e) {
+    if (e instanceof TaskspaceFilesError && e.reason === "invalid-path")
+      throw new TaskspaceServiceError(400, "Taskspace path must be inside the workspace root");
+    throw e;
+  }
   // The configured directories come from the config file and may point outside the root.
   // Absolute paths are only stored by the CLI, such as `kozane taskspace create --dir`.
   const { pathKind, storedPath } = storedLocation(root, targetDir);
@@ -63,9 +77,15 @@ export async function createTaskspace(db: DB, namespaceId: string, body: Record<
         parentsInside: true,
         ownIfCreated: true,
       },
+      { name: request.name as string, scopeId },
     );
   } catch (failure) {
     if (!(failure instanceof TaskspaceClaimError)) throw failure;
+    if (failure.phase === "attach" || failure.cause instanceof AggregateError)
+      throw new TaskspaceServiceError(
+        500,
+        "Directory creation needs recovery. Run 'kozane doctor' before creating it again.",
+      );
     const e = failure.cause;
     console.error("Failed to initialize taskspace directory:", e);
     if (e instanceof TaskspaceFilesError && e.reason === "invalid-path")

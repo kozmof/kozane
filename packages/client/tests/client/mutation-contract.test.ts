@@ -60,7 +60,18 @@ describe.each(entries)("%s mutation contract", (_name, operation) => {
     expect(client.version).toBe(prior);
     respond(Response.json(responses[_name]));
     await pending;
-    expect(events).toEqual([{ generation: 0, revision: 1, datasets }]);
+    expect(events).toEqual([
+      {
+        generation: 0,
+        revision: 1,
+        datasets:
+          _name === "namespaces.create"
+            ? datasets
+            : _name.startsWith("warps.")
+              ? ["snapshot", "warpDirectory"]
+              : ["snapshot", "tags", "map", "warpDirectory"],
+      },
+    ]);
     expect(prior).toEqual({ generation: 0, revision: 0 });
     unsubscribe();
   });
@@ -69,7 +80,7 @@ describe.each(entries)("%s mutation contract", (_name, operation) => {
     const fetcher = vi.fn(
       async () =>
         new Response('{"message":"Operation refused"}', {
-          status: 400,
+          status: 409,
           headers: { "X-Kozane-Error-Code": "conflict", "content-type": "application/json" },
         }),
     );
@@ -85,6 +96,26 @@ describe.each(entries)("%s mutation contract", (_name, operation) => {
     expect(client.version).toEqual({ generation: 0, revision: 0 });
     unsubscribe();
   });
+
+  it.each(["network", "server"])(
+    "revalidates an uncertain %s outcome without replay",
+    async (failure) => {
+      const fetcher = vi.fn(async () => {
+        if (failure === "network") throw new TypeError("Response lost after commit");
+        return new Response("Cleanup failed after commit", { status: 500 });
+      });
+      const client = new HttpClient({ capabilities, fetcher });
+      const events: ClientInvalidation[] = [];
+      const unsubscribe = client.subscribe((event) => events.push(event));
+      await expect(operation.call(client)).rejects.toMatchObject({
+        code: failure === "network" ? "network" : "unavailable",
+      });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(events).toEqual([{ generation: 0, revision: 1, datasets }]);
+      unsubscribe();
+      client.dispose();
+    },
+  );
 
   it.each(["http", "static"])("rejects read-only %s calls without effects", async (kind) => {
     const fetcher = vi.fn();

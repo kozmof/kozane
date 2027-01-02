@@ -1,19 +1,19 @@
 import { writeFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { createRequire } from "node:module";
+import { type SpawnSyncReturns } from "node:child_process";
 import { createClient } from "@libsql/client";
 import { afterEach, describe, expect, it } from "vitest";
+import { spawnCli } from "../test-utils/cli-process.js";
 import { DROP_CARD_GUARDS_SQL } from "../test-utils/db.js";
+import { capturedFixtureSql } from "../test-utils/captured-sql-fixture.js";
+import { unloggedFixtureSql } from "../test-utils/unlogged-sql-fixture.js";
 
 /**
  * Test `kozane card list --sort` against a workspace created by `kozane init`. Set timestamps
  * directly so ordering does not depend on whether consecutive writes cross a second boundary.
  */
 
-const cliEntry = resolve("packages/kozane/src/cli/index.ts");
-const tsxLoader = createRequire(join(process.cwd(), "package.json")).resolve("tsx");
 const tempRoots: string[] = [];
 
 /**
@@ -38,11 +38,7 @@ function tempWorkspace(): string {
 }
 
 function runCli(cwd: string, ...args: string[]): SpawnSyncReturns<string> {
-  const result = spawnSync(process.execPath, ["--import", tsxLoader, cliEntry, ...args], {
-    cwd,
-    encoding: "utf-8",
-    env: { ...process.env, TMPDIR: tmpdir(), NO_COLOR: "1" },
-  });
+  const result = spawnCli(cwd, args);
   if (args[0] === "init" && result.status === 0) {
     // These fixtures exercise database/layout checks, independent of local servers.
     const path = join(cwd, ".kozane", "config.json");
@@ -80,10 +76,12 @@ const seconds = (iso: string): number => Math.floor(new Date(iso).getTime() / 10
 async function withDb(
   root: string,
   run: (client: ReturnType<typeof createClient>) => Promise<void>,
+  corruptShared = false,
 ) {
   const client = createClient({ url: `file:${join(root, ".kozane", "kozane.db")}` });
   try {
-    await run(client);
+    if (corruptShared) await unloggedFixtureSql(client, () => run(client));
+    else await run(client);
   } finally {
     client.close();
   }
@@ -128,7 +126,8 @@ async function seedThreeCards(root: string, taskspaceId: string | null = null): 
     ]);
     const partitionId = partition.rows[0].id as string;
     const layerId = layer.rows[0].id as string;
-    await client.batch(
+    capturedFixtureSql(
+      join(root, ".kozane", "kozane.db"),
       THREE_CARDS.map(({ content, created, updated }) => ({
         sql: `INSERT INTO card (id, partition_id, layer_id, taskspace_id, content, pos_x, pos_y, z_index, created_at, updated_at)
               VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?, ?)`,
@@ -142,18 +141,19 @@ async function seedThreeCards(root: string, taskspaceId: string | null = null): 
           seconds(updated),
         ],
       })),
-      "write",
     );
   });
 }
 
 /** Put every workspace card in one scope for the scoped taskspace listing. */
 async function addEveryCardToScope(root: string, scopeId: string): Promise<void> {
-  await withDb(root, async (client) => {
-    await client.execute({
-      sql: "INSERT INTO scope_rel (scope_id, card_id) SELECT ?, id FROM card",
-      args: [scopeId],
-    });
+  await withDb(root, async (_client) => {
+    capturedFixtureSql(join(root, ".kozane", "kozane.db"), [
+      {
+        sql: "INSERT INTO scope_rel (scope_id, card_id) SELECT ?, id FROM card",
+        args: [scopeId],
+      },
+    ]);
   });
 }
 
@@ -291,6 +291,7 @@ describe("kozane card list --sort", () => {
       await client.batch(
         [
           "DROP INDEX IF EXISTS card_partition_updated",
+          ...UNDO_TASKSPACE_LOCAL_SQL,
           "DROP INDEX IF EXISTS glue_rel_glue",
           // Drop `scope_area` so migration 0016 can recreate it after its journal entry is
           // removed. Its indexes disappear with it.
@@ -366,19 +367,23 @@ describe("kozane card list --sort", () => {
 
     expect(cli(root, "doctor")).toContain("✓  Card timestamps valid");
 
-    await withDb(root, async (client) => {
-      // Migration 0019 stamps such inserts. A database from before it can still hold one.
-      for (const statement of DROP_CARD_GUARDS_SQL) await client.execute(statement);
-      const [partition, layer] = await Promise.all([
-        client.execute("SELECT id FROM partition LIMIT 1"),
-        client.execute("SELECT id FROM layer LIMIT 1"),
-      ]);
-      await client.execute({
-        sql: `INSERT INTO card (id, partition_id, layer_id, content, pos_x, pos_y, z_index)
+    await withDb(
+      root,
+      async (client) => {
+        // Migration 0019 stamps such inserts. A database from before it can still hold one.
+        for (const statement of DROP_CARD_GUARDS_SQL) await client.execute(statement);
+        const [partition, layer] = await Promise.all([
+          client.execute("SELECT id FROM partition LIMIT 1"),
+          client.execute("SELECT id FROM layer LIMIT 1"),
+        ]);
+        await client.execute({
+          sql: `INSERT INTO card (id, partition_id, layer_id, content, pos_x, pos_y, z_index)
               VALUES ('epoch', ?, ?, 'inserted by hand', 0, 0, 0)`,
-        args: [partition.rows[0].id, layer.rows[0].id],
-      });
-    });
+          args: [partition.rows[0].id, layer.rows[0].id],
+        });
+      },
+      true,
+    );
 
     const result = runCli(root, "doctor");
     expect(result.status).toBe(1);
@@ -401,11 +406,13 @@ describe("kozane card list --sort", () => {
     cli(root, "init");
     await seedThreeCards(root);
 
-    await withDb(root, async (client) => {
-      await client.execute({
-        sql: "UPDATE card SET created_at = ?, updated_at = ? WHERE id = 'untouched'",
-        args: [9_000_000_000_000_000, 9_000_000_000_000_000],
-      });
+    await withDb(root, async (_client) => {
+      capturedFixtureSql(join(root, ".kozane", "kozane.db"), [
+        {
+          sql: "UPDATE card SET created_at = ?, updated_at = ? WHERE id = 'untouched'",
+          args: [9_000_000_000_000_000, 9_000_000_000_000_000],
+        },
+      ]);
     });
 
     // The whole listing still prints, and the card that cannot be placed is last and says so.
@@ -465,11 +472,13 @@ describe("kozane card show --times", () => {
     const root = tempWorkspace();
     cli(root, "init");
     await seedThreeCards(root);
-    await withDb(root, async (client) => {
-      await client.execute({
-        sql: "UPDATE card SET created_at = ?, updated_at = ? WHERE id = 'oldest'",
-        args: [9_000_000_000_000_000, 9_000_000_000_000_000],
-      });
+    await withDb(root, async (_client) => {
+      capturedFixtureSql(join(root, ".kozane", "kozane.db"), [
+        {
+          sql: "UPDATE card SET created_at = ?, updated_at = ? WHERE id = 'oldest'",
+          args: [9_000_000_000_000_000, 9_000_000_000_000_000],
+        },
+      ]);
     });
 
     expect(cli(root, "card", "show", "oldest", "--times")).toBe(
@@ -477,3 +486,4 @@ describe("kozane card show --times", () => {
     );
   }, 90_000);
 });
+import { UNDO_TASKSPACE_LOCAL_SQL } from "../test-utils/legacy-migrations.js";

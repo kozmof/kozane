@@ -1,21 +1,182 @@
+import {
+  prepareCardDeletionAction,
+  type CardDeletionLocalWork,
+} from "../db/card-deletion-actions.js";
 import { cards as service } from "@kozane/core/services";
-export const create: typeof service.create = service.create;
-export const createInTx: typeof service.createInTx = service.createInTx;
-export const updatePositionsInTx: typeof service.updatePositionsInTx = service.updatePositionsInTx;
-export const removeInTx: typeof service.removeInTx = service.removeInTx;
-export const moveInTx: typeof service.moveInTx = service.moveInTx;
-export const setLayerInTx: typeof service.setLayerInTx = service.setLayerInTx;
-export const setPartitionInTx: typeof service.setPartitionInTx = service.setPartitionInTx;
-export const setStacking: typeof service.setStacking = service.setStacking;
-export const update: typeof service.update = service.update;
-export const updateInTx: typeof service.updateInTx = service.updateInTx;
-export const removeOne: typeof service.removeOne = service.removeOne;
-export const squash: typeof service.squash = service.squash;
-export const updatePositions: typeof service.updatePositions = service.updatePositions;
-export const setLayer: typeof service.setLayer = service.setLayer;
-export const remove: typeof service.remove = service.remove;
-export const move: typeof service.move = service.move;
-export const setPartition: typeof service.setPartition = service.setPartition;
+import type { DB, ServiceContext } from "../db/database.js";
+import { prepareCardPlacementAction } from "../db/card-placement-actions.js";
+import { prepareCardSquashAction } from "../db/card-squash-actions.js";
+import { prepareCardCreationAction } from "../db/card-creation-actions.js";
+import { prepareCardUpdateAction } from "../db/card-update-actions.js";
+import { completeImageUploadsInTx } from "../db/api/image-upload.js";
+
+export async function create(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.create> {
+  return (
+    await prepareCardCreationAction({
+      db,
+      context,
+      kind: "cards.create",
+      input: { args: { namespaceId }, body },
+      completeLocal: completeImageUploadsInTx,
+    })()
+  ).result;
+}
+
+export async function setStacking(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.setStacking> {
+  return (
+    await prepareCardPlacementAction({
+      db,
+      context,
+      kind: "cards.setStacking",
+      input: { args: { namespaceId }, body },
+    })()
+  ).result;
+}
+
+export async function update(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  cardId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.update> {
+  return (
+    await prepareCardUpdateAction({
+      db,
+      context,
+      kind: "cards.update",
+      input: { args: { namespaceId, cardId }, body },
+      completeLocal: completeImageUploadsInTx,
+    })()
+  ).result;
+}
+
+export async function removeOne(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  cardId: string,
+  local?: CardDeletionLocalWork,
+): ReturnType<typeof service.removeOne> {
+  return (
+    await prepareCardDeletionAction({
+      db,
+      context,
+      kind: "cards.removeOne",
+      input: { args: { namespaceId, cardId } },
+      local,
+    })()
+  ).result;
+}
+
+export async function squash(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.squash> {
+  return (
+    await prepareCardSquashAction({
+      db,
+      context,
+      kind: "cards.squash",
+      input: { args: { namespaceId }, body },
+    })()
+  ).result;
+}
+
+export async function updatePositions(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.updatePositions> {
+  return (
+    await prepareCardPlacementAction({
+      db,
+      context,
+      kind: "cards.updatePositions",
+      input: { args: { namespaceId }, body },
+    })()
+  ).result;
+}
+
+export async function setLayer(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.setLayer> {
+  return (
+    await prepareCardPlacementAction({
+      db,
+      context,
+      kind: "cards.setLayer",
+      input: { args: { namespaceId }, body },
+    })()
+  ).result;
+}
+
+export async function remove(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+  local?: CardDeletionLocalWork,
+): ReturnType<typeof service.remove> {
+  return (
+    await prepareCardDeletionAction({
+      db,
+      context,
+      kind: "cards.remove",
+      input: { args: { namespaceId }, body },
+      local,
+    })()
+  ).result;
+}
+
+export async function move(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.move> {
+  return (
+    await prepareCardPlacementAction({
+      db,
+      context,
+      kind: "cards.move",
+      input: { args: { namespaceId }, body },
+    })()
+  ).result;
+}
+
+export async function setPartition(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.setPartition> {
+  return (
+    await prepareCardPlacementAction({
+      db,
+      context,
+      kind: "cards.setPartition",
+      input: { args: { namespaceId }, body },
+    })()
+  ).result;
+}
+
 export type CardCreateInput = service.CardCreateInput;
 export type CardUpdateFields = service.CardUpdateFields;
 export type CardUpdateInput = service.CardUpdateInput;
@@ -26,5 +187,3 @@ export type CardSetLayerInput = service.CardSetLayerInput;
 export type CardSetPartitionInput = service.CardSetPartitionInput;
 export type CardSetStackingInput = service.CardSetStackingInput;
 export type CardSquashInput = service.CardSquashInput;
-
-export const removeOneInTx = service.removeOneInTx;

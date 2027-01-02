@@ -1,9 +1,10 @@
+import { withActionService } from "../actions/service-frame.js";
+import { boundEntityId } from "../actions/allocations.js";
 import { partitionTable, cardTable } from "../schema.js";
 import { and, asc, count, eq } from "drizzle-orm";
 import type {
   NeedsReader,
   ReadsNamespace,
-  NeedsTx,
   NeedsNamespace,
   NeedsNamespacePartition,
   Partition,
@@ -54,6 +55,7 @@ export async function getPartitionCardCounts({ db }: NeedsReader): Promise<Parti
 }
 
 type GetPartition = NeedsNamespacePartition;
+
 export async function getPartition({
   db,
   namespaceId,
@@ -67,19 +69,33 @@ export async function getPartition({
     .get();
 }
 
-type AddPartition = NeedsNamespace & { name: string; isDefault?: boolean };
+type AddPartition = NeedsNamespace & {
+  name: string;
+  isDefault?: boolean;
+  allocationPath?: readonly string[];
+};
+
 export async function addPartition({
   db,
   namespaceId,
   name,
   isDefault = false,
+  allocationPath = [],
 }: AddPartition): Promise<string> {
-  assertNameWithinLimit(name, "Partition name");
-  const [row] = await db
-    .insert(partitionTable)
-    .values({ namespaceId, name, isDefault })
-    .returning({ id: partitionTable.id });
-  return row.id;
+  const path = [...allocationPath];
+  return withActionService<string>(db, async () => {
+    assertNameWithinLimit(name, "Partition name");
+    const [row] = await db
+      .insert(partitionTable)
+      .values({
+        id: boundEntityId(db, "partition", ...path),
+        namespaceId,
+        name,
+        isDefault,
+      })
+      .returning({ id: partitionTable.id });
+    return row.id;
+  });
 }
 
 export async function getDefaultPartition({
@@ -93,38 +109,21 @@ export async function getDefaultPartition({
     .get();
 }
 
-type DeletePartitionCascading = NeedsTx & { namespaceId: string; partitionId: string };
-
-/**
- * Delete a partition and, through the foreign-key cascade, every card still in it. Move the
- * cards off first in the same transaction, as `deletePartitionWithReassign` in `composite.ts`
- * does. The name and the transaction requirement keep this from being called as a plain
- * delete.
- */
-export async function deletePartitionCascadingInTx({
-  db,
-  namespaceId,
-  partitionId,
-}: DeletePartitionCascading): Promise<void> {
-  const deleted = await db
-    .delete(partitionTable)
-    .where(and(eq(partitionTable.namespaceId, namespaceId), eq(partitionTable.id, partitionId)))
-    .returning({ id: partitionTable.id });
-  assertFound(deleted, `Partition namespaceId=${namespaceId} partitionId=${partitionId}`);
-}
-
 type UpdatePartitionName = NeedsNamespacePartition & { name: string };
+
 export async function updatePartitionName({
   db,
   namespaceId,
   partitionId,
   name,
 }: UpdatePartitionName): Promise<void> {
-  assertNameWithinLimit(name, "Partition name");
-  const updated = await db
-    .update(partitionTable)
-    .set({ name })
-    .where(and(eq(partitionTable.namespaceId, namespaceId), eq(partitionTable.id, partitionId)))
-    .returning({ id: partitionTable.id });
-  assertFound(updated, `Partition namespaceId=${namespaceId} partitionId=${partitionId}`);
+  return withActionService<void>(db, async () => {
+    assertNameWithinLimit(name, "Partition name");
+    const updated = await db
+      .update(partitionTable)
+      .set({ name })
+      .where(and(eq(partitionTable.namespaceId, namespaceId), eq(partitionTable.id, partitionId)))
+      .returning({ id: partitionTable.id });
+    assertFound(updated, `Partition namespaceId=${namespaceId} partitionId=${partitionId}`);
+  });
 }

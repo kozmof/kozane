@@ -2,14 +2,18 @@ import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrateNodeDatabase as migrate } from "./tx.js";
 import { getDBURL } from "./internal/config.js";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, lstatSync, type BigIntStats } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, dirname, basename } from "node:path";
 import { dbPathFromUrl, fileDbUrl, isMemoryDbUrl } from "../lib/db-url.js";
 import { applyConnectionPragmas, BUSY_TIMEOUT_MS } from "./pragmas.js";
 import { resolveMigrationsFolder } from "./internal/migrations.js";
 import * as schema from "./schema.js";
-import { brandDb, type DB } from "./tx.js";
+import { brandDb, closeNodeDatabase, type DB } from "./tx.js";
+import {
+  rememberServiceDatabaseFile,
+  rememberServiceWorkspaceFile,
+} from "./service-action-host.js";
 
 export type { DB, Tx, ReadTx, AnyDB } from "./tx.js";
 export { withTx, withReadTx } from "./tx.js";
@@ -20,19 +24,64 @@ export { withTx, withReadTx } from "./tx.js";
  */
 export type OpenedDb = { db: DB; close: () => void };
 
-export async function openDb(url: string): Promise<OpenedDb> {
-  if (isMemoryDbUrl(url)) return openTemporaryDb();
+async function connect(url: string, busyTimeoutMs: number) {
   // Set the client timeout for new connections after the transaction. A connection-local
   // pragma is insufficient.
-  const client = createClient({ url, timeout: BUSY_TIMEOUT_MS });
+  const client = createClient({ url, timeout: busyTimeoutMs });
   try {
-    await applyConnectionPragmas(client, url);
+    await applyConnectionPragmas(client, url, busyTimeoutMs);
+    return client;
+  } catch (error) {
+    client.close();
+    throw error;
+  }
+}
+/** URL aliases share one identity. An atomic replacement has a new one. */
+const databaseFile = ({ dev, ino, birthtimeNs }: BigIntStats) =>
+  `file:${dev}:${ino}:${birthtimeNs}`;
+
+export async function openDb(
+  url: string,
+  busyTimeoutMs: number = BUSY_TIMEOUT_MS,
+): Promise<OpenedDb> {
+  if (isMemoryDbUrl(url)) return openTemporaryDb();
+  const client = await connect(url, busyTimeoutMs);
+  try {
     const path = dbPathFromUrl(url);
     const file = path ? statSync(path, { bigint: true }) : null;
     // URL aliases share one instance. Atomic replacement starts a new instance even
     // while an old handle still retains its revision state.
-    const identity = file ? `file:${file.dev}:${file.ino}:${file.birthtimeNs}` : url;
-    return { db: brandDb(drizzle(client, { schema }), identity), close: () => client.close() };
+    const identity = file ? databaseFile(file) : url;
+    const db = brandDb(drizzle(client, { schema }), identity, {
+      open: () => connect(url, busyTimeoutMs),
+      file: () => {
+        if (!path) return url;
+        const current = statSync(path, { bigint: true, throwIfNoEntry: false });
+        return current ? databaseFile(current) : null;
+      },
+    });
+    if (path && file) {
+      const fullPath = resolve(path),
+        managed = dirname(fullPath),
+        root = dirname(managed);
+      const receipt = ({ dev, ino, birthtimeNs }: BigIntStats) =>
+        Object.freeze({ dev, ino, birthtimeNs });
+      rememberServiceDatabaseFile(db, { path: fullPath, identity: receipt(file) });
+      if (basename(fullPath) === "kozane.db" && basename(managed) === ".kozane") {
+        rememberServiceWorkspaceFile(
+          db,
+          Object.freeze({
+            path: fullPath,
+            root,
+            managed,
+            fileIdentity: receipt(file),
+            rootIdentity: receipt(lstatSync(root, { bigint: true })),
+            managedIdentity: receipt(lstatSync(managed, { bigint: true })),
+          }),
+        );
+      }
+    }
+    return { db, close: () => closeNodeDatabase(db) };
   } catch (error) {
     client.close();
     throw error;

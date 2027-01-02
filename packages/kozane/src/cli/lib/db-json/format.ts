@@ -5,23 +5,29 @@ import * as schema from "../../../db/schema.js";
 
 export const EXPORT_KIND = "kozane.db.export";
 
-export const EXPORT_VERSION = 9;
+export const EXPORT_VERSION = 26;
 
 /**
  * Oldest supported dump version. Version 7 uses the `namespace` and `partition` table names.
  *
  * Version 8 adds `scope_area`. `parseDump` treats that table as empty in older supported
  * dumps and requires it in versions that include it. {@link TABLE_ORDER} records each table's
- * first version.
+ * first supported version.
  *
  * Version 9 adds `inventory` and the `card.inventory_id` and `card.inventory_slot` columns.
  * Older dumps read as having no inventories and no stored cards. {@link COLUMNS_SINCE} records
  * each added column's first version.
  *
+ * Version 26 carries separate taskspace attachments and the complete local journal,
+ * image protection and recovery descriptor tables. Imports of versions 7–9 split inline
+ * taskspace paths and observations into local rows and default absent local tables to empty.
+ * Unreleased versions 10–25 are not supported.
+ *
  * Dumps before version 7 are rejected. Migrate an old workspace database in place before
  * exporting it. Migration 0014 renames the tables without discarding rows.
  */
 export const OLDEST_SUPPORTED_IMPORT_VERSION = 7;
+export const SUPPORTED_IMPORT_VERSIONS = [7, 8, 9, EXPORT_VERSION] as const;
 
 /**
  * Tables in foreign-key insertion order. Restore deletes them in reverse order.
@@ -40,6 +46,60 @@ const TABLE_ORDER = [
   // Before `card`, whose `inventory_id` points at it.
   { name: "inventory", orderBy: ["id"], since: 9 },
   { name: "taskspace", orderBy: ["id"] },
+  { name: "taskspace_local", orderBy: ["taskspace_id"], since: EXPORT_VERSION },
+  { name: "local_file_operation", orderBy: ["id"], since: EXPORT_VERSION },
+  { name: "local_image_upload", orderBy: ["filename"], since: EXPORT_VERSION },
+  { name: "local_asset_manifest", orderBy: ["owner_kind", "owner_id"], since: EXPORT_VERSION },
+  {
+    name: "local_recovery_checkpoint",
+    orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
+    since: EXPORT_VERSION,
+  },
+  {
+    name: "local_recovery_shared_history",
+    orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
+    since: EXPORT_VERSION,
+  },
+  {
+    name: "local_recovery_assets",
+    orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
+    since: EXPORT_VERSION,
+  },
+  {
+    name: "local_recovery_executions",
+    orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
+    since: EXPORT_VERSION,
+  },
+  {
+    name: "local_recovery_actions",
+    orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
+    since: EXPORT_VERSION,
+  },
+  {
+    name: "local_recovery_retained_history",
+    orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
+    since: EXPORT_VERSION,
+  },
+  {
+    name: "local_recovery_retained_assets",
+    orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
+    since: EXPORT_VERSION,
+  },
+  {
+    name: "local_recovery_action_archives",
+    orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
+    since: EXPORT_VERSION,
+  },
+  {
+    name: "local_recovery_run_archives",
+    orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
+    since: EXPORT_VERSION,
+  },
+  {
+    name: "local_recovery_run_assets",
+    orderBy: ["workspace_id", "device_id", "epoch_id", "checkpoint_id"],
+    since: EXPORT_VERSION,
+  },
   { name: "card", orderBy: ["id"] },
   { name: "glue", orderBy: ["id"] },
   // Keep glue members beside their groups in the dump.
@@ -65,7 +125,8 @@ const schemaColumns = new Map(
 
 /**
  * Exported tables, their schema-derived columns, and row ordering. Export this list so tests
- * can verify that it includes every schema table.
+ * can verify that it includes every portable schema table. Destination installation
+ * authority and action history are deliberately excluded and survive imports into the same database.
  */
 export const TABLES = TABLE_ORDER.map((table) => ({
   ...table,

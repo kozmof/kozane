@@ -1,15 +1,134 @@
 import { scopes as service } from "@kozane/core/services";
-export const create: typeof service.create = service.create;
-export const rename: typeof service.rename = service.rename;
-export const remove: typeof service.remove = service.remove;
-export const addMembersInTx: typeof service.addMembersInTx = service.addMembersInTx;
-export const removeMembersInTx: typeof service.removeMembersInTx = service.removeMembersInTx;
-export const createArea: typeof service.createArea = service.createArea;
-export const updateArea: typeof service.updateArea = service.updateArea;
-export const removeArea: typeof service.removeArea = service.removeArea;
-export const addMembers: typeof service.addMembers = service.addMembers;
-export const removeMembers: typeof service.removeMembers = service.removeMembers;
-export const removeWorkspaceInTx: typeof service.removeWorkspaceInTx = service.removeWorkspaceInTx;
+import type { DB, ServiceContext } from "../db/database.js";
+import { prepareScopeAction } from "../db/scope-actions.js";
+
+export async function create(
+  db: DB,
+  context: ServiceContext,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.create> {
+  return (
+    await prepareScopeAction({
+      db,
+      context,
+      kind: "scopes.create",
+      // Version 3 retains this unused routing field for global scope creation.
+      input: { args: { namespaceId: "" }, body },
+    })()
+  ).result;
+}
+export async function rename(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  scopeId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.rename> {
+  return (
+    await prepareScopeAction({
+      db,
+      context,
+      kind: "scopes.rename",
+      input: { args: { namespaceId, scopeId }, body },
+    })()
+  ).result;
+}
+export async function remove(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  scopeId: string,
+): ReturnType<typeof service.remove> {
+  return (
+    await prepareScopeAction({
+      db,
+      context,
+      kind: "scopes.remove",
+      input: { args: { namespaceId, scopeId } },
+    })()
+  ).result;
+}
+export async function createArea(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  scopeId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.createArea> {
+  return (
+    await prepareScopeAction({
+      db,
+      context,
+      kind: "scopes.createArea",
+      input: { args: { namespaceId, scopeId }, body },
+    })()
+  ).result;
+}
+export async function updateArea(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  scopeId: string,
+  areaId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.updateArea> {
+  return (
+    await prepareScopeAction({
+      db,
+      context,
+      kind: "scopes.updateArea",
+      input: { args: { namespaceId, scopeId, areaId }, body },
+    })()
+  ).result;
+}
+export async function removeArea(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  scopeId: string,
+  areaId: string,
+): ReturnType<typeof service.removeArea> {
+  return (
+    await prepareScopeAction({
+      db,
+      context,
+      kind: "scopes.removeArea",
+      input: { args: { namespaceId, scopeId, areaId } },
+    })()
+  ).result;
+}
+export async function addMembers(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  scopeId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.addMembers> {
+  return (
+    await prepareScopeAction({
+      db,
+      context,
+      kind: "scopes.addMembers",
+      input: { args: { namespaceId, scopeId }, body },
+    })()
+  ).result;
+}
+export async function removeMembers(
+  db: DB,
+  context: ServiceContext,
+  namespaceId: string,
+  scopeId: string,
+  body: Record<string, unknown>,
+): ReturnType<typeof service.removeMembers> {
+  return (
+    await prepareScopeAction({
+      db,
+      context,
+      kind: "scopes.removeMembers",
+      input: { args: { namespaceId, scopeId }, body },
+    })()
+  ).result;
+}
 export const removeWorkspace: typeof service.removeWorkspace = service.removeWorkspace;
 export type ScopeCreateInput = service.ScopeCreateInput;
 export type ScopeRenameInput = service.ScopeRenameInput;

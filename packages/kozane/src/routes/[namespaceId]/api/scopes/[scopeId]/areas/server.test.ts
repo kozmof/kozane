@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { readActionHistoryRoot } from "@kozane/core/actions";
+import { bindCapturedServiceFixture } from "../../../../../../test-utils/service-action-capture.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { addScope } from "$db/api/scope.js";
 import { getScopeAreasInNamespace, addScopeArea } from "$db/api/scope-area.js";
 import { addNamespace } from "$db/api/namespace.js";
@@ -31,7 +33,8 @@ async function setup() {
   const namespaceId = await addNamespace({ db, name: "Namespace" });
   await addLayer({ db, namespaceId, name: "Base", isDefault: true });
   const scopeId = await addScope({ db, name: "My Scope" });
-  return { db, namespaceId, scopeId };
+  const history = bindCapturedServiceFixture(db);
+  return { db, namespaceId, scopeId, history };
 }
 
 const RECT = { posX: 100, posY: 200, width: 640, height: 480 };
@@ -173,3 +176,48 @@ describe("DELETE /[namespaceId]/api/scopes/[scopeId]/areas/[areaId]", () => {
     );
   });
 });
+
+afterEach(() => vi.restoreAllMocks());
+
+it.each(["createArea", "updateArea", "removeArea"] as const)(
+  "records the actual HTTP %s request",
+  async (method) => {
+    const { db, namespaceId, scopeId, history } = await setup();
+    const areaId =
+      method === "createArea" ? "" : (await addScopeArea({ db, namespaceId, scopeId, ...RECT })).id;
+    const body = { posX: 99999.6, posY: -20.6, width: 1.4, height: 480.6 };
+    const response = await (
+      method === "createArea" ? POST : method === "updateArea" ? PATCH : DELETE
+    )(event(db, namespaceId, scopeId, areaId, method === "removeArea" ? undefined : body));
+    expect(response.status).toBe(200);
+    const reply = await response.json();
+    const expected = {
+      id: method === "createArea" ? reply.id : areaId,
+      namespaceId,
+      scopeId,
+      posX: 5480,
+      posY: 0,
+      width: 120,
+      height: 481,
+    };
+    expect(reply).toEqual(method === "removeArea" ? { ok: true } : expected);
+    expect(await getScopeAreasInNamespace({ db, namespaceId })).toEqual(
+      method === "removeArea" ? [] : [expected],
+    );
+    expect(history.groups).toHaveLength(1);
+    const group = history.groups[0];
+    const args =
+      method === "createArea" ? { namespaceId, scopeId } : { namespaceId, scopeId, areaId };
+    expect(group.invocation).toEqual({
+      id: group.invocation.id,
+      kind: `scopes.${method}`,
+      contractVersion: 1,
+      input: method === "removeArea" ? { args } : { args, body },
+    });
+    expect(Object.values(group.generated)).toEqual(
+      method === "createArea" ? [{ type: "entity-id", value: reply.id }] : [],
+    );
+    expect(await readActionHistoryRoot(db, group.invocation.id)).not.toBeNull();
+    await history.verify();
+  },
+);

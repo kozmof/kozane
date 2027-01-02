@@ -12,6 +12,8 @@
     label,
     cards,
     selectedCards,
+    pendingCardIds = new Set(),
+    drawKey = (cardId) => cardId,
     draggingCardId,
     dropTarget,
     aimSpan = 1,
@@ -31,6 +33,10 @@
     /** The cards stored here. */
     cards: CardWithGlue[];
     selectedCards: ReadonlySet<string>;
+    /** Cards the server has not created yet, which cannot be used. */
+    pendingCardIds?: ReadonlySet<string>;
+    /** The key to draw a card under. Defaults to its ID. */
+    drawKey?: (cardId: string) => string;
     /** The stored card being dragged out right now, drawn faded in its slot. */
     draggingCardId: string | null;
     /** Where a dragged card would land, for highlighting the slot. */
@@ -211,14 +217,17 @@
         style:border="1px dashed {aimed ? 'var(--colors-select-accent)' : 'var(--colors-neutral-border)'}"
       ></div>
     {/each}
-    {#each placed as { card, span, row, column } (card.id)}
+    {#each placed as { card, span, row, column } (drawKey(card.id))}
       {@const selected = selectedCards.has(card.id)}
+      {@const pending = pendingCardIds.has(card.id)}
       <div
         role="button"
         tabindex="0"
         aria-label={card.content ? `Card: ${card.content}` : "Empty card"}
         aria-pressed={selected}
-        data-stored-card-id={card.id}
+        aria-busy={pending || undefined}
+        aria-disabled={pending || undefined}
+        data-stored-card-id={pending ? undefined : card.id}
         data-span={span}
         class={css({ position: "relative", zIndex: "1", borderRadius: "2px", overflowY: "auto", overflowX: "hidden", wordBreak: "break-word", whiteSpace: "break-spaces" })}
         style:grid-row="{row + 1} / span {span}"
@@ -228,15 +237,16 @@
         style:line-height={cell.lineHeight}
         style:font-family={fontFamily}
         style:tab-size={INVENTORY_TAB_SIZE}
-        style:cursor={readonly ? "default" : "grab"}
+        style:cursor={pending ? "progress" : readonly ? "default" : "grab"}
         style:background={selected ? "var(--colors-select-surface)" : "var(--colors-ink-white)"}
         style:color={card.content ? "var(--colors-ink-content)" : "var(--colors-neutral-placeholder)"}
         style:border="1px solid {selected ? 'var(--colors-select-accent)' : 'var(--colors-neutral-border)'}"
         style:opacity={draggingCardId === card.id ? 0.35 : 1}
-        onmousedown={(e) => onCardMouseDown(e, card.id)}
-        onclick={(e) => onCardClick(e, card.id)}
-        ondblclick={() => onCardDblClick(card.id)}
+        onmousedown={(e) => { if (!pending) onCardMouseDown(e, card.id); }}
+        onclick={(e) => { if (!pending) onCardClick(e, card.id); }}
+        ondblclick={() => { if (!pending) onCardDblClick(card.id); }}
         onkeydown={(e) => {
+          if (pending) return;
           if (e.key !== "Enter" && e.key !== " ") return;
           e.preventDefault();
           onCardDblClick(card.id);

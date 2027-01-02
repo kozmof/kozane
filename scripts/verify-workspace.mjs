@@ -24,7 +24,10 @@ try {
       artifact.sha256,
       "Verification modified a prepared archive",
     );
-  if (options.mode === "retain") console.log(`Verified archives retained at ${directory}`);
+  if (options.mode === "retain")
+    console.log(
+      `${options.packageChecksOnly ? "Package-checked" : "Verified"} archives retained at ${directory}`,
+    );
 } finally {
   if (options.mode === "temporary") rmSync(directory, { recursive: true, force: true });
 }

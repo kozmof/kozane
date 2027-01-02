@@ -143,6 +143,28 @@ describe("getMigrationStatus", () => {
 });
 
 describe("backupDb", () => {
+  it("backs up a workspace whose path contains SQL quotes and comment syntax", async () => {
+    const root = join(tempRoot(), `workspace'; DROP TABLE sentinel; --`);
+    const kozaneDir = join(root, ".kozane");
+    mkdirSync(kozaneDir, { recursive: true });
+    const client = createClient({ url: tempDbUrl(join(kozaneDir, "kozane.db")) });
+    try {
+      await client.execute("CREATE TABLE sentinel(secret TEXT)");
+      await client.execute("INSERT INTO sentinel VALUES ('retained')");
+      const backup = await backupDb(root);
+      expect(existsSync(backup)).toBe(true);
+      const copied = createClient({ url: tempDbUrl(backup) });
+      try {
+        expect((await copied.execute("SELECT secret FROM sentinel")).rows[0][0]).toBe("retained");
+      } finally {
+        copied.close();
+      }
+      expect((await client.execute("SELECT secret FROM sentinel")).rows[0][0]).toBe("retained");
+    } finally {
+      client.close();
+    }
+  });
+
   it("backs up the workspace database without overwriting existing backups", async () => {
     const root = tempRoot();
     const kozaneDir = join(root, ".kozane");

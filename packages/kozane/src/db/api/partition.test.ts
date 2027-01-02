@@ -1,3 +1,5 @@
+import { deletePartitionCascadingInTx } from "../../../../core/src/api/internal/partition.js";
+import type { Tx as SourceTx } from "../../../../core/src/database.js";
 import { describe, it, expect } from "vitest";
 import { createTestDB } from "../../test-utils/db.js";
 import {
@@ -5,7 +7,6 @@ import {
   getPartition,
   getAllPartitions,
   getPartitionCardCounts,
-  deletePartitionCascadingInTx,
   updatePartitionName,
   getDefaultPartition,
 } from "./partition.js";
@@ -122,7 +123,9 @@ describe("deletePartitionCascadingInTx", () => {
   it("removes the partition", async () => {
     const { db, namespaceId } = await setup();
     const partitionId = await addPartition({ db, namespaceId, name: "ToDelete" });
-    await withTx(db, (tx) => deletePartitionCascadingInTx({ db: tx, namespaceId, partitionId }));
+    await withTx(db, (tx) =>
+      deletePartitionCascadingInTx({ db: tx as unknown as SourceTx, namespaceId, partitionId }),
+    );
     expect(await getPartition({ db, namespaceId, partitionId })).toBeUndefined();
   });
 
@@ -130,7 +133,11 @@ describe("deletePartitionCascadingInTx", () => {
     const { db, namespaceId } = await setup();
     await expect(
       withTx(db, (tx) =>
-        deletePartitionCascadingInTx({ db: tx, namespaceId, partitionId: "ghost" }),
+        deletePartitionCascadingInTx({
+          db: tx as unknown as SourceTx,
+          namespaceId,
+          partitionId: "ghost",
+        }),
       ),
     ).rejects.toThrow(NotFoundError);
   });
@@ -141,7 +148,13 @@ describe("deletePartitionCascadingInTx", () => {
     const p2 = await addNamespace({ db, name: "P2" });
     const partitionId = await addPartition({ db, namespaceId: p1, name: "Mine" });
     await expect(
-      withTx(db, (tx) => deletePartitionCascadingInTx({ db: tx, namespaceId: p2, partitionId })),
+      withTx(db, (tx) =>
+        deletePartitionCascadingInTx({
+          db: tx as unknown as SourceTx,
+          namespaceId: p2,
+          partitionId,
+        }),
+      ),
     ).rejects.toThrow(NotFoundError);
   });
 });

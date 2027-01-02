@@ -1,0 +1,709 @@
+{
+  "baseline": "a29b160b",
+  "before": {
+    "node": "v26.13.1",
+    "platform": "linux",
+    "samples": 5,
+    "results": [
+      {
+        "name": "projection",
+        "tables": 1,
+        "rowsPerTable": 1000,
+        "effectSets": 200,
+        "medianMs": 13.277926999999977,
+        "observations": [
+          {
+            "elapsedMs": 13.277926999999977,
+            "cpuMs": 15.311,
+            "queries": 0,
+            "heapUsed": 23241728,
+            "processPeakRssKiB": 245524
+          },
+          {
+            "elapsedMs": 11.877921000000015,
+            "cpuMs": 15.108,
+            "queries": 0,
+            "heapUsed": 23094152,
+            "processPeakRssKiB": 245524
+          },
+          {
+            "elapsedMs": 16.958349,
+            "cpuMs": 21.133,
+            "queries": 0,
+            "heapUsed": 23076208,
+            "processPeakRssKiB": 245524
+          },
+          {
+            "elapsedMs": 17.685883999999987,
+            "cpuMs": 20.768,
+            "queries": 0,
+            "heapUsed": 23085624,
+            "processPeakRssKiB": 245524
+          },
+          {
+            "elapsedMs": 10.794887000000017,
+            "cpuMs": 14.33,
+            "queries": 0,
+            "heapUsed": 23069832,
+            "processPeakRssKiB": 245524
+          }
+        ]
+      },
+      {
+        "name": "projection",
+        "tables": 12,
+        "rowsPerTable": 1000,
+        "effectSets": 200,
+        "medianMs": 10.890323999999964,
+        "observations": [
+          {
+            "elapsedMs": 10.426054999999906,
+            "cpuMs": 14.787,
+            "queries": 0,
+            "heapUsed": 26410760,
+            "processPeakRssKiB": 245524
+          },
+          {
+            "elapsedMs": 10.890323999999964,
+            "cpuMs": 15.18,
+            "queries": 0,
+            "heapUsed": 26083128,
+            "processPeakRssKiB": 245524
+          },
+          {
+            "elapsedMs": 10.490344999999934,
+            "cpuMs": 14.751,
+            "queries": 0,
+            "heapUsed": 26083272,
+            "processPeakRssKiB": 245524
+          },
+          {
+            "elapsedMs": 13.243514999999888,
+            "cpuMs": 17.073,
+            "queries": 0,
+            "heapUsed": 26076016,
+            "processPeakRssKiB": 245524
+          },
+          {
+            "elapsedMs": 13.679165000000012,
+            "cpuMs": 17.144,
+            "queries": 0,
+            "heapUsed": 26077280,
+            "processPeakRssKiB": 245524
+          }
+        ]
+      },
+      {
+        "name": "materialization",
+        "roots": 10,
+        "medianMs": 45.52840699999979,
+        "observations": [
+          {
+            "elapsedMs": 86.29817300000013,
+            "cpuMs": 97.824,
+            "queries": 45,
+            "heapUsed": 41909040,
+            "processPeakRssKiB": 328160
+          },
+          {
+            "elapsedMs": 44.95874099999992,
+            "cpuMs": 55.246,
+            "queries": 45,
+            "heapUsed": 41924912,
+            "processPeakRssKiB": 328384
+          },
+          {
+            "elapsedMs": 44.89491799999996,
+            "cpuMs": 55.282,
+            "queries": 45,
+            "heapUsed": 41887080,
+            "processPeakRssKiB": 328384
+          },
+          {
+            "elapsedMs": 45.52840699999979,
+            "cpuMs": 59.354,
+            "queries": 45,
+            "heapUsed": 41902368,
+            "processPeakRssKiB": 328384
+          },
+          {
+            "elapsedMs": 47.1913370000002,
+            "cpuMs": 59.643,
+            "queries": 45,
+            "heapUsed": 41645072,
+            "processPeakRssKiB": 328384
+          }
+        ]
+      },
+      {
+        "name": "captured-edit",
+        "rootsBeforeFirstSample": 10,
+        "contextBytes": 9811,
+        "databaseBytes": 1196032,
+        "medianMs": 176.1977649999999,
+        "observations": [
+          {
+            "elapsedMs": 154.4202479999999,
+            "cpuMs": 173.105,
+            "queries": 336,
+            "heapUsed": 57175288,
+            "processPeakRssKiB": 328384
+          },
+          {
+            "elapsedMs": 170.35751400000026,
+            "cpuMs": 188.934,
+            "queries": 336,
+            "heapUsed": 57525672,
+            "processPeakRssKiB": 328384
+          },
+          {
+            "elapsedMs": 176.1977649999999,
+            "cpuMs": 196.831,
+            "queries": 336,
+            "heapUsed": 58106952,
+            "processPeakRssKiB": 328384
+          },
+          {
+            "elapsedMs": 185.21561799999972,
+            "cpuMs": 199.264,
+            "queries": 336,
+            "heapUsed": 58498960,
+            "processPeakRssKiB": 328384
+          },
+          {
+            "elapsedMs": 189.9961060000005,
+            "cpuMs": 207.889,
+            "queries": 336,
+            "heapUsed": 60617976,
+            "processPeakRssKiB": 328384
+          }
+        ]
+      },
+      {
+        "name": "materialization",
+        "roots": 100,
+        "medianMs": 76.472732000002,
+        "observations": [
+          {
+            "elapsedMs": 69.14491400000043,
+            "cpuMs": 80.534,
+            "queries": 45,
+            "heapUsed": 61524384,
+            "processPeakRssKiB": 365132
+          },
+          {
+            "elapsedMs": 66.83252999999968,
+            "cpuMs": 77.919,
+            "queries": 45,
+            "heapUsed": 61452200,
+            "processPeakRssKiB": 365132
+          },
+          {
+            "elapsedMs": 77.41718199999741,
+            "cpuMs": 94.686,
+            "queries": 45,
+            "heapUsed": 62130208,
+            "processPeakRssKiB": 365132
+          },
+          {
+            "elapsedMs": 77.21719699999812,
+            "cpuMs": 92.492,
+            "queries": 45,
+            "heapUsed": 61754920,
+            "processPeakRssKiB": 365132
+          },
+          {
+            "elapsedMs": 76.472732000002,
+            "cpuMs": 93.304,
+            "queries": 45,
+            "heapUsed": 61823064,
+            "processPeakRssKiB": 365132
+          }
+        ]
+      },
+      {
+        "name": "captured-edit",
+        "rootsBeforeFirstSample": 100,
+        "contextBytes": 412291,
+        "databaseBytes": 1712128,
+        "medianMs": 314.4711380000008,
+        "observations": [
+          {
+            "elapsedMs": 279.880511000003,
+            "cpuMs": 303.961,
+            "queries": 336,
+            "heapUsed": 66819480,
+            "processPeakRssKiB": 365132
+          },
+          {
+            "elapsedMs": 308.87163599999985,
+            "cpuMs": 342.484,
+            "queries": 336,
+            "heapUsed": 35011672,
+            "processPeakRssKiB": 365132
+          },
+          {
+            "elapsedMs": 339.81450100000075,
+            "cpuMs": 376.363,
+            "queries": 336,
+            "heapUsed": 35450352,
+            "processPeakRssKiB": 365132
+          },
+          {
+            "elapsedMs": 334.1408879999981,
+            "cpuMs": 372.582,
+            "queries": 336,
+            "heapUsed": 35427112,
+            "processPeakRssKiB": 365132
+          },
+          {
+            "elapsedMs": 314.4711380000008,
+            "cpuMs": 348.958,
+            "queries": 336,
+            "heapUsed": 36275024,
+            "processPeakRssKiB": 365132
+          }
+        ]
+      },
+      {
+        "name": "materialization",
+        "roots": 200,
+        "medianMs": 88.28109299999778,
+        "observations": [
+          {
+            "elapsedMs": 93.30649999999878,
+            "cpuMs": 113.301,
+            "queries": 45,
+            "heapUsed": 55689952,
+            "processPeakRssKiB": 392484
+          },
+          {
+            "elapsedMs": 87.08641999999963,
+            "cpuMs": 108.629,
+            "queries": 45,
+            "heapUsed": 53940248,
+            "processPeakRssKiB": 392484
+          },
+          {
+            "elapsedMs": 87.1912749999974,
+            "cpuMs": 109.891,
+            "queries": 45,
+            "heapUsed": 53352304,
+            "processPeakRssKiB": 392484
+          },
+          {
+            "elapsedMs": 89.18307900000218,
+            "cpuMs": 108.041,
+            "queries": 45,
+            "heapUsed": 52845168,
+            "processPeakRssKiB": 392484
+          },
+          {
+            "elapsedMs": 88.28109299999778,
+            "cpuMs": 110.675,
+            "queries": 45,
+            "heapUsed": 53178464,
+            "processPeakRssKiB": 392484
+          }
+        ]
+      },
+      {
+        "name": "captured-edit",
+        "rootsBeforeFirstSample": 200,
+        "contextBytes": 1534591,
+        "databaseBytes": 2961408,
+        "medianMs": 441.3170590000009,
+        "observations": [
+          {
+            "elapsedMs": 441.3170590000009,
+            "cpuMs": 483.218,
+            "queries": 336,
+            "heapUsed": 67061336,
+            "processPeakRssKiB": 392484
+          },
+          {
+            "elapsedMs": 451.769693000002,
+            "cpuMs": 500.252,
+            "queries": 336,
+            "heapUsed": 67460200,
+            "processPeakRssKiB": 392484
+          },
+          {
+            "elapsedMs": 426.0698960000009,
+            "cpuMs": 468.582,
+            "queries": 336,
+            "heapUsed": 68604416,
+            "processPeakRssKiB": 392484
+          },
+          {
+            "elapsedMs": 496.2691279999999,
+            "cpuMs": 543.91,
+            "queries": 336,
+            "heapUsed": 69635728,
+            "processPeakRssKiB": 392484
+          },
+          {
+            "elapsedMs": 436.2981739999959,
+            "cpuMs": 481.136,
+            "queries": 336,
+            "heapUsed": 69585520,
+            "processPeakRssKiB": 392484
+          }
+        ]
+      }
+    ]
+  },
+  "after": {
+    "node": "v26.13.1",
+    "platform": "linux",
+    "samples": 5,
+    "results": [
+      {
+        "name": "projection",
+        "tables": 1,
+        "rowsPerTable": 1000,
+        "effectSets": 200,
+        "medianMs": 10.78192799999988,
+        "observations": [
+          {
+            "elapsedMs": 11.860079999999925,
+            "cpuMs": 15.118,
+            "queries": 0,
+            "heapUsed": 26058208,
+            "processPeakRssKiB": 240356
+          },
+          {
+            "elapsedMs": 10.752365000000054,
+            "cpuMs": 15.652,
+            "queries": 0,
+            "heapUsed": 25960336,
+            "processPeakRssKiB": 240356
+          },
+          {
+            "elapsedMs": 10.78192799999988,
+            "cpuMs": 14.995,
+            "queries": 0,
+            "heapUsed": 25964560,
+            "processPeakRssKiB": 240356
+          },
+          {
+            "elapsedMs": 10.885694000000058,
+            "cpuMs": 15.258,
+            "queries": 0,
+            "heapUsed": 25949112,
+            "processPeakRssKiB": 240356
+          },
+          {
+            "elapsedMs": 10.170383999999785,
+            "cpuMs": 14.308,
+            "queries": 0,
+            "heapUsed": 25948608,
+            "processPeakRssKiB": 240356
+          }
+        ]
+      },
+      {
+        "name": "projection",
+        "tables": 12,
+        "rowsPerTable": 1000,
+        "effectSets": 200,
+        "medianMs": 10.744600999999875,
+        "observations": [
+          {
+            "elapsedMs": 10.744600999999875,
+            "cpuMs": 16.082,
+            "queries": 0,
+            "heapUsed": 29043128,
+            "processPeakRssKiB": 240356
+          },
+          {
+            "elapsedMs": 11.961070000000063,
+            "cpuMs": 18.377,
+            "queries": 0,
+            "heapUsed": 28715376,
+            "processPeakRssKiB": 240356
+          },
+          {
+            "elapsedMs": 10.290862000000061,
+            "cpuMs": 14.723,
+            "queries": 0,
+            "heapUsed": 28715520,
+            "processPeakRssKiB": 240356
+          },
+          {
+            "elapsedMs": 10.712924000000157,
+            "cpuMs": 15.722,
+            "queries": 0,
+            "heapUsed": 28715648,
+            "processPeakRssKiB": 240356
+          },
+          {
+            "elapsedMs": 14.404240999999956,
+            "cpuMs": 18.631,
+            "queries": 0,
+            "heapUsed": 28716912,
+            "processPeakRssKiB": 240356
+          }
+        ]
+      },
+      {
+        "name": "materialization",
+        "roots": 10,
+        "medianMs": 67.98107900000014,
+        "observations": [
+          {
+            "elapsedMs": 82.35622999999987,
+            "cpuMs": 89.255,
+            "queries": 45,
+            "heapUsed": 44554056,
+            "processPeakRssKiB": 327188
+          },
+          {
+            "elapsedMs": 47.37340800000038,
+            "cpuMs": 61.391,
+            "queries": 45,
+            "heapUsed": 44530320,
+            "processPeakRssKiB": 327188
+          },
+          {
+            "elapsedMs": 53.05269099999987,
+            "cpuMs": 66.512,
+            "queries": 45,
+            "heapUsed": 44527160,
+            "processPeakRssKiB": 327188
+          },
+          {
+            "elapsedMs": 67.98107900000014,
+            "cpuMs": 91.309,
+            "queries": 45,
+            "heapUsed": 44547720,
+            "processPeakRssKiB": 327188
+          },
+          {
+            "elapsedMs": 70.65541799999983,
+            "cpuMs": 88.591,
+            "queries": 45,
+            "heapUsed": 44300872,
+            "processPeakRssKiB": 327188
+          }
+        ]
+      },
+      {
+        "name": "captured-edit",
+        "rootsBeforeFirstSample": 10,
+        "contextBytes": 2323,
+        "databaseBytes": 1183744,
+        "medianMs": 174.34211700000014,
+        "observations": [
+          {
+            "elapsedMs": 174.34211700000014,
+            "cpuMs": 198.793,
+            "queries": 337,
+            "heapUsed": 53762760,
+            "processPeakRssKiB": 327188
+          },
+          {
+            "elapsedMs": 168.2211259999999,
+            "cpuMs": 187.499,
+            "queries": 337,
+            "heapUsed": 59852912,
+            "processPeakRssKiB": 327188
+          },
+          {
+            "elapsedMs": 174.76600099999996,
+            "cpuMs": 194.113,
+            "queries": 337,
+            "heapUsed": 60317032,
+            "processPeakRssKiB": 327188
+          },
+          {
+            "elapsedMs": 173.34353999999985,
+            "cpuMs": 192.461,
+            "queries": 337,
+            "heapUsed": 60782832,
+            "processPeakRssKiB": 327188
+          },
+          {
+            "elapsedMs": 187.56803600000057,
+            "cpuMs": 203.954,
+            "queries": 337,
+            "heapUsed": 61043232,
+            "processPeakRssKiB": 327188
+          }
+        ]
+      },
+      {
+        "name": "materialization",
+        "roots": 100,
+        "medianMs": 69.67012199999954,
+        "observations": [
+          {
+            "elapsedMs": 69.67012199999954,
+            "cpuMs": 102.142,
+            "queries": 45,
+            "heapUsed": 64301096,
+            "processPeakRssKiB": 330100
+          },
+          {
+            "elapsedMs": 65.92750299999898,
+            "cpuMs": 75.57,
+            "queries": 45,
+            "heapUsed": 64038792,
+            "processPeakRssKiB": 330100
+          },
+          {
+            "elapsedMs": 71.9801179999995,
+            "cpuMs": 84.949,
+            "queries": 45,
+            "heapUsed": 64105352,
+            "processPeakRssKiB": 330100
+          },
+          {
+            "elapsedMs": 80.45994799999971,
+            "cpuMs": 93.724,
+            "queries": 45,
+            "heapUsed": 64765600,
+            "processPeakRssKiB": 330100
+          },
+          {
+            "elapsedMs": 66.57041200000094,
+            "cpuMs": 79.238,
+            "queries": 45,
+            "heapUsed": 64382024,
+            "processPeakRssKiB": 330100
+          }
+        ]
+      },
+      {
+        "name": "captured-edit",
+        "rootsBeforeFirstSample": 100,
+        "contextBytes": 18883,
+        "databaseBytes": 1249280,
+        "medianMs": 268.8441249999996,
+        "observations": [
+          {
+            "elapsedMs": 258.9493340000008,
+            "cpuMs": 283.336,
+            "queries": 337,
+            "heapUsed": 63602224,
+            "processPeakRssKiB": 330100
+          },
+          {
+            "elapsedMs": 268.8441249999996,
+            "cpuMs": 301.632,
+            "queries": 337,
+            "heapUsed": 63004200,
+            "processPeakRssKiB": 330100
+          },
+          {
+            "elapsedMs": 339.6203059999971,
+            "cpuMs": 378.347,
+            "queries": 337,
+            "heapUsed": 63303232,
+            "processPeakRssKiB": 330100
+          },
+          {
+            "elapsedMs": 311.28642599999876,
+            "cpuMs": 348.416,
+            "queries": 337,
+            "heapUsed": 67445808,
+            "processPeakRssKiB": 330100
+          },
+          {
+            "elapsedMs": 259.60765900000115,
+            "cpuMs": 287.255,
+            "queries": 337,
+            "heapUsed": 67768760,
+            "processPeakRssKiB": 330100
+          }
+        ]
+      },
+      {
+        "name": "materialization",
+        "roots": 200,
+        "medianMs": 99.27416300000186,
+        "observations": [
+          {
+            "elapsedMs": 110.68860799999675,
+            "cpuMs": 133.927,
+            "queries": 45,
+            "heapUsed": 58540832,
+            "processPeakRssKiB": 336904
+          },
+          {
+            "elapsedMs": 99.27416300000186,
+            "cpuMs": 124.912,
+            "queries": 45,
+            "heapUsed": 56773920,
+            "processPeakRssKiB": 336904
+          },
+          {
+            "elapsedMs": 94.13057099999423,
+            "cpuMs": 117.37,
+            "queries": 45,
+            "heapUsed": 56016256,
+            "processPeakRssKiB": 336904
+          },
+          {
+            "elapsedMs": 106.23159199999645,
+            "cpuMs": 129.112,
+            "queries": 45,
+            "heapUsed": 55671520,
+            "processPeakRssKiB": 336904
+          },
+          {
+            "elapsedMs": 94.86519399999816,
+            "cpuMs": 117.485,
+            "queries": 45,
+            "heapUsed": 55892152,
+            "processPeakRssKiB": 336904
+          }
+        ]
+      },
+      {
+        "name": "captured-edit",
+        "rootsBeforeFirstSample": 200,
+        "contextBytes": 37383,
+        "databaseBytes": 1335296,
+        "medianMs": 367.23009900000034,
+        "observations": [
+          {
+            "elapsedMs": 371.9495870000028,
+            "cpuMs": 415.371,
+            "queries": 337,
+            "heapUsed": 68316296,
+            "processPeakRssKiB": 336904
+          },
+          {
+            "elapsedMs": 398.7883759999968,
+            "cpuMs": 448.501,
+            "queries": 337,
+            "heapUsed": 68382424,
+            "processPeakRssKiB": 336904
+          },
+          {
+            "elapsedMs": 367.23009900000034,
+            "cpuMs": 422.695,
+            "queries": 337,
+            "heapUsed": 36126944,
+            "processPeakRssKiB": 336904
+          },
+          {
+            "elapsedMs": 365.92000800000096,
+            "cpuMs": 412.278,
+            "queries": 337,
+            "heapUsed": 39464696,
+            "processPeakRssKiB": 336904
+          },
+          {
+            "elapsedMs": 362.836933999999,
+            "cpuMs": 408.187,
+            "queries": 337,
+            "heapUsed": 39300016,
+            "processPeakRssKiB": 336904
+          }
+        ]
+      }
+    ]
+  }
+}
