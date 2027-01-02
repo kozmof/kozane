@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -310,6 +312,28 @@ it("confirms a regular directory rename without changing its contents", async ()
   const pending = await interrupted("rename-entry", "folder");
   expect((await recover(pending.id, true)).status).toBe("confirmed");
   expect(readFileSync(join(root, "demo", "renamed.txt", "a.txt"), "utf8")).toBe("Retained");
+});
+
+it("renames a symlink and confirms it after an interruption, without following it", async () => {
+  const link = (name: string) => join(root, "demo", name);
+  symlinkSync("original.txt", link("link"));
+  await renameEntry({ db }, params, { path: "link", name: "moved" });
+  expect((await rows())[0]).toMatchObject({ state: "confirmed", error: null });
+  await db.delete(localFileOperationTable);
+  const pending = await interrupted("rename-entry", "moved");
+  expect(readlinkSync(link("renamed.txt"))).toBe("original.txt");
+  rmSync(link("renamed.txt"));
+  symlinkSync("elsewhere", link("renamed.txt"));
+  await expect(recover(pending.id, true)).rejects.toThrow("unsafe-path");
+  rmSync(link("renamed.txt"));
+  symlinkSync("original.txt", link("renamed.txt"));
+  expect((await recover(pending.id, true)).status).toBe("confirmed");
+});
+
+it("keeps two hard links to one file apart when confirming a rename", async () => {
+  const pending = await interrupted("rename-entry");
+  linkSync(join(root, "demo", "renamed.txt"), join(root, "demo", "original.txt"));
+  await expect(recover(pending.id, true)).rejects.toThrow("both-present");
 });
 
 it("rechecks disk state after a successful preview", async () => {

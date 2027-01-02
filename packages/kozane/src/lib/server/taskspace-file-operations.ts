@@ -6,11 +6,13 @@ import {
   lstatSync,
   openSync,
   readSync,
+  readdirSync,
+  readlinkSync,
   realpathSync,
   type BigIntStats,
 } from "node:fs";
 import { createHash } from "node:crypto";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { and, count, eq } from "drizzle-orm";
 import type { DB } from "../../db/database.js";
 import { localFileOperationTable } from "../../db/schema.js";
@@ -34,9 +36,20 @@ export type TaskspaceFileIntent = { requestedPath: string } & (
   | { operation: "save-file"; contentHash: string; signature: string | null }
   | { operation: "create-directory" }
   | { operation: "remove-entry" }
-  | { operation: "rename-entry"; name: string; targetPath: string }
+  /** `linkText` is what a renamed symlink holds. Any other entry has none. */
+  | { operation: "rename-entry"; name: string; targetPath: string; linkText?: string }
   | { operation: "rewrite-marker"; contentHash: string; beforeHash: string }
 );
+
+/** What the symlink at `path` holds, unresolved. Undefined for any other entry and for none. */
+function symlinkText(path: string): string | undefined {
+  try {
+    return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : undefined;
+  } catch {
+    // The change itself reports an entry that is missing or cannot be read.
+    return undefined;
+  }
+}
 
 export function prepareTaskspaceFileChange(
   root: string,
@@ -52,6 +65,7 @@ export function prepareTaskspaceFileChange(
     signature?: string | null;
     name?: string;
     targetPath?: string;
+    linkText?: string;
   };
   if (change.operation === "create-file") intent.contentHash = contentHash("");
   if (change.operation === "save-file") {
@@ -63,6 +77,8 @@ export function prepareTaskspaceFileChange(
     if (issue) throw new TaskspaceFilesError("invalid-path", issue);
     intent.name = change.name;
     intent.targetPath = join(dirname(stored.storedPath), change.name);
+    // JSON leaves the field out when the entry is not a symlink.
+    intent.linkText = symlinkText(location.real);
   }
   return { ...location, ...stored, intent: JSON.stringify(intent) };
 }
@@ -129,6 +145,10 @@ export function parseTaskspaceFileIntent(
           intent.targetPath !== join(dirname(operation.path), intent.name)
         )
           return null;
+        if (Object.hasOwn(intent, "linkText")) {
+          fields.push("linkText");
+          if (typeof intent.linkText !== "string") return null;
+        }
         break;
       case "create-directory":
       case "remove-entry":
@@ -175,6 +195,34 @@ function entry(path: string) {
   }
 }
 
+/**
+ * Observe both ends of a rename. On a case-insensitive disk the old and new names can reach the
+ * same entry, so the directory listing decides which name it has. Two hard links to one file are
+ * listed under both names and stay `both-present`.
+ */
+function renameObservation(
+  sourcePath: string,
+  targetPath: string,
+  linkText: string | undefined,
+): FileObservation {
+  const source = entry(sourcePath);
+  if (source === "unsafe-path") return source;
+  const target = entry(targetPath);
+  if (target === "unsafe-path") return target;
+  if (!target) return source ? "source-only" : "both-absent";
+  if (source) {
+    if (source.dev !== target.dev || source.ino !== target.ino) return "both-present";
+    const names = readdirSync(dirname(targetPath));
+    const renamed = names.includes(basename(targetPath));
+    if (sourcePath !== targetPath && names.includes(basename(sourcePath)))
+      return renamed ? "both-present" : "source-only";
+    if (!renamed) return "both-present";
+  }
+  // A symlink is compared with the recorded one and never followed.
+  const found = target.isSymbolicLink() ? readlinkSync(targetPath) : undefined;
+  return found === linkText ? "target-only" : "unsafe-path";
+}
+
 export function inspectTaskspaceFileOperation(
   operation: LocalFileOperationEvidence,
   root: string,
@@ -184,21 +232,12 @@ export function inspectTaskspaceFileOperation(
   const path = resolveTaskspacePath(operation.path, operation.pathKind, root);
   if (!path) return "unsafe-path";
   try {
+    if (intent.operation === "rename-entry") {
+      const target = resolveTaskspacePath(intent.targetPath, operation.pathKind, root);
+      return target ? renameObservation(path, target, intent.linkText) : "unsafe-path";
+    }
     const source = entry(path);
     if (source === "unsafe-path") return source;
-    if (intent.operation === "rename-entry") {
-      const target = resolveTaskspacePath(intent.targetPath!, operation.pathKind, root);
-      if (!target) return "unsafe-path";
-      const destination = entry(target);
-      if (destination === "unsafe-path") return destination;
-      return source
-        ? destination
-          ? "both-present"
-          : "source-only"
-        : destination
-          ? "target-only"
-          : "both-absent";
-    }
     if (!source) return "entry-absent";
     if (intent.operation === "remove-entry") return "entry-present";
     if (intent.operation === "create-directory")
@@ -270,16 +309,12 @@ export function inspectTaskspaceFileRecovery(
     const stored = storedLocation(root, location.real);
     if (stored.storedPath !== operation.path || stored.pathKind !== operation.pathKind)
       return "attachment-mismatch" as const;
-    // Creation/removal and rename observations alone do not establish entry identity.
-    // Refuse symbolic links during explicit confirmation rather than following them.
-    const source = entry(location.real);
-    if (source === "unsafe-path" || source?.isSymbolicLink()) return "unsafe-path" as const;
-    if (intent.operation === "rename-entry") {
-      const target = resolveTaskspacePath(intent.targetPath, operation.pathKind, root);
-      if (!target) return "unsafe-path" as const;
-      const destination = entry(target);
-      if (destination === "unsafe-path" || destination?.isSymbolicLink())
-        return "unsafe-path" as const;
+    // Creation and removal observations alone do not establish entry identity. Refuse symbolic
+    // links during explicit confirmation rather than following them. A renamed symlink is checked
+    // against the recorded one below.
+    if (intent.operation !== "rename-entry") {
+      const source = entry(location.real);
+      if (source === "unsafe-path" || source?.isSymbolicLink()) return "unsafe-path" as const;
     }
     return inspectTaskspaceFileOperation(operation, root);
   } catch {

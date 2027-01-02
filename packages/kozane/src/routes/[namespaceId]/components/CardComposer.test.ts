@@ -3,6 +3,10 @@ import { render, screen } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { tick } from "svelte";
 import CardComposer from "../../../../../client/src/board/components/CardComposer.svelte";
+import {
+  UnsavedCards,
+  unsavedCardsOf,
+} from "../../../../../client/src/board/lib/unsaved-cards.svelte.js";
 import { DEFAULT_UI_CONFIG } from "$lib/ui-config";
 
 const partitions = [
@@ -17,6 +21,8 @@ const otherNamespaces = [
 
 function makeProps(overrides: Record<string, unknown> = {}) {
   return {
+    namespaceId: "p1",
+    unsaved: new UnsavedCards(),
     editingCard: null,
     selectedCards: [],
     selectionGlueRels: [],
@@ -293,6 +299,71 @@ describe("CardComposer — failed saves", () => {
     await vi.waitFor(() => expect(screen.getByLabelText("Write a card")).toHaveValue("Alpha!"));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it("keeps a failed edit for its own namespace", async () => {
+    const { onSubmit, answer } = heldSubmit();
+    const card = makeCard("c1", "Alpha");
+    const onReopen = vi.fn(() => void view.rerender({ editingCard: card }));
+    const view = render(CardComposer, {
+      props: makeProps({ onSubmit, onReopen, editingCard: card, otherNamespaces }),
+    });
+    await userEvent.type(input(), "!{Enter}");
+    await view.rerender({ editingCard: null, namespaceId: "p2" });
+    await answer(false);
+    expect(onReopen).not.toHaveBeenCalled();
+    expect(input().value).toBe("");
+    expect(screen.getByRole("alert")).toHaveTextContent("A card in another namespace");
+    expect(screen.queryByRole("button", { name: "Restore text" })).not.toBeInTheDocument();
+
+    await view.rerender({ namespaceId: "p3" });
+    await view.rerender({ namespaceId: "p1" });
+    await userEvent.click(screen.getByRole("button", { name: "Restore text" }));
+    await vi.waitFor(() => expect(input().value).toBe("Alpha!"));
+    expect(screen.getByLabelText("Edit card")).toBeInTheDocument();
+  });
+
+  it("names the namespace of a failed new card", async () => {
+    const { onSubmit, answer } = heldSubmit();
+    const view = render(CardComposer, {
+      props: makeProps({ onSubmit, namespaceId: "p2", otherNamespaces }),
+    });
+    await userEvent.type(input(), "one{Enter}");
+    await view.rerender({ namespaceId: "p3" });
+    await answer(false);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "A card in “Namespace Beta” could not be saved: one",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Discard text" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("does not carry returned text into another namespace", async () => {
+    const { onSubmit, answer } = heldSubmit();
+    const view = render(CardComposer, { props: makeProps({ onSubmit }) });
+    await userEvent.type(input(), "one{Enter}");
+    await answer(false);
+    await userEvent.type(input(), " changed");
+    await view.rerender({ namespaceId: "p2" });
+    expect(input().value).toBe("");
+    await view.rerender({ namespaceId: "p1" });
+    expect(screen.getByRole("alert")).toHaveTextContent("A card could not be saved: one changed");
+  });
+
+  it("keeps failed text when the composer is removed", async () => {
+    const { onSubmit, answer } = heldSubmit();
+    const client = {};
+    const props = () => makeProps({ onSubmit, unsaved: unsavedCardsOf(client) });
+    const first = render(CardComposer, { props: props() });
+    await userEvent.type(input(), "returned{Enter}late{Enter}");
+    await answer(false);
+    first.unmount();
+    await answer(false);
+    render(CardComposer, { props: props() });
+    expect(screen.getByRole("alert")).toHaveTextContent("2 cards could not be saved: returned");
+    await userEvent.click(screen.getByRole("button", { name: "Restore text" }));
+    expect(input().value).toBe("returned");
+    expect(screen.getByRole("alert")).toHaveTextContent("A card could not be saved: late");
+  });
 });
 
 describe("CardComposer — image upload", () => {
@@ -335,6 +406,38 @@ describe("CardComposer — image upload", () => {
     await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
     expect(onSubmit).toHaveBeenLastCalledWith("c1", reference, "b1");
     expect(onUploadImage).toHaveBeenCalledOnce();
+  });
+
+  it("saves again into a partition and card that still exist", async () => {
+    const { view, onSubmit, finish } = setup(false);
+    await userEvent.upload(screen.getByLabelText("Choose image"), file);
+    finish();
+    await screen.findByRole("button", { name: "Save again" });
+    await view.rerender({
+      editingCard: null,
+      partitions: [partitions[1]],
+      defaultPartitionId: "b2",
+      hasCard: () => false,
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save again" }));
+    expect(onSubmit).toHaveBeenLastCalledWith(null, reference, "b2");
+  });
+
+  it("does not save an image into a namespace opened during its upload", async () => {
+    const upload = Promise.withResolvers<{ url: string }>();
+    const onSubmit = vi.fn(async () => true);
+    const view = render(CardComposer, {
+      props: makeProps({ editingCard: card, onSubmit, onUploadImage: () => upload.promise }),
+    });
+    await userEvent.upload(screen.getByLabelText("Choose image"), file);
+    await view.rerender({ editingCard: null, namespaceId: "p2" });
+    upload.resolve({ url });
+    expect(await screen.findByRole("alert")).toHaveTextContent("A card in another namespace");
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Save again" })).not.toBeInTheDocument();
+    await view.rerender({ namespaceId: "p1" });
+    await userEvent.click(screen.getByRole("button", { name: "Save again" }));
+    expect(onSubmit).toHaveBeenCalledWith("c1", reference, "b1");
   });
 });
 

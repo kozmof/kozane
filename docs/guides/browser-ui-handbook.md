@@ -104,6 +104,11 @@ affected cards return to their previous positions.
 Text that could not be saved returns to the composer. If you have moved on to another
 card or draft, the composer offers it above the input instead. Press "Restore text" to
 put it back or "Discard text" to drop it. A draft you have open is kept in its place.
+An uploaded image whose card could not be saved offers "Save again" instead.
+
+Failed cards stay with the namespace they were written in. Elsewhere the composer names
+that namespace, and you open it to restore them. They are kept until you close or reload
+the page.
 
 ## Resizing a card
 

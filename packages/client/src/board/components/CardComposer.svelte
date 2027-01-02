@@ -11,8 +11,13 @@
   import { DEFAULT_UI_CONFIG, type UiConfig } from "../../ui-config.js";
   import { splitCardContent } from "@kozane/core";
   import { orderLayers } from "../lib/namespace-page.js";
+  import type { UnsavedCard, UnsavedCards } from "../lib/unsaved-cards.svelte.js";
 
   interface Props {
+    /** The namespace the board shows. Failed cards are only put back in their own. */
+    namespaceId: string;
+    /** Failed cards that are not in the composer. Owned outside it, so they outlive it. */
+    unsaved: UnsavedCards;
     editingCard: CardWithGlue | null;
     selectedCards: CardWithGlue[];
     selectionGlueRels: GlueRel[];
@@ -30,6 +35,8 @@
     ) => void | Promise<boolean>;
     /** Opens a card for editing again after its save failed. */
     onReopen?: (cardId: string) => void;
+    /** Whether the card is still in this namespace. */
+    hasCard?: (cardId: string) => boolean;
     onCancel: () => void;
     onPartitionChange?: (partitionId: string) => void;
     onSelectionPartitionChange?: (cardIds: string[], partitionId: string) => void;
@@ -59,6 +66,8 @@
   }
 
   let {
+    namespaceId,
+    unsaved,
     editingCard,
     selectedCards,
     selectionGlueRels,
@@ -70,6 +79,7 @@
     onUploadImage,
     onSubmit,
     onReopen,
+    hasCard = () => true,
     onCancel,
     onPartitionChange,
     onSelectionPartitionChange,
@@ -124,7 +134,12 @@
     copyResetTimer = setTimeout(() => (copyStatus = "idle"), 1500);
   }
 
-  onDestroy(() => clearTimeout(copyResetTimer));
+  let destroyed = false;
+  onDestroy(() => {
+    clearTimeout(copyResetTimer);
+    destroyed = true;
+    setAsideReturnedText();
+  });
 
   const MAX_TEXTAREA_LINES = 12;
 
@@ -135,13 +150,14 @@
   let imageError = $state('');
   let uploading = $state(false);
   let imageInput: HTMLInputElement = $state()!;
-  type UploadedImage = { cardId: string | null; reference: string; partitionId: string };
-  /** An uploaded image whose card could not be saved. It can be saved again without the file. */
-  let unsavedImage = $state<UploadedImage | null>(null);
   async function uploadImage(file: File | undefined) {
     if (!file || uploading) return;
-    const cardId = editingCard?.id ?? null;
-    const targetPartition = partitionId;
+    const target = {
+      namespaceId,
+      cardId: editingCard?.id ?? null,
+      partitionId,
+      kind: "image" as const,
+    };
     let reference: string;
     uploading = true;
     imageError = '';
@@ -153,20 +169,31 @@
       imageError = err instanceof Error ? err.message : 'Image upload failed';
       return;
     } finally { uploading = false; }
-    await saveImage({ cardId, reference, partitionId: targetPartition });
+    await saveImage({ ...target, content: reference });
   }
 
   /** Never write to `content` here. The composer may already hold the text of another card. */
-  async function saveImage(image: UploadedImage) {
-    unsavedImage = null;
+  async function saveImage(image: UnsavedCard) {
     imageError = '';
     let saved: boolean | void = false;
-    try {
-      saved = await onSubmit(image.cardId, image.reference, image.partitionId);
-    } catch (err) { imageError = err instanceof Error ? err.message : 'Could not save the card'; }
+    // The board saves into the namespace it shows, which may have changed during the upload.
+    if (isShowing(image.namespaceId)) {
+      try {
+        saved = await onSubmit(image.cardId, image.content, image.partitionId);
+      } catch (err) { imageError = err instanceof Error ? err.message : 'Could not save the card'; }
+    }
     if (saved !== false) return;
-    unsavedImage = image;
-    if (image.cardId !== null) await returnEdit(image.cardId, image.reference, image.partitionId);
+    store.add(image);
+  }
+
+  /** Save an image again, in place of a partition or an edited card that no longer exists. */
+  async function saveImageAgain(image: UnsavedCard) {
+    store.remove(image);
+    await saveImage({
+      ...image,
+      cardId: image.cardId !== null && hasCard(image.cardId) ? image.cardId : null,
+      partitionId: hasPartition(image.partitionId) ? image.partitionId : partitionId,
+    });
   }
   let content = $state(untrack(() => editingCard?.content ?? ""));
   let partitionId = $state(untrack(composerPartitionId));
@@ -179,9 +206,61 @@
    * again. Typing replaces it with another draft.
    */
   let returnedDraft = "";
-  type UnsavedText = { cardId: string | null; content: string; partitionId: string };
-  /** Failed text that had no room in the composer, oldest first. The user restores or discards it. */
-  let unsavedTexts = $state<UnsavedText[]>([]);
+  /**
+   * The card whose failed text fills the input, also after the user changed it. `cardId` is null for
+   * a new card. Null as a whole when the input holds an ordinary draft.
+   */
+  let returnedTo: { cardId: string | null } | null = null;
+  let loadedNamespaceId = untrack(() => namespaceId);
+  /** `unsaved`, held here because a save can fail after the composer and its props are gone. */
+  let store = untrack(() => unsaved);
+  const hasPartition = (id: string) => partitions.some((partition) => partition.id === id);
+  /** False once the composer is gone or shows another namespace. */
+  const isShowing = (id: string) => !destroyed && namespaceId === id;
+  const waitingHere = $derived(unsaved.in(namespaceId));
+  /** The failed cards of one other namespace. They are restored after opening it. */
+  const waitingElsewhere = $derived.by(() => {
+    const [first, ...rest] = unsaved.outside(namespaceId);
+    if (!first) return null;
+    const name = otherNamespaces.find(({ id }) => id === first.namespaceId)?.name;
+    return {
+      name: name === undefined ? "another namespace" : `“${name}”`,
+      cards: [first, ...rest.filter((card) => card.namespaceId === first.namespaceId)],
+    };
+  });
+
+  function setAside(cardId: string | null, text: string, textPartitionId: string) {
+    if (!text) return;
+    store.add({
+      namespaceId: loadedNamespaceId,
+      cardId,
+      content: text,
+      partitionId: textPartitionId,
+      kind: "text",
+    });
+  }
+
+  /** Keep failed text that was put back but not saved, before the composer loses it. */
+  function setAsideReturnedText() {
+    if (returnedTo) {
+      setAside(returnedTo.cardId, content.trim(), partitionId);
+      content = "";
+    }
+    // Failed new cards wait in `returnedDraft` unless the input already shows them.
+    if (returnedTo?.cardId !== null) setAside(null, returnedDraft, createPartitionId);
+    returnedDraft = "";
+    returnedTo = null;
+  }
+
+  // Runs before the effects below, which replace the text and the partition.
+  $effect.pre(() => {
+    const [nextNamespaceId, nextStore] = [namespaceId, unsaved];
+    untrack(() => {
+      if (nextNamespaceId !== loadedNamespaceId) setAsideReturnedText();
+      loadedNamespaceId = nextNamespaceId;
+      store = nextStore;
+    });
+  });
 
   export function focusInput() {
     textareaEl?.focus();
@@ -190,9 +269,11 @@
   // Reconcile the selected partition after namespace navigation or deletion because this
   // component can be reused with a different partition list.
   $effect(() => {
-    if (partitions.length === 0 || partitions.some(({ id }) => id === createPartitionId)) return;
-    createPartitionId = defaultPartitionId;
-    if (!partitions.some(({ id }) => id === partitionId)) partitionId = defaultPartitionId;
+    if (partitions.length === 0) return;
+    if (!hasPartition(createPartitionId)) createPartitionId = defaultPartitionId;
+    if (hasPartition(partitionId)) return;
+    const own = mode === "create" ? createPartitionId : composerPartitionId();
+    partitionId = hasPartition(own) ? own : defaultPartitionId;
   });
 
   $effect(() => {
@@ -206,6 +287,7 @@
     const opening = loadedComposerContext === null;
     loadedComposerContext = context;
     content = editingCard?.content ?? (context === "create" ? returnedDraft : "");
+    returnedTo = context === "create" && returnedDraft ? { cardId: null } : null;
     cardType = content.startsWith("kozane-image:") ? "image" : "text";
     partitionId = context === "create" ? createPartitionId : composerPartitionId();
     const shouldFocus = !opening && !suppressNextAutoFocus;
@@ -284,20 +366,28 @@
   async function handleSubmit() {
     const draft = content.trim();
     if (!draft) return;
-    const cardId = editingCard?.id ?? null;
-    const draftPartitionId = partitionId;
+    const card: UnsavedCard = {
+      namespaceId,
+      cardId: editingCard?.id ?? null,
+      content: draft,
+      partitionId,
+      kind: "text",
+    };
     content = "";
-    if (cardId === null) returnedDraft = "";
+    returnedTo = null;
+    if (card.cardId === null) returnedDraft = "";
     if (textareaEl) {
       textareaEl.style.height = "auto";
       textareaEl.focus();
     }
-    const saved = await onSubmit(cardId, draft, draftPartitionId);
+    const saved = await onSubmit(card.cardId, draft, card.partitionId);
     if (saved !== false) return;
     const returned =
-      cardId === null ? returnNewCard(draft) : await returnEdit(cardId, draft, draftPartitionId);
-    if (!returned)
-      unsavedTexts = [...unsavedTexts, { cardId, content: draft, partitionId: draftPartitionId }];
+      isShowing(card.namespaceId) &&
+      (card.cardId === null
+        ? returnNewCard(draft)
+        : await returnEdit(card.cardId, draft, card.partitionId));
+    if (!returned) store.add(card);
   }
 
   /**
@@ -310,6 +400,7 @@
     returnedDraft = returnedDraft ? `${returnedDraft}\n${draft}` : draft;
     if (!writing) return true;
     content = returnedDraft;
+    returnedTo = { cardId: null };
     void resizeInput();
     return true;
   }
@@ -325,33 +416,35 @@
     if (mode === "edit" || !stillThere) return false;
     onReopen?.(cardId);
     await tick();
-    if (editingCard?.id !== cardId) return false;
+    if (destroyed || editingCard?.id !== cardId) return false;
     content = draft;
-    partitionId = draftPartitionId;
+    returnedTo = { cardId };
+    if (hasPartition(draftPartitionId)) partitionId = draftPartitionId;
     await resizeInput();
     return true;
   }
 
   /** Text in the composer that exists nowhere else. */
-  function openDraft(): UnsavedText | null {
+  function openDraft(): UnsavedCard | null {
     const draft = cardType === "text" ? content.trim() : "";
     const kept = editingCard ? editingCard.content.trim() : returnedDraft.trim();
     if (!draft || draft === kept) return null;
-    return { cardId: editingCard?.id ?? null, content: draft, partitionId };
+    return { namespaceId, cardId: editingCard?.id ?? null, content: draft, partitionId, kind: "text" };
   }
 
-  /** Put the oldest failed text back. An open draft takes its place in the list. */
-  async function restoreText() {
-    const [text, ...rest] = unsavedTexts;
-    if (!text) return;
+  /** Put failed text back. An open draft takes its place in the list. */
+  async function restoreText(text: UnsavedCard) {
     const open = openDraft();
-    unsavedTexts = open ? [...rest, open] : rest;
+    store.remove(text);
+    if (open) store.add(open);
     if (text.cardId !== null && editingCard?.id !== text.cardId) {
       onReopen?.(text.cardId);
       await tick();
     }
-    if (text.cardId !== null && editingCard?.id === text.cardId) content = text.content;
-    else {
+    if (text.cardId !== null && editingCard?.id === text.cardId) {
+      content = text.content;
+      returnedTo = { cardId: text.cardId };
+    } else {
       // A new card, or an edit of a card that no longer exists.
       if (mode !== "create") {
         onCancel();
@@ -359,9 +452,10 @@
       }
       returnedDraft = returnedDraft ? `${returnedDraft}\n${text.content}` : text.content;
       content = returnedDraft;
+      returnedTo = { cardId: null };
     }
     cardType = "text";
-    if (partitions.some(({ id }) => id === text.partitionId)) partitionId = text.partitionId;
+    if (hasPartition(text.partitionId)) partitionId = text.partitionId;
     await resizeInput();
     textareaEl?.focus();
   }
@@ -374,10 +468,6 @@
   // Pick the mode. Editing takes priority, then a selection of one or more cards, then create.
   let mode = $derived(
     editingCard ? "edit" : selectedCards.length >= 1 ? "selection" : "create",
-  );
-
-  let returnedImage = $derived(
-    unsavedImage?.cardId === (editingCard?.id ?? null) ? unsavedImage : null,
   );
 
   let activePartitionColor = $derived(partitions.find((b) => b.id === partitionId));
@@ -396,15 +486,27 @@
 <svelte:window onkeydown={handleSelectionShortcut} />
 
 <div class={css({ backgroundColor: "ink.light", borderRadius: "0px", border: "1px solid color-mix(in srgb, token(colors.neutral.border) 97%, black)", padding: "10px 16px 14px", flexShrink: "0" })}>
-  {#if unsavedTexts.length > 0}
+  {#snippet unsavedRow(cards: UnsavedCard[], place: string)}
+    {@const [card] = cards}
+    {@const shown = card.kind === "image" ? "the image is uploaded" : card.content}
     <div role="alert" class={css({ display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px", fontSize: "11px", color: "neutral.muted" })}>
-      <span class={css({ flex: "1", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" })} title={unsavedTexts[0].content}>
-        {unsavedTexts.length === 1 ? "A card could not be saved" : `${unsavedTexts.length} cards could not be saved`}: {unsavedTexts[0].content}
+      <span class={css({ flex: "1", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" })} title={shown}>
+        {cards.length === 1 ? "A card" : `${cards.length} cards`}{place} could not be saved: {shown}
       </span>
-      <button class={css({ padding: "3px 8px", border: "1px solid token(colors.neutral.border)", borderRadius: "2px", background: "transparent", fontFamily: "inherit", fontSize: "11px", cursor: "pointer", marginTop: "0" })} onclick={restoreText}>Restore text</button>
-      <button class={css({ padding: "3px 8px", border: "1px solid token(colors.neutral.border)", borderRadius: "2px", background: "transparent", fontFamily: "inherit", fontSize: "11px", cursor: "pointer", marginTop: "0" })} onclick={() => (unsavedTexts = unsavedTexts.slice(1))}>Discard text</button>
+      {#if card.namespaceId === namespaceId}
+        {#if card.kind === "image"}
+          <button class={css({ padding: "3px 8px", border: "1px solid token(colors.neutral.border)", borderRadius: "2px", background: "transparent", fontFamily: "inherit", fontSize: "11px", cursor: "pointer", marginTop: "0" })} onclick={() => saveImageAgain(card)}>Save again</button>
+        {:else}
+          <button class={css({ padding: "3px 8px", border: "1px solid token(colors.neutral.border)", borderRadius: "2px", background: "transparent", fontFamily: "inherit", fontSize: "11px", cursor: "pointer", marginTop: "0" })} onclick={() => restoreText(card)}>Restore text</button>
+        {/if}
+      {:else}
+        <span class={css({ flexShrink: "0" })}>Open that namespace to restore it</span>
+      {/if}
+      <button class={css({ padding: "3px 8px", border: "1px solid token(colors.neutral.border)", borderRadius: "2px", background: "transparent", fontFamily: "inherit", fontSize: "11px", cursor: "pointer", marginTop: "0" })} onclick={() => store.remove(card)}>{card.kind === "image" ? "Discard image" : "Discard text"}</button>
     </div>
-  {/if}
+  {/snippet}
+  {#if waitingHere.length > 0}{@render unsavedRow(waitingHere, "")}{/if}
+  {#if waitingElsewhere}{@render unsavedRow(waitingElsewhere.cards, ` in ${waitingElsewhere.name}`)}{/if}
   <!-- Partition selector and mode hint. -->
   <div class={css({ display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px" })}>
     <PartitionDropdown
@@ -418,7 +520,7 @@
       }}
     />
     {#if mode === "create"}
-      <CardTypeDropdown value={cardType} disabled={uploading} onChange={(value) => { cardType = value; content = value === 'text' ? returnedDraft : ''; imageError = ''; }} />
+      <CardTypeDropdown value={cardType} disabled={uploading} onChange={(value) => { cardType = value; content = value === 'text' ? returnedDraft : ''; returnedTo = content ? { cardId: null } : null; imageError = ''; }} />
     {/if}
     {#if mode === "selection" && layerChoices.length > 1 && onSelectionLayerChange}
       <!-- Place the layer picker beside the partition picker because both move selected cards without changing their text. -->
@@ -480,13 +582,9 @@
         ondrop={(event) => { event.preventDefault(); uploadImage(event.dataTransfer?.files[0]); }}
       >
         <span role="status">{uploading ? 'Uploading…' : 'Drop a JPEG, PNG, or SVG here'}</span>
-        {#if imageError}<p role="alert">{imageError}</p>
-        {:else if returnedImage}<p role="alert">The image was uploaded, but its card could not be saved.</p>{/if}
+        {#if imageError}<p role="alert">{imageError}</p>{/if}
       </div>
       <div class={css({ display: "flex", justifyContent: "flex-end", gap: "6px" })}>
-      {#if returnedImage}
-        <button class={css({ padding: "3px 8px", border: "1px solid token(colors.neutral.border)", borderRadius: "2px", background: "transparent", fontFamily: "inherit", fontSize: "11px", cursor: "pointer", marginTop: "0" })} disabled={uploading} onclick={() => returnedImage && saveImage(returnedImage)}>Save again</button>
-      {/if}
       <button class={css({ padding: "3px 8px", border: "1px solid token(colors.neutral.border)", borderRadius: "2px", background: "transparent", fontFamily: "inherit", fontSize: "11px", cursor: "pointer", marginTop: "0" })} disabled={uploading} onclick={() => imageInput.click()}>Choose file</button>
       </div>
     {:else}

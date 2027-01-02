@@ -192,7 +192,7 @@ describe("createClientBoardPersistence", () => {
       },
     );
     it.each([false, true])(
-      "ignores late edits and errors after navigation (rejected: %s)",
+      "keeps the current board and its error when an edit settles after navigation (rejected: %s)",
       async (rejected) => {
         const s = state();
         const answer =
@@ -205,7 +205,7 @@ describe("createClientBoardPersistence", () => {
         s.setError("current error");
         if (rejected) answer.reject(refused);
         else answer.resolve({ ...succeeded, content: "old edit" });
-        await pending;
+        await expect(pending).resolves.toBe(!rejected);
         expect(s.cards[0].content).toBe("current");
         expect(s.selection.composerCard).toEqual(s.cards[0]);
         expect(s.lastError).toBe("current error");
@@ -353,7 +353,7 @@ describe("createClientBoardPersistence", () => {
       expect(s.lastError).toBe("Refused");
       expect(s.mutations.idle).toBe(true);
     });
-    it("drops a pending card when the board shows another namespace", async () => {
+    it("reports a failed new card after the board shows another namespace", async () => {
       const s = state();
       const answer = Promise.withResolvers<CardCreateResult>();
       client.cards.create.mockReturnValueOnce(answer.promise);
@@ -365,9 +365,29 @@ describe("createClientBoardPersistence", () => {
       navigate(s, "ns-2");
       expect(s.pendingCards).toEqual([]);
       answer.reject(refused);
-      // The text belongs to the earlier board, so it is not offered here.
-      await expect(pending).resolves.toBe(true);
-      expect(s.lastError).toBeNull();
+      await expect(pending).resolves.toBe(false);
+      expect(s.lastError).toBe("A card in another namespace was not saved: Refused");
+    });
+    it("reports a failed edit after the board was reset, without changing the new cards", async () => {
+      const s = state();
+      s.cards = [card("c1")];
+      type Updated = Awaited<ReturnType<KozaneClient["cards"]["update"]>>;
+      const answers = [Promise.withResolvers<Updated>(), Promise.withResolvers<Updated>()];
+      for (const { promise } of answers) client.cards.update.mockReturnValueOnce(promise);
+      const edit = () =>
+        persistence(s).submitComposer("c1", "new", "p2", () => ({ posX: 0, posY: 0 }));
+      const elsewhere = edit();
+      navigate(s, "ns-2");
+      answers[0].reject(refused);
+      await expect(elsewhere).resolves.toBe(false);
+      expect(s.lastError).toBe("A card in another namespace was not saved: Refused");
+      const reloaded = edit();
+      navigate(s, "ns-2");
+      s.cards = [card("c1", { content: "current" })];
+      answers[1].reject(refused);
+      await expect(reloaded).resolves.toBe(false);
+      expect(s.lastError).toBe("Refused");
+      expect(s.cards[0].content).toBe("current");
     });
     it("shows a new card in the first free slots of the open inventory", async () => {
       const s = state();

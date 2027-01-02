@@ -74,25 +74,37 @@ export function createClientBoardPersistence(
   }
   const failureMessage = (error: unknown, fallback: string) =>
     error instanceof ClientError ? error.message : fallback;
+  /**
+   * Report a failed save. After navigation, say that it concerns another namespace and leave an
+   * error of the current board in place. The composer lists the card either way.
+   */
+  const reportFailure = (namespaceId: string, error: unknown, fallback: string) => {
+    const message = failureMessage(error, fallback);
+    if (s.namespaceId === namespaceId) s.setError(message);
+    else if (s.lastError === null)
+      s.setError(`A card in another namespace was not saved: ${message}`);
+  };
 
   /** Show the edit and close the composer, then save. */
   async function saveCard(id: string, content: string, partitionId: string): Promise<boolean> {
     const current = s.captureSession();
+    const { namespaceId } = s;
     const text = s.edits.begin("content", new Map([[id, content.trim()]]));
     const partition = s.edits.begin("partitionId", new Map([[id, partitionId]]));
     if (s.selection.composerCard?.id === id) s.selection.composerCard = null;
     try {
-      const body = await client.cards.update(s.namespaceId, id, { content, partitionId });
+      const body = await client.cards.update(namespaceId, id, { content, partitionId });
       if (!current()) return true;
       s.cards = placements(s.cards, body);
       text.confirm(typeof body.content === "string" ? new Map([[id, body.content]]) : undefined);
       partition.confirm();
       return true;
     } catch (error) {
-      if (!current()) return true;
-      text.undo();
-      partition.undo();
-      s.setError(failureMessage(error, "Failed to save card"));
+      if (current()) {
+        text.undo();
+        partition.undo();
+      }
+      reportFailure(namespaceId, error, "Failed to save card");
       return false;
     }
   }
@@ -142,6 +154,7 @@ export function createClientBoardPersistence(
     position: BoardPoint,
   ): Promise<boolean> {
     const current = s.captureSession();
+    const { namespaceId } = s;
     const scopeId = s.sidebar.activeScope,
       layerId = s.activeLayerId,
       inventoryId = s.receivingInventoryId;
@@ -151,7 +164,7 @@ export function createClientBoardPersistence(
       inventoryId,
     });
     try {
-      const body = await client.cards.create(s.namespaceId, {
+      const body = await client.cards.create(namespaceId, {
         partitionId,
         content,
         ...position,
@@ -175,16 +188,16 @@ export function createClientBoardPersistence(
         s.scopeRels = [...s.scopeRels, { scopeId, cardId: created.id }];
       return true;
     } catch (error) {
-      if (!current()) return true;
-      if (pending) s.removePendingCard(pending);
-      s.setError(failureMessage(error, "Failed to create card"));
+      if (pending && current()) s.removePendingCard(pending);
+      reportFailure(namespaceId, error, "Failed to create card");
       return false;
     }
   }
 
   /**
-   * Show the composer's card at once and save it. Returns false when the save failed and the text
-   * should go back to the composer.
+   * Show the composer's card at once and save it. Returns false when the save failed, also when the
+   * board shows another namespace by then. The composer keeps the text for the namespace it was
+   * written in.
    */
   function submitComposer(
     id: string | null,

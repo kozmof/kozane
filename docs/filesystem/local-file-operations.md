@@ -155,7 +155,8 @@ an operator's reviewed decision without claiming that the filesystem work comple
 The five file mutations use the same pending and confirmed states. File creation,
 saves, directory creation, entry renames and entry removal commit their local
 intent before invoking filesystem work. The intent records the actual affected
-path, operation and requested path. Renames include their destination. File
+path, operation and requested path. Renames include their destination and, for a
+symlink, the text it holds. File
 creation and saves include a SHA-256 hash of the intended bytes. Saves also retain
 the caller's signature. File contents are not stored in the journal.
 
@@ -198,8 +199,13 @@ The observer closes its descriptor and leaves the current file unchanged.
 database rows. It requires an existing taskspace visible in the recorded namespace
 and an existing namespace. The requested path must resolve through the current
 attachment to the exact recorded affected path and path kind. Unsafe paths,
-symbolic links and malformed intents block confirmation. Existing absolute
-attachments are supported under the same checks.
+symbolic links and malformed intents block confirmation. A renamed symlink is the
+exception. It is confirmed without being followed when it holds the recorded text.
+Existing absolute attachments are supported under the same checks.
+
+On a case-insensitive disk, both names of a case-only rename reach the same entry.
+The directory listing then decides which name it has. Two hard links to one file are
+listed under both names and block confirmation.
 
 Each operation requires its recorded outcome.
 
