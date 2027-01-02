@@ -124,7 +124,17 @@ it.each([
   },
 );
 
-it("replays timestamps by card ID after import row order changes", () => {
+it("binds one clock for every card of a large import", () => {
+  const f = recording();
+  for (let n = 0; n < 40_000; n++)
+    expect(resolveImportedCardTimestamps({ id: `card-${n}` }, f.bindings).created_at).toBe(
+      1_800_000_000,
+    );
+  expect(f.now).toHaveBeenCalledOnce();
+  expect(Object.keys(f.bindings.snapshot())).toHaveLength(1);
+});
+
+it("replays the import's shared timestamp after row order changes", () => {
   const f = recording();
   const a = resolveImportedCardTimestamps({ id: "a" }, f.bindings);
   const b = resolveImportedCardTimestamps({ id: "b" }, f.bindings);
@@ -132,14 +142,12 @@ it("replays timestamps by card ID after import row order changes", () => {
   const replay = createActionBindings({ mode: "replay", bindings: snapshot });
   expect(resolveImportedCardTimestamps({ id: "b" }, replay)).toEqual(b);
   expect(resolveImportedCardTimestamps({ id: "a" }, replay)).toEqual(a);
-  expect(Object.keys(snapshot)).toEqual([
-    actionBindingPath("system.import", "card", "a", "created_at"),
-    actionBindingPath("system.import", "card", "b", "created_at"),
-  ]);
-  expect(() => resolveImportedCardTimestamps({ id: "new" }, replay)).toThrow(
+  expect(Object.keys(snapshot)).toEqual([actionBindingPath("clock", "card", "import")]);
+  expect(replay.snapshot()).toEqual(snapshot);
+  const unbound = createActionBindings({ mode: "replay", bindings: {} });
+  expect(() => resolveImportedCardTimestamps({ id: "a" }, unbound)).toThrow(
     "Unbound replay allocation",
   );
-  expect(replay.snapshot()).toEqual(snapshot);
 });
 
 it.each([NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1])(

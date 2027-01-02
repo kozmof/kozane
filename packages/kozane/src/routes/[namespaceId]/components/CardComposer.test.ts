@@ -206,6 +206,15 @@ describe("CardComposer — failed saves", () => {
     await userEvent.type(input(), "one{Enter}next");
     await answer(false);
     expect(input().value).toBe("next");
+    expect(screen.getByRole("alert")).toHaveTextContent("A card could not be saved: one");
+
+    // Restoring swaps the two drafts, so neither is lost.
+    await userEvent.click(screen.getByRole("button", { name: "Restore text" }));
+    expect(input().value).toBe("one");
+    expect(screen.getByRole("alert")).toHaveTextContent("next");
+    await userEvent.click(screen.getByRole("button", { name: "Discard text" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(input().value).toBe("one");
   });
 
   it("holds the text while cards are selected and gives it back afterwards", async () => {
@@ -243,6 +252,46 @@ describe("CardComposer — failed saves", () => {
     await answer(false);
     expect(onReopen).not.toHaveBeenCalled();
     expect(input().value).toBe("next");
+    expect(screen.getByRole("alert")).toHaveTextContent("Alpha!");
+  });
+
+  it("offers a failed edit while another card is open and puts it back in its own card", async () => {
+    const { onSubmit, answer } = heldSubmit();
+    const first = makeCard("c1", "Alpha");
+    const second = makeCard("c2", "Beta");
+    const onReopen = vi.fn(() => void view.rerender({ editingCard: first }));
+    const view = render(CardComposer, {
+      props: makeProps({ onSubmit, onReopen, editingCard: first }),
+    });
+    await userEvent.type(input(), "!{Enter}");
+    await view.rerender({ editingCard: second });
+    await userEvent.type(input(), "?");
+    await answer(false);
+    expect(input().value).toBe("Beta?");
+    await userEvent.click(screen.getByRole("button", { name: "Restore text" }));
+    await vi.waitFor(() => expect(input().value).toBe("Alpha!"));
+    expect(onReopen).toHaveBeenCalledWith("c1");
+    expect(screen.getByRole("alert")).toHaveTextContent("Beta?");
+    await userEvent.type(input(), "{Enter}");
+    expect(onSubmit).toHaveBeenLastCalledWith("c1", "Alpha!", "b1");
+  });
+
+  it("restores the edit of a deleted card as a new card", async () => {
+    const { onSubmit, answer } = heldSubmit();
+    const view = render(CardComposer, {
+      props: makeProps({
+        onSubmit,
+        onReopen: () => void view.rerender({ editingCard: null }),
+        onCancel: () => void view.rerender({ editingCard: null }),
+        editingCard: makeCard("c1", "Alpha"),
+      }),
+    });
+    await userEvent.type(input(), "!{Enter}");
+    await view.rerender({ editingCard: makeCard("c2", "Beta") });
+    await answer(false);
+    await userEvent.click(screen.getByRole("button", { name: "Restore text" }));
+    await vi.waitFor(() => expect(screen.getByLabelText("Write a card")).toHaveValue("Alpha!"));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 

@@ -619,7 +619,7 @@ it.each([false, true])(
     expect(slots[0][0]).toBe(0);
     if (repair) expect(slots[1][0]).toBeGreaterThan(6);
     else expect(slots[1][0]).toBe(6);
-    expect(f.now).toHaveBeenCalledTimes(2);
+    expect(f.now).toHaveBeenCalledOnce();
     expect(await localState(true)).toEqual(local);
     expect((await inspectAssetManifest(db, f.staged.owner)).record.state).toBe("released");
     expect(

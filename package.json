@@ -112,6 +112,8 @@
   },
   "packageManager": "pnpm@10.17.0",
   "pnpm": {
-    "overrides": {}
+    "overrides": {
+      "cookie@<0.7.0": "0.7.2"
+    }
   }
 }

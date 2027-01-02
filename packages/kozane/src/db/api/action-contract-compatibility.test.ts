@@ -287,7 +287,7 @@ async function importInput(db: DB) {
 }
 
 it.each(versions)(
-  "keeps distinct imported clocks by card ID through persisted version $registry.contractVersion replay",
+  "keeps the shared import clock through persisted version $registry.contractVersion replay",
   async ({ registry }) => {
     const f = await fixture(),
       request = await importInput(f.db),
@@ -317,10 +317,10 @@ it.each(versions)(
     expect(expected.map((row) => row.slice(0, 3))).toEqual([
       ["missing", "1700000000", "1700000000"],
       ["supplied", "-100", "200"],
-      ["zero", "1700000001", "1700000001"],
+      ["zero", "1700000000", "1700000000"],
     ]);
     expect(request).toEqual(originalInput);
-    expect(f.now).toHaveBeenCalledTimes(2);
+    expect(f.now).toHaveBeenCalledOnce();
     const loaded = (await readActionHistoryRoot(f.db, recorded.invocation.id))!,
       original = copy(loaded);
     const selected = f.catalog.select(loaded.root.contractVersion, schemaVersion);
@@ -357,7 +357,7 @@ it.each(versions)(
       original.effectSets[0],
     );
     expect((await state(f.db)).taskspace_local).toEqual(local);
-    expect(f.now).toHaveBeenCalledTimes(2);
+    expect(f.now).toHaveBeenCalledOnce();
     expect(f.allocate).not.toHaveBeenCalled();
   },
 );

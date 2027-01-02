@@ -7,6 +7,12 @@ export interface ImportedCardTimestamps {
   readonly updated_at?: number;
 }
 
+/**
+ * One clock for the whole import. A binding per card would exceed the binding limits for a large
+ * backup whose cards have no creation time.
+ */
+const importClockPath = actionBindingPath("clock", "card", "import");
+
 /** Resolve import defaults separately from the original envelope. Never use this for exact restoration. */
 export function resolveImportedCardTimestamps(
   card: ImportedCardTimestamps,
@@ -40,7 +46,7 @@ export function resolveImportedCardTimestamps(
     suppliedUpdated = timestamp(updated, "updated_at");
   const created_at =
     suppliedCreated === undefined || suppliedCreated === 0
-      ? bindings.clock(actionBindingPath("system.import", "card", id, "created_at"))
+      ? bindings.clock(importClockPath)
       : suppliedCreated;
   if (created_at === 0)
     throw new ValidationError(`Imported card ${id} requires a nonzero timestamp`);

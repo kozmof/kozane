@@ -179,6 +179,9 @@
    * again. Typing replaces it with another draft.
    */
   let returnedDraft = "";
+  type UnsavedText = { cardId: string | null; content: string; partitionId: string };
+  /** Failed text that had no room in the composer, oldest first. The user restores or discards it. */
+  let unsavedTexts = $state<UnsavedText[]>([]);
 
   export function focusInput() {
     textareaEl?.focus();
@@ -291,31 +294,76 @@
     }
     const saved = await onSubmit(cardId, draft, draftPartitionId);
     if (saved !== false) return;
-    if (cardId === null) returnNewCard(draft);
-    else await returnEdit(cardId, draft, draftPartitionId);
+    const returned =
+      cardId === null ? returnNewCard(draft) : await returnEdit(cardId, draft, draftPartitionId);
+    if (!returned)
+      unsavedTexts = [...unsavedTexts, { cardId, content: draft, partitionId: draftPartitionId }];
   }
 
-  /** Give the text of a failed new card back, after any other failed text, unless a draft is open. */
-  function returnNewCard(draft: string) {
+  /**
+   * Give the text of a failed new card back, after any other failed text. False when another draft
+   * is open.
+   */
+  function returnNewCard(draft: string): boolean {
     const writing = mode === "create" && cardType === "text";
-    if (writing && content !== "" && content !== returnedDraft) return;
+    if (writing && content !== "" && content !== returnedDraft) return false;
     returnedDraft = returnedDraft ? `${returnedDraft}\n${draft}` : draft;
-    if (!writing) return;
+    if (!writing) return true;
     content = returnedDraft;
     void resizeInput();
+    return true;
   }
 
-  /** Open a card whose edit failed again, unless the user has moved on to something else. */
-  async function returnEdit(cardId: string, draft: string, draftPartitionId: string) {
+  /** Open a card whose edit failed again. False when the user has moved on to something else. */
+  async function returnEdit(
+    cardId: string,
+    draft: string,
+    draftPartitionId: string,
+  ): Promise<boolean> {
     const stillThere =
       mode === "selection" ? selectedCards.length === 1 && selectedCards[0].id === cardId : content === "";
-    if (mode === "edit" || !stillThere) return;
+    if (mode === "edit" || !stillThere) return false;
     onReopen?.(cardId);
     await tick();
-    if (editingCard?.id !== cardId) return;
+    if (editingCard?.id !== cardId) return false;
     content = draft;
     partitionId = draftPartitionId;
     await resizeInput();
+    return true;
+  }
+
+  /** Text in the composer that exists nowhere else. */
+  function openDraft(): UnsavedText | null {
+    const draft = cardType === "text" ? content.trim() : "";
+    const kept = editingCard ? editingCard.content.trim() : returnedDraft.trim();
+    if (!draft || draft === kept) return null;
+    return { cardId: editingCard?.id ?? null, content: draft, partitionId };
+  }
+
+  /** Put the oldest failed text back. An open draft takes its place in the list. */
+  async function restoreText() {
+    const [text, ...rest] = unsavedTexts;
+    if (!text) return;
+    const open = openDraft();
+    unsavedTexts = open ? [...rest, open] : rest;
+    if (text.cardId !== null && editingCard?.id !== text.cardId) {
+      onReopen?.(text.cardId);
+      await tick();
+    }
+    if (text.cardId !== null && editingCard?.id === text.cardId) content = text.content;
+    else {
+      // A new card, or an edit of a card that no longer exists.
+      if (mode !== "create") {
+        onCancel();
+        await tick();
+      }
+      returnedDraft = returnedDraft ? `${returnedDraft}\n${text.content}` : text.content;
+      content = returnedDraft;
+    }
+    cardType = "text";
+    if (partitions.some(({ id }) => id === text.partitionId)) partitionId = text.partitionId;
+    await resizeInput();
+    textareaEl?.focus();
   }
 
   async function resizeInput() {
@@ -348,6 +396,15 @@
 <svelte:window onkeydown={handleSelectionShortcut} />
 
 <div class={css({ backgroundColor: "ink.light", borderRadius: "0px", border: "1px solid color-mix(in srgb, token(colors.neutral.border) 97%, black)", padding: "10px 16px 14px", flexShrink: "0" })}>
+  {#if unsavedTexts.length > 0}
+    <div role="alert" class={css({ display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px", fontSize: "11px", color: "neutral.muted" })}>
+      <span class={css({ flex: "1", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" })} title={unsavedTexts[0].content}>
+        {unsavedTexts.length === 1 ? "A card could not be saved" : `${unsavedTexts.length} cards could not be saved`}: {unsavedTexts[0].content}
+      </span>
+      <button class={css({ padding: "3px 8px", border: "1px solid token(colors.neutral.border)", borderRadius: "2px", background: "transparent", fontFamily: "inherit", fontSize: "11px", cursor: "pointer", marginTop: "0" })} onclick={restoreText}>Restore text</button>
+      <button class={css({ padding: "3px 8px", border: "1px solid token(colors.neutral.border)", borderRadius: "2px", background: "transparent", fontFamily: "inherit", fontSize: "11px", cursor: "pointer", marginTop: "0" })} onclick={() => (unsavedTexts = unsavedTexts.slice(1))}>Discard text</button>
+    </div>
+  {/if}
   <!-- Partition selector and mode hint. -->
   <div class={css({ display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px" })}>
     <PartitionDropdown
@@ -361,7 +418,7 @@
       }}
     />
     {#if mode === "create"}
-      <CardTypeDropdown value={cardType} disabled={uploading} onChange={(value) => { cardType = value; content = ''; imageError = ''; }} />
+      <CardTypeDropdown value={cardType} disabled={uploading} onChange={(value) => { cardType = value; content = value === 'text' ? returnedDraft : ''; imageError = ''; }} />
     {/if}
     {#if mode === "selection" && layerChoices.length > 1 && onSelectionLayerChange}
       <!-- Place the layer picker beside the partition picker because both move selected cards without changing their text. -->

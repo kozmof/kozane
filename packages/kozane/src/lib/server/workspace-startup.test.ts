@@ -209,6 +209,48 @@ it("keeps interrupted initialization blocked across reopen until an explicit res
   ]);
 });
 
+it("waits for another process to finish enrolling before it refuses a write", async () => {
+  const f = await fixture();
+  const initialize = recovery.initializeManagedActionWorkspace;
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => (finish = resolve));
+  let staged!: () => void;
+  const reserved = new Promise<void>((resolve) => (staged = resolve));
+  vi.spyOn(recovery, "initializeManagedActionWorkspace").mockImplementationOnce(async (options) => {
+    staged();
+    await held;
+    return initialize(options);
+  });
+  const server = connect(f.url);
+  await reserved;
+  const command = await connect(f.url);
+  const write = createNamespace(command.db, context, { name: "Waited" });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  finish();
+  await server;
+  await write;
+  expect(await rows(f.db, sql`SELECT name FROM namespace`)).toEqual([["Waited"]]);
+});
+
+it("names the recovery command and waits only once for an interrupted enrollment", async () => {
+  const f = await fixture();
+  vi.spyOn(recovery, "initializeManagedActionWorkspace").mockRejectedValueOnce(
+    Error("Interrupted"),
+  );
+  await expect(connect(f.url)).rejects.toThrow("initialization is pending");
+  const { db } = await connect(f.url);
+  const write = () => createNamespace(db, context, { name: "Blocked" });
+  await expect(write()).rejects.toMatchObject({
+    message: expect.stringContaining("run 'kozane db migrate' to resume it"),
+  });
+  const started = performance.now();
+  await expect(write()).rejects.toThrow("kozane db migrate");
+  expect(performance.now() - started).toBeLessThan(2_000);
+  await resumeServiceWorkspaceEnrollment(f.url, f.root);
+  await write();
+  expect(await rows(f.db, sql`SELECT name FROM namespace`)).toEqual([["Blocked"]]);
+});
+
 it("refuses service startup before migrations instead of allowing uncaptured writes", async () => {
   const f = await fixture(true, false);
   await expect(connect(f.url)).rejects.toThrow("requires current migrations");

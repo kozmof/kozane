@@ -201,8 +201,8 @@ it("imports all shared tables, records missing timestamps and replays changed ro
   expect(await f.cards()).toEqual([
     { id: "card", content: "Imported", created: 123, updated: 123, slot: null },
     { id: "historical", content: "Imported", created: -100, updated: -100, slot: null },
-    { id: "updated", content: "Imported", created: 125, updated: 777, slot: null },
-    { id: "zero", content: "Imported", created: 124, updated: 124, slot: null },
+    { id: "updated", content: "Imported", created: 123, updated: 777, slot: null },
+    { id: "zero", content: "Imported", created: 123, updated: 123, slot: null },
   ]);
   const rows = await captureApplicationRows(f.db);
   await f.capture.verify();
@@ -216,7 +216,7 @@ it("imports all shared tables, records missing timestamps and replays changed ro
   expect(await captureApplicationRows(destination.db)).toEqual(rows);
   expect(await destination.local()).toEqual(local);
   expect(f.input).toEqual(original);
-  expect(f.now).toHaveBeenCalledTimes(3);
+  expect(f.now).toHaveBeenCalledOnce();
   expect(f.allocateId).not.toHaveBeenCalled();
   expect(await f.capture.runs()).toHaveLength(1);
   expect(await destination.capture.runs()).toHaveLength(1);
@@ -410,7 +410,7 @@ it("batches wide imports within adapter parameter limits and preserves IDs", asy
   const group = await f.run();
   expect(group.result).toMatchObject({ card: 305 });
   expect(await f.cards()).toHaveLength(305);
-  expect(f.now).toHaveBeenCalledTimes(305);
+  expect(f.now).toHaveBeenCalledOnce();
   expect(f.allocateId).not.toHaveBeenCalled();
   await f.capture.verify();
 });

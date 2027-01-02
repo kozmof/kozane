@@ -854,6 +854,11 @@ already current. Refuses missing, unknown, or gapped databases and refuses while
 server runs. Also refuses a `.kozane` directory or `kozane.db` file that is a symlink, before
 creating a backup. The error names the symlink, its target and the repair.
 
+When the first start after an upgrade is interrupted, the workspace can still be read, but
+writes are refused. This command resumes that preparation, also when the migrations are
+already current. A blocked write first waits up to five seconds, in case another Kozane
+process is still preparing the workspace.
+
 ```bash
 kozane db migrate
 ```
@@ -1085,7 +1090,8 @@ records. Default is a dry run.
 
 With `--apply`, update moved paths and matched records' last-seen times. Add `--reattach` to
 insert orphan records and `--cleanup` to delete records whose markers are missing. Both require
-`--apply`. If duplicate markers share an ID, the last directory found wins.
+`--apply`. If duplicate markers share an ID, the last directory found wins. Directories found
+through a symlink are compared and recorded at their real path.
 
 A reattached taskspace joins the namespace its marker names. When that namespace has been
 deleted, it joins the workspace default instead, and the marker is updated to match.

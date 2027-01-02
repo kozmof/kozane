@@ -756,7 +756,7 @@ invocation hierarchy.
 | One taskspace's shared creation time                                                         | `["clock", "taskspace", "create"]`                                   |
 | A taskspace label request                                                                    | `["clock", "taskspace", "update", taskspaceId]`                      |
 | Taskspace reattachment with an explicit ID                                                   | `["clock", "taskspace", "reattach", taskspaceId]`                    |
-| An imported card with a missing or zero creation time                                        | `["system.import", "card", cardId, "created_at"]`                    |
+| An import's shared creation time for cards with a missing or zero one                        | `["clock", "card", "import"]`                                        |
 | A missing destination partition or layer                                                     | `["entity", table, "move", targetNamespaceId, JSON.stringify(name)]` |
 
 Namespace-move keys in version 1 stay the same when replay finds some destination

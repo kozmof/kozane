@@ -2,7 +2,7 @@ import {
   claimRecordedTaskspace,
   TaskspaceClaimError,
 } from "../../lib/server/taskspace-service/claim.js";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { rewriteTaskspaceMarkerNamespace } from "../../lib/server/taskspace-service/marker.js";
 import { LocalOperationError } from "../../lib/server/taskspace-service/journal-operation.js";
 import { errorMessage } from "../../lib/error-message.js";
@@ -70,7 +70,8 @@ export async function taskspaceScan(options: ScanOptions = {}): Promise<void> {
   }
 
   await runWorkspaceCommand(async ({ db, root, config }) => {
-    await scanWithin(db, root, config, options);
+    // Scanned directories are real paths, so compare and store them against the real root.
+    await scanWithin(db, realpathSync(root), config, options);
   });
 }
 

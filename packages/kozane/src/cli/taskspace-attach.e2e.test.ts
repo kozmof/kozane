@@ -182,3 +182,51 @@ it("creates and attaches taskspaces through a symlink, and records the real dire
     client.close();
   }
 });
+
+it("scans taskspaces behind symlinks at their real directories", async () => {
+  const { root, client } = await workspace();
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), "kozane-cli-outside-")));
+  roots.push(outside);
+  const stored = async () =>
+    (await client.execute("SELECT taskspace_id,path,path_kind FROM taskspace_local ORDER BY path"))
+      .rows;
+  try {
+    // One link leaves the workspace. The other sorts after the real folder, so the walk ends on it.
+    symlinkSync(outside, join(root, "link"));
+    mkdirSync(join(root, "notes"));
+    symlinkSync(join(root, "notes"), join(root, "z-link"));
+    const created = run(root, "taskspace", "create", "Linked", "--no-scope", "--dir", "link");
+    expect(created.status, created.stderr).toBe(0);
+    const attached = run(root, "taskspace", "attach", taskspaceId, "--dir", "notes");
+    expect(attached.status, attached.stderr).toBe(0);
+    const before = await stored();
+    expect(before).toMatchObject([
+      { path: outside, path_kind: "absolute" },
+      { path: "notes", path_kind: "workspace_relative" },
+    ]);
+
+    const scan = run(root, "taskspace", "scan");
+    expect(scan.status, scan.stderr).toBe(0);
+    expect(scan.stdout).toContain("Nothing to apply");
+    expect(scan.stdout).not.toContain("moved");
+    expect(run(root, "taskspace", "scan", "--apply").stdout).toContain("0 updated");
+    expect(await stored()).toEqual(before);
+
+    // An orphan found through the link is reattached at the directory the link leads to.
+    const marker = join(outside, ".taskspace.json");
+    const orphan = { ...JSON.parse(readFileSync(marker, "utf8")), taskspaceId: "orphan-taskspace" };
+    writeFileSync(marker, JSON.stringify(orphan));
+    const reattached = run(root, "taskspace", "scan", "--apply", "--reattach");
+    expect(reattached.status, reattached.stderr).toBe(0);
+    expect(reattached.stdout).toContain("→ reattached");
+    expect(await stored()).toContainEqual(
+      expect.objectContaining({
+        taskspace_id: "orphan-taskspace",
+        path: outside,
+        path_kind: "absolute",
+      }),
+    );
+  } finally {
+    client.close();
+  }
+}, 30000);

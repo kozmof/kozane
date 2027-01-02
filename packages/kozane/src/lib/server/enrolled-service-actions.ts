@@ -14,6 +14,11 @@ import { reserveAssetManifestInTx } from "../../db/api/asset-manifest.js";
 import { createDiscoveredActionHistoryImageCapture } from "./discovered-action-history-image-capture.js";
 import { retainImageManifestInTx } from "./image-manifest-retention.js";
 import { admitWorkspaceEnrollment, admittedWorkspaceEnrollment } from "./enrollment-admission.js";
+import {
+  createPreparationWait,
+  isAutomaticTransition,
+  WorkspacePreparationPendingError,
+} from "./automatic-transition.js";
 import { runWithCapturedActionImages } from "./captured-action-images.js";
 
 // Other callers' clock strings stay opaque. Only this host owns this versioned format.
@@ -65,6 +70,7 @@ export function bindEnrolledServiceActions(db: DB, workspace: ServiceWorkspaceFi
     )
       throw Error("Enrolled service workspace changed after opening");
   };
+  const admitWhenPrepared = createPreparationWait();
   bindServiceActionHost(
     db,
     async ({ id, execute, prepare, beforeLocal, completeLocal, publishImages }) => {
@@ -74,15 +80,16 @@ export function bindEnrolledServiceActions(db: DB, workspace: ServiceWorkspaceFi
             .length !== 0;
         if (!(await exists("action_workspace_enrollment")))
           throw Error("Managed service writes require workspace enrollment migrations");
-        if (
-          (await exists("action_workspace_transition")) &&
-          (
-            await tx.values(
-              sql`SELECT 1 FROM action_workspace_transition WHERE state<>'completed' LIMIT 1`,
-            )
-          ).length
-        )
-          throw Error("Workspace writes are blocked by a transition");
+        if (await exists("action_workspace_transition")) {
+          const pending = await tx.values(
+            sql`SELECT request FROM action_workspace_transition WHERE state<>'completed'`,
+          );
+          if (pending.length) {
+            if (pending.every((row) => isAutomaticTransition(String(row[0]))))
+              throw new WorkspacePreparationPendingError();
+            throw Error("Workspace writes are blocked by a transition");
+          }
+        }
         const identity =
           (await admitWorkspaceEnrollment(db, tx)) ??
           (await readRecoveryEpochActivation(tx))?.destinationIdentity;
@@ -97,8 +104,10 @@ export function bindEnrolledServiceActions(db: DB, workspace: ServiceWorkspaceFi
           throw Error("Recovery writes are blocked");
         throw Error("Managed service writes require workspace enrollment");
       };
-      const enrollment =
-        (await admittedWorkspaceEnrollment(db)) ?? (await withReadTx(db, inspectAdmission));
+      const enrollment = await admitWhenPrepared(
+        async () =>
+          (await admittedWorkspaceEnrollment(db)) ?? (await withReadTx(db, inspectAdmission)),
+      );
       await assertFiles();
       if (prepare) {
         try {

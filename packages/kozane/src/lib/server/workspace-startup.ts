@@ -16,6 +16,11 @@ import { serviceWorkspaceFile } from "../../db/service-action-host.js";
 import { assertImageAssetIdentityInTx } from "../../db/api/asset-manifest.js";
 import { lockImageAssetWork } from "../../db/api/image-upload.js";
 import { observeRetainedImage, missingImageWarning } from "./image-observation.js";
+import {
+  automaticEpochId,
+  automaticInitializationId,
+  isAutomaticTransition,
+} from "./automatic-transition.js";
 import { admitWorkspaceEnrollment, admittedWorkspaceEnrollment } from "./enrollment-admission.js";
 import {
   initializeManagedActionWorkspace,
@@ -23,8 +28,6 @@ import {
   assertManagedWorkspaceFile,
 } from "./workspace-recovery.js";
 
-const automaticId = "node-workspace-initialization:v1:";
-const automaticEpochId = "node-workspace-epoch:v1:";
 const starting = new WeakMap<DB, Promise<void>>();
 
 /** A failed attempt leaves its committed transition blocked. Resume only on an explicit command. */
@@ -90,12 +93,12 @@ async function initialize(db: DB, resume: boolean) {
   if (state.transitions.length) {
     if (state.transitions.length !== 1)
       throw Error("Workspace has conflicting pending transitions");
-    const stored = JSON.parse(String(state.transitions[0][0]));
-    if (!resume) return;
-    if (stored.kind === "initialize" && stored.id?.startsWith(automaticId))
-      initialization = { id: stored.id, identity: stored.identity };
-    else if (stored.kind === "migrate" && stored.id?.startsWith(automaticEpochId)) request = stored;
-    else return;
+    const text = String(state.transitions[0][0]);
+    // Reads stay available. A blocked write waits for this transition or explains how to resume it.
+    if (!resume || !isAutomaticTransition(text)) return;
+    const stored = JSON.parse(text);
+    if (stored.kind === "initialize") initialization = { id: stored.id, identity: stored.identity };
+    else request = stored;
     catalog = parseAssetManifest(JSON.parse(String(state.transitions[0][1])).provisional.assets);
   } else {
     let discovered: AssetManifest | undefined;
@@ -127,7 +130,7 @@ async function initialize(db: DB, resume: boolean) {
       ).request;
     } else {
       initialization = {
-        id: automaticId + randomUUID(),
+        id: automaticInitializationId + randomUUID(),
         identity: { workspaceId: randomUUID(), deviceId: randomUUID(), epochId: randomUUID() },
       };
       await stageActionWorkspaceInitializationWithAssets(db, initialization, discover);

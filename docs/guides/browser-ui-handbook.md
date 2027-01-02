@@ -101,6 +101,10 @@ stacking order within the card's layer.
 Changes save automatically. If saving fails, an error banner appears and the
 affected cards return to their previous positions.
 
+Text that could not be saved returns to the composer. If you have moved on to another
+card or draft, the composer offers it above the input instead. Press "Restore text" to
+put it back or "Discard text" to drop it. A draft you have open is kept in its place.
+
 ## Resizing a card
 
 Select one card and press `r`, then drag its right-edge handle. Widths snap to

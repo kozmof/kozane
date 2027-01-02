@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   TASKSPACE_MARKER_FILE,
@@ -21,6 +21,7 @@ export {
 export type FoundTaskspace = {
   taskspaceId: string;
   namespaceId: string;
+  /** The directory's real path, as creating and attaching record it. */
   path: string;
 };
 
@@ -80,6 +81,7 @@ export type TaskspaceDiff = {
   orphans: FoundTaskspace[];
 };
 
+/** Compare real scanned paths with the records. Pass the real path of `workspaceRoot` too. */
 export function diffTaskspaces(
   found: FoundTaskspace[],
   dbRecords: TaskspaceRecord[],
@@ -119,14 +121,22 @@ export function scanTaskspaces(searchRoots: string[]): FoundTaskspace[] {
       const marker = readMarker(dir);
       if (!marker) continue;
 
-      const key = `${marker.taskspaceId}::${dir}`;
+      // The walk follows symlinks, but claims and recovery refuse a recorded path that holds one.
+      let path: string;
+      try {
+        path = realpathSync(dir);
+      } catch {
+        continue; // removed since it was read
+      }
+
+      const key = `${marker.taskspaceId}::${path}`;
       if (seen.has(key)) continue;
       seen.add(key);
 
       found.push({
         taskspaceId: marker.taskspaceId,
         namespaceId: marker.namespaceId,
-        path: dir,
+        path,
       });
     }
   }
