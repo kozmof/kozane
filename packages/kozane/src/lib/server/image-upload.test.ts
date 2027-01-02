@@ -396,11 +396,11 @@ it("completes a staged upload when an existing card receives its reference", asy
   expect((await uploads())[0].state).toBe("completed");
 });
 
-it("preserves even old unreferenced uploads until their pin is resolved", async () => {
+it("preserves an unreferenced upload for a day, even when its deletion is queued", async () => {
   const url = await store();
   const [installed] = await uploads();
   await queueDeletion(installed.filename);
-  await collectUnusedImages(root, db, Date.now() + 864000000);
+  await collectUnusedImages(root, db, Date.now() + 86_400_000 - 60_000);
   await retryImageDeletions(root, db);
   expect((await uploads())[0].state).toBe("installed");
   expect(await fs.readFile(join(imageDirectory(root), url.split("/").pop()!), "utf8")).toBe(source);

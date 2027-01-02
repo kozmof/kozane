@@ -457,3 +457,75 @@ it("imports and repairs from a fresh CLI process and reports preserved local row
   expect(result.stdout).toContain("Inventories repaired:");
   expect((await rootHistory(f.db)).at(-1)![1]).toBe("system.compose");
 });
+
+function withAttachment(path: string, path_kind: "workspace_relative" | "absolute") {
+  const source = dump();
+  const columns = TABLES.find(({ name }) => name === "taskspace")!.columns;
+  source.tables.taskspace.push({
+    ...Object.fromEntries(columns.map((column) => [column, null])),
+    id: "t",
+    namespace_id: "n",
+    name: "Notes",
+    created_at: 100,
+    updated_at: 200,
+  });
+  source.tables.taskspace_local.push({ taskspace_id: "t", path, path_kind, last_seen_at: 300 });
+  return source;
+}
+const attachments = (db: DB) =>
+  rows(db, sql`SELECT path,path_kind,last_seen_at FROM taskspace_local WHERE taskspace_id='t'`);
+
+it("attaches imported taskspaces to the directories in the same file, and keeps a later local choice", async () => {
+  const f = await fixture();
+  const source = withAttachment("taskspaces/notes", "workspace_relative");
+  const first = await importDbJsonWithResult(f.url, source);
+  expect(first.attachedTaskspaces).toBe(1);
+  expect(first.ignoredLocalCounts.taskspace_local).toBe(1);
+  expect(await attachments(f.db)).toEqual([["taskspaces/notes", "workspace_relative", 300]]);
+  await f.db.run(sql`UPDATE taskspace_local SET path='moved' WHERE taskspace_id='t'`);
+  const second = await importDbJsonWithResult(f.url, source);
+  expect(second.attachedTaskspaces).toBe(0);
+  expect(await attachments(f.db)).toEqual([["moved", "workspace_relative", 300]]);
+});
+
+it("does not attach two taskspaces to one directory", async () => {
+  const f = await fixture();
+  const result = await importDbJsonWithResult(
+    f.url,
+    withAttachment("destination/private", "workspace_relative"),
+  );
+  expect(result.attachedTaskspaces).toBe(0);
+  expect(await attachments(f.db)).toEqual([]);
+});
+
+it("asks for permission only for absolute directories that an import would attach", async () => {
+  const f = await fixture();
+  const unused = dump();
+  unused.tables.taskspace_local[0].path = "/somewhere";
+  unused.tables.taskspace_local[0].path_kind = "absolute";
+  await importDbJsonWithResult(f.url, unused);
+  const used = withAttachment("/somewhere", "absolute");
+  await expect(importDbJsonWithResult(f.url, used)).rejects.toThrow("--allow-absolute-paths");
+  const result = await importDbJsonWithResult(f.url, used, { allowAbsolutePaths: true });
+  expect(result.attachedTaskspaces).toBe(1);
+});
+
+it("imports a card whose image file no longer exists and reports it", async () => {
+  const f = await fixture();
+  const filename = "00000000-0000-4000-8000-00000000dead.svg";
+  const result = await importDbJsonWithResult(f.url, dump(`kozane-image:/api/images/${filename}`));
+  expect(result.counts.card).toBe(2);
+  expect(JSON.stringify(result.missingImages)).toContain(filename);
+});
+
+it("imports more cards than one ordinary edit may hold, and stays editable afterwards", async () => {
+  const f = await fixture();
+  const source = dump();
+  const template = { ...source.tables.card[0], inventory_id: null, inventory_slot: null };
+  for (let n = 0; n < 9_000; n++) source.tables.card.push({ ...template, id: `card-${n}` });
+  await importDbJsonWithResult(f.url, source);
+  const reopened = await openServiceDb(f.url);
+  connections.push(reopened);
+  await createCardWithActions({ db: reopened.db, context, content: "After the import" });
+  expect(await rows(reopened.db, sql`SELECT count(*) FROM card`)).toEqual([[9_003]]);
+}, 120_000);

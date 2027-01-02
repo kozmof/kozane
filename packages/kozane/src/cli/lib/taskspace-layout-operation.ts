@@ -10,6 +10,7 @@ import {
   holdsOtherTaskspaces,
   moveTaskspaceDirectory,
 } from "../../lib/server/taskspace-directory.js";
+import { diskChanged, readingOnly } from "../../lib/server/disk-unchanged.js";
 import { errorCode, isStrictlyInside, sameEntry } from "../../lib/server/fs-paths.js";
 import { TaskspaceFilesError } from "../../lib/server/taskspace-files.js";
 import { taskspaceLayoutPaths } from "../../lib/server/taskspace-layout-paths.js";
@@ -84,7 +85,7 @@ async function moveLayoutDirectory(
       },
     },
     (identity) => {
-      for (let index = 1; index < paths.length; index++) {
+      const checkStep = (index: number) => {
         const current = directoryEvidence(root, paths[index - 1], move.taskspaceId);
         if (
           current.state !== "owned" ||
@@ -103,12 +104,24 @@ async function moveLayoutDirectory(
             "invalid-path",
             `Layout target is inside the taskspace at ${relative(root, enclosing)}`,
           );
+      };
+      const step = (index: number) => {
+        readingOnly(() => checkStep(index));
         moveTaskspaceDirectory({
           workspaceRoot: root,
           storedPath: paths[index - 1],
           nextStored: paths[index],
           taskspaceId: move.taskspaceId,
         });
+      };
+      step(1);
+      for (let index = 2; index < paths.length; index++) {
+        try {
+          step(index);
+        } catch (error) {
+          // The directory already sits at the temporary path.
+          throw diskChanged(error);
+        }
       }
       return destination;
     },

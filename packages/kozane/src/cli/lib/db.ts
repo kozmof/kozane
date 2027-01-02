@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileDbUrl } from "../../lib/db-url.js";
+import { assertNoWorkspaceLinks } from "../../lib/server/workspace-links.js";
 import {
   getMigrationStatus,
   resolveMigrationsFolder,
@@ -137,6 +138,7 @@ export async function requireCurrentMigrations(dbUrl: string, purpose: string): 
 }
 
 export async function runMigrations(dbUrl: string): Promise<void> {
+  assertNoWorkspaceLinks(dbUrl);
   const { db, close } = await openDb(dbUrl);
   try {
     await migrateNodeDatabase(db, { migrationsFolder: resolveMigrationsFolder() });

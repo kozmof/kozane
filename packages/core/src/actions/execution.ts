@@ -5,6 +5,7 @@ import { bindActionAllocations } from "./allocations.js";
 import { actionWritePolicy, ActionWriteError } from "./write-policy.js";
 import { withTx, type DB, type Tx } from "../database.js";
 import { prepareInput } from "../services/prepare-input.js";
+import { actionInputLimits } from "./input-limits.js";
 import { actionBindingPath, type ActionBindingMap, type ActionBindings } from "./bindings.js";
 import { ActionContractRequiredError, type defineActionRegistry } from "./registry.js";
 import { isActionIdentity } from "./identity.js";
@@ -121,7 +122,7 @@ export async function runActionGroupAtBoundary<Inputs extends object, C>(
   const { input, ...envelope } = options.invocation;
   const invocation = Object.freeze({
     ...envelope,
-    input: freezeActionInput(prepareInput(input)),
+    input: freezeActionInput(prepareInput(input, actionInputLimits(envelope.kind))),
   });
   const supported = registry.supportsSchema(schemaVersion);
   if (!supported || invocation.contractVersion !== registry.contractVersion)
@@ -319,7 +320,7 @@ export async function runActionGroupAtBoundary<Inputs extends object, C>(
         parent.preparing = true;
         reserved = true;
         registry.assertSyncable(kind);
-        const prepared = freezeActionInput(prepareInput(input));
+        const prepared = freezeActionInput(prepareInput(input, actionInputLimits(kind)));
         if (!path.length) throw new ActionExecutionError("Child action requires a stable path");
         const stablePath = [...parent.path, actionBindingPath(kind, ...path)];
         const bindingPath = actionBindingPath(kind, ...parent.path, "child", ...path);

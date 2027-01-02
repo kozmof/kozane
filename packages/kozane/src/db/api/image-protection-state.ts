@@ -116,7 +116,10 @@ export async function assertImageProtectionStateInTx(
  * makes SQLite scan the table itself, and a new row always follows the existing ones. Joining both
  * parts therefore gives the same text as reading every row.
  */
-export async function readManifestContentsInTx(tx: Tx, own: AssetManifestOwner | null = null) {
+export async function readManifestContentsInTx(
+  tx: Tx | ReadTx,
+  own: AssetManifestOwner | null = null,
+) {
   const rows = sql.raw(`coalesce(hex(group_concat(${rowText(manifestNames)},char(10))),'')`);
   const owned = own ? sql`owner_kind=${own.kind} AND owner_id=${own.id}` : sql`0`;
   const row = (

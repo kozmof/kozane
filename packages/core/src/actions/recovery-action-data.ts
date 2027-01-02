@@ -5,7 +5,9 @@ import {
   INPUT_MAX_DEPTH,
   INPUT_MAX_NODES,
   INPUT_MAX_STRING_UNITS,
+  type InputLimits,
 } from "../services/prepare-input.js";
+import { actionInputLimits } from "./input-limits.js";
 import { SharedRecoveryError } from "./shared-recovery.js";
 import { isActionIdentity } from "./identity.js";
 
@@ -49,15 +51,21 @@ export function integer(input: unknown, minimum: number): number {
 }
 
 /** Strict canonical JSON preserves string values and owns every input without invoking hooks. */
-export function json(input: unknown): unknown {
+export function json(
+  input: unknown,
+  { nodes: maxNodes, stringUnits: maxStringUnits }: InputLimits = {
+    nodes: INPUT_MAX_NODES,
+    stringUnits: INPUT_MAX_STRING_UNITS,
+  },
+): unknown {
   let nodes = 0,
     units = 0;
   const active = new Set<object>();
   function copy(value: unknown, depth: number): unknown {
-    if (++nodes > INPUT_MAX_NODES)
+    if (++nodes > maxNodes)
       throw new SharedRecoveryError("Recovery execution JSON exceeds input limits");
     if (typeof value === "string") units += value.length;
-    if (units > INPUT_MAX_STRING_UNITS)
+    if (units > maxStringUnits)
       throw new SharedRecoveryError("Recovery execution JSON exceeds input limits");
     if (value === null || typeof value === "boolean" || typeof value === "string") return value;
     if (typeof value === "number" && Number.isFinite(value)) return value === 0 ? 0 : value;
@@ -66,14 +74,14 @@ export function json(input: unknown): unknown {
     active.add(value);
     try {
       if (Array.isArray(value)) {
-        if (value.length > INPUT_MAX_NODES - nodes)
+        if (value.length > maxNodes - nodes)
           throw new SharedRecoveryError("Recovery execution JSON exceeds input limits");
         return Object.freeze(array(value).map((child) => copy(child, depth + 1)));
       }
       if (![Object.prototype, null].includes(Object.getPrototypeOf(value)))
         throw new SharedRecoveryError("Recovery execution requires finite plain JSON");
       const keys = Reflect.ownKeys(value);
-      if (keys.some((key) => typeof key !== "string") || keys.length > INPUT_MAX_NODES - nodes)
+      if (keys.some((key) => typeof key !== "string") || keys.length > maxNodes - nodes)
         throw new SharedRecoveryError("Recovery execution requires finite plain JSON");
       return Object.freeze(
         Object.fromEntries(
@@ -114,10 +122,11 @@ export function bindings(input: unknown): ActionBindingMap {
 }
 export function invocation(input: unknown): ActionInvocation {
   const value = fields(input, ["id", "kind", "contractVersion", "input"]);
+  const kind = id(value.kind);
   return Object.freeze({
     id: id(value.id),
-    kind: id(value.kind),
+    kind,
     contractVersion: integer(value.contractVersion, 1),
-    input: json(value.input),
+    input: json(value.input, actionInputLimits(kind)),
   });
 }

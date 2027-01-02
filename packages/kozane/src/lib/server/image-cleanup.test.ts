@@ -414,3 +414,38 @@ it("keeps changed bytes and their deletion request even when their timestamp was
   expect(await fs.readFile(file, "utf8")).toBe("Changed evidence with an old timestamp");
   expect(existsSync(request)).toBe(true);
 });
+
+it("expires only installed uploads that no card used for a day", async () => {
+  const day = 86_400_000;
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
+  const upload = async () =>
+    (await storeImage(root, db, "image.svg", svg)).slice("/api/images/".length);
+  const unused = await upload();
+  const linked = await upload();
+  const pending = await upload();
+  await db.run(
+    sql`UPDATE local_image_upload SET state='pending',installed_at=NULL WHERE filename=${pending}`,
+  );
+  await reference();
+  await db.update(cardTable).set({ content: "kozane-image:/api/images/" + linked });
+  const states = async () =>
+    Object.fromEntries(
+      (await db.values(sql`SELECT filename,state FROM local_image_upload`)).map((row) =>
+        Array.from(row),
+      ),
+    );
+  await collectUnusedImages(root, db, Date.now() + day - 60_000);
+  expect(await states()).toEqual({
+    [unused]: "installed",
+    [linked]: "installed",
+    [pending]: "pending",
+  });
+  await collectUnusedImages(root, db, Date.now() + day + 60_000);
+  expect(await states()).toEqual({
+    [unused]: "abandoned",
+    [linked]: "installed",
+    [pending]: "pending",
+  });
+  expect(existsSync(join(images(), unused))).toBe(false);
+  for (const kept of [linked, pending]) expect(existsSync(join(images(), kept))).toBe(true);
+});

@@ -1,6 +1,7 @@
 /** Image requirements for retained baselines and effects, independent of filesystem adapters. */
 import { IMAGE_MAX_BYTES, imagePath } from "../images.js";
 import { prepareInput } from "../services/prepare-input.js";
+import { COMPOSITION_INPUT_LIMITS } from "./input-limits.js";
 import { parseTaggedRow, type TaggedRow } from "./row-codec.js";
 import type { ProjectionEffect, ProjectionRow } from "./projection.js";
 
@@ -14,6 +15,20 @@ export interface AssetManifestEntry {
 export interface AssetManifest {
   readonly version: typeof ASSET_MANIFEST_VERSION;
   readonly entries: readonly AssetManifestEntry[];
+}
+/** SHA-256 of zero bytes. It marks an image that had no file when it was observed. */
+const MISSING_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+/**
+ * Record a referenced image that has no file, such as one deleted before the workspace was
+ * enrolled. The entry keeps name coverage exact without claiming that bytes are available.
+ */
+export function missingAssetEntry(name: string): AssetManifestEntry {
+  if (!validName(name)) throw new AssetManifestError("Invalid image asset name");
+  return Object.freeze({ name, byteLength: 0, sha256: MISSING_SHA256 });
+}
+export function isMissingAsset(entry: AssetManifestEntry): boolean {
+  return entry.byteLength === 0;
 }
 export type ReadAsset = (name: string) => Promise<Uint8Array>;
 export class AssetManifestError extends Error {
@@ -60,7 +75,8 @@ export function effectAssetNames(
     else if (value !== null && typeof value === "object")
       for (const child of Object.values(value)) walk(child);
   }
-  for (const invocation of invocations) walk(prepareInput(invocation));
+  // Any of these can be an import. Smaller limits already applied when each input was recorded.
+  for (const invocation of invocations) walk(prepareInput(invocation, COMPOSITION_INPUT_LIMITS));
   for (const effect of effects) {
     if (effect.before !== null) image(effect.before, output);
     if (effect.after !== null) image(effect.after, output);
@@ -114,11 +130,13 @@ export function parseAssetManifest(input: unknown): AssetManifest {
     if (
       !validName(entry.name) ||
       !Number.isSafeInteger(entry.byteLength) ||
-      (entry.byteLength as number) < 1 ||
+      (entry.byteLength as number) < 0 ||
       (entry.byteLength as number) > IMAGE_MAX_BYTES ||
       typeof entry.sha256 !== "string" ||
       entry.sha256.length !== 64 ||
-      !/^[a-f0-9]{64}$/.test(entry.sha256)
+      !/^[a-f0-9]{64}$/.test(entry.sha256) ||
+      // No real image is empty, so zero bytes and their hash only occur together.
+      (entry.byteLength === 0) !== (entry.sha256 === MISSING_SHA256)
     )
       throw new AssetManifestError("Invalid asset manifest entry");
     if (seen.has(entry.name)) throw new AssetManifestError(`Duplicate asset name: ${entry.name}`);
@@ -176,7 +194,10 @@ export async function buildAssetManifest(
   return manifest(entries);
 }
 
-/** Verify complete coverage and actual bytes before a caller activates a baseline or history set. */
+/**
+ * Verify complete coverage and actual bytes before a caller activates a baseline or history set.
+ * Entries recorded as missing have no bytes to read.
+ */
 export async function verifyAssetManifest(
   input: unknown,
   required: readonly string[],
@@ -190,6 +211,7 @@ export async function verifyAssetManifest(
   )
     throw new AssetManifestError("Asset manifest does not cover exactly the required names");
   for (const entry of parsed.entries) {
+    if (isMissingAsset(entry)) continue;
     const actual = await describe(entry.name, read);
     if (entry.byteLength !== actual.byteLength || entry.sha256 !== actual.sha256)
       throw new AssetManifestError(`Asset bytes do not match manifest: ${entry.name}`);
@@ -197,14 +219,19 @@ export async function verifyAssetManifest(
   return parsed;
 }
 
-/** Combine retained requirements while refusing different immutable bytes under one name. */
+/**
+ * Combine retained requirements while refusing different immutable bytes under one name. Known
+ * bytes take precedence over an observation that the file was missing.
+ */
 export function mergeAssetManifests(inputs: readonly unknown[]): AssetManifest {
   const entries = new Map<string, AssetManifestEntry>();
   for (const input of inputs)
     for (const entry of parseAssetManifest(input).entries) {
       const previous = entries.get(entry.name);
+      if (previous && isMissingAsset(entry)) continue;
       if (
         previous &&
+        !isMissingAsset(previous) &&
         (previous.byteLength !== entry.byteLength || previous.sha256 !== entry.sha256)
       )
         throw new AssetManifestError(`Conflicting asset bytes under one name: ${entry.name}`);

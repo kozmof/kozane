@@ -192,9 +192,11 @@ try {
   } else if (operation === "archive") {
     await collectUnusedImages(root, db, Date.now() + 3 * 86400000);
     await boundary("archive-complete");
-  } else if (operation === "maintenance") {
+  } else if (operation === "maintenance" || operation === "same-day-maintenance") {
+    // An installed upload that no card uses keeps its pin for one day.
+    const later = operation === "maintenance" ? 3 * 86400000 : 23 * 3600000;
     await retryImageDeletions(root, db);
-    await collectUnusedImages(root, db, Date.now() + 3 * 86400000);
+    await collectUnusedImages(root, db, Date.now() + later);
   } else if (operation === "contending-cleanup") {
     await client.execute("PRAGMA busy_timeout=1");
     for (const cleanup of [retryImageDeletions, collectUnusedImages]) {

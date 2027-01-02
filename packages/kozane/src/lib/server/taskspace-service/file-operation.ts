@@ -3,6 +3,7 @@ import {
   prepareTaskspaceFileChange,
   type TaskspaceFileChange,
 } from "../taskspace-file-operations.js";
+import { readingOnlyAsync } from "../disk-unchanged.js";
 import { TaskspaceFilesError } from "../taskspace-files.js";
 import { journalLocalOperation } from "./journal-operation.js";
 import { taskspaceFileOutcomeIssue } from "./file-outcome.js";
@@ -37,17 +38,20 @@ export async function journalTaskspaceFileChange<T>(
     db,
     evidence,
     async () => {
-      const currentBase = await currentBaseDir();
-      const current = prepareTaskspaceFileChange(root, currentBase, request);
-      if (
-        current.base !== prepared.base ||
-        current.real !== prepared.real ||
-        current.intent !== prepared.intent
-      )
-        throw new TaskspaceFilesError(
-          "stale",
-          "Taskspace directory changed before the file operation",
-        );
+      const currentBase = await readingOnlyAsync(async () => {
+        const base = await currentBaseDir();
+        const current = prepareTaskspaceFileChange(root, base, request);
+        if (
+          current.base !== prepared.base ||
+          current.real !== prepared.real ||
+          current.intent !== prepared.intent
+        )
+          throw new TaskspaceFilesError(
+            "stale",
+            "Taskspace directory changed before the file operation",
+          );
+        return base;
+      });
       return change(currentBase);
     },
     (_tx, result) => result,

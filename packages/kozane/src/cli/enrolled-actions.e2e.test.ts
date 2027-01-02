@@ -2417,7 +2417,7 @@ it("refuses a copied CLI runtime before executing or changing capture evidence",
   expect(await state(f.db)).toEqual(before);
 });
 
-it("rolls back a repair after missing image bytes and retains exact evidence for a successful retry", async () => {
+it("rolls back a repair after unusable image bytes and retains exact evidence for a successful retry", async () => {
   const f = await fixture();
   await seedNamespaceWithActions({ db: f.db, name: "main" });
   const image = await upload(f);
@@ -2438,7 +2438,7 @@ it("rolls back a repair after missing image bytes and retains exact evidence for
     sql`SELECT taskspace_id,path,CAST(last_seen_at AS TEXT) FROM taskspace_local`,
   );
   await overlapStoredCard(f.db, batch.ids[1]);
-  await fs.unlink(image.path);
+  await fs.writeFile(image.path, "");
   const before = await state(f.db);
   await expect(repairInventoriesWithActions({ db: f.db, context })).rejects.toThrow();
   expect(await state(f.db)).toEqual(before);

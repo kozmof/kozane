@@ -1,4 +1,14 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type SpawnSyncReturns } from "node:child_process";
@@ -126,6 +136,31 @@ describe("additional database CLI branches", () => {
     expect(output).toContain("Backup created:");
     expect(output).toContain("Database migrated.");
     expect(output).toContain("Status  : current");
+  }, 30_000);
+
+  it("refuses a symlinked database before backing up or migrating", async () => {
+    const root = tempWorkspace();
+    cli(root, "init");
+    const dbPath = join(root, ".kozane", "kozane.db");
+    const client = createClient({ url: `file:${dbPath}` });
+    try {
+      await client.batch(ROLLBACK_TO_0004, "write");
+      await client.execute("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      client.close();
+    }
+    const target = join(root, "moved.db");
+    renameSync(dbPath, target);
+    symlinkSync(target, dbPath);
+    const before = readFileSync(target);
+
+    const result = runCli(root, "db", "migrate");
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("kozane.db is a symlink to");
+    expect(result.stderr).toContain("remove the symlink and move that file to its place");
+    expect(existsSync(join(root, ".kozane", "backups"))).toBe(false);
+    expect(readFileSync(target)).toEqual(before);
   }, 30_000);
 
   it("refuses to migrate while an active server process is recorded", async () => {

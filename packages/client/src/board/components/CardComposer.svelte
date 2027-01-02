@@ -135,22 +135,38 @@
   let imageError = $state('');
   let uploading = $state(false);
   let imageInput: HTMLInputElement = $state()!;
+  type UploadedImage = { cardId: string | null; reference: string; partitionId: string };
+  /** An uploaded image whose card could not be saved. It can be saved again without the file. */
+  let unsavedImage = $state<UploadedImage | null>(null);
   async function uploadImage(file: File | undefined) {
     if (!file || uploading) return;
-    const targetId = editingCard?.id ?? null;
+    const cardId = editingCard?.id ?? null;
     const targetPartition = partitionId;
+    let reference: string;
     uploading = true;
     imageError = '';
-    content = '';
     try {
       if (!onUploadImage) throw new Error("Image uploads are unavailable");
-      const result = await onUploadImage(file);
-      content = imageReference(result.url);
-      await onSubmit(targetId, content, targetPartition);
-      content = '';
+      reference = imageReference((await onUploadImage(file)).url);
       if (imageInput) imageInput.value = '';
-    } catch (err) { imageError = err instanceof Error ? err.message : 'Image upload failed'; }
-    finally { uploading = false; }
+    } catch (err) {
+      imageError = err instanceof Error ? err.message : 'Image upload failed';
+      return;
+    } finally { uploading = false; }
+    await saveImage({ cardId, reference, partitionId: targetPartition });
+  }
+
+  /** Never write to `content` here. The composer may already hold the text of another card. */
+  async function saveImage(image: UploadedImage) {
+    unsavedImage = null;
+    imageError = '';
+    let saved: boolean | void = false;
+    try {
+      saved = await onSubmit(image.cardId, image.reference, image.partitionId);
+    } catch (err) { imageError = err instanceof Error ? err.message : 'Could not save the card'; }
+    if (saved !== false) return;
+    unsavedImage = image;
+    if (image.cardId !== null) await returnEdit(image.cardId, image.reference, image.partitionId);
   }
   let content = $state(untrack(() => editingCard?.content ?? ""));
   let partitionId = $state(untrack(composerPartitionId));
@@ -312,6 +328,10 @@
     editingCard ? "edit" : selectedCards.length >= 1 ? "selection" : "create",
   );
 
+  let returnedImage = $derived(
+    unsavedImage?.cardId === (editingCard?.id ?? null) ? unsavedImage : null,
+  );
+
   let activePartitionColor = $derived(partitions.find((b) => b.id === partitionId));
   let borderColor = $derived(
     mode === "edit" ? (activePartitionColor?.dot ?? "var(--colors-neutral-border)") : "var(--colors-neutral-border)",
@@ -403,9 +423,13 @@
         ondrop={(event) => { event.preventDefault(); uploadImage(event.dataTransfer?.files[0]); }}
       >
         <span role="status">{uploading ? 'Uploading…' : 'Drop a JPEG, PNG, or SVG here'}</span>
-        {#if imageError}<p role="alert">{imageError}</p>{/if}
+        {#if imageError}<p role="alert">{imageError}</p>
+        {:else if returnedImage}<p role="alert">The image was uploaded, but its card could not be saved.</p>{/if}
       </div>
-      <div class={css({ display: "flex", justifyContent: "flex-end" })}>
+      <div class={css({ display: "flex", justifyContent: "flex-end", gap: "6px" })}>
+      {#if returnedImage}
+        <button class={css({ padding: "3px 8px", border: "1px solid token(colors.neutral.border)", borderRadius: "2px", background: "transparent", fontFamily: "inherit", fontSize: "11px", cursor: "pointer", marginTop: "0" })} disabled={uploading} onclick={() => returnedImage && saveImage(returnedImage)}>Save again</button>
+      {/if}
       <button class={css({ padding: "3px 8px", border: "1px solid token(colors.neutral.border)", borderRadius: "2px", background: "transparent", fontFamily: "inherit", fontSize: "11px", cursor: "pointer", marginTop: "0" })} disabled={uploading} onclick={() => imageInput.click()}>Choose file</button>
       </div>
     {:else}

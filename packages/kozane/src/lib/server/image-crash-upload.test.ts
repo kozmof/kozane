@@ -32,7 +32,7 @@ it.each([
     const queue = join(images(), ".pending-delete");
     await fs.mkdir(queue, { recursive: true });
     await fs.writeFile(join(queue, name), "");
-    await run("maintenance");
+    await run(state === "installed" ? "same-day-maintenance" : "maintenance");
     expect(await snapshot()).toEqual(before);
     expect(await contents(live)).toBe(published ? bytes : null);
     expect(await contents(pending)).toBe(temporary ? temporaryBytes : null);
@@ -63,7 +63,7 @@ it.each(["card-before-commit", "card-committed"])(
     const queue = join(images(), ".pending-delete");
     await fs.mkdir(queue, { recursive: true });
     await fs.writeFile(join(queue, String(before.uploads[0].filename)), "");
-    await run("maintenance");
+    await run(committed ? "maintenance" : "same-day-maintenance");
     expect(await snapshot()).toEqual(before);
     expect(await contents(path)).toBe(bytes);
     expect(await contents(join(queue, String(before.uploads[0].filename)))).toBe("");
@@ -91,7 +91,7 @@ it.each(["upload", "card"])(
     const before = await snapshot();
     expect(before.cards).toEqual([]);
     expect(before.uploads[0].state).toBe(operation === "upload" ? "pending" : "installed");
-    await run("maintenance");
+    await run(operation === "upload" ? "maintenance" : "same-day-maintenance");
     expect(await snapshot()).toEqual(before);
     const name = String(before.uploads[0].filename);
     expect(await contents(join(images(), name))).toBe(bytes);

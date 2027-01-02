@@ -10,7 +10,7 @@ import { getWorkspaceRoot, getTaskspacePlacementConfig } from "../../../db/inter
 import { AmbiguousNamespacePathError, taskspaceParentDir } from "../../taskspace-location.js";
 import { taskspaceNameIssue } from "../../constants.js";
 import { errorCode } from "../fs-paths.js";
-import { enclosingTaskspaceDir } from "../taskspace-directory.js";
+import { claimableDirectory, enclosingTaskspaceDir } from "../taskspace-directory.js";
 import { TaskspaceFilesError } from "../taskspace-files.js";
 import { storedLocation } from "../taskspace-path.js";
 export async function createTaskspace(db: DB, namespaceId: string, body: Record<string, unknown>) {
@@ -40,7 +40,19 @@ export async function createTaskspace(db: DB, namespaceId: string, body: Record<
     throw e;
   }
   // `resolve`, not `join`, so a configured absolute path is used as it is.
-  const targetDir = resolve(root, parentDir, name);
+  let targetDir: string;
+  try {
+    targetDir = claimableDirectory({
+      workspaceRoot: root,
+      dir: resolve(root, parentDir, name),
+      adoptExisting: false,
+      parentsInside: true,
+    });
+  } catch (e) {
+    if (e instanceof TaskspaceFilesError && e.reason === "invalid-path")
+      throw new TaskspaceServiceError(400, "Taskspace path must be inside the workspace root");
+    throw e;
+  }
   // The configured directories come from the config file and may point outside the root.
   // Absolute paths are only stored by the CLI, such as `kozane taskspace create --dir`.
   const { pathKind, storedPath } = storedLocation(root, targetDir);

@@ -1466,7 +1466,8 @@ children. Shared replacement, repair, history, upload completion and image hando
 commit together. Failed execution retains the earlier staging owner for inspection.
 
 Application imports require the managed boundary. An unstamped managed destination
-is enrolled before importing. Incoming local rows are ignored, and destination
+is enrolled before importing. Incoming taskspace attachments fill gaps as described
+in the import boundary. Other incoming local rows are ignored, and destination
 installation authority is never transported by JSON. Shared replay uses recorded
 bindings and preserves destination-local rows. The legacy local replacement helper
 and its recording argument are removed.

@@ -1,3 +1,4 @@
+import { missingAssetEntry } from "@kozane/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { createHash, webcrypto } from "node:crypto";
@@ -376,7 +377,8 @@ describe.each(["supplied", "discovered"] as const)("%s image catalog", (mode) =>
     expect((await db.values(sql`SELECT content FROM card WHERE id='b'`))[0][0]).toBe("Plain");
   });
 
-  it.each(["missing", "changed", "symlink"])(
+  // Discovery records a missing file instead, as the next test shows.
+  it.each(mode === "supplied" ? ["missing", "changed", "symlink"] : ["changed", "symlink"])(
     "rolls back repair and canonical history when a required image is %s",
     async (fault) => {
       const f = setup(),
@@ -405,6 +407,17 @@ describe.each(["supplied", "discovered"] as const)("%s image catalog", (mode) =>
       ).toBe(0);
     },
   );
+
+  if (mode === "discovered")
+    it("records a card change whose image file is gone", async () => {
+      const f = setup();
+      await fs.rm(join(root, catalog.entries[1].name));
+      await f.repair();
+      const owner = await inspectAssetManifest(db, { kind: "effect-set", id: "repair-set" });
+      expect(owner.record.state).toBe("retained");
+      expect(owner.manifest.entries).toContainEqual(missingAssetEntry(catalog.entries[1].name));
+      expect((await db.values(sql`SELECT count(*) FROM action`))[0][0]).not.toBe(0);
+    });
 
   it("rolls back retained image ownership, application rows and history after a failed outer commit", async () => {
     const f = setup(),

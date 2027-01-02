@@ -1,8 +1,9 @@
 /** Verify retained history in the background, so the first edit after a start need not wait. */
-import { prepareActionHistoryCapture } from "@kozane/core/actions";
-import { withTx, type DB } from "../../db/database.js";
+import { prepareActionHistoryCapture, readForWriter } from "@kozane/core/actions";
+import type { DB } from "../../db/database.js";
 import { inBackground } from "../../db/internal/background-work.js";
 import {
+  readManifestContentsInTx,
   recallManifestContents,
   rememberManifestContents,
 } from "../../db/api/image-protection-state.js";
@@ -12,14 +13,20 @@ import { admittedWorkspaceEnrollment } from "./enrollment-admission.js";
 const WARMUP_DELAY_MS = 1_000;
 const scheduled = new WeakSet<DB>();
 
-/** Prepare this handle for captured writes. An edit that arrives first verifies history itself. */
+/**
+ * Prepare this handle for captured writes. An edit that arrives first verifies history itself. The
+ * write lock is taken only to compare marks and remember the result, so an edit never waits for the
+ * verification.
+ */
 export async function prepareHistory(db: DB): Promise<void> {
   const enrollment = await admittedWorkspaceEnrollment(db);
   if (!enrollment) return;
   const { workspaceId, deviceId, epochId } = enrollment;
-  await withTx(db, async (tx) => {
-    if (!(await prepareActionHistoryCapture(tx, { workspaceId, deviceId, epochId }))) return;
-    if ((await recallManifestContents(tx)) === undefined) await rememberManifestContents(tx);
+  if (!(await prepareActionHistoryCapture(db, { workspaceId, deviceId, epochId }))) return;
+  await readForWriter(db, {
+    needed: async (tx) => (await recallManifestContents(tx)) === undefined,
+    read: async (tx) => (await readManifestContentsInTx(tx)).all,
+    keep: rememberManifestContents,
   });
 }
 

@@ -13,6 +13,7 @@ import { createServiceContext, withMigration, withTx } from "../../db/database.j
 import { _resetWorkspaceRootForTest } from "../../db/internal/config.js";
 import { fileDbUrl } from "../db-url.js";
 import { create as createNamespace } from "../../services/namespaces.js";
+import { removeOne as removeCard, update as updateCard } from "../../services/cards.js";
 import {
   imageDirectory,
   storeImage,
@@ -25,6 +26,7 @@ import {
   getServiceDb,
   resumeServiceWorkspaceEnrollment,
 } from "./service-database.js";
+import { assertNoWorkspaceLinks } from "./workspace-links.js";
 import { ensureManagedWorkspaceEnrollment } from "./workspace-startup.js";
 import * as recovery from "./workspace-recovery.js";
 import { recoveryTestTimeouts } from "../../test-utils/recovery-test-timeouts.js";
@@ -224,7 +226,7 @@ it("refuses a symlinked managed database before reserving workspace authority", 
   const other = await openDb(fileDbUrl(foreign));
   connections.add(other);
   await fs.symlink(foreign, f.path);
-  await expect(connect(f.url)).rejects.toThrow("file identity changed");
+  await expect(connect(f.url)).rejects.toThrow(`${f.path} is a symlink to ${foreign}`);
   expect(await rows(other.db, sql`SELECT 1 FROM action_workspace_enrollment`)).toEqual([]);
   expect(await rows(other.db, sql`SELECT 1 FROM action_workspace_transition`)).toEqual([]);
 });
@@ -351,3 +353,43 @@ it("captures an explicit memory session while keeping persistent rows and image 
   expect(await fs.readFile(join(images, filename), "utf8")).toBe("Persistent image bytes");
   expect(await fs.readFile(join(images, ".pending-delete", filename), "utf8")).toBe("");
 });
+
+it("opens a workspace whose card outlived its image, then lets the card be edited and deleted", async () => {
+  const f = await fixture();
+  const filename = "00000000-0000-4000-8000-000000000001.svg";
+  await f.db.run(sql`INSERT INTO namespace VALUES('n','Main',1)`);
+  await f.db.run(
+    sql`INSERT INTO partition(id,namespace_id,name,is_default) VALUES('p','n','Inbox',1)`,
+  );
+  await f.db.run(sql`INSERT INTO layer(id,namespace_id,name,is_default) VALUES('l','n','Base',1)`);
+  for (const id of ["edited", "deleted"])
+    await f.db.run(
+      sql`INSERT INTO card(id,partition_id,layer_id,content,created_at,updated_at) VALUES(${id},'p','l',${"kozane-image:/api/images/" + filename},1,1)`,
+    );
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const opened = await connect(f.url);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining(filename));
+  await updateCard(opened.db, context, "n", "edited", { content: "Text" });
+  await removeCard(opened.db, context, "n", "deleted");
+  expect(await rows(opened.db, sql`SELECT id,content FROM card`)).toEqual([["edited", "Text"]]);
+  warn.mockClear();
+  await connect(f.url);
+  expect(warn).not.toHaveBeenCalled();
+});
+
+it.each(["kozane.db", ".kozane"])(
+  "refuses a symlinked %s before migrating, and names the repair",
+  async (linked) => {
+    const f = await fixture(true, false);
+    f.raw.close();
+    connections.delete(f.raw);
+    const path = linked === ".kozane" ? join(f.root, ".kozane") : f.path;
+    const target = join(f.root, "elsewhere");
+    await fs.rename(path, target);
+    await fs.symlink(target, path);
+    const database = linked === ".kozane" ? join(target, "kozane.db") : target;
+    const before = await fs.readFile(database);
+    expect(() => assertNoWorkspaceLinks(f.url)).toThrow(`${path} is a symlink to ${target}`);
+    expect(await fs.readFile(database)).toEqual(before);
+  },
+);

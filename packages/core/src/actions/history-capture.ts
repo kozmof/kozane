@@ -1,6 +1,7 @@
 /** Persistent capture for one owning transaction. Enrollment and publication retain their own guards. */
 import { sql } from "drizzle-orm";
-import type { Tx } from "../database.js";
+import type { DB, Tx } from "../database.js";
+import { readForWriter } from "../read-for-writer.js";
 import { isDatabaseHandle } from "../database-handles.js";
 import { persistentWriter } from "../persistent-writer.js";
 import { migrations } from "../generated/migrations.js";
@@ -260,28 +261,39 @@ async function verifyRetainedState(
 
 /**
  * Verify an enrolled workspace completely before its first captured write, without writing. The
- * next write on this connection can then reuse the result. Return false when there is nothing to
- * prepare, because the adapter keeps no connection or the workspace is not enrolled.
+ * next write on this connection can then reuse the result. Verification runs in a read
+ * transaction, so other writes need not wait for it. Return whether the next write can reuse
+ * verified state. It cannot when the adapter keeps no connection, the workspace is not enrolled,
+ * or other writes kept changing the workspace.
  */
 export async function prepareActionHistoryCapture(
-  tx: Tx,
+  db: DB,
   input: ActionWorkspaceIdentity,
 ): Promise<boolean> {
-  if (isDatabaseHandle(tx))
-    throw new ActionHistoryCaptureError("Capture preparation requires a write transaction");
+  if (!isDatabaseHandle(db))
+    throw new ActionHistoryCaptureError("Capture preparation requires a database handle");
   const value = fields(input, ["workspaceId", "deviceId", "epochId"]);
   const identity = Object.freeze({
     workspaceId: id(value.workspaceId),
     deviceId: id(value.deviceId),
     epochId: id(value.epochId),
   });
-  if (!persistentWriter(tx)) return false;
-  if (hasVerifiedState(tx)) return true;
-  await verifyActionConnection((query) => tx.values(sql.raw(query)));
-  const state = await verifyRetainedState(tx, identity);
-  if (!state) return false;
-  await rememberVerifiedState(tx, state);
-  return true;
+  let ready = false;
+  await readForWriter(db, {
+    needed: async (tx) => {
+      ready = hasVerifiedState(tx);
+      if (!ready) await verifyActionConnection((query) => tx.values(sql.raw(query)));
+      return !ready;
+    },
+    // Verification only reads, and every reader it uses needs no more than a read transaction.
+    read: (tx) => verifyRetainedState(tx as unknown as Tx, identity),
+    keep: async (tx, state) => {
+      if (!state || !matchesProtectedState(state.protected, await readProtectedState(tx))) return;
+      await rememberVerifiedState(tx, state);
+      ready = true;
+    },
+  });
+  return ready;
 }
 
 /** Fresh hooks for one recording or replay attempt. The caller must propagate errors and own commit. */

@@ -459,7 +459,7 @@ it.each([false, true])(
   },
 );
 
-it("captures exact creation and compensation while retaining failed directory evidence", async () => {
+it("captures exact creation and compensation and closes the record of a refused directory", async () => {
   const f = await fixture();
   const ns = await createNamespace(f.db, context, { name: "Workspace" });
   await fs.mkdir(join(f.root, "claimed"));
@@ -476,9 +476,13 @@ it("captures exact creation and compensation while retaining failed directory ev
   ]);
   expect(await rows(f.db, sql`SELECT 1 FROM taskspace`)).toEqual([]);
   expect(await rows(f.db, sql`SELECT 1 FROM taskspace_local`)).toEqual([]);
-  const [[state, error]] = await rows(f.db, sql`SELECT state,error FROM local_file_operation`);
-  expect(state).toBe("pending");
+  const [[state, error, reason]] = await rows(
+    f.db,
+    sql`SELECT state,error,abandon_reason FROM local_file_operation`,
+  );
+  expect(state).toBe("abandoned");
   expect(String(error)).toContain("exist");
+  expect(String(reason)).toContain("Refused without changing the disk");
   expect(await fs.readFile(join(f.root, "claimed", "keep.txt"), "utf8")).toBe("Existing files");
   expect(
     await rows(

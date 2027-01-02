@@ -6,6 +6,7 @@ import {
   lstatSync,
   openSync,
   readSync,
+  realpathSync,
   type BigIntStats,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -15,6 +16,7 @@ import { getTaskspace } from "../../../db/api/taskspace.js";
 import { isPlainObject } from "../../plain-object.js";
 import { TASKSPACE_MARKER_FILE, TASKSPACE_MARKER_KIND } from "../../taskspace-marker.js";
 import { writeFileAtomic } from "../atomic-write.js";
+import { readingOnlyAsync } from "../disk-unchanged.js";
 import { sameFileState } from "../fs-paths.js";
 import { contentHash } from "../local-file-operations.js";
 import { storedLocation } from "../taskspace-path.js";
@@ -78,7 +80,8 @@ export function rewriteTaskspaceMarkerNamespace(
 ) {
   const directory = resolve(dir);
   return oneAtATime(taskspaceId, async () => {
-    const path = join(directory, TASKSPACE_MARKER_FILE);
+    // The user may have attached the directory through a symlink. The record names the real file.
+    const path = join(realpathSync(directory), TASKSPACE_MARKER_FILE);
     const attachment = storedLocation(root, directory);
     const requireAttachment = async (tx: ReadTx | Tx) => {
       const current = await getTaskspace({ db: tx, taskspaceId });
@@ -123,11 +126,13 @@ export function rewriteTaskspaceMarkerNamespace(
       db,
       evidence,
       async () => {
-        await withReadTx(db, requireAttachment);
-        const current = readMarker(path);
-        original.checkDirectories();
-        if (!sameFileState(original.stat, current.stat) || !current.bytes.equals(original.bytes))
-          throw Error("Taskspace marker changed before writing");
+        await readingOnlyAsync(async () => {
+          await withReadTx(db, requireAttachment);
+          const current = readMarker(path);
+          original.checkDirectories();
+          if (!sameFileState(original.stat, current.stat) || !current.bytes.equals(original.bytes))
+            throw Error("Taskspace marker changed before writing");
+        });
         writeFileAtomic(path, contents);
       },
       () => undefined,

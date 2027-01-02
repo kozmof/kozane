@@ -101,7 +101,7 @@ it("previews explicit abandonment, retains errors and files, and refuses a repla
   const client = createClient({ url: `file:${join(root, ".kozane", "kozane.db")}` });
   try {
     await client.execute(
-      "UPDATE local_image_upload SET state='pending',installed_at=NULL,error='Original failure'",
+      "UPDATE local_image_upload SET state='pending',installed_at=NULL,abandoned_at=NULL,abandon_reason=NULL,error='Original failure'",
     );
     const pending = (await client.execute("SELECT * FROM local_image_upload")).rows[0];
     const filename = String(pending.filename);
@@ -143,3 +143,28 @@ it("previews explicit abandonment, retains errors and files, and refuses a repla
     client.close();
   }
 }, 60000);
+
+it("releases the upload when its card cannot be created", async () => {
+  const root = workspace();
+  const failed = run(
+    root,
+    "card",
+    "add",
+    "--type",
+    "image",
+    join(root, "image.svg"),
+    "--partition",
+    "ffffffff",
+  );
+  expect(failed.status).toBe(1);
+  const client = createClient({ url: `file:${join(root, ".kozane", "kozane.db")}` });
+  try {
+    const { rows } = await client.execute("SELECT state,abandon_reason FROM local_image_upload");
+    expect(rows).toMatchObject([
+      { state: "abandoned", abandon_reason: "Its card could not be created" },
+    ]);
+  } finally {
+    client.close();
+  }
+  expect(run(root, "image", "uploads").stdout).toContain("No unfinished image uploads.");
+});

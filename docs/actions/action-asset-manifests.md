@@ -28,8 +28,14 @@ Version 1 entries contain these fields.
 | Field        | Meaning                                                       |
 | ------------ | ------------------------------------------------------------- |
 | `name`       | Workspace-relative image path                                 |
-| `byteLength` | Integer length from 1 byte through `IMAGE_MAX_BYTES`          |
+| `byteLength` | Integer length from 1 byte through `IMAGE_MAX_BYTES`, or 0   |
 | `sha256`     | SHA-256 digest of the bytes, encoded as lowercase hexadecimal |
+
+A length of 0 records an image whose file was already gone. It is valid only with
+the SHA-256 digest of no bytes. `verifyAssetManifest` skips such an entry, and
+`mergeAssetManifests` keeps the known bytes when another manifest has them. Use
+`missingAssetEntry` and `isMissingAsset` to create and recognize these entries.
+`buildAssetManifest` never produces them.
 
 The builder uses Web Crypto and copies read buffers before hashing. It verifies
 byte identity rather than image syntax. Upload validation remains responsible for
@@ -100,6 +106,12 @@ an owned descriptor. It checks the descriptor, current path and managed parent
 directories before accepting the observation. Replacement, growth, truncation,
 mtime or ctime changes and symlinked paths refuse discovery. An archived file is
 used when its live filename is absent. Handles close on success and failure.
+
+Discovery records a missing entry when neither a live nor an archived file exists.
+A card can outlive its image, and that must not stop a workspace from opening, an
+edit from saving or a backup from being imported. Startup and `kozane db import`
+name the missing images in a warning. A missing file still refuses discovery when
+it belongs to an unfinished upload that an import requires or a card links.
 
 Incomplete discovery or a failed reservation commit rolls back the new owner.
 Once the pending manifest commits, the normal retention phase verifies its bytes

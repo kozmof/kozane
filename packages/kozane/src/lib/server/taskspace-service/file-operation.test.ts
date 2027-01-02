@@ -6,6 +6,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -406,12 +407,18 @@ it("retains installed file bytes after a confirmation commit failure", async () 
   expect(readFileSync(join(root, "demo", "original.txt"), "utf8")).toBe("Saved 日本語 🪁\n");
 });
 
-it("preserves stale-save errors and records pending evidence without overwriting the file", async () => {
+it("preserves stale-save errors and closes their record without overwriting the file", async () => {
   await expect(
     saveFile({ db }, params, { path: "original.txt", content: "Do not write", signature: "stale" }),
   ).rejects.toMatchObject({ status: 409, message: "File changed on disk since it was opened" });
   const [row] = await operations();
-  expect(row).toMatchObject({ state: "pending", error: expect.stringContaining("File changed") });
+  expect(row).toMatchObject({
+    state: "abandoned",
+    abandonedAt: expect.any(Date),
+    abandonReason: expect.stringContaining("File changed"),
+    error: expect.stringContaining("File changed"),
+  });
+  expect((await pendingTaskspaceFileOperations(db, root)).total).toBe(0);
   expect(inspectTaskspaceFileOperation(row, root)).toBe("different-content");
   expect(readFileSync(join(root, "demo", "original.txt"), "utf8")).toBe("Original");
 });
@@ -447,7 +454,7 @@ it("refuses a changed attachment after the intent commit and before the callback
     ),
   ).rejects.toMatchObject({ phase: "change" });
   expect(callback).not.toHaveBeenCalled();
-  expect((await operations())[0].state).toBe("pending");
+  expect((await operations())[0].state).toBe("abandoned");
   expect(existsSync(join(root, "demo", "new.txt"))).toBe(false);
   expect(existsSync(join(root, "other", "new.txt"))).toBe(false);
 });
@@ -708,5 +715,60 @@ it.each(["namespace", "taskspace", "missing-namespace"] as const)(
     expect(await getAllTaskspaceLocalMetadata({ db })).toEqual(attachment);
     expect(await operations()).toMatchObject([{ state: "pending", error: null }]);
     expect(readFileSync(join(root, "demo", "new.txt"), "utf8")).toBe("");
+  },
+);
+
+it("closes the records of refusals that changed nothing, and keeps an uncertain one pending", async () => {
+  const folder = join(root, "demo");
+  await expect(createFile({ db }, params, { path: "original.txt" })).rejects.toMatchObject({
+    status: 409,
+  });
+  mkdirSync(join(folder, "taken"));
+  await expect(createDirectory({ db }, params, { path: "taken" })).rejects.toMatchObject({
+    status: 409,
+  });
+  await expect(
+    renameEntry({ db }, params, { path: "original.txt", name: "taken" }),
+  ).rejects.toMatchObject({ status: 409 });
+  await expect(removeEntry({ db }, params, "missing.txt")).rejects.toMatchObject({ status: 404 });
+  expect((await operations()).map(({ state }) => state)).toEqual(Array(4).fill("abandoned"));
+  await expect(
+    queuedFilesChange(
+      { db },
+      params,
+      "Failed",
+      { operation: "create-file", subPath: "half.txt" },
+      () => {
+        writeFileSync(join(folder, "half.txt"), "partial");
+        throw new Error("Disk failed");
+      },
+    ),
+  ).rejects.toMatchObject({ status: 500 });
+  expect((await pendingTaskspaceFileOperations(db, root)).total).toBe(1);
+});
+
+it.each(["taskspace", "parent"])(
+  "changes files when the %s is attached through a symlink",
+  async (at) => {
+    const real = mkdtempSync(join(tmpdir(), "kozane-file-real-"));
+    try {
+      mkdirSync(join(real, "inner"));
+      writeFileSync(join(real, "inner", "original.txt"), "Original");
+      const link = join(root, "link");
+      symlinkSync(at === "parent" ? real : join(real, "inner"), link);
+      const path = at === "parent" ? join(link, "inner") : link;
+      await updateTaskspaceLocation({
+        db,
+        taskspaceId: params.taskspaceId,
+        path,
+        pathKind: "absolute",
+      });
+      await createFile({ db }, params, { path: "new.txt" });
+      await renameEntry({ db }, params, { path: "original.txt", name: "renamed.txt" });
+      expect(readFileSync(join(real, "inner", "renamed.txt"), "utf8")).toBe("Original");
+      expect((await operations()).map(({ state }) => state)).toEqual(["confirmed", "confirmed"]);
+    } finally {
+      rmSync(real, { recursive: true, force: true });
+    }
   },
 );

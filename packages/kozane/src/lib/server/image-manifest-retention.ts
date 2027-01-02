@@ -1,5 +1,5 @@
 /** Verify local bytes while keeping reservation, owner publication and cleanup serialized. */
-import type { AssetManifest } from "@kozane/core";
+import { isMissingAsset, type AssetManifest } from "@kozane/core";
 import { withTx, type DB, type Tx } from "../../db/database.js";
 import { lockImageAssetWork } from "../../db/api/image-upload.js";
 import { readAssetManifestReceipt } from "../../db/api/asset-manifest-state.js";
@@ -39,6 +39,8 @@ export function retainImageManifest(db: DB, root: string, input: AssetManifestOw
 async function verifyImageBytes(tx: Tx, root: string, manifest: AssetManifest) {
   await assertImageAssetIdentityInTx(tx, manifest);
   for (const entry of manifest.entries) {
+    // The file was already missing when this manifest was recorded, so there are no bytes to keep.
+    if (isMissingAsset(entry)) continue;
     const observation = await inspectRetainedImage(root, {
       filename: entry.name.slice(".kozane/assets/images/".length),
       byteLength: entry.byteLength,

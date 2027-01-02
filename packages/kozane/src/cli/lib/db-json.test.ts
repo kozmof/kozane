@@ -1428,8 +1428,8 @@ describe("db JSON export/import", () => {
     await expect(importDbJson(targetUrl, source)).rejects.toThrow("leaves the workspace");
     source.tables.local_file_operation[0].path = "/external";
     source.tables.local_file_operation[0].path_kind = "absolute";
-    await expect(importDbJson(targetUrl, source)).rejects.toThrow("--allow-absolute-paths");
-    await importDbJson(targetUrl, source, { allowAbsolutePaths: true });
+    // Recorded operations never open a directory, so they need no permission.
+    await importDbJson(targetUrl, source);
   });
 
   it("round-trips claim records unchanged without running them", async () => {

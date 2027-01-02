@@ -4,6 +4,7 @@ import { prepareManagedTaskspaceRemovalAction } from "../../../db/managed-tasksp
 import { createServiceContext } from "../../../db/database.js";
 import { prepareInput, validation } from "@kozane/core/services";
 import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
 import { and, eq, isNull } from "drizzle-orm";
 import { withReadTx, withTx, type DB, type ReadTx, type Tx } from "../../../db/database.js";
 import {
@@ -14,7 +15,8 @@ import {
   taskspaceTable,
 } from "../../../db/schema.js";
 import { updateTaskspaceLocationInTx } from "../../../db/api/taskspace.js";
-import { claimTaskspaceDirectory } from "../taskspace-directory.js";
+import { claimableDirectory, claimTaskspaceDirectory } from "../taskspace-directory.js";
+import { failedOperation, failedOperationReceipt } from "./journal-operation.js";
 import { storedLocation } from "../taskspace-path.js";
 import { inspectLocalClaim, localClaimIntent } from "../local-file-operations.js";
 
@@ -123,10 +125,10 @@ async function recordClaimFailure(db: Tx, plan: ClaimPlan, error: unknown, needs
     .where(eq(taskspaceTable.id, plan.shared.id))
     .get();
   if (current) throw needsRemoval;
-  const message = String(error);
+  const failure = failedOperation(error);
   const recorded = await db
     .update(localFileOperationTable)
-    .set({ error: message })
+    .set(failure)
     .where(pendingIdentity(plan))
     .returning({ id: localFileOperationTable.id });
   if (recorded.length !== 1)
@@ -134,13 +136,7 @@ async function recordClaimFailure(db: Tx, plan: ClaimPlan, error: unknown, needs
   const receipt = await db
     .select({ id: localFileOperationTable.id })
     .from(localFileOperationTable)
-    .where(
-      and(
-        journalIdentity(plan),
-        eq(localFileOperationTable.state, "pending"),
-        eq(localFileOperationTable.error, message),
-      ),
-    )
+    .where(and(journalIdentity(plan), failedOperationReceipt(failure)))
     .get();
   if (!receipt)
     throw new Error("Directory claim error record changed or is missing", { cause: error });
@@ -255,6 +251,16 @@ export async function claimRecordedTaskspace(
   const location = storedLocation(directory.workspaceRoot, directory.targetDir);
   if (record.path !== location.storedPath || record.pathKind !== location.pathKind)
     throw new Error("Taskspace attachment does not match the claimed directory");
+  // The claim could not be confirmed later, so refuse before recording or creating anything.
+  if (
+    claimableDirectory({
+      workspaceRoot: directory.workspaceRoot,
+      dir: directory.targetDir,
+      adoptExisting: directory.adoptExisting,
+      parentsInside: directory.parentsInside,
+    }) !== resolve(directory.targetDir)
+  )
+    throw new Error("Taskspace directory path must not pass through a symlink");
   const operationId = randomUUID();
   const publishPending = async (db: Tx, shared: ClaimPlan["shared"] | undefined) => {
     if (

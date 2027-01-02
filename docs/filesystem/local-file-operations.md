@@ -38,9 +38,17 @@ Creation uses three phases:
 
 A failure before the first commit touches no disk. If the directory claim fails,
 the host attempts to remove the new shared identity and record the error in one
-transaction. The pending operation survives compensation, including when its
-taskspace or namespace no longer exists. If compensation also fails, the caller
+transaction. The operation record survives compensation, including when its
+taskspace or namespace no longer exists. It stays pending unless the refusal
+[left the disk unchanged](#refusals-that-change-nothing). If compensation also fails, the caller
 receives both errors and the original pending intent remains.
+
+Recorded paths contain no symlinks, because confirmation and recovery refuse to
+follow them. Creation resolves symlinks in the configured or chosen path first and
+records where they lead. A browser or default path that leads outside the workspace
+is refused before any database or disk change. So is a broken symlink. The
+workspace root itself is also resolved, so a workspace below a symlink such as
+`/tmp` on macOS works.
 
 Creation copies record and directory inputs before awaiting database work.
 Initial publication and the check before disk work require the original shared
@@ -67,8 +75,8 @@ kozane taskspace attach <taskspaceId> --dir ./notes
 ```
 
 The taskspace must already belong to a namespace and have no directory attachment
-or pending local work. An existing directory must have no marker. Symlinks are
-refused. The command records the same version 1 claim intent before disk work and
+or pending local work. An existing directory must have no marker. The command
+follows symlinks in `--dir` and records the real directory. It records the same version 1 claim intent before disk work and
 confirms the local attachment afterward. It preserves all shared fields and never
 deletes the shared identity after failure. A user-chosen directory remains
 user-owned even when the command creates it. Interrupted attachment uses the
@@ -156,7 +164,18 @@ rechecks visibility, attachment and resolved path after the intent commits. It
 then invokes the filesystem callback once and waits for it to settle before
 confirming completion. Shared application rows and local attachments are unchanged.
 
-Callback failures retain pending intent and attempt to record the error. If error
+### Refusals that change nothing
+
+An operation is closed at once when its failure proves that the disk is unchanged.
+Examples are a name that already exists, a stale save and a denied permission. The
+record becomes `abandoned` with a reason that starts with `Refused without changing
+the disk`. It needs no review and blocks neither attachment nor layout moves. Only
+failed checks and single refused system calls count as proof. A recursive deletion
+that fails partway, an interrupted write or any other uncertain result stays pending.
+
+### Failures that need review
+
+Other callback failures retain pending intent and attempt to record the error. If error
 recording fails too, both failures are reported. A failed confirmation leaves disk
 as the callback left it and keeps the operation pending. The HTTP response directs
 the caller to `doctor` before repeating the change. There is no compensating file
@@ -282,7 +301,8 @@ Each step checks the original directory identity and marker. Attachment updates
 and confirmation commit together after all steps finish. Shared fields and local
 observation timestamps remain unchanged.
 
-A failed step or final commit keeps completed disk changes and pending evidence.
+A first step that is refused without moving anything closes its record. Any later
+failed step or final commit keeps completed disk changes and pending evidence.
 Inspection can identify the directory at its source, temporary path or destination.
 Layout repair does not move it back automatically. Independent moves in the same
 batch may finish, but dependent moves stop when their predecessor fails. The

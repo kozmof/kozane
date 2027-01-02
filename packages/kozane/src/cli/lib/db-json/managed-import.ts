@@ -1,4 +1,8 @@
-/** Import shared rows through enrolled capture while retaining destination-local authority. */
+/**
+ * Import shared rows through enrolled capture while retaining destination-local authority. Only
+ * taskspaces without an attachment on this device take one from the dump.
+ */
+import { isMissingAsset } from "@kozane/core";
 import { composeActions, runActionGroup } from "@kozane/core/actions";
 import { createServiceContext, type DB } from "../../../db/database.js";
 import { type InventoryRepair } from "../../../db/api/inventory.js";
@@ -13,6 +17,8 @@ import {
   stageDbJsonSharedActionImport,
   type StagedDbJsonSharedActionImport,
 } from "./action-import-staging.js";
+import { attachImportedTaskspacesInTx, importedAttachments } from "./attach-imported.js";
+import { missingImageWarning } from "../../../lib/server/image-observation.js";
 import { parseDump } from "./parse.js";
 import { type TableName } from "./format.js";
 import { type ImportDbJsonOptions } from "./import.js";
@@ -20,7 +26,12 @@ import { type ImportDbJsonOptions } from "./import.js";
 export interface ManagedDbJsonImportResult {
   readonly counts: Readonly<Record<TableName, number>>;
   readonly localPolicy: "preserve-existing";
+  /** Incoming device-local rows that were left out, without the attachments restored below. */
   readonly ignoredLocalCounts: Readonly<Partial<Record<TableName, number>>>;
+  /** Taskspaces that took their directory from the dump. */
+  readonly attachedTaskspaces: number;
+  /** Names the referenced images that have no file in this workspace. */
+  readonly missingImages: string | null;
   readonly repair?: InventoryRepair;
 }
 
@@ -32,6 +43,7 @@ export function prepareManagedDbJsonImport(input: unknown, options: ImportDbJson
     throw Error("Unsupported import repair target");
   const dump = parseDump(input);
   const prepared = prepareDbJsonActionImport(dump, permission);
+  const attachments = importedAttachments(dump.tables.taskspace, dump.tables.taskspace_local);
   const runtime = prepareCliReferenceAction(createServiceContext());
   return async (db: DB): Promise<ManagedDbJsonImportResult> => {
     const host = serviceActionHost(db),
@@ -39,6 +51,7 @@ export function prepareManagedDbJsonImport(input: unknown, options: ImportDbJson
     if (!host || !workspace)
       throw Error("Managed imports require an enrolled workspace action host");
     let staged: StagedDbJsonSharedActionImport | undefined;
+    let attachedTaskspaces = 0;
     const group = await host({
       id: runtime.id,
       prepare: async () => {
@@ -55,7 +68,10 @@ export function prepareManagedDbJsonImport(input: unknown, options: ImportDbJson
         if (JSON.stringify(current.manifest) !== JSON.stringify(staged!.manifest))
           throw Error("Import staging manifest changed before execution");
       },
-      completeLocal: completeImageUploadsInTx,
+      completeLocal: async (tx) => {
+        await completeImageUploadsInTx(tx);
+        attachedTaskspaces = await attachImportedTaskspacesInTx(tx, attachments);
+      },
       publishImages: async (tx, publication) => {
         await publishSharedImportImagesInTx(tx, staged!, publication);
         return [(await readAssetManifest(tx, staged!.owner)).record];
@@ -100,7 +116,12 @@ export function prepareManagedDbJsonImport(input: unknown, options: ImportDbJson
         ) as Record<TableName, number>,
       ),
       localPolicy: "preserve-existing",
-      ignoredLocalCounts: staged.ignoredLocalCounts,
+      ignoredLocalCounts: Object.freeze({
+        ...staged.ignoredLocalCounts,
+        taskspace_local: (staged.ignoredLocalCounts.taskspace_local ?? 0) - attachedTaskspaces,
+      }),
+      attachedTaskspaces,
+      missingImages: missingImageWarning(staged.manifest.entries.filter(isMissingAsset)),
       ...(repair ? { repair: group.result as InventoryRepair } : {}),
     };
   };

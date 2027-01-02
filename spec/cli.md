@@ -792,7 +792,7 @@ Recovery requires matching published bytes, no temporary file and no recorded fi
 error. Unsafe paths, symlinks, unreadable or changed files and abandoned uploads are refused.
 Applying repeats verification under the installer and cleanup writer lock. A pending
 upload becomes installed. If a card already references the image, the upload becomes
-completed. An unreferenced installed upload keeps its pin. Repeated confirmation makes
+completed. An unreferenced installed upload keeps its pin for 24 hours after installation. Repeated confirmation makes
 no changes. Historical completed records do not require the file to remain present.
 
 The command returns the verified URL. Create an image card from it with
@@ -851,7 +851,8 @@ kozane db status
 
 Back up to `.kozane/backups/`, apply pending migrations, and report status. No changes when
 already current. Refuses missing, unknown, or gapped databases and refuses while the workspace
-server runs.
+server runs. Also refuses a `.kozane` directory or `kozane.db` file that is a symlink, before
+creating a backup. The error names the symlink, its target and the repair.
 
 ```bash
 kozane db migrate
@@ -863,6 +864,7 @@ Export database data as JSON to a file or stdout. Requires current migrations. `
 removes formatting. Writes format version 17, including local filesystem operations,
 image upload staging, manifest owners and checkpoint descriptor records. Import
 accepts versions 7 through 17. Image bytes are not included. Back up `.kozane/assets/images` separately.
+Prints a warning to stderr when the file exceeds the limits of `kozane db import`.
 
 Older formats use `project` and `bundle` tables and are refused. Import them with Kozane 0.10
 or earlier, then migrate.
@@ -876,9 +878,15 @@ kozane db export [file] [--compact]
 Import an exported JSON file. Requires current migrations and `--force` when the database is
 non-empty. Back up first, validate foreign keys before writing, and print per-table counts.
 
+Imported taskspaces are attached to the directories recorded in the file. Existing attachments on
+this device are kept. An incoming one is skipped when its taskspace already has a local record or
+when another taskspace uses the same path. The output counts attached and ignored rows.
+
 Taskspace paths must stay inside the workspace. Taskspaces with absolute paths are refused
 unless `--allow-absolute-paths` is passed, because the board reads and writes files in those
 directories.
+
+Cards whose image file is missing are imported, and a warning names the images.
 
 Rows exceeding text, canvas, or name limits are imported with warnings so backups from
 different settings remain restorable. Shorten oversized text, move out-of-bounds cards, or
@@ -1197,8 +1205,8 @@ and have no directory attachment or pending local operation.
 | `--dir <path>`              | Yes      | Directory to create or adopt. Resolve relative paths from the current directory. Store paths inside the workspace as relative and external paths as absolute. |
 | `--namespace <namespaceId>` | No       | Require this full or unambiguous short namespace ID. Defaults to the taskspace's namespace.                                                                   |
 
-An existing target must be an unmarked directory. Symlinks and existing markers are
-refused. The marker leaves the directory user-owned even when this command creates
+An existing target must be an unmarked directory. Existing markers are refused.
+Symlinks in the path are followed, and the real directory is recorded. The marker leaves the directory user-owned even when this command creates
 it. Shared identity, placement, label, scope and timestamps stay unchanged.
 
 The command commits a local claim intent before touching disk, then confirms the
@@ -1261,7 +1269,8 @@ ID to use instead. `kozane doctor` fails for keys matching zero or multiple name
 
 Without `--dir`, the taskspace name must be one path segment, contain no `/`, `\`, or NUL, not start
 with a dot, and not start or end with whitespace.
-With `--dir`, the name is only a label. Store internal paths relative to the workspace and
+With `--dir`, the name is only a label. Symlinks in the path are followed, and the real
+directory is recorded. Store internal paths relative to the workspace and
 external paths as absolute.
 
 Without `--dir`, the create is refused when the target would sit inside another taskspace's

@@ -2,6 +2,7 @@
 import { INVENTORY_SLOT_MAX } from "../../../lib/constants.js";
 import { plural } from "../plural.js";
 import { taskspacePathIssue } from "../../../lib/server/taskspace-path.js";
+import { importedAttachments } from "./attach-imported.js";
 import { type TableRows } from "./format.js";
 import {
   imagePath,
@@ -291,8 +292,10 @@ export function validateDumpPaths(
       throw new Error(`taskspace ${row.taskspace_id}: path must be a string or null`);
     const issue = taskspacePathIssue(row.path, String(row.path_kind));
     if (issue) throw new Error(`taskspace ${row.taskspace_id}: ${issue}`);
-    if (row.path_kind === "absolute") absolute.push(`${row.taskspace_id} (${row.path})`);
   }
+  // Only these rows can attach a directory. Other local rows in the dump are never used.
+  for (const row of importedAttachments(tables.taskspace, tables.taskspace_local))
+    if (row.path_kind === "absolute") absolute.push(`${row.taskspace_id} (${row.path})`);
   if (absolute.length > 0 && !allowAbsolutePaths)
     throw new Error(
       `Export has ${plural(absolute.length, "taskspace")} with an absolute path outside the workspace: ${absolute.join(", ")}. ` +

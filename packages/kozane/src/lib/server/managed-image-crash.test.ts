@@ -100,7 +100,7 @@ it.each(["reservation-committed", "before-file", "linked", "installed-committed"
     expect(uploads).toHaveLength(1);
     expect(uploads[0][1]).toBe(stop === "installed-committed" ? "installed" : "pending");
     const before = await rows(sql`SELECT * FROM local_image_upload`);
-    await run("maintenance");
+    await run(stop === "installed-committed" ? "same-day-maintenance" : "maintenance");
     expect(await rows(sql`SELECT * FROM local_image_upload`)).toEqual(before);
     expect(await readActionWorkspaceEnrollment(source.db)).toEqual(enrollment);
     await expect(source.db.run(sql`INSERT INTO namespace VALUES('raw','Raw',0)`)).rejects.toThrow();
@@ -128,7 +128,7 @@ it.each(["card-before-commit", "card-committed"])(
     expect((await rows(sql`SELECT state FROM local_image_upload`))[0][0]).toBe(
       committed ? "completed" : "installed",
     );
-    await run("maintenance");
+    await run(committed ? "maintenance" : "same-day-maintenance");
     if (!committed) await run("card");
     expect(await rows(sql`SELECT id FROM action WHERE kind='cards.create'`)).toHaveLength(1);
     await run("remove");

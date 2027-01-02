@@ -140,9 +140,11 @@ publish other manifests, keep the complete comparisons around handlers and publi
 
 ### Preparation after a start
 
-The server verifies history in the background one second after its first response. It uses a write
-transaction that changes nothing, so the verified state has the same origin as after an edit. Other
-requests run between its statements. An edit that arrives earlier verifies history itself. A failed
+The server verifies history in the background one second after its first response. Verification runs
+in a read transaction, so edits need not wait for the write lock. Short write transactions before and
+after it compare the change mark of the writing connection. Equal marks prove that nothing was
+committed meanwhile, and only then is the verified state remembered. After a commit in between, the
+verification starts again, at most three times in all. An edit that arrives earlier verifies history itself. A failed
 preparation is ignored, and the first edit then repeats the check and reports the error.
 
 A commit that changes nothing does not move the workspace change token, so open boards do not load

@@ -4,6 +4,7 @@ import type { Tx } from "../database.js";
 import { chunked } from "../constants/limits.js";
 import { ValidationError } from "../errors.js";
 import { prepareInput } from "../services/prepare-input.js";
+import { IMPORT_INPUT_LIMITS } from "./input-limits.js";
 import { requireActionAllocations } from "./allocations.js";
 import type { ActionBindings } from "./bindings.js";
 import { resolveImportedCardTimestamps, type ImportedCardTimestamps } from "./import-timestamps.js";
@@ -21,7 +22,7 @@ function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 function prepareTables(input: unknown): Map<string, Row[]> {
-  const copied = prepareInput(input);
+  const copied = prepareInput(input, IMPORT_INPUT_LIMITS);
   if (
     !object(copied) ||
     Object.keys(copied).length !== plan.loadOrder.length ||

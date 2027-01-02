@@ -677,7 +677,7 @@ it.each(["marker", "inode", "shared-record"] as const)(
       ),
     ).rejects.toMatchObject({ phase: "change" });
     expect(callback).not.toHaveBeenCalled();
-    expect((await rows())[0].state).toBe("pending");
+    expect((await rows())[0].state).toBe("abandoned");
   },
 );
 

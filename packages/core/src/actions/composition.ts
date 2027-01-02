@@ -12,6 +12,7 @@ import {
   type ActionInvocation,
 } from "./execution.js";
 import { prepareActionInput } from "./invocation.js";
+import { actionInputLimits } from "./input-limits.js";
 import {
   createActionRegistry,
   type ActionHandlers,
@@ -233,7 +234,7 @@ export async function composeActionsForContract<
           let reserved = false;
           const work = withActionServiceFrame(handle, async () => {
             const { copied, keys } = prepare(() => ({
-              copied: prepareInput(input),
+              copied: prepareInput(input, actionInputLimits(kind)),
               keys: prepareInput([...path]),
             }));
             dispatching = true;
@@ -319,7 +320,7 @@ export async function replayComposition<C, Inputs extends object = ActionInputs>
     throw new TypeError("Expected a system.compose invocation");
   const prepared = Object.freeze({
     ...envelope,
-    input: freezeActionInput(prepareInput(input)),
+    input: freezeActionInput(prepareInput(input, actionInputLimits(envelope.kind))),
   });
   const groupOptions = {
     schemaVersion,

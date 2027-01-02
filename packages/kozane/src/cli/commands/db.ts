@@ -13,6 +13,7 @@ import {
   type MigrationStatus,
 } from "../lib/db.js";
 import {
+  dumpImportWarning,
   dumpLimitWarnings,
   exportDbJson,
   hasDbJsonRows,
@@ -23,6 +24,8 @@ import { canvasBoundsForRoot } from "../../lib/server/canvas.js";
 import { contentMaxForRoot } from "../../lib/server/content-limit.js";
 import { activeServerProcess } from "../../lib/server/runtime-state.js";
 import { openDb } from "../../db/client.js";
+import { assertNoWorkspaceLinks } from "../../lib/server/workspace-links.js";
+import { errorMessage } from "../../lib/error-message.js";
 import { resumeServiceWorkspaceEnrollment } from "../../lib/server/service-database.js";
 import { repairInventoriesWithActions } from "../lib/inventory-repair-action.js";
 import { printInventoryRepair, repairChanged } from "./inventory.js";
@@ -53,6 +56,13 @@ export async function dbMigrate(): Promise<void> {
   const { root } = requireWorkspace();
   const workspaceRoot = resolve(root);
   const url = dbUrl(workspaceRoot);
+  try {
+    // Opening the migrated workspace would be refused, so leave it untouched.
+    assertNoWorkspaceLinks(url);
+  } catch (e) {
+    console.error(errorMessage(e));
+    process.exit(1);
+  }
   const status = await getMigrationStatus(url);
 
   if (status.state === "current") {
@@ -136,6 +146,9 @@ export async function dbExport(file?: string, options: DbExportOptions = {}): Pr
     latest: status.latest?.tag ?? null,
   });
   const json = stringifyDbJson(dump, options.pretty ?? true);
+  // The file is still written, because its contents are complete. Standard output carries JSON.
+  const warning = dumpImportWarning(dump);
+  if (warning) console.error(`Warning: ${warning}`);
 
   if (file) {
     const target = resolve(file);
@@ -189,12 +202,14 @@ export async function dbImport(file: string, options: DbImportOptions = {}): Pro
     for (const [table, count] of Object.entries(imported.counts)) {
       const ignored =
         imported.ignoredLocalCounts[table as keyof typeof imported.ignoredLocalCounts];
+      const attached = table === "taskspace_local" ? imported.attachedTaskspaces : 0;
       console.log(
         ignored === undefined
           ? `${table}: ${count}`
-          : `${table}: preserved (${ignored} incoming ${ignored === 1 ? "row" : "rows"} ignored)`,
+          : `${table}: ${attached ? `${attached} attached, existing rows preserved` : "preserved"} (${ignored} incoming ${ignored === 1 ? "row" : "rows"} ignored)`,
       );
     }
+    if (imported.missingImages) console.warn(`Warning: ${imported.missingImages}`);
     // Report limit warnings after the import commits. `dumpLimitWarnings` explains why imports
     // retain rows that exceed local policy. `kozane doctor` can report the same conditions
     // later.

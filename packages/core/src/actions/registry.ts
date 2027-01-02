@@ -7,6 +7,7 @@ import {
   type ActionKind,
 } from "./contracts.js";
 import { prepareActionInput } from "./invocation.js";
+import { actionInputLimits } from "./input-limits.js";
 import { isActionIdentity } from "./identity.js";
 
 export class ActionContractRequiredError extends Error {
@@ -102,7 +103,7 @@ export function defineActionRegistry<Inputs extends object, C>(options: {
       const definition = syncableDefinition(kind);
       if (execution.bindings.mode !== "record")
         throw new TypeError("First execution requires recording bindings");
-      const prepared = definition.prepare(prepareInput(input));
+      const prepared = definition.prepare(prepareInput(input, actionInputLimits(kind)));
       return definition.replay(prepared, execution);
     },
     /** Only intent replay. File recovery is a separate, explicit operation. */
@@ -114,7 +115,7 @@ export function defineActionRegistry<Inputs extends object, C>(options: {
       const definition = syncableDefinition(kind);
       if (execution.bindings.mode !== "replay")
         throw new TypeError("Intent replay requires recorded bindings");
-      const prepared = definition.prepare(prepareInput(input));
+      const prepared = definition.prepare(prepareInput(input, actionInputLimits(kind)));
       return definition.replay(prepared, execution);
     },
     async recover<K extends keyof Inputs & string>(
@@ -126,7 +127,7 @@ export function defineActionRegistry<Inputs extends object, C>(options: {
       if (!definition) throw new TypeError(`Unknown action kind: ${kind}`);
       if (definition.eligibility !== "local-only")
         throw new TypeError(`Action has no file recovery handler: ${kind}`);
-      const prepared = definition.prepare(prepareInput(input));
+      const prepared = definition.prepare(prepareInput(input, actionInputLimits(kind)));
       return definition.recover(prepared, execution);
     },
   });

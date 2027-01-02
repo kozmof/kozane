@@ -6,6 +6,7 @@ import {
   lstatSync,
   openSync,
   readSync,
+  realpathSync,
   type BigIntStats,
 } from "node:fs";
 import { createHash } from "node:crypto";
@@ -255,13 +256,16 @@ export function inspectTaskspaceFileRecovery(
   const intent = parseTaskspaceFileIntent(operation);
   if (!intent) return "invalid-intent" as const;
   try {
-    const base = entry(baseDir);
+    // An attachment may pass through a symlink. The recorded path is real and must match below,
+    // so a symlink that now leads elsewhere is refused.
+    const realBase = realpathSync(baseDir);
+    const base = entry(realBase);
     if (!base || base === "unsafe-path" || !base.isDirectory()) return "unsafe-path" as const;
     // Only the trusted marker journal can write this hidden file. Explicit recovery
     // observes its exact hash without opening hidden paths through the editor API.
     const location =
       intent.operation === "rewrite-marker"
-        ? { real: join(resolve(baseDir), TASKSPACE_MARKER_FILE) }
+        ? { real: join(realBase, TASKSPACE_MARKER_FILE) }
         : resolveTaskspaceEntry(baseDir, intent.requestedPath);
     const stored = storedLocation(root, location.real);
     if (stored.storedPath !== operation.path || stored.pathKind !== operation.pathKind)

@@ -5,6 +5,7 @@ import { withReadTx, type DB, type ReadTx, type Tx } from "../../../db/database.
 import { getNamespace } from "../../../db/api/namespace.js";
 import { directoryEvidence, type DirectoryIdentity } from "../taskspace-directory-operations.js";
 import { TaskspaceFilesError } from "../taskspace-files.js";
+import { readingOnlyAsync } from "../disk-unchanged.js";
 import { directoryRemovalError } from "../taskspace-directory.js";
 import { journalLocalOperation } from "./journal-operation.js";
 import { taskspaceLayoutPaths } from "../taskspace-layout-paths.js";
@@ -121,14 +122,19 @@ export async function journalTaskspaceDirectoryChange<T, R>(
     db,
     journal,
     async () => {
-      await recheck();
-      await withReadTx(db, (tx) => guard(tx, namespaceId, original));
-      const current = directoryEvidence(root, path, original.id);
-      if (
-        current.state !== "owned" ||
-        JSON.stringify(current.identity) !== JSON.stringify(identity)
-      )
-        throw new TaskspaceFilesError("stale", "Taskspace directory changed before the operation");
+      await readingOnlyAsync(async () => {
+        await recheck();
+        await withReadTx(db, (tx) => guard(tx, namespaceId, original));
+        const current = directoryEvidence(root, path, original.id);
+        if (
+          current.state !== "owned" ||
+          JSON.stringify(current.identity) !== JSON.stringify(identity)
+        )
+          throw new TaskspaceFilesError(
+            "stale",
+            "Taskspace directory changed before the operation",
+          );
+      });
       return change(identity);
     },
     async (tx, result) => {

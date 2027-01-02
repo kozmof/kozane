@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -150,3 +158,27 @@ it("requires an explicit directory and a matching namespaced identity before rec
     client.close();
   }
 }, 30000);
+
+it("creates and attaches taskspaces through a symlink, and records the real directory", async () => {
+  const { root, client } = await workspace();
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), "kozane-cli-outside-")));
+  roots.push(outside);
+  try {
+    symlinkSync(outside, join(root, "link"));
+    const created = run(root, "taskspace", "create", "Linked", "--no-scope", "--dir", "link/new");
+    expect(created.status, created.stderr).toBe(0);
+    const attached = run(root, "taskspace", "attach", taskspaceId, "--dir", "link");
+    expect(attached.status, attached.stderr).toBe(0);
+    const { rows } = await client.execute(
+      "SELECT path,path_kind FROM taskspace_local ORDER BY length(path)",
+    );
+    expect(rows).toMatchObject([
+      { path: outside, path_kind: "absolute" },
+      { path: join(outside, "new"), path_kind: "absolute" },
+    ]);
+    const states = await client.execute("SELECT state FROM local_file_operation");
+    expect(states.rows).toMatchObject([{ state: "confirmed" }, { state: "confirmed" }]);
+  } finally {
+    client.close();
+  }
+});

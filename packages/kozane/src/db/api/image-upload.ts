@@ -126,6 +126,37 @@ export async function completeImageUploadsInTx(tx: Tx): Promise<void> {
   await assertImageProtectionStateInTx(tx, null, protection, names);
 }
 
+/** How long an upload that no card uses keeps its file. */
+export const UNUSED_UPLOAD_MS = 24 * 60 * 60 * 1000;
+const UNUSED_UPLOAD_REASON = "No card used this image within a day of its upload";
+
+/**
+ * Release the pin of every installed upload that no card has used for a day. Its record stays, and
+ * the file becomes a candidate for normal cleanup. Pending uploads stay for review, because their
+ * installation is uncertain. Timestamps that are not plain integers are left alone.
+ */
+export async function expireUnusedUploadsInTx(tx: Tx, now: number): Promise<readonly string[]> {
+  await lockImageAssetWork(tx);
+  const seconds = Math.trunc(now / 1000);
+  const unused = sql`state='installed' AND typeof(installed_at)='integer'
+    AND installed_at<${seconds - UNUSED_UPLOAD_MS / 1000}
+    AND NOT EXISTS(SELECT 1 FROM card WHERE card.content='kozane-image:/api/images/' || local_image_upload.filename)`;
+  const names = (
+    await tx.values(sql`SELECT filename FROM local_image_upload WHERE ${unused} ORDER BY filename`)
+  ).map((row) => String(row[0]));
+  if (!names.length) return names;
+  const protection = await readImageProtectionStateInTx(tx, null, names);
+  await tx.run(sql`UPDATE local_image_upload
+    SET state='abandoned',abandoned_at=${seconds},abandon_reason=${UNUSED_UPLOAD_REASON}
+    WHERE ${unused}`);
+  const expired = await tx.values(sql`SELECT filename FROM local_image_upload
+    WHERE state='abandoned' AND abandoned_at=${seconds} AND abandon_reason=${UNUSED_UPLOAD_REASON}
+    AND ${namedPins(names)}`);
+  if (expired.length !== names.length) throw new Error("Image upload expiry changed or is missing");
+  await assertImageProtectionStateInTx(tx, null, protection, names);
+  return names;
+}
+
 export async function pinnedImageNames(tx: Tx): Promise<Set<string>> {
   const rows = await tx
     .select({ filename: localImageUploadTable.filename })

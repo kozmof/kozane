@@ -3,6 +3,7 @@ import {
   prepareSharedImportInput,
   sharedImportAssetNames,
 } from "../../../core/src/actions/import-input.js";
+import { IMPORT_INPUT_LIMITS } from "../../../core/src/actions/input-limits.js";
 import { sharedRecoveryPlan } from "../../../core/src/actions/shared-recovery.js";
 import {
   INPUT_MAX_NODES,
@@ -103,7 +104,7 @@ it.each([
 
 it("bounds projection work before copying an oversized row list", () => {
   const source = tables();
-  source.namespace = Array(INPUT_MAX_NODES).fill(
+  source.namespace = Array(IMPORT_INPUT_LIMITS.nodes).fill(
     row("namespace", { id: "n", name: "Main", is_default: 1 }),
   );
   expect(() => prepareSharedImportInput(source)).toThrow("exceeds action limits");
@@ -116,12 +117,25 @@ it("applies shared string limits while ignoring unrelated local payloads", () =>
   source.card.push(
     row("card", {
       id: "card",
-      content: "x".repeat(INPUT_MAX_STRING_UNITS),
+      content: "x".repeat(IMPORT_INPUT_LIMITS.stringUnits),
       created_at: 100,
       updated_at: 100,
     }),
   );
-  expect(() => prepareSharedImportInput(source)).toThrow();
+  expect(() => prepareSharedImportInput(source)).toThrow("exceeds action limits");
+});
+
+it("accepts backups larger than the limits of ordinary edits", () => {
+  const source = tables();
+  const count = Math.ceil(INPUT_MAX_NODES / Object.keys(row("card", {})).length) + 1;
+  for (let index = 0; index < count; index++)
+    source.card.push(
+      row("card", { id: `card-${index}`, content: "Backup", created_at: 100, updated_at: 100 }),
+    );
+  source.card[0].content = "x".repeat(INPUT_MAX_STRING_UNITS + 1);
+  const input = prepareSharedImportInput(source);
+  expect(input.body.tables.card).toHaveLength(count);
+  expect(sharedImportAssetNames(input)).toEqual([]);
 });
 
 it("collects sorted image requirements from the prepared shared envelope only", () => {

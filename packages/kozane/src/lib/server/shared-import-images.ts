@@ -29,7 +29,7 @@ import {
   verifyRetainedImageManifestInTx,
 } from "./image-manifest-retention.js";
 import { readAssetManifestReceipt } from "../../db/api/asset-manifest-state.js";
-import { describeRetainedImage } from "./image-manifest-discovery.js";
+import { observeImportedImage } from "./image-observation.js";
 
 export interface StagedSharedImportImages {
   readonly id: string;
@@ -174,7 +174,7 @@ export async function stageSharedImportImages(options: {
           const protection = await readImageProtectionStateInTx(tx, null);
           const discovered = [];
           for (const name of requiredImages)
-            discovered.push(await describeRetainedImage(base, name));
+            discovered.push(await observeImportedImage(tx, base, name));
           await assertImageProtectionStateInTx(tx, null, protection);
           manifest = parseAssetManifest({ version: 1, entries: discovered });
         }

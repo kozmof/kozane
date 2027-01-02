@@ -184,19 +184,18 @@ it.each(["intent", "confirmation"])(
   },
 );
 
-it("retains failed claim evidence after compensating shared creation", async () => {
+it("closes a refused claim after compensating shared creation", async () => {
   mkdirSync(join(root, "target"));
   writeFileSync(join(root, "target", "user.txt"), "Keep");
   await expect(claim()).rejects.toMatchObject({ phase: "claim" });
   expect(await getAllTaskspaces({ db })).toEqual([]);
   expect(await operation()).toMatchObject({
-    state: "pending",
+    state: "abandoned",
     confirmedAt: null,
     error: expect.any(String),
+    abandonReason: expect.stringContaining("already exists"),
   });
-  expect((await pendingLocalClaims(db, root)).named[0].observation).toBe(
-    "directory-without-marker",
-  );
+  expect((await pendingLocalClaims(db, root)).total).toBe(0);
   expect(readFileSync(join(root, "target", "user.txt"), "utf8")).toBe("Keep");
 });
 
@@ -766,3 +765,23 @@ it.each(["creation", "compensation"] as const)(
     await capture.verify();
   },
 );
+
+it("refuses a path through a symlink before recording or creating anything", async () => {
+  mkdirSync(join(root, "real"));
+  symlinkSync(join(root, "real"), join(root, "link"));
+  await expect(
+    claimRecordedTaskspace(
+      { db, namespaceId, name: "Label", path: "link/target", pathKind: "workspace_relative" },
+      {
+        workspaceRoot: root,
+        targetDir: join(root, "link", "target"),
+        adoptExisting: false,
+        parentsInside: true,
+        ownIfCreated: true,
+      },
+    ),
+  ).rejects.toThrow("must not pass through a symlink");
+  expect(await getAllTaskspaces({ db })).toEqual([]);
+  expect(await db.select().from(localFileOperationTable)).toEqual([]);
+  expect(existsSync(join(root, "real", "target"))).toBe(false);
+});

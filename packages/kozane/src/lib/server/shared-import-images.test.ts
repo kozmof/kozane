@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
+import { missingAssetEntry } from "@kozane/core";
 import { createTestDB } from "../../test-utils/db.js";
 import { openDb } from "../../db/client.js";
 import { withTx } from "../../db/database.js";
@@ -263,14 +264,32 @@ it("discovers archived images without moving them back to the live directory", a
   });
 });
 
-it("does not install a partial reservation when discovery cannot find every image", async () => {
+const withSecondImage = () => {
   const input = tables();
   input.namespace.push({
     ...input.namespace[0],
     id: "second",
     name: input.namespace[0].name!.toString().replace("001.svg", "002.svg"),
   });
+  return input;
+};
+it("records an image without a file as missing and still protects the others", async () => {
+  const { manifest } = await stage({ catalog: undefined, tables: withSecondImage() });
+  expect(manifest.entries).toEqual([entry, missingAssetEntry(name.replace("001.svg", "002.svg"))]);
+  expect((await owners()).map(({ state }) => state)).toEqual(["retained"]);
+});
+
+it("does not install a partial reservation when an image is unsafe or a lost upload", async () => {
+  const second = filename.replace("001.svg", "002.svg");
+  const input = withSecondImage();
+  await fs.symlink(join(imageDirectory(root), filename), join(imageDirectory(root), second));
   await expect(stage({ catalog: undefined, tables: input })).rejects.toThrow();
+  await fs.rm(join(imageDirectory(root), second));
+  await db.run(sql`INSERT INTO local_image_upload(filename,byte_length,sha256,state,created_at)
+    VALUES(${second},1,${entry.sha256},'pending',1)`);
+  await expect(stage({ catalog: undefined, tables: input })).rejects.toThrow(
+    `Uploaded image file is missing: ${second}`,
+  );
   expect(await owners()).toEqual([]);
   expect(await fs.readFile(join(imageDirectory(root), filename), "utf8")).toBe(source);
 });

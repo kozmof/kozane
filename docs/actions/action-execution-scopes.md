@@ -321,8 +321,8 @@ This shared-only bridge returns `localPolicy` as `preserve-existing`. Its
 portable local tables. The result omits transported local payloads. Existing
 taskspace paths, filesystem journals, upload pins, retained owners and recovery
 catalogs remain on the destination. Destination installation authority also
-remains intact. Legacy dump validation and explicit absolute-path permission
-checks still apply before staging.
+remains intact. Legacy dump validation still applies before staging. Absolute paths
+need explicit permission only for attachments that the import could create.
 
 The bridge prepares and protects an import without executing it. A trusted caller
 must run its `input` through the version 1 action registry and publish the

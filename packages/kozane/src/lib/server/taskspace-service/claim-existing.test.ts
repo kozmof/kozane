@@ -267,7 +267,7 @@ it.each(["intent", "target"])("refuses stale %s before touching disk", async (ch
   else await expect(claim()).rejects.toMatchObject({ phase: "change" });
   expect(spy).not.toHaveBeenCalled();
   if (changed === "intent") expect(await db.select().from(localFileOperationTable)).toEqual([]);
-  else expect(await operation()).toMatchObject({ state: "pending", path: "target" });
+  else expect(await operation()).toMatchObject({ state: "abandoned", path: "target" });
   expect(await db.select().from(taskspaceLocalTable)).toEqual([]);
   expect(existsSync(join(root, "target"))).toBe(false);
 });

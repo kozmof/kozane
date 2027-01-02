@@ -252,9 +252,15 @@ failure rolls back shared rows, history, upload completion and the image handoff
 
 Enrolled imports preserve destination-local paths, pending file operations,
 recovery records and installation authority. Incoming local rows stay outside
-the recorded action and are reported as ignored. No application path replaces
-local rows. Conversion tests use a test-only setup that refuses managed
+the recorded action. The import attaches an incoming taskspace directory only when
+the taskspace is part of the import, has no local row or pending file operation,
+and no other taskspace uses the same path. It reports all other incoming local rows
+as ignored. No application path replaces local rows. Conversion tests use a test-only setup that refuses managed
 connections and enrolled databases.
+
+An import may hold up to 5,000,000 values and 134,217,728 UTF-16 string units.
+Other actions keep the limits of 100,000 values and 8,388,608 string units.
+`kozane db export` warns when its file exceeds the import limits.
 
 Successful capture retains a complete effect-set manifest, including images from
 deleted destination rows, before releasing the import staging owner. Failed

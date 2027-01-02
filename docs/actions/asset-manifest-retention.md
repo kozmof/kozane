@@ -41,7 +41,8 @@ database transactions.
 `retainImageManifest` verifies protected local bytes under the writer lock and
 marks the owner retained. It accepts live files or the readable image archive.
 Unsafe paths, symlinks, missing files and changed bytes refuse verification while
-preserving the pending pin. A corrupt live file cannot be hidden by a valid archive
+preserving the pending pin. Entries recorded as
+[already missing](action-asset-manifests.md#discover-local-image-identities) are skipped. A corrupt live file cannot be hidden by a valid archive
 copy. Verification does not move archived files back or change file contents.
 Owner metadata must remain unchanged throughout byte verification. First retention
 checks the bytes again after publishing the retained state, then verifies the

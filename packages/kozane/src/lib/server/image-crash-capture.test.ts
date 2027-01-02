@@ -73,7 +73,7 @@ it.each([
       expect(history.effectsBuffer).toEqual([]);
     }
     await run("capture-verify");
-    await run("maintenance");
+    await run(committed ? "maintenance" : "same-day-maintenance");
     expect(await snapshot()).toEqual(before);
     expect(await capturedState()).toEqual(history);
     for (const [name, bytes] of files) {

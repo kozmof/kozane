@@ -22,6 +22,7 @@ import { basename, dirname, relative, resolve, sep } from "node:path";
 import { TASKSPACE_DIR_ENTRIES_MAX, TASKSPACE_FILE_BYTES_MAX } from "../constants.js";
 import type { TaskspaceEntry, TaskspaceEntryKind, TaskspaceListing } from "../types.js";
 import { writeFileAtomic } from "./atomic-write.js";
+import { diskUnchanged, readingOnly, singleChange, translated } from "./disk-unchanged.js";
 import { fileSignature } from "./file-signature.js";
 import { errorCode, isWithin, sameEntry } from "./fs-paths.js";
 import { entryNameIssue } from "../entry-name.js";
@@ -528,28 +529,31 @@ export function writeTaskspaceFile({
   content,
   signature,
 }: WriteTaskspaceFile): TaskspaceFile {
-  const { real, base } = resolveTaskspaceEntry(baseDir, subPath);
-  statRegularFile(real);
+  const { real, base } = readingOnly(() => {
+    const entry = resolveTaskspaceEntry(baseDir, subPath);
+    statRegularFile(entry.real);
 
-  if (content.includes("\0"))
-    throw new TaskspaceFilesError("not-text", "Content is not UTF-8 text");
-  if (Buffer.byteLength(content, "utf-8") > TASKSPACE_FILE_BYTES_MAX)
-    throw new TaskspaceFilesError(
-      "too-large",
-      `Content is larger than ${TASKSPACE_FILE_BYTES_MAX} bytes`,
-    );
+    if (content.includes("\0"))
+      throw new TaskspaceFilesError("not-text", "Content is not UTF-8 text");
+    if (Buffer.byteLength(content, "utf-8") > TASKSPACE_FILE_BYTES_MAX)
+      throw new TaskspaceFilesError(
+        "too-large",
+        `Content is larger than ${TASKSPACE_FILE_BYTES_MAX} bytes`,
+      );
 
-  // Check the on-disk version immediately before writing to narrow the race window.
-  // Another process can still write before the rename and have its change overwritten.
-  // Node offers no compare-and-swap rename to prevent this.
-  const current = readRegularFile(real);
-  if (editorSignature(real, current) !== signature)
-    throw new TaskspaceFilesError("stale", "File changed on disk since it was opened");
+    // Check the on-disk version immediately before writing to narrow the race window.
+    // Another process can still write before the rename and have its change overwritten.
+    // Node offers no compare-and-swap rename to prevent this.
+    const current = readRegularFile(entry.real);
+    if (editorSignature(entry.real, current) !== signature)
+      throw new TaskspaceFilesError("stale", "File changed on disk since it was opened");
+    return entry;
+  });
 
   try {
     writeFileAtomic(real, content);
   } catch (e) {
-    throw mapFsError(e, "File not found");
+    throw translated(e, mapFsError(e, "File not found"));
   }
 
   return {
@@ -578,15 +582,19 @@ function assertNothingAt(real: string, what: string): void {
  * and later saves use the same validation.
  */
 export function createTaskspaceFile({ baseDir, subPath }: TaskspaceFileTarget): TaskspaceFile {
-  const { real, base } = resolveTaskspaceEntry(baseDir, subPath);
-  assertNothingAt(real, "File");
+  const { real, base } = readingOnly(() => {
+    const entry = resolveTaskspaceEntry(baseDir, subPath);
+    assertNothingAt(entry.real, "File");
+    return entry;
+  });
 
   try {
-    writeFileSync(real, "", { flag: "wx" });
+    singleChange(() => writeFileSync(real, "", { flag: "wx" }));
   } catch (e) {
     const code = errorCode(e);
-    if (code === "EEXIST") throw new TaskspaceFilesError("exists", "File already exists");
-    throw mapFsError(e, "Directory not found");
+    if (code === "EEXIST")
+      throw diskUnchanged(new TaskspaceFilesError("exists", "File already exists"));
+    throw translated(e, mapFsError(e, "Directory not found"));
   }
 
   return {
@@ -604,15 +612,19 @@ export function createTaskspaceDirectory({
   baseDir,
   subPath,
 }: TaskspaceFileTarget): TaskspaceListing {
-  const { real, base } = resolveTaskspaceEntry(baseDir, subPath);
-  assertNothingAt(real, "Directory");
+  const { real, base } = readingOnly(() => {
+    const entry = resolveTaskspaceEntry(baseDir, subPath);
+    assertNothingAt(entry.real, "Directory");
+    return entry;
+  });
 
   try {
-    mkdirSync(real);
+    singleChange(() => mkdirSync(real));
   } catch (e) {
     const code = errorCode(e);
-    if (code === "EEXIST") throw new TaskspaceFilesError("exists", "Directory already exists");
-    throw mapFsError(e, "Directory not found");
+    if (code === "EEXIST")
+      throw diskUnchanged(new TaskspaceFilesError("exists", "Directory already exists"));
+    throw translated(e, mapFsError(e, "Directory not found"));
   }
 
   return { path: relative(base, real).split(sep).join("/"), entries: [], truncated: false };
@@ -662,39 +674,43 @@ export function renameTaskspaceEntry({
   subPath,
   name,
 }: TaskspaceFileTarget & { name: string }): TaskspaceEntryChange {
-  const issue = entryNameIssue(name);
-  if (issue) throw new TaskspaceFilesError("invalid-path", issue);
+  const { real, base, source, target } = readingOnly(() => {
+    const issue = entryNameIssue(name);
+    if (issue) throw new TaskspaceFilesError("invalid-path", issue);
 
-  const { real, base } = resolveTaskspaceEntry(baseDir, subPath);
-  const source = statEntry(real);
-  const target = resolve(dirname(real), name);
+    const entry = resolveTaskspaceEntry(baseDir, subPath);
+    const source = statEntry(entry.real);
+    const parent = dirname(entry.real);
+    const target = resolve(parent, name);
 
-  let existing: Stats | null;
+    let existing: Stats | null;
+    try {
+      existing = lstatSync(target);
+    } catch (e) {
+      if (errorCode(e) !== "ENOENT") throw mapFsError(e, "Directory not found");
+      existing = null;
+    }
+    if (existing) {
+      // A case-only rename on a case-insensitive disk finds the entry itself.
+      const same = sameEntry(existing, source);
+      // The same inode listed under its own name is a hard link, and `rename` between two
+      // links to one file quietly does nothing.
+      const otherLink = same && name !== basename(entry.real) && readdirSync(parent).includes(name);
+      if (!same || otherLink) throw new TaskspaceFilesError("exists", `"${name}" already exists`);
+    }
+    return { ...entry, source, target };
+  });
+
   try {
-    existing = lstatSync(target);
-  } catch (e) {
-    if (errorCode(e) !== "ENOENT") throw mapFsError(e, "Directory not found");
-    existing = null;
-  }
-  if (existing) {
-    // A case-only rename on a case-insensitive disk finds the entry itself.
-    const same = sameEntry(existing, source);
-    // The same inode listed under its own name is a hard link, and `rename` between two
-    // links to one file quietly does nothing.
-    const otherLink = same && name !== basename(real) && readdirSync(dirname(real)).includes(name);
-    if (!same || otherLink) throw new TaskspaceFilesError("exists", `"${name}" already exists`);
-  }
-
-  try {
-    renameSync(real, target);
+    singleChange(() => renameSync(real, target));
   } catch (e) {
     const code = errorCode(e);
     // Something took the name after the check above.
     if (code === "EEXIST" || code === "ENOTEMPTY" || code === "EISDIR")
-      throw new TaskspaceFilesError("exists", `"${name}" already exists`);
+      throw translated(e, new TaskspaceFilesError("exists", `"${name}" already exists`));
     if (code === "ENOTDIR" && existsAfter(target))
-      throw new TaskspaceFilesError("exists", `"${name}" already exists`);
-    throw mapFsError(e, "Entry not found");
+      throw translated(e, new TaskspaceFilesError("exists", `"${name}" already exists`));
+    throw translated(e, mapFsError(e, "Entry not found"));
   }
   return { path: relative(base, target).split(sep).join("/"), kind: kindOf(source) };
 }
@@ -708,13 +724,16 @@ export function deleteTaskspaceEntry({
   baseDir,
   subPath,
 }: TaskspaceFileTarget): TaskspaceEntryChange {
-  const { real, base } = resolveTaskspaceEntry(baseDir, subPath);
-  const stat = statEntry(real);
+  const { real, base, stat } = readingOnly(() => {
+    const entry = resolveTaskspaceEntry(baseDir, subPath);
+    return { ...entry, stat: statEntry(entry.real) };
+  });
   try {
+    // A recursive removal can stop partway, so its failure says nothing about the disk.
     if (!stat.isSymbolicLink() && stat.isDirectory()) rmSync(real, { recursive: true });
-    else unlinkSync(real);
+    else singleChange(() => unlinkSync(real));
   } catch (e) {
-    throw mapFsError(e, "Entry not found");
+    throw translated(e, mapFsError(e, "Entry not found"));
   }
   return { path: relative(base, real).split(sep).join("/"), kind: kindOf(stat) };
 }

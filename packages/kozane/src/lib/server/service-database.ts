@@ -10,6 +10,7 @@ import {
   rememberServiceWorkspaceFile,
 } from "../../db/service-action-host.js";
 import { bindEnrolledServiceActions } from "./enrolled-service-actions.js";
+import { workspaceLinkError } from "./workspace-links.js";
 import { ensureManagedWorkspaceEnrollment } from "./workspace-startup.js";
 
 function install(db: DB): void {
@@ -24,12 +25,9 @@ async function bindFile(db: DB, workspaceRoot?: string | null) {
   const managed = workspaceRoot ? join(root, ".kozane") : root;
   const rootIdentity = await lstat(root, { bigint: true });
   const managedIdentity = await lstat(managed, { bigint: true });
-  if (
-    !rootIdentity.isDirectory() ||
-    rootIdentity.isSymbolicLink() ||
-    !managedIdentity.isDirectory() ||
-    managedIdentity.isSymbolicLink()
-  )
+  if (rootIdentity.isSymbolicLink()) throw workspaceLinkError(root, true);
+  if (managedIdentity.isSymbolicLink()) throw workspaceLinkError(managed, true);
+  if (!rootIdentity.isDirectory() || !managedIdentity.isDirectory())
     throw Error("Service workspace directories are unsafe");
   const identity = ({ dev, ino, birthtimeNs }: typeof rootIdentity) =>
     Object.freeze({ dev, ino, birthtimeNs });

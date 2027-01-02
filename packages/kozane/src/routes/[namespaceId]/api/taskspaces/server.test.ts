@@ -298,6 +298,33 @@ describe("POST /[namespaceId]/api/taskspaces", () => {
     expect(await getAllTaskspaces({ db })).toHaveLength(0);
   });
 
+  it("creates a taskspace under a folder that is a symlink inside the workspace", async () => {
+    mkdirSync(join(tmpRoot, "real"));
+    symlinkSync(join(tmpRoot, "real"), join(tmpRoot, "taskspaces"));
+    const response = await POST(event(db, namespaceId, jsonRequest({ name: "notes", scopeId })));
+    expect((await response.json()).path).toBe(join("real", "Test-Namespace", "notes"));
+    expect(
+      existsSync(join(tmpRoot, "real", "Test-Namespace", "notes", TASKSPACE_MARKER_FILE)),
+    ).toBe(true);
+    expect((await db.select().from(localFileOperationTable)).map(({ state }) => state)).toEqual([
+      "confirmed",
+    ]);
+  });
+
+  it("leaves nothing to recover after the directory already exists", async () => {
+    const taken = join(tmpRoot, "taskspaces", "Test-Namespace", "notes");
+    mkdirSync(taken, { recursive: true });
+    await expectHttpRejection(
+      POST(event(db, namespaceId, jsonRequest({ name: "notes", scopeId }))),
+      409,
+      "Taskspace directory already exists",
+    );
+    expect(await getAllTaskspaces({ db })).toHaveLength(0);
+    expect((await db.select().from(localFileOperationTable)).map(({ state }) => state)).toEqual([
+      "abandoned",
+    ]);
+  });
+
   it("refuses a parent folder that is a dangling symlink with 400", async () => {
     symlinkSync(join(tmpRoot, "gone"), join(tmpRoot, "taskspaces"));
     await expectHttpRejection(

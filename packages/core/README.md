@@ -481,7 +481,8 @@ causes a complete verification.
 
 These functions work only with a `PersistentWriter`. Without one they do nothing.
 
-- `prepareActionHistoryCapture(tx, identity)` — Verifies an enrolled workspace before its first captured write. It writes nothing. Import it from `@kozane/core/actions`.
+- `prepareActionHistoryCapture(db, identity)` — Verifies an enrolled workspace before its first captured write. It writes nothing and reads without the write lock. Import it from `@kozane/core/actions`.
+- `readForWriter(db, steps)` — Reads committed contents without the write lock, then lets you remember them if nothing was committed meanwhile. Import it from `@kozane/core/actions`.
 - `keepCommitted(tx, rows)` — Keeps the verified history across a transaction that changed only local rows, such as an upload record. Call it last, after reading those rows back. Pass the exact number of changed rows.
 - `rememberCommitted(tx, key, read)` — Keeps your own value that describes committed contents.
 - `recallCommitted(tx, key)` — Returns that value while nothing else was written, or `undefined`.

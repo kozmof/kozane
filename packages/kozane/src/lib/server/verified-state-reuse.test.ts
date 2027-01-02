@@ -594,3 +594,21 @@ it("only counts tables whose triggers refuse changes to retained rows", async ()
       ).toBe(true);
   }
 });
+
+it("lets another connection write while a preparation verifies history", async () => {
+  const f = await fixture();
+  let commits = 0;
+  // Hold the verification at its full read of retained history. It retries after each commit.
+  driver.execute = async function (this: Executor, statement) {
+    const result = await execute.call(this, statement);
+    if (/FROM "action_effect" UNION ALL/.test(text(statement)) && commits < 1) {
+      commits++;
+      await f.disturb();
+    }
+    return result;
+  };
+  await prepareHistory(f.db);
+  driver.execute = execute;
+  expect(commits).toBe(1);
+  expect(await reuses(() => f.add("a"))).toBe(true);
+});

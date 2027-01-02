@@ -40,7 +40,7 @@ export async function imageRecover(filename: string, options: { apply?: boolean 
         console.log("Image upload completed against an existing card reference. No files changed.");
       else
         console.log(
-          "Installation verified. Its pin remains until a card references the image or reviewed tracking is abandoned. No files changed.",
+          "Installation verified. Its pin remains until a card references the image, tracking is abandoned, or a day has passed since installation. No files changed.",
         );
     }
   });

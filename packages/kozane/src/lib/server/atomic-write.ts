@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { lstat, open, rename, rm, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { diskUnchanged } from "./disk-unchanged.js";
 
 /**
  * Count temporary files within this process to distinguish writes in the same millisecond.
@@ -62,12 +63,14 @@ export function writeFileAtomic(
     `.${basename(target)}.tmp-${process.pid}-${Date.now()}-${temporaryCounter++}`,
   );
   let fd: number | undefined;
+  let replacing = false;
   try {
     fd = finalMode === undefined ? openSync(temporary, "wx") : openSync(temporary, "wx", finalMode);
     writeFileSync(fd, contents);
     fsyncSync(fd);
     closeSync(fd);
     fd = undefined;
+    replacing = true;
     renameSync(temporary, target);
     // The open above is subject to the umask, so the mode is only guaranteed once it has
     // been set outright.
@@ -78,6 +81,9 @@ export function writeFileAtomic(
     } finally {
       closeSync(directoryFd);
     }
+  } catch (error) {
+    // Only the temporary file exists so far. Failing to remove it below throws another error.
+    throw replacing ? error : diskUnchanged(error);
   } finally {
     if (fd !== undefined) closeSync(fd);
     rmSync(temporary, { force: true });

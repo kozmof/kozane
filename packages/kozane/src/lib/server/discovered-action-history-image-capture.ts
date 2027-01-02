@@ -2,7 +2,7 @@
 import { resolve } from "node:path";
 import type { ActionHistoryCaptureOptions } from "@kozane/core/actions";
 import { lockImageAssetWork } from "../../db/api/image-upload.js";
-import { describeRetainedImage } from "./image-manifest-discovery.js";
+import { observeCapturedImage } from "./image-observation.js";
 import { createActionHistoryImageCaptureWithCatalog } from "./action-history-image-capture.js";
 
 /** Use with runWithCapturedActionImages and retain its manifest in the same transaction. */
@@ -16,7 +16,7 @@ export function createDiscoveredActionHistoryImageCapture(
   return createActionHistoryImageCaptureWithCatalog(metadata, async (tx, required) => {
     await lockImageAssetWork(tx);
     const entries = [];
-    for (const name of required) entries.push(await describeRetainedImage(base, name));
+    for (const name of required) entries.push(await observeCapturedImage(tx, base, name));
     return { version: 1, entries };
   });
 }

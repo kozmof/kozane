@@ -1,7 +1,7 @@
 /** Establish normal authority before a managed workspace is served or mutated. */
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
-import { parseAssetManifest, type AssetManifest } from "@kozane/core";
+import { isMissingAsset, parseAssetManifest, type AssetManifest } from "@kozane/core";
 import { actionSchemaVersions } from "@kozane/core/actions";
 import { migrations } from "@kozane/core/migrations";
 import {
@@ -15,7 +15,7 @@ import { withReadTx, type Tx } from "../../db/database.js";
 import { serviceWorkspaceFile } from "../../db/service-action-host.js";
 import { assertImageAssetIdentityInTx } from "../../db/api/asset-manifest.js";
 import { lockImageAssetWork } from "../../db/api/image-upload.js";
-import { describeRetainedImage } from "./image-manifest-discovery.js";
+import { observeRetainedImage, missingImageWarning } from "./image-observation.js";
 import { admitWorkspaceEnrollment, admittedWorkspaceEnrollment } from "./enrollment-admission.js";
 import {
   initializeManagedActionWorkspace,
@@ -103,7 +103,7 @@ async function initialize(db: DB, resume: boolean) {
       await assertManagedWorkspaceFile(db, file);
       await lockImageAssetWork(tx);
       const entries = [];
-      for (const name of names) entries.push(await describeRetainedImage(file.root, name));
+      for (const name of names) entries.push(await observeRetainedImage(file.root, name));
       discovered = await assertImageAssetIdentityInTx(tx, { version: 1, entries });
       await assertManagedWorkspaceFile(db, file);
       return discovered;
@@ -134,6 +134,8 @@ async function initialize(db: DB, resume: boolean) {
     }
     if (!discovered) throw Error("Workspace initialization did not reserve an image catalog");
     catalog = discovered;
+    const warning = missingImageWarning(catalog.entries.filter(isMissingAsset));
+    if (warning) console.warn(warning);
   }
   const validation: OpenedDb[] = [];
   try {

@@ -6,6 +6,7 @@ import { migrations } from "../generated/migrations.js";
 import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
 import type { ActionGroupResult } from "./execution.js";
 import { fields, array, id, integer, invocation, json, bindings } from "./recovery-action-data.js";
+import { actionInputLimits } from "./input-limits.js";
 import { parseRecoveryExecutionSet } from "./shared-recovery-executions.js";
 import { sharedRecoveryPlan } from "./shared-recovery.js";
 import { populatedTables } from "./table-presence.js";
@@ -382,7 +383,8 @@ async function retainedOrigin(tx: Tx, publication: ReturnType<typeof own>) {
   )
     throw new ActionHistoryError("Later history differs from its original root metadata");
   if (
-    JSON.stringify(json(JSON.parse(String(root[4])))) !== JSON.stringify(set.invocation.input) ||
+    JSON.stringify(json(JSON.parse(String(root[4])), actionInputLimits(set.invocation.kind))) !==
+      JSON.stringify(set.invocation.input) ||
     JSON.stringify(bindings(JSON.parse(String(root[5])))) !== JSON.stringify(set.generated)
   )
     throw new ActionHistoryError("Later history changes its original root invocation or bindings");

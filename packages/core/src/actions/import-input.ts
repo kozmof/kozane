@@ -1,6 +1,7 @@
 /** Project decoded export rows into the shared import envelope. */
 import { ValidationError } from "../errors.js";
-import { INPUT_MAX_NODES, prepareInput } from "../services/prepare-input.js";
+import { prepareInput } from "../services/prepare-input.js";
+import { IMPORT_INPUT_LIMITS } from "./input-limits.js";
 import { type ActionInputs } from "./contracts.js";
 import { prepareActionInput } from "./invocation.js";
 import { effectAssetNames } from "./asset-manifest.js";
@@ -30,8 +31,10 @@ export function prepareSharedImportInput(source: unknown): ActionInputs["system.
   const tables: Record<string, Record<string, SharedImportCell>[]> = {};
   // Bound projection itself before making the final JSON-compatible copy.
   let nodes = 4;
-  const charge = () => {
-    if (++nodes > INPUT_MAX_NODES)
+  let units = 0;
+  const charge = (added = 0) => {
+    units += added;
+    if (++nodes > IMPORT_INPUT_LIMITS.nodes || units > IMPORT_INPUT_LIMITS.stringUnits)
       throw new ValidationError("Shared import input exceeds action limits");
   };
   for (const table of sharedRecoveryPlan.loadOrder) {
@@ -44,7 +47,7 @@ export function prepareSharedImportInput(source: unknown): ActionInputs["system.
       typeof length !== "number" ||
       !Number.isSafeInteger(length) ||
       length < 0 ||
-      length > INPUT_MAX_NODES - nodes
+      length > IMPORT_INPUT_LIMITS.nodes - nodes
     )
       throw new ValidationError("Shared import input exceeds action limits");
     const rows: Record<string, SharedImportCell>[] = [];
@@ -68,14 +71,14 @@ export function prepareSharedImportInput(source: unknown): ActionInputs["system.
           typeof value !== "boolean"
         )
           throw new ValidationError(`Invalid shared import field: ${table.name}.${column}`);
-        charge();
+        charge(column.length + (typeof value === "string" ? value.length : 0));
         row[column] = value;
       }
       rows.push(row);
     }
     tables[table.name] = rows;
   }
-  const prepared = prepareInput({ args: {}, body: { tables } });
+  const prepared = prepareInput({ args: {}, body: { tables } }, IMPORT_INPUT_LIMITS);
   validateSharedImportTables(prepared.body.tables);
   for (const rows of Object.values(prepared.body.tables)) {
     for (const row of rows) Object.freeze(row);

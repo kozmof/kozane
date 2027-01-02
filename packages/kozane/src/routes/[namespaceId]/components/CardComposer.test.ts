@@ -246,6 +246,49 @@ describe("CardComposer — failed saves", () => {
   });
 });
 
+describe("CardComposer — image upload", () => {
+  const card = { ...makeCard("c1", "Alpha"), content: "kozane-image:/api/images/old.png" };
+  const file = new File(["x"], "new.png", { type: "image/png" });
+  const url = "/api/images/00000000-0000-4000-8000-000000000001.png";
+  const reference = `kozane-image:${url}`;
+  function setup(result: boolean) {
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    const onSubmit = vi.fn(async () => {
+      await held;
+      return result;
+    });
+    const onUploadImage = vi.fn(async () => ({ url }));
+    const onReopen = vi.fn();
+    const view = render(CardComposer, {
+      props: makeProps({ editingCard: card, onSubmit, onUploadImage, onReopen }),
+    });
+    return { view, onSubmit, onUploadImage, onReopen, finish };
+  }
+
+  it("keeps text typed while the card is being saved", async () => {
+    const { view, onSubmit, finish } = setup(true);
+    await userEvent.upload(screen.getByLabelText("Choose image"), file);
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("c1", reference, "b1"));
+    await view.rerender({ editingCard: null });
+    await userEvent.type(screen.getByRole("textbox"), "my draft");
+    finish();
+    await tick();
+    await tick();
+    expect(screen.getByRole("textbox")).toHaveValue("my draft");
+  });
+
+  it("offers a failed save again without another upload", async () => {
+    const { onSubmit, onUploadImage, finish } = setup(false);
+    await userEvent.upload(screen.getByLabelText("Choose image"), file);
+    finish();
+    await userEvent.click(await screen.findByRole("button", { name: "Save again" }));
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+    expect(onSubmit).toHaveBeenLastCalledWith("c1", reference, "b1");
+    expect(onUploadImage).toHaveBeenCalledOnce();
+  });
+});
+
 describe("CardComposer — edit mode", () => {
   const editingCard = { id: "card-1", content: "Existing content", partitionId: "b1" };
 

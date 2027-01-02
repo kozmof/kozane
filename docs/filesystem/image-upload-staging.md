@@ -73,7 +73,8 @@ rollback, changed references after triggers and imported pin sets larger than
 one query batch.
 
 Completed records retain metadata while live card references protect the bytes.
-Pending and installed records pin files even when no card refers to them. The
+Pending and installed records pin files even when no card refers to them, until an
+installed record [expires](#interrupted-uploads). The
 collector and queued deletion worker acquire the same writer lock before reading
 references and pins and keep it through their filesystem work. They leave pinned
 files and deletion requests alone. Lock contention may refuse a cleanup attempt.
@@ -89,15 +90,19 @@ failure without entering or retrying the application callback.
 A filesystem failure preserves its pending record and attempts to retain the error.
 Temporary files or published bytes remain available for review. If installation
 finished but its confirmation failed, the pending record and verified file remain.
-CLI card creation no longer deletes an uploaded file after a failed card write.
+CLI card creation releases its upload after a failed card write. It keeps the file for
+normal cleanup.
 
 Error recording matches the original pending intent and never overwrites an
 existing error. It verifies its final receipt after database triggers finish.
 Failed recording preserves the current pin and reports both failures. Separately
 committed errors remain intact.
 
-Unfinished pins have no automatic expiry. List them and preview recovery with
-the full filename printed by `doctor` or authenticated startup.
+An installed upload that no card uses expires 24 hours after its installation.
+Maintenance then abandons its record with a reason and releases its pin. Pending
+uploads have no automatic expiry, because their installation is uncertain. List
+them and preview recovery with the full filename printed by `doctor` or
+authenticated startup.
 
 ```sh
 kozane image uploads
@@ -113,7 +118,7 @@ command without entering its callback. Recovery never changes files or shared ro
 
 A pending record becomes installed after confirmation. If a card already refers
 to that image, recovery completes only that upload's bookkeeping in the same
-transaction. An unreferenced installation keeps its pin. Repeating confirmation
+transaction. An unreferenced installation keeps its pin for a day. Repeating confirmation
 is idempotent. Historical completed records need no new filesystem work.
 Abandoned uploads cannot be recovered. Create an image card from a verified URL
 to complete its installed pin with the card transaction.

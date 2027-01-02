@@ -1,7 +1,7 @@
-import { resolve } from "node:path";
 import { taskspaceTable } from "../../db/schema.js";
 import { claimExistingTaskspace } from "../../lib/server/taskspace-service/claim-existing.js";
 import { LocalOperationError } from "../../lib/server/taskspace-service/journal-operation.js";
+import { claimableDirectory } from "../../lib/server/taskspace-directory.js";
 import { storedLocation } from "../../lib/server/taskspace-path.js";
 import { resolveNamespaceId } from "../lib/namespace-selection.js";
 import { resolveShortId, shortId } from "../lib/short-id.js";
@@ -26,7 +26,12 @@ export async function taskspaceAttach(
     const namespaceId = options.namespace
       ? await resolveNamespaceId(db, options.namespace)
       : shared.namespaceId;
-    const targetDir = resolve(options.dir);
+    const targetDir = claimableDirectory({
+      workspaceRoot: root,
+      dir: options.dir,
+      adoptExisting: true,
+      parentsInside: false,
+    });
     const location = storedLocation(root, targetDir);
     try {
       await claimExistingTaskspace(
@@ -47,6 +52,7 @@ export async function taskspaceAttach(
         },
       );
     } catch (cause) {
+      if (cause instanceof LocalOperationError && cause.settled) throw cause.cause;
       if (cause instanceof LocalOperationError)
         throw Error(
           `Directory attachment needs recovery. Inspect with kozane taskspace recover ${cause.operationId} before repeating it.`,

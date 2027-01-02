@@ -6,6 +6,8 @@ import { chunked, STATEMENT_PARAMS_MAX } from "../constants/limits.js";
 import { migrations } from "../generated/migrations.js";
 import { canonicalSchemaManifest } from "../generated/schema-manifest.js";
 import { bindings, fields, id, integer, invocation, json } from "./recovery-action-data.js";
+import type { InputLimits } from "../services/prepare-input.js";
+import { actionInputLimits } from "./input-limits.js";
 import type { ActionBindingMap } from "./bindings.js";
 import type { ActionInvocation } from "./execution.js";
 import type { ActionHistoryCaptureOptions } from "./history-capture.js";
@@ -70,12 +72,15 @@ function integerText(row: TaggedRow, column: string): string {
 function count(row: TaggedRow, column: string, minimum = 0): number {
   return integer(Number(integerText(row, column)), minimum);
 }
-function data(row: TaggedRow, column: string): unknown {
+function data(row: TaggedRow, column: string, limits?: InputLimits): unknown {
   const value = text(row, column),
     parsed = JSON.parse(value);
   if (JSON.stringify(parsed) !== value)
     throw new ActionHistoryReadError(`History requires canonical JSON ${column}`);
-  return json(parsed);
+  return json(parsed, limits);
+}
+function recordedInput(row: TaggedRow): unknown {
+  return data(row, "input", actionInputLimits(text(row, "kind")));
 }
 async function rows(tx: Tx | ReadTx, table: string, where: ReturnType<typeof sql>) {
   const definition = canonicalSchemaManifest.find(
@@ -362,7 +367,7 @@ function parseStoredRoot(
         parentId: nullableText(row, "parent_id"),
         kind: text(row, "kind"),
         contractVersion: count(row, "contract_ver", 1),
-        input: data(row, "input"),
+        input: recordedInput(row),
         generated: data(row, "generated"),
         seq: integerText(row, "seq"),
         deviceId,
@@ -389,7 +394,7 @@ function parseStoredRoot(
       kind: text(row, "kind"),
       contractVersion: count(row, "contract_ver", 1),
       executionOrd: count(row, "execution_ord"),
-      input: data(row, "input"),
+      input: recordedInput(row),
       generated: data(row, "generated"),
     }));
     if (!executions.length) throw new ActionHistoryReadError("History requires a root execution");

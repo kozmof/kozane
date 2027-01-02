@@ -22,6 +22,7 @@ import { writeFileAtomic } from "../../lib/server/atomic-write.js";
 import { isStrictlyInside, isWithin, sameEntry } from "../../lib/server/fs-paths.js";
 import { TaskspaceFilesError } from "../../lib/server/taskspace-files.js";
 import {
+  claimableDirectory,
   enclosingTaskspaceDirs,
   holdsOtherTaskspaces,
   isManagedTaskspaceDirectory,
@@ -164,7 +165,21 @@ export async function planTaskspaceLayout(
       if (e instanceof AmbiguousNamespacePathError) continue;
       throw e;
     }
-    const target = resolve(workspaceRoot, parentDir, basename(path));
+    const configured = resolve(workspaceRoot, parentDir, basename(path));
+    if (configured === resolve(workspaceRoot, path)) continue;
+    // Records hold real paths, so a layout folder that is a symlink is compared by where it leads.
+    let target = configured;
+    let unusable: string | null = null;
+    try {
+      target = claimableDirectory({
+        workspaceRoot,
+        dir: configured,
+        adoptExisting: false,
+        parentsInside: false,
+      });
+    } catch (e) {
+      unusable = `its target cannot be used (${errorMessage(e)})`;
+    }
     if (target === resolve(workspaceRoot, path)) continue;
     // A case-insensitive disk finds `taskspaces/Work/x` at `taskspaces/work/x`, such as after
     // a namespace "Work" was renamed "work", so there is nothing to move.
@@ -186,7 +201,8 @@ export async function planTaskspaceLayout(
       continue;
     }
     if (claim !== "owned") continue;
-    if (!inside) skipped.push({ move, reason: "its target is outside the workspace" });
+    if (unusable) skipped.push({ move, reason: unusable });
+    else if (!inside) skipped.push({ move, reason: "its target is outside the workspace" });
     // Moving it would carry another taskspace along and break that one's record.
     else if (holdsOtherTaskspaces(workspaceRoot, taskspace, taskspaces))
       skipped.push({ move, reason: "it holds another taskspace" });
@@ -394,9 +410,9 @@ export async function applyTaskspaceLayout(
       result.failed.push({
         move,
         reason:
-          e instanceof LocalOperationError
+          e instanceof LocalOperationError && !e.settled
             ? `${errorMessage(e.cause)}. Layout move needs recovery (${e.operationId}); inspect it with kozane doctor before repeating changes`
-            : moveFailure(move, e),
+            : moveFailure(move, e instanceof LocalOperationError ? e.cause : e),
       });
     }
   }

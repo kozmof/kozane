@@ -1,4 +1,6 @@
 import { statSync } from "node:fs";
+import { basename } from "node:path";
+import { abandonImageUpload } from "../../../lib/server/image-upload-recovery.js";
 import { storeImage, maintainImageAssets } from "../../../lib/server/image-assets.js";
 import { createServiceContext } from "../../../services/context.js";
 /** `kozane card add` and `kozane card squash`. */
@@ -35,11 +37,13 @@ async function addCard(
   imageFile?: string,
 ): Promise<void> {
   await runWorkspaceCommand(async ({ db, root }) => {
+    let uploaded: string | undefined;
     if (imageFile !== undefined) {
       const stat = statSync(imageFile);
       if (!stat.isFile() || stat.size > 10 * 1024 * 1024) throw new Error("Invalid image file");
       const path = await storeImage(root, db, imageFile, readFileSync(imageFile));
       rawContent = "kozane-image:" + path;
+      uploaded = basename(path);
     }
     const context = createServiceContext({
       contentMax: contentMaxForRoot(root),
@@ -56,6 +60,14 @@ async function addCard(
       x: options.x ?? 0,
       y: options.y ?? 0,
       completeLocal: completeImageUploadsInTx,
+    }).catch(async (error: unknown) => {
+      // Nobody else knows this upload, so release it for cleanup. A card that was saved after all
+      // has completed the upload, which refuses this. Report the original error either way.
+      if (uploaded !== undefined)
+        await abandonImageUpload(db, uploaded, "Its card could not be created", true).catch(
+          () => {},
+        );
+      throw error;
     });
     const [namespaces, partitions, cards, scopes, layers] = await Promise.all([
       db.select({ id: namespaceTable.id }).from(namespaceTable),

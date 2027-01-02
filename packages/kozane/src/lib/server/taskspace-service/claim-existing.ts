@@ -10,6 +10,7 @@ import {
 import { updateTaskspaceLocationInTx } from "../../../db/api/taskspace.js";
 import { claimTaskspaceDirectory } from "../taskspace-directory.js";
 import { storedLocation } from "../taskspace-path.js";
+import { readingOnlyAsync } from "../disk-unchanged.js";
 import { inspectLocalClaim, localClaimIntent } from "../local-file-operations.js";
 import type { PathKind } from "../../constants.js";
 import { journalLocalOperation } from "./journal-operation.js";
@@ -106,10 +107,12 @@ export async function claimExistingTaskspace(
       record.db,
       intent,
       async (operationId) => {
-        await withReadTx(record.db, async (tx) => {
-          await requirePending(tx, operationId);
-          await requireTarget(tx);
-        });
+        await readingOnlyAsync(() =>
+          withReadTx(record.db, async (tx) => {
+            await requirePending(tx, operationId);
+            await requireTarget(tx);
+          }),
+        );
         claimTaskspaceDirectory({
           ...directory,
           taskspaceId: record.taskspaceId,

@@ -1,4 +1,5 @@
 import { prepareInput } from "../services/prepare-input.js";
+import { actionInputLimits } from "./input-limits.js";
 import { ValidationError } from "../errors.js";
 import { actionContracts, type ActionKind, type ActionInputs } from "./contracts.js";
 
@@ -172,7 +173,7 @@ function validateEnvelope(
 
 /** Copy the original envelope before domain validation, preserving unresolved body values. */
 export function prepareActionInput(kind: ActionKind, input: unknown): PreparedActionInput {
-  const prepared = prepareInput(input);
+  const prepared = prepareInput(input, actionInputLimits(kind));
   validateEnvelope(kind, prepared, new Set());
   return prepared;
 }

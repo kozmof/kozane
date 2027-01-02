@@ -19,6 +19,7 @@ import {
 } from "@kozane/core/recovery";
 import type { DB } from "../../db/database.js";
 import { serviceWorkspaceFile, type ServiceWorkspaceFile } from "../../db/service-action-host.js";
+import { workspaceLinkError } from "./workspace-links.js";
 import { readRecoveryImageBytes } from "./recovery-image-files.js";
 import { inspectRetainedImageEvidence } from "./image-upload-evidence.js";
 import { saveRegisteredActionHistoryRecoveryBundle } from "./action-history-recovery-bundle.js";
@@ -40,8 +41,8 @@ async function assertWorkspace(db: DB, expected?: ServiceWorkspaceFile) {
     [file.path, file.fileIdentity, false],
   ] as const) {
     const observed = await lstat(path, { bigint: true });
+    if (observed.isSymbolicLink()) throw workspaceLinkError(path, directory);
     if (
-      observed.isSymbolicLink() ||
       (directory ? !observed.isDirectory() : !observed.isFile()) ||
       observed.dev !== identity.dev ||
       observed.ino !== identity.ino ||

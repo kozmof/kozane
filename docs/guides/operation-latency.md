@@ -115,7 +115,8 @@ the verified state stays. Any other result discards it.
 
 The server runs the complete check in the background one second after its first response. It lets waiting
 requests run before each SQL statement, so the check does not stop the server for its whole duration. Single
-statements can still hold up requests. The longest pause measured was 138 ms.
+statements can still hold up requests. The longest pause measured was 138 ms. Edits need not wait for the
+check, because it reads without the write lock.
 
 The background check reports no errors. If it fails, the first edit repeats it and reports the cause.
 

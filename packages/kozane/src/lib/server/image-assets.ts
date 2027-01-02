@@ -23,6 +23,7 @@ import {
 } from "./image-cleanup.js";
 import { retainedImageNames, recordedImageAssetsInTx } from "../../db/api/asset-manifest.js";
 import {
+  expireUnusedUploadsInTx,
   lockImageAssetWork,
   pinnedImageNames,
   abandonedImageNames,
@@ -124,11 +125,14 @@ export async function storeImage(
   const extension = await validateImage(name, owned);
   return installImageUpload(root, db, extension, owned);
 }
-/** Keep fresh uploads for a day so concurrent card creation cannot lose its image. */
+/**
+ * Keep fresh uploads for a day so concurrent card creation cannot lose its image. Then release the
+ * pins of uploads that no card uses, and move unreferenced files aside.
+ */
 export async function collectUnusedImages(root: string, db: DB, now = Date.now()): Promise<void> {
   if (process.env.KOZANE_MEMORY_MODE === "1" || activeServerProcess(root)?.memory) return;
   await withTx(db, async (tx) => {
-    await lockImageAssetWork(tx);
+    await expireUnusedUploadsInTx(tx, now);
     const pins = await pinnedImageNames(tx);
     for (const filename of await retainedImageNames(tx)) pins.add(filename);
     const abandoned = await abandonedImageNames(tx);

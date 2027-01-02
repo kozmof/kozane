@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { withReadTx, withTx, type DB, type ReadTx, type Tx } from "../../../db/database.js";
 import { localFileOperationTable } from "../../../db/schema.js";
+import { leftDiskUnchanged } from "../disk-unchanged.js";
 
 type Intent = Pick<
   typeof localFileOperationTable.$inferInsert,
@@ -14,9 +15,45 @@ export class LocalOperationError extends Error {
     cause: unknown,
     readonly operationId: string,
     readonly phase: "change" | "confirm",
+    /** The disk is unchanged and the record is closed, so there is nothing to recover. */
+    readonly settled = false,
   ) {
     super("Local filesystem operation failed", { cause });
   }
+}
+
+const REASON_MAX = 1000;
+
+/**
+ * How to record failed disk work. A failure that left the disk unchanged closes the record, since
+ * inspecting it could find nothing to recover. Every other failure stays pending.
+ */
+export function failedOperation(error: unknown) {
+  const message = String(error);
+  if (!leftDiskUnchanged(error))
+    return { state: "pending", error: message, abandonedAt: null, abandonReason: null } as const;
+  return {
+    state: "abandoned",
+    error: message,
+    abandonedAt: new Date(),
+    abandonReason: `Refused without changing the disk: ${message}`
+      .replaceAll("\0", "")
+      .slice(0, REASON_MAX),
+  } as const;
+}
+
+/** Match a record that {@link failedOperation} was written to. */
+export function failedOperationReceipt(failure: ReturnType<typeof failedOperation>) {
+  return and(
+    eq(localFileOperationTable.state, failure.state),
+    eq(localFileOperationTable.error, failure.error),
+    failure.abandonedAt === null
+      ? isNull(localFileOperationTable.abandonedAt)
+      : eq(localFileOperationTable.abandonedAt, failure.abandonedAt),
+    failure.abandonReason === null
+      ? isNull(localFileOperationTable.abandonReason)
+      : eq(localFileOperationTable.abandonReason, failure.abandonReason),
+  );
 }
 
 /**
@@ -81,12 +118,12 @@ export async function journalLocalOperation<T, R>(
     await withReadTx(db, requirePending);
     result = await change(id);
   } catch (error) {
+    const failure = failedOperation(error);
     try {
       await withTx(db, async (tx) => {
-        const message = String(error);
         const recorded = await tx
           .update(localFileOperationTable)
-          .set({ error: message })
+          .set(failure)
           .where(pending)
           .returning({ id: localFileOperationTable.id });
         if (recorded.length !== 1)
@@ -94,13 +131,7 @@ export async function journalLocalOperation<T, R>(
         const receipt = await tx
           .select({ id: localFileOperationTable.id })
           .from(localFileOperationTable)
-          .where(
-            and(
-              identity,
-              eq(localFileOperationTable.state, "pending"),
-              eq(localFileOperationTable.error, message),
-            ),
-          )
+          .where(and(identity, failedOperationReceipt(failure)))
           .get();
         if (!receipt)
           throw new Error("Local filesystem error record changed or is missing", { cause: error });
@@ -112,7 +143,7 @@ export async function journalLocalOperation<T, R>(
         "change",
       );
     }
-    throw new LocalOperationError(error, id, "change");
+    throw new LocalOperationError(error, id, "change", failure.state === "abandoned");
   }
   try {
     const publish = async (tx: Tx) => {

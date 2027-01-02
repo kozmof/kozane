@@ -8,6 +8,7 @@ import { LocalOperationError } from "../../lib/server/taskspace-service/journal-
 import { errorMessage } from "../../lib/error-message.js";
 import { basename, dirname, join, resolve, isAbsolute } from "node:path";
 import {
+  claimableDirectory,
   enclosingRecordedTaskspace,
   enclosingTaskspaceDir,
 } from "../../lib/server/taskspace-directory.js";
@@ -198,7 +199,7 @@ async function scanWithin(
             );
           } catch (e) {
             const recovery =
-              e instanceof LocalOperationError
+              e instanceof LocalOperationError && !e.settled
                 ? ` Inspect with kozane taskspace recover ${e.operationId}.`
                 : "";
             console.log(
@@ -341,9 +342,22 @@ export async function taskspaceCreate(name: string, options: CreateOptions = {})
         ? enclosingTaskspaceDir(root, dirname(dir))
         : enclosingRecordedTaskspace(root, dir, await getAllTaskspaces({ db }));
 
+    // Record the real path. A symlink the user names with `--dir` is followed, inside or outside
+    // the workspace, and Kozane never owns that directory.
+    const claimable = (dir: string, parentsInside: boolean) => {
+      try {
+        return claimableDirectory({ workspaceRoot: root, dir, adoptExisting: true, parentsInside });
+      } catch (e) {
+        if (!(e instanceof TaskspaceFilesError)) throw e;
+        console.error("Failed to initialize taskspace directory.");
+        console.error(`${errorMessage(e)}. Use --dir to choose the directory yourself.`);
+        process.exit(1);
+      }
+    };
+
     let targetDir: string;
     if (options.dir) {
-      targetDir = resolve(options.dir);
+      targetDir = claimable(resolve(options.dir), false);
       // The user chose the directory, so it is allowed, but say so. Neither directory is lost:
       // Kozane never moves or deletes a directory that holds another taskspace.
       const enclosing = await enclosingOf(targetDir);
@@ -362,7 +376,11 @@ export async function taskspaceCreate(name: string, options: CreateOptions = {})
         namespaceId,
         namespaces,
       });
-      targetDir = resolve(root, parentDir, name);
+      const configured = resolve(root, parentDir, name);
+      // Where Kozane picked a directory inside the workspace, refuse a parent that leads outside
+      // through a symlink, as the browser does. The path would be stored relative to the
+      // workspace while the directory lives elsewhere.
+      targetDir = claimable(configured, isStrictlyInside(resolve(root), configured));
       // Never inside another taskspace's directory, which deleting that taskspace would
       // remove. The browser refuses the same.
       const enclosing = await enclosingOf(targetDir);
@@ -374,10 +392,7 @@ export async function taskspaceCreate(name: string, options: CreateOptions = {})
         process.exit(1);
       }
     }
-    // Where Kozane picked a directory inside the workspace, make its folders as the browser
-    // does, refusing a parent that leads outside through a symlink, which would store the
-    // path relative to the workspace while the directory lives elsewhere. A `--dir` path is
-    // taken as given, symlinks included: the user chose it, and Kozane never owns it.
+    // Make the folders as the browser does, which checks the parents again.
     const checkParents = !options.dir && isStrictlyInside(resolve(root), targetDir);
 
     if (existsSync(targetDir)) {

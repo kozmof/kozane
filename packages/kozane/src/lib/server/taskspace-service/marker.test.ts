@@ -127,7 +127,7 @@ it("preserves newer marker bytes introduced after the pending intent commits", a
   expect(writes).not.toHaveBeenCalled();
   expect(readFileSync(marker, "utf8")).toBe("Newer bytes after intent");
   expect(await rows()).toMatchObject([
-    { state: "pending", error: expect.stringContaining("changed before writing") },
+    { state: "abandoned", error: expect.stringContaining("changed before writing") },
   ]);
 });
 

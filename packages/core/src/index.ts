@@ -227,6 +227,8 @@ export {
   AssetManifestError,
   parseAssetManifest,
   mergeAssetManifests,
+  missingAssetEntry,
+  isMissingAsset,
 } from "./actions/asset-manifest.js";
 export type { AssetManifest, AssetManifestEntry } from "./actions/asset-manifest.js";
 export {

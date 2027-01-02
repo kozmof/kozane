@@ -34,6 +34,7 @@ export {
 export { ActionContractRequiredError } from "./actions/registry.js";
 export { ActionScopeRequiredError } from "./actions/allocations.js";
 export { ActionWriteError } from "./actions/write-policy.js";
+export { readForWriter, type WriterRead } from "./read-for-writer.js";
 export { effectAssetNames, selectAssetManifest } from "./actions/asset-manifest.js";
 export {
   createActionHistoryCaptureHooks,

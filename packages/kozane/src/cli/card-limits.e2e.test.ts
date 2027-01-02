@@ -400,7 +400,7 @@ describe("card move", () => {
 });
 
 describe("card add --type image", () => {
-  it("retains an installed upload pin and bytes when card creation fails", () => {
+  it("releases the upload pin and keeps its bytes for cleanup when card creation fails", () => {
     const root = tempWorkspace();
     cli(root, "init");
     const source = join(root, "drawing.svg");
@@ -411,7 +411,10 @@ describe("card add --type image", () => {
     const database = new DatabaseSync(join(root, ".kozane", "kozane.db"), { readOnly: true });
     try {
       const row = database.prepare("SELECT * FROM local_image_upload").get()!;
-      expect(row.state).toBe("installed");
+      expect(row).toMatchObject({
+        state: "abandoned",
+        abandon_reason: "Its card could not be created",
+      });
       expect(database.prepare("SELECT count(*) AS n FROM card").get()!.n).toBe(0);
       expect(
         readFileSync(join(root, ".kozane", "assets", "images", String(row.filename)), "utf8"),

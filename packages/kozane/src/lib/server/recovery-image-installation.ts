@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import { resolve } from "node:path";
 import { sql } from "drizzle-orm";
-import { parseAssetManifest, type AssetManifest } from "@kozane/core";
+import { isMissingAsset, parseAssetManifest, type AssetManifest } from "@kozane/core";
 import {
   readRecoveryStagingDestination,
   inspectRecoveryStagingDestination,
@@ -196,7 +196,7 @@ export async function installRegisteredRecoveryBundleImages(
   let remaining = 8 * 1024 * 1024;
   if (reservation)
     for (const image of manifest.entries) {
-      if (image.byteLength > remaining) continue;
+      if (isMissingAsset(image) || image.byteLength > remaining) continue;
       const bytes = await readRecoveryImageBytes(sourceRoot, image);
       prepared.set(image.name, bytes);
       remaining -= bytes.byteLength;
@@ -209,6 +209,7 @@ export async function installRegisteredRecoveryBundleImages(
     let copied = 0,
       reused = 0;
     for (const image of manifest.entries) {
+      if (isMissingAsset(image)) continue;
       const published = await publishRecoveryImage(
         sourceRoot,
         targetRoot,
